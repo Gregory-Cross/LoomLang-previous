@@ -207,3 +207,18 @@ Worst endpoint incident rank was the strongest lawful refiner: it reduced those 
 The tie-ceiling report makes no automorphism claim. Of 1,095 ambiguous primary sets, at least one repaired metric produced a singleton for 679 and a strict but still-tied refinement for 383. Only 33 were equal under the complete current B2d basis; these are `CurrentMetricBasisIndistinguishable` and `UnresolvedInvariantTie`, not structurally indistinguishable. `CertifiedAutomorphic` remains zero because B2d adds no automorphism subsystem.
 
 The executable review disposition is `SymmetricMetricUsefulAndStable`, corresponding to B2d Outcome A. This authorizes review of a future sanitized B3 rerun, but B2d itself promotes no pair, reads no adversarial or sealed instance, and adds no conditional, threshold, pruning rule, geometry, or multi-trajectory execution.
+
+## CORE9: distinguish opportunity, legality and preference
+
+The [recovery companion](../recovery/recovery-to-target-design.md) proposes
+learning and abstraction repair to enlarge a checked action vocabulary, not
+just rerank current members. Preserve the separation between edge facts,
+admissible transitions and metric preference. A useful new relation or
+parameterized construction needs its own input/output contract and admitted
+checking route. Repairing a conjecture changes it; its old counterexample does
+not become corroboration.
+
+Boundary dominance requires comparable domains, compatibility and objective.
+Discovery-case superiority is not a universal deletion rule. Historical B3.5
+and B2d results above are not newly rerun evidence. CORE9 initiates no
+continuation, replication, pruning policy or wider search.

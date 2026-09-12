@@ -1,0 +1,536 @@
+{
+  "schema": "loom.compatibility-relocations.v1",
+  "kind": "pure-relocation",
+  "baseline_commit": "4fcd3e18819a3b45e1ab92ce9bf943cbee7d1d16",
+  "manifest": {
+    "path": "docs/requirements.toml",
+    "sha256": "3d0407ae62cf6a71a3eb2f9f3b9d2d0e6460b1ff7fc63bebc4c91b13013244db"
+  },
+  "documents": [
+    {
+      "from": "docs/specfications/02_core_semantics.md",
+      "to": "docs/specifications/02_core_semantics.md",
+      "sha256": "727a429540e19be15ac803c6613aed8d6bf8f29211c047cddadb9dc543539b7a",
+      "bytes": 10801
+    },
+    {
+      "from": "docs/specfications/03_structure_relation.md",
+      "to": "docs/specifications/03_structure_relation.md",
+      "sha256": "a90c51b96a5db7e383562ee9d70860f559b9ecdb54745697d79e1bbcb0921d0c",
+      "bytes": 9975
+    },
+    {
+      "from": "docs/specfications/06_optimization.md",
+      "to": "docs/specifications/06_optimization.md",
+      "sha256": "2191076c400b18d43bb440fc86902244eb3f0f2fb7f8a910acdcbfc98e18ac79",
+      "bytes": 33936
+    }
+  ],
+  "references": [
+    {
+      "requirement_id": "COLL-VECTOR-ACCESS-AUDIT-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-ALLOCATION-ARITHMETIC-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-BOUNDS-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-CARRIER-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-COMPONENT-LOWERING-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-CONSTRUCTION-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-DIRECT-PRODUCT-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-ELEMENT-LAYOUT-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-INSPECTION-LIFETIME-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-PRODUCT-INSPECTION-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-REPRESENTATION-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "COLL-VECTOR-ROOT-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "DICT-DROP-001",
+      "from": "docs/specfications/03_structure_relation.md#destruction",
+      "to": "docs/specifications/03_structure_relation.md#destruction"
+    },
+    {
+      "requirement_id": "DICT-DYNAMIC-DISPATCH-001",
+      "from": "docs/specfications/02_core_semantics.md#runtime-dictionaries",
+      "to": "docs/specifications/02_core_semantics.md#runtime-dictionaries"
+    },
+    {
+      "requirement_id": "DICT-METHOD-BORROW-001",
+      "from": "docs/specfications/03_structure_relation.md#projection-and-escape",
+      "to": "docs/specifications/03_structure_relation.md#projection-and-escape"
+    },
+    {
+      "requirement_id": "DICT-READONLY-001",
+      "from": "docs/specfications/02_core_semantics.md#runtime-dictionaries",
+      "to": "docs/specifications/02_core_semantics.md#runtime-dictionaries"
+    },
+    {
+      "requirement_id": "DICT-STACK-CLEANUP-001",
+      "from": "docs/specfications/03_structure_relation.md#destruction",
+      "to": "docs/specifications/03_structure_relation.md#destruction"
+    },
+    {
+      "requirement_id": "EVID-STATIC-ERASURE-001",
+      "from": "docs/specfications/02_core_semantics.md#static-evidence",
+      "to": "docs/specifications/02_core_semantics.md#static-evidence"
+    },
+    {
+      "requirement_id": "OPT-ASSOCIATIVE-CERTIFICATE-001",
+      "from": "docs/specfications/06_optimization.md#associative-scheduling-certificates",
+      "to": "docs/specifications/06_optimization.md#associative-scheduling-certificates"
+    },
+    {
+      "requirement_id": "OPT-ASSOCIATIVE-COLLAPSE-001",
+      "from": "docs/specfications/06_optimization.md#post-extraction-associative-collapse",
+      "to": "docs/specifications/06_optimization.md#post-extraction-associative-collapse"
+    },
+    {
+      "requirement_id": "OPT-ASSOCIATIVE-SCHEDULING-001",
+      "from": "docs/specfications/06_optimization.md#bounded-associative-scheduling",
+      "to": "docs/specifications/06_optimization.md#bounded-associative-scheduling"
+    },
+    {
+      "requirement_id": "OPT-ASSOCIATIVE-SHARING-001",
+      "from": "docs/specfications/06_optimization.md#post-extraction-associative-collapse",
+      "to": "docs/specifications/06_optimization.md#post-extraction-associative-collapse"
+    },
+    {
+      "requirement_id": "OPT-BASELINE-TARGET-ISOLATION-001",
+      "from": "docs/specfications/06_optimization.md#deterministic-physical-regression-contracts",
+      "to": "docs/specifications/06_optimization.md#deterministic-physical-regression-contracts"
+    },
+    {
+      "requirement_id": "OPT-CANDIDATE-FRONTIER-001",
+      "from": "docs/specfications/06_optimization.md#certified-candidate-frontier",
+      "to": "docs/specifications/06_optimization.md#certified-candidate-frontier"
+    },
+    {
+      "requirement_id": "OPT-CANDIDATE-TRANSACTION-001",
+      "from": "docs/specfications/06_optimization.md#candidate-transaction-boundary",
+      "to": "docs/specifications/06_optimization.md#candidate-transaction-boundary"
+    },
+    {
+      "requirement_id": "OPT-DEPENDENCY-DEPTH-001",
+      "from": "docs/specfications/06_optimization.md#backend-unit-dependency-depth",
+      "to": "docs/specifications/06_optimization.md#backend-unit-dependency-depth"
+    },
+    {
+      "requirement_id": "OPT-EGRAPH-TYPING-001",
+      "from": "docs/specfications/06_optimization.md#typed-e-class-invariants",
+      "to": "docs/specifications/06_optimization.md#typed-e-class-invariants"
+    },
+    {
+      "requirement_id": "OPT-FALLBACK-001",
+      "from": "docs/specfications/06_optimization.md#transactional-fallback",
+      "to": "docs/specifications/06_optimization.md#transactional-fallback"
+    },
+    {
+      "requirement_id": "OPT-FP-REASSOCIATION-001",
+      "from": "docs/specfications/06_optimization.md#operational-reassociation-authorization",
+      "to": "docs/specifications/06_optimization.md#operational-reassociation-authorization"
+    },
+    {
+      "requirement_id": "OPT-HEAP-ALLOCATION-PROTOCOL-001",
+      "from": "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols",
+      "to": "docs/specifications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+    },
+    {
+      "requirement_id": "OPT-HEAP-FUSION-EVIDENCE-001",
+      "from": "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols",
+      "to": "docs/specifications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+    },
+    {
+      "requirement_id": "OPT-HEAP-FUSION-RESOURCE-PARITY-001",
+      "from": "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols",
+      "to": "docs/specifications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+    },
+    {
+      "requirement_id": "OPT-HEAP-PREFIX-CLEANUP-EQUIVALENCE-001",
+      "from": "docs/specfications/06_optimization.md#exact-heap-traversal-fusion-protocols",
+      "to": "docs/specifications/06_optimization.md#exact-heap-traversal-fusion-protocols"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-BUDGET-001",
+      "from": "docs/specfications/06_optimization.md#laminar-optimization-budgets",
+      "to": "docs/specifications/06_optimization.md#laminar-optimization-budgets"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-CERTIFICATE-001",
+      "from": "docs/specfications/06_optimization.md#certified-laminar-matroid-selection",
+      "to": "docs/specifications/06_optimization.md#certified-laminar-matroid-selection"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-COMPILER-INTEGRATION-001",
+      "from": "docs/specfications/06_optimization.md#laminar-optimization-budgets",
+      "to": "docs/specifications/06_optimization.md#laminar-optimization-budgets"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-CONSTRUCTION-001",
+      "from": "docs/specfications/06_optimization.md#certified-laminar-matroid-selection",
+      "to": "docs/specifications/06_optimization.md#certified-laminar-matroid-selection"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-GREEDY-001",
+      "from": "docs/specfications/06_optimization.md#certified-laminar-matroid-selection",
+      "to": "docs/specifications/06_optimization.md#certified-laminar-matroid-selection"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-HEAP-FUSION-001",
+      "from": "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-INDEPENDENCE-001",
+      "from": "docs/specfications/06_optimization.md#certified-laminar-matroid-selection",
+      "to": "docs/specifications/06_optimization.md#certified-laminar-matroid-selection"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-MODULARITY-CHECK-001",
+      "from": "docs/specfications/06_optimization.md#laminar-optimization-budgets",
+      "to": "docs/specifications/06_optimization.md#laminar-optimization-budgets"
+    },
+    {
+      "requirement_id": "OPT-LAMINAR-VECTOR-FUSION-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "OPT-MATROID-BUDGET-001",
+      "from": "docs/specfications/06_optimization.md#partition-matroid-optimization-budgets",
+      "to": "docs/specifications/06_optimization.md#partition-matroid-optimization-budgets"
+    },
+    {
+      "requirement_id": "OPT-MATROID-CERTIFICATE-001",
+      "from": "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection",
+      "to": "docs/specifications/06_optimization.md#certified-matroid-construction-and-selection"
+    },
+    {
+      "requirement_id": "OPT-MATROID-CONSTRUCTION-001",
+      "from": "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection",
+      "to": "docs/specifications/06_optimization.md#certified-matroid-construction-and-selection"
+    },
+    {
+      "requirement_id": "OPT-MATROID-FUSION-BUDGET-001",
+      "from": "docs/specfications/06_optimization.md#partition-matroid-optimization-budgets",
+      "to": "docs/specifications/06_optimization.md#partition-matroid-optimization-budgets"
+    },
+    {
+      "requirement_id": "OPT-MATROID-GREEDY-001",
+      "from": "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection",
+      "to": "docs/specifications/06_optimization.md#certified-matroid-construction-and-selection"
+    },
+    {
+      "requirement_id": "OPT-MATROID-MODULARITY-001",
+      "from": "docs/specfications/06_optimization.md#certified-matroid-construction-and-selection",
+      "to": "docs/specifications/06_optimization.md#certified-matroid-construction-and-selection"
+    },
+    {
+      "requirement_id": "OPT-MATROID-SINGLE-METRIC-001",
+      "from": "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+    },
+    {
+      "requirement_id": "OPT-OPTION-DISPATCH-METRIC-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-accounting",
+      "to": "docs/specifications/06_optimization.md#certified-site-accounting"
+    },
+    {
+      "requirement_id": "OPT-OPTION-FUSION-001",
+      "from": "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-allocation-neutral-option-fusion"
+    },
+    {
+      "requirement_id": "OPT-PHYSICAL-PLANNING-001",
+      "from": "docs/specfications/06_optimization.md#exact-physical-planning-and-selection",
+      "to": "docs/specifications/06_optimization.md#exact-physical-planning-and-selection"
+    },
+    {
+      "requirement_id": "OPT-PHYSICAL-REGRESSION-001",
+      "from": "docs/specfications/06_optimization.md#deterministic-physical-regression-contracts",
+      "to": "docs/specifications/06_optimization.md#deterministic-physical-regression-contracts"
+    },
+    {
+      "requirement_id": "OPT-PHYSICAL-SELECTION-001",
+      "from": "docs/specfications/06_optimization.md#exact-physical-planning-and-selection",
+      "to": "docs/specifications/06_optimization.md#exact-physical-planning-and-selection"
+    },
+    {
+      "requirement_id": "OPT-PLAN-CACHE-DETERMINISM-001",
+      "from": "docs/specfications/06_optimization.md#context-free-physical-planning-caches",
+      "to": "docs/specifications/06_optimization.md#context-free-physical-planning-caches"
+    },
+    {
+      "requirement_id": "OPT-PLAN-CACHE-LOCAL-ID-001",
+      "from": "docs/specfications/06_optimization.md#context-free-physical-planning-caches",
+      "to": "docs/specifications/06_optimization.md#context-free-physical-planning-caches"
+    },
+    {
+      "requirement_id": "OPT-PLAN-CACHE-SOUNDNESS-001",
+      "from": "docs/specfications/06_optimization.md#context-free-physical-planning-caches",
+      "to": "docs/specifications/06_optimization.md#context-free-physical-planning-caches"
+    },
+    {
+      "requirement_id": "OPT-PLAN-CACHE-TARGET-ISOLATION-001",
+      "from": "docs/specfications/06_optimization.md#context-free-physical-planning-caches",
+      "to": "docs/specifications/06_optimization.md#context-free-physical-planning-caches"
+    },
+    {
+      "requirement_id": "OPT-REASSOCIATION-AUTH-001",
+      "from": "docs/specfications/06_optimization.md#operational-reassociation-authorization",
+      "to": "docs/specifications/06_optimization.md#operational-reassociation-authorization"
+    },
+    {
+      "requirement_id": "OPT-REASSOCIATION-WIDTH-001",
+      "from": "docs/specfications/06_optimization.md#operational-reassociation-authorization",
+      "to": "docs/specifications/06_optimization.md#operational-reassociation-authorization"
+    },
+    {
+      "requirement_id": "OPT-RESOURCE-FAILURE-SEMANTICS-001",
+      "from": "docs/specfications/06_optimization.md#resource-failure-semantics",
+      "to": "docs/specifications/06_optimization.md#resource-failure-semantics"
+    },
+    {
+      "requirement_id": "OPT-REWRITE-AUTH-001",
+      "from": "docs/specfications/06_optimization.md#rewrite-authorization",
+      "to": "docs/specifications/06_optimization.md#rewrite-authorization"
+    },
+    {
+      "requirement_id": "OPT-REWRITE-CERT-001",
+      "from": "docs/specfications/06_optimization.md#rewrite-certificates",
+      "to": "docs/specifications/06_optimization.md#rewrite-certificates"
+    },
+    {
+      "requirement_id": "OPT-SITE-ALTERNATIVE-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-level-fusion-alternatives",
+      "to": "docs/specifications/06_optimization.md#certified-site-level-fusion-alternatives"
+    },
+    {
+      "requirement_id": "OPT-SITE-INDEPENDENCE-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-level-fusion-alternatives",
+      "to": "docs/specifications/06_optimization.md#certified-site-level-fusion-alternatives"
+    },
+    {
+      "requirement_id": "OPT-SITE-MODULARITY-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-level-fusion-alternatives",
+      "to": "docs/specifications/06_optimization.md#certified-site-level-fusion-alternatives"
+    },
+    {
+      "requirement_id": "OPT-SITE-SHARED-INPUT-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-accounting",
+      "to": "docs/specifications/06_optimization.md#certified-site-accounting"
+    },
+    {
+      "requirement_id": "OPT-SITE-SSA-INDEPENDENCE-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-accounting",
+      "to": "docs/specifications/06_optimization.md#certified-site-accounting"
+    },
+    {
+      "requirement_id": "OPT-SITE-TRANSACTION-001",
+      "from": "docs/specfications/06_optimization.md#laminar-optimization-budgets",
+      "to": "docs/specifications/06_optimization.md#laminar-optimization-budgets"
+    },
+    {
+      "requirement_id": "OPT-SITE-WEIGHT-001",
+      "from": "docs/specfications/06_optimization.md#certified-site-accounting",
+      "to": "docs/specifications/06_optimization.md#certified-site-accounting"
+    },
+    {
+      "requirement_id": "OPT-STABLE-TIEBREAK-001",
+      "from": "docs/specfications/06_optimization.md#stable-optimizer-identity",
+      "to": "docs/specifications/06_optimization.md#stable-optimizer-identity"
+    },
+    {
+      "requirement_id": "OPT-TRAVERSAL-CONTRACT-001",
+      "from": "docs/specfications/06_optimization.md#traversal-execution-contracts",
+      "to": "docs/specifications/06_optimization.md#traversal-execution-contracts"
+    },
+    {
+      "requirement_id": "OPT-TRAVERSAL-FUSION-CERTIFICATE-001",
+      "from": "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-allocation-neutral-option-fusion"
+    },
+    {
+      "requirement_id": "OPT-TRAVERSAL-FUSION-EVIDENCE-001",
+      "from": "docs/specfications/06_optimization.md#operational-traversal-fusion-evidence",
+      "to": "docs/specifications/06_optimization.md#operational-traversal-fusion-evidence"
+    },
+    {
+      "requirement_id": "OPT-TRAVERSAL-FUSION-ORDER-001",
+      "from": "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-allocation-neutral-option-fusion"
+    },
+    {
+      "requirement_id": "OPT-TRAVERSAL-FUSION-TRANSACTION-001",
+      "from": "docs/specfications/06_optimization.md#certified-allocation-neutral-option-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-allocation-neutral-option-fusion"
+    },
+    {
+      "requirement_id": "OPT-UNIQUE-HEAP-FUSION-001",
+      "from": "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+    },
+    {
+      "requirement_id": "OPT-UNIQUE-HEAP-FUSION-CERTIFICATE-001",
+      "from": "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+    },
+    {
+      "requirement_id": "OPT-UNIQUE-HEAP-FUSION-FAILURE-001",
+      "from": "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+    },
+    {
+      "requirement_id": "OPT-UNIQUE-HEAP-FUSION-OWNERSHIP-001",
+      "from": "docs/specfications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion",
+      "to": "docs/specifications/06_optimization.md#certified-consumed-unique-heap-traversal-fusion"
+    },
+    {
+      "requirement_id": "OPT-VECTOR-FUSION-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "OPT-VECTOR-FUSION-CERTIFICATE-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "OPT-VECTOR-FUSION-RESOURCE-PARITY-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-ELEMENT-ATOMICITY-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-FAILURE-CLEANUP-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-OWNERSHIP-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-PREFIX-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-PREFIX-INTEGRITY-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-PUBLISH-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-RAW-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-STRICT-PREFIX-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-HEAP-UNINITIALIZED-UNOBSERVABLE-001",
+      "from": "docs/specfications/06_optimization.md#heap-traversal-publication-capabilities",
+      "to": "docs/specifications/06_optimization.md#heap-traversal-publication-capabilities"
+    },
+    {
+      "requirement_id": "TRAV-UNIQUE-REUSE-001",
+      "from": "docs/specfications/06_optimization.md#consumed-unique-traversal-reuse",
+      "to": "docs/specifications/06_optimization.md#consumed-unique-traversal-reuse"
+    },
+    {
+      "requirement_id": "TRAV-UNIQUE-REUSE-OWNERSHIP-001",
+      "from": "docs/specfications/06_optimization.md#consumed-unique-traversal-reuse",
+      "to": "docs/specifications/06_optimization.md#consumed-unique-traversal-reuse"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-BOUNDS-ELISION-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-CALLABLE-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-CAPABILITY-SSA-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-INBOUNDS-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-LOOP-OWNERSHIP-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-MAP-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    },
+    {
+      "requirement_id": "TRAV-VECTOR-UNIQUE-REUSE-001",
+      "from": "docs/specfications/06_optimization.md#language-level-vector-i64-vertical-slice",
+      "to": "docs/specifications/06_optimization.md#language-level-vector-i64-vertical-slice"
+    }
+  ]
+}

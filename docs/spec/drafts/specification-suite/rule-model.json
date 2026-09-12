@@ -1,0 +1,2915 @@
+{
+  "schema": "loom.spec-suite.rule-model.v5",
+  "edge_kinds": [
+    "depends_on",
+    "defined_by",
+    "corresponds_to",
+    "see_also",
+    "lineage"
+  ],
+  "definition_owners": {
+    "ValueSpace": {
+      "defined_by": "LANG-FOUND-001"
+    },
+    "Morphism": {
+      "defined_by": "LANG-FOUND-002"
+    },
+    "Theory": {
+      "defined_by": "LANG-FOUND-003"
+    },
+    "Sort": {
+      "defined_by": "LANG-FOUND-003"
+    },
+    "OperationSymbol": {
+      "defined_by": "LANG-FOUND-003"
+    },
+    "LexicalBinding": {
+      "defined_by": "LANG-FOUND-004"
+    },
+    "Callable": {
+      "defined_by": "LANG-FOUND-005"
+    },
+    "ExactDomain": {
+      "defined_by": "LANG-OP-001",
+      "definition_anchor": "DEF-EXACT-DOMAIN"
+    },
+    "Definedness": {
+      "defined_by": "LANG-OP-002"
+    },
+    "CompleteInterpretation": {
+      "defined_by": "LANG-OP-003"
+    },
+    "ModelCertification": {
+      "defined_by": "LANG-OP-004"
+    },
+    "SelectedUse": {
+      "defined_by": "LANG-OP-005"
+    },
+    "EvaluationOrder": {
+      "defined_by": "LANG-OP-006"
+    },
+    "PrimitiveArithmetic": {
+      "defined_by": "LANG-OP-007"
+    },
+    "RuntimeFailure": {
+      "defined_by": "LANG-OP-008"
+    },
+    "StaticEstablishment": {
+      "defined_by": "LANG-OP-009"
+    },
+    "StaticEvidenceErasure": {
+      "defined_by": "LANG-OP-010"
+    },
+    "PhasePublication": {
+      "defined_by": "COMP-OP-010"
+    },
+    "Interpretation": {
+      "defined_by": "LANG-FOUND-003",
+      "definition_anchor": "DEF-INTERPRETATION"
+    }
+  },
+  "mutually_defined_groups": [],
+  "rules": [
+    {
+      "id": "COMP-FOUND-001",
+      "path": "compiler/binding-and-semantic-identities.md",
+      "rule_exact_bytes_sha256": "9ca848aec97661cdb8eb0c74cd49b31f087cba6d1d923ba3f777f598139f7c44",
+      "rule_exact_bytes_length": 675,
+      "conformance_subjects": [
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-PARSE-001",
+          "TARGET-PARSE-002",
+          "TARGET-PIPE-001"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-004",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-001",
+          "atom_id": "A100"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-002",
+          "atom_id": "A101"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-001",
+          "atom_id": "A102"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-FOUND-002",
+      "path": "compiler/binding-and-semantic-identities.md",
+      "rule_exact_bytes_sha256": "d46b3bcfe992221aecbde2d4b1814b9af4ba120160779f0e17fc682a15645bfc",
+      "rule_exact_bytes_length": 765,
+      "conformance_subjects": [
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-MOD-001",
+          "TARGET-MOD-004",
+          "TARGET-PIPE-002"
+        ]
+      },
+      "depends_on": [
+        "COMP-FOUND-001",
+        "LANG-FOUND-004",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-002",
+          "atom_id": "A103"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-MOD-004",
+          "atom_id": "A104"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-MOD-001",
+          "atom_id": "A105"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-FOUND-003",
+      "path": "compiler/binding-and-semantic-identities.md",
+      "rule_exact_bytes_sha256": "317086168ebdd4d9d9eb2aa0c7548be839c0e1fc42e2caaa20a807dc7afd5425",
+      "rule_exact_bytes_length": 805,
+      "conformance_subjects": [
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-PIPE-003",
+          "TARGET-PIPE-004",
+          "TARGET-PIPE-006"
+        ]
+      },
+      "depends_on": [
+        "COMP-FOUND-002",
+        "LANG-FOUND-002",
+        "LANG-FOUND-003",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-003",
+          "atom_id": "A106"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-004",
+          "atom_id": "A107"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-006",
+          "atom_id": "A108"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-001",
+      "path": "compiler/establishing-model-authority.md",
+      "rule_exact_bytes_sha256": "c74069ab875114070a6f50960f2fb9b262884810a1d5c98f506a3a93ae0ed65c",
+      "rule_exact_bytes_length": 1092,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-001",
+          "TARGET-CHECK-002"
+        ]
+      },
+      "depends_on": [
+        "COMP-FOUND-003",
+        "LANG-OP-004",
+        "LANG-OP-005",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-001",
+          "atom_id": "A033"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-002",
+          "atom_id": "A034"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-01",
+          "atom_id": "A035"
+        },
+        {
+          "source_key": "generic",
+          "source_clause": "G-01",
+          "atom_id": "A075"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-002",
+      "path": "compiler/establishing-model-authority.md",
+      "rule_exact_bytes_sha256": "f6d5c4129455f3e3675d4aa5178dacc5274fa78bb477ebd303a9a72bd5ce35fd",
+      "rule_exact_bytes_length": 938,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "COMP-OP-001",
+        "LANG-OP-003",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "storage_addendum",
+          "source_clause": "ST-01",
+          "atom_id": "A036"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-04",
+          "atom_id": "A037"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-05",
+          "atom_id": "A038"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-003",
+      "path": "compiler/establishing-model-authority.md",
+      "rule_exact_bytes_sha256": "5f36cc2bd3c52332a7b2aba2c9069867c78231e75da411081af1a7ff5ba13e7f",
+      "rule_exact_bytes_length": 649,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "COMP-OP-002",
+        "LANG-OP-001",
+        "LANG-OP-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-04",
+          "atom_id": "A039"
+        },
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-03",
+          "atom_id": "A040"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-004",
+      "path": "compiler/establishing-model-authority.md",
+      "rule_exact_bytes_sha256": "609fe19d583398f092219b1474930a6478aeeff08c125ed2f8c1af4fc8a3a4b1",
+      "rule_exact_bytes_length": 1263,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-003"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-003",
+        "LANG-OP-004",
+        "LANG-OP-009",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-06",
+          "atom_id": "A011"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-06",
+          "atom_id": "A041"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-003",
+          "atom_id": "A042"
+        },
+        {
+          "source_key": "storage_addendum",
+          "source_clause": "ST-03",
+          "atom_id": "A043"
+        },
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-06",
+          "atom_id": "A044"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-005",
+      "path": "compiler/checked-transformation-and-consumption.md",
+      "rule_exact_bytes_sha256": "66d8a758a60043adcf3497bb7e4f07d4a897aaa3fbf123490f20472fede855ea",
+      "rule_exact_bytes_length": 1422,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-EFFECT-003"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-004",
+        "LANG-OP-008",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-09",
+          "atom_id": "A045"
+        },
+        {
+          "source_key": "primitive",
+          "source_clause": "4",
+          "atom_id": "A046"
+        },
+        {
+          "source_key": "primitive",
+          "source_clause": "3",
+          "atom_id": "A047"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-EFFECT-003",
+          "atom_id": "A048"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-09",
+          "atom_id": "A074"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-006",
+      "path": "compiler/specialization-witnesses-and-erasure.md",
+      "rule_exact_bytes_sha256": "607cce6e6005bf35ce9f38248bb700ca1e4a0cb7fc45b69a071e00cfdcec5d69",
+      "rule_exact_bytes_length": 1110,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ALG-003",
+          "TARGET-ALG-004"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-005",
+        "LANG-OP-005",
+        "LANG-OP-010",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-003",
+          "atom_id": "A049"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-004",
+          "atom_id": "A050"
+        },
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-08",
+          "atom_id": "A051"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-007",
+      "path": "compiler/specialization-witnesses-and-erasure.md",
+      "rule_exact_bytes_sha256": "e5d30862b5ff14e9f44df019be7b49bd7bcbde71d98a2613cbea8d0030c94d85",
+      "rule_exact_bytes_length": 1182,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-PIPE-003",
+          "TARGET-PIPE-004",
+          "TARGET-PIPE-005",
+          "TARGET-PIPE-006"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-006",
+        "LANG-OP-010",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-003",
+          "atom_id": "A052"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-004",
+          "atom_id": "A053"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-005",
+          "atom_id": "A054"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-006",
+          "atom_id": "A055"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-008",
+      "path": "compiler/preserving-effects-and-continuations.md",
+      "rule_exact_bytes_sha256": "a4b932eec7dcd3255399182fc823fb4c68d71d23d21fb156d797727e0c2c32aa",
+      "rule_exact_bytes_length": 985,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-PIPE-007",
+          "TARGET-PIPE-008",
+          "TARGET-PIPE-009",
+          "TARGET-PIPE-010"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-007",
+        "LANG-FOUND-005",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-007",
+          "atom_id": "A056"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-008",
+          "atom_id": "A057"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-009",
+          "atom_id": "A058"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-010",
+          "atom_id": "A059"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_RELOCATED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-009",
+      "path": "compiler/establishing-operation-authority.md",
+      "rule_exact_bytes_sha256": "e872d23768a16069adb7fec010dcefe2a6dd49b1c10eaffe1e1609972aae8a3d",
+      "rule_exact_bytes_length": 1421,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-007",
+          "TARGET-PIPE-018"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-004",
+        "LANG-OP-009",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-06",
+          "atom_id": "A029"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-007",
+          "atom_id": "A063"
+        },
+        {
+          "source_key": "storage_addendum",
+          "source_clause": "ST-04",
+          "atom_id": "A064"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-018",
+          "atom_id": "A065"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-007",
+          "atom_id": "A112"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-010",
+      "path": "compiler/establishing-operation-authority.md",
+      "rule_exact_bytes_sha256": "b5f4f2dfbda3c6af147e244370c976fd4bf41a2d6e1bc2475e6016a86b5129e7",
+      "rule_exact_bytes_length": 1025,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-002",
+          "TARGET-CHECK-008",
+          "TARGET-SEM-010"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-001",
+        "COMP-OP-009",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-010",
+          "atom_id": "A066"
+        },
+        {
+          "source_key": "storage_addendum",
+          "source_clause": "ST-01",
+          "atom_id": "A067"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-002",
+          "atom_id": "A068"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A069"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-011",
+      "path": "compiler/checked-transformation-and-consumption.md",
+      "rule_exact_bytes_sha256": "361f008c810774adb96c7942220ef1152d7882136f798da05d0a72ade34ac9c1",
+      "rule_exact_bytes_length": 1316,
+      "conformance_subjects": [
+        "compiler_phase",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-008",
+          "TARGET-PIPE-011"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-008",
+        "LANG-OP-006",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A060"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-011",
+          "atom_id": "A076"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-011",
+          "atom_id": "A077"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-011",
+          "atom_id": "A078"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-011",
+          "atom_id": "A079"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": [
+          "PERMISSION_WITH_PREREQUISITES",
+          "OBLIGATION"
+        ]
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "COMP-OP-012",
+      "path": "compiler/checked-transformation-and-consumption.md",
+      "rule_exact_bytes_sha256": "779bab6988fca486e4852adf3c960eac3f48531d4932f8796743bbf91f3b6358",
+      "rule_exact_bytes_length": 1005,
+      "conformance_subjects": [
+        "compiler_phase",
+        "runtime_backend_boundary"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-PIPE-012",
+          "TARGET-PIPE-013",
+          "TARGET-PIPE-014",
+          "TARGET-PIPE-015",
+          "TARGET-PIPE-016",
+          "TARGET-PIPE-017"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-011",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-016",
+          "atom_id": "A061"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-017",
+          "atom_id": "A062"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-012",
+          "atom_id": "A080"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-013",
+          "atom_id": "A081"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-014",
+          "atom_id": "A082"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-015",
+          "atom_id": "A083"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-016",
+          "atom_id": "A084"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-FOUND-001",
+      "path": "language/values-bindings-and-functions.md",
+      "rule_exact_bytes_sha256": "eaf4b057af688e691f93a4a4b8cabb427d483648f2e461b0e9ef579046ee7362",
+      "rule_exact_bytes_length": 756,
+      "conformance_subjects": [
+        "program_semantics"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ENTITY-001",
+          "TARGET-SEM-001",
+          "TARGET-SEM-002",
+          "TARGET-SEM-007"
+        ]
+      },
+      "depends_on": [
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-001",
+          "atom_id": "A085"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-002",
+          "atom_id": "A086"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ENTITY-001",
+          "atom_id": "A087"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-007",
+          "atom_id": "A088"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-FOUND-002",
+      "path": "language/values-bindings-and-functions.md",
+      "rule_exact_bytes_sha256": "e63f16ea7c6766e8ad56c73e95d9cf9676baaa20942140b8f399055541b40e94",
+      "rule_exact_bytes_length": 741,
+      "conformance_subjects": [
+        "program_semantics",
+        "source_admission"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ENTITY-003",
+          "TARGET-FN-001"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-001",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ENTITY-003",
+          "atom_id": "A089"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-FN-001",
+          "atom_id": "A090"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-FOUND-003",
+      "path": "language/values-bindings-and-functions.md",
+      "rule_exact_bytes_sha256": "857a62ae5bfb676bbbc2d893b5fbbe512adc31e30937b0264300da752b97fe98",
+      "rule_exact_bytes_length": 961,
+      "conformance_subjects": [
+        "program_semantics",
+        "source_admission"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ENTITY-005",
+          "TARGET-ENTITY-006"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-001",
+        "LANG-FOUND-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ENTITY-005",
+          "atom_id": "A091"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ENTITY-006",
+          "atom_id": "A092"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-FOUND-004",
+      "path": "language/values-bindings-and-functions.md",
+      "rule_exact_bytes_sha256": "aae028fbe0dd9afc72e5a15a9ba434092df09a3773f152effefd184c4f54c7bc",
+      "rule_exact_bytes_length": 828,
+      "conformance_subjects": [
+        "source_admission",
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-MOD-001",
+          "TARGET-PARSE-002",
+          "TARGET-PARSE-003",
+          "TARGET-PIPE-002"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [
+        "COMP-FOUND-002"
+      ],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-002",
+          "atom_id": "A093"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-MOD-001",
+          "atom_id": "A094"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-002",
+          "atom_id": "A095"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-003",
+          "atom_id": "A096"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-FOUND-005",
+      "path": "language/functions-scope-and-callables.md",
+      "rule_exact_bytes_sha256": "2f436d1fc69e34381ef179a61a945ac94e614d759e440251d39d7dd28241da18",
+      "rule_exact_bytes_length": 941,
+      "conformance_subjects": [
+        "program_semantics",
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-FN-002",
+          "TARGET-FN-003",
+          "TARGET-FN-004"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-002",
+        "LANG-FOUND-004",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-FN-002",
+          "atom_id": "A097"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-FN-003",
+          "atom_id": "A098"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-FN-004",
+          "atom_id": "A099"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_RELOCATED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-001",
+      "path": "language/operations-definedness-and-failure.md",
+      "rule_exact_bytes_sha256": "2fb802ac3adddffd9cc1a3b3cd680e79acb76eb4ae7e08634019d0ca2d4e19e0",
+      "rule_exact_bytes_length": 1078,
+      "conformance_subjects": [
+        "program_semantics",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-SEM-004",
+          "TARGET-SEM-005"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-003",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-004",
+          "atom_id": "A001"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-005",
+          "atom_id": "A002"
+        },
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-01",
+          "atom_id": "A003"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-004",
+          "atom_id": "A071"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-002",
+      "path": "language/operations-definedness-and-failure.md",
+      "rule_exact_bytes_sha256": "c81ff321e8dc9e997f294b8ed45a371673770cb04c26a261e81c97db081d47d5",
+      "rule_exact_bytes_length": 752,
+      "conformance_subjects": [
+        "program_semantics"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-SEM-007"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-002",
+        "LANG-OP-001",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-02",
+          "atom_id": "A004"
+        },
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-03",
+          "atom_id": "A005"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-03",
+          "atom_id": "A006"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-007",
+          "atom_id": "A070"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-003",
+      "path": "language/theories-models-and-interpretations.md",
+      "rule_exact_bytes_sha256": "920540c4eb71453fb7fa15125b44b7b5b9f4e33e1e8bfa1b4096a43b33b3afb5",
+      "rule_exact_bytes_length": 672,
+      "conformance_subjects": [
+        "program_semantics",
+        "source_admission"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ALG-002"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-001",
+        "LANG-OP-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-002",
+          "atom_id": "A007"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-05",
+          "atom_id": "A008"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "HEADING_CLARIFIED_SUBSTANTIVE_BODY_PRESERVED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-004",
+      "path": "language/theories-models-and-interpretations.md",
+      "rule_exact_bytes_sha256": "20c56328c9ac43a6c2369ea3e6b2ddb25d2b2dfb39f3de865f651ec099bb3f72",
+      "rule_exact_bytes_length": 1035,
+      "conformance_subjects": [
+        "evidence_checking",
+        "source_admission"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ALG-002",
+          "TARGET-ALG-006"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-003",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-05",
+          "atom_id": "A010"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-006",
+          "atom_id": "A012"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-002",
+          "atom_id": "A013"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-005",
+      "path": "language/generics-and-staged-requirements.md",
+      "rule_exact_bytes_sha256": "28a74c52acdb90138b6aa27e476e54d4c023dd4fe2112bc102e4f15c9a9ef9dc",
+      "rule_exact_bytes_length": 1238,
+      "conformance_subjects": [
+        "source_admission",
+        "evidence_checking"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-ALG-003",
+          "TARGET-ALG-004",
+          "TARGET-SEM-004"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-004",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-003",
+          "atom_id": "A014"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-ALG-004",
+          "atom_id": "A015"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-004",
+          "atom_id": "A016"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-08",
+          "atom_id": "A017"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-006",
+      "path": "language/operations-definedness-and-failure.md",
+      "rule_exact_bytes_sha256": "0945ae0bba4daf44c87381e55f8eb0ab46d7b21e76c6ea4cb46aff6e947da28f",
+      "rule_exact_bytes_length": 774,
+      "conformance_subjects": [
+        "program_semantics",
+        "compiler_phase",
+        "runtime_backend_boundary"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-008",
+          "TARGET-SEM-008"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [
+        "COMP-OP-011"
+      ],
+      "lineage": [
+        {
+          "source_key": "kernel_base",
+          "source_clause": "SEM-OPTIMIZATION-AUTHORITY-001",
+          "atom_id": "A019"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A020"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.1"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.2"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.3"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.4"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.5"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.6"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A018.7"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-007",
+      "path": "language/operations-definedness-and-failure.md",
+      "rule_exact_bytes_sha256": "f84bb11e1e31a44ecb144ed2f471c7198f48d5c273435a79220d71d6e4d19ce4",
+      "rule_exact_bytes_length": 759,
+      "conformance_subjects": [
+        "program_semantics",
+        "compiler_phase",
+        "runtime_backend_boundary"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CORE-002"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-006",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CORE-002",
+          "atom_id": "A021"
+        },
+        {
+          "source_key": "primitive",
+          "source_clause": "2",
+          "atom_id": "A022"
+        },
+        {
+          "source_key": "primitive",
+          "source_clause": "3",
+          "atom_id": "A023"
+        },
+        {
+          "source_key": "primitive",
+          "source_clause": "7",
+          "atom_id": "A024"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-008",
+      "path": "language/effects-failure-and-continuations.md",
+      "rule_exact_bytes_sha256": "3f6f09b20cc6a10b1d53f8497626615cc67dd47b9679f41bbb5b43c1fff7bca9",
+      "rule_exact_bytes_length": 1931,
+      "conformance_subjects": [
+        "program_semantics",
+        "source_admission",
+        "evidence_checking",
+        "runtime_backend_boundary"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-EFFECT-002",
+          "TARGET-EFFECT-007",
+          "TARGET-SEM-009"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-002",
+        "LANG-OP-005",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007",
+        "LANG-OP-006"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-09",
+          "atom_id": "A009"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-009",
+          "atom_id": "A025"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-EFFECT-002",
+          "atom_id": "A026"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-EFFECT-007",
+          "atom_id": "A027"
+        },
+        {
+          "source_key": "kernel_base",
+          "source_clause": "SEM-PARTIALITY-001",
+          "atom_id": "A028"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-09",
+          "atom_id": "A072"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-08",
+          "atom_id": "A073"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A109"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A110"
+        },
+        {
+          "source_key": "algebra",
+          "source_clause": "LA-08",
+          "atom_id": "A111"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_RELOCATED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": [
+          "GUARANTEE",
+          "PROHIBITION",
+          "NON_GUARANTEE"
+        ]
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-009",
+      "path": "language/operations-definedness-and-failure.md",
+      "rule_exact_bytes_sha256": "36922eae2145129d17148b4488354ceb31bbb5dc70f03dca6185ec26203f15e6",
+      "rule_exact_bytes_length": 663,
+      "conformance_subjects": [
+        "evidence_checking",
+        "source_admission",
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-CHECK-007"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-002",
+        "LANG-OP-004",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [
+        "COMP-OP-009"
+      ],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-007",
+          "atom_id": "A030"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": [
+          "NON_GUARANTEE",
+          "PROHIBITION"
+        ]
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-OP-010",
+      "path": "language/generics-and-staged-requirements.md",
+      "rule_exact_bytes_sha256": "073a146c3aa12836fb2afca4efd6053999ecbd07f40f591529a19c9dfd34ba56",
+      "rule_exact_bytes_length": 873,
+      "conformance_subjects": [
+        "program_semantics",
+        "compiler_phase",
+        "runtime_backend_boundary"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": [
+          "TARGET-SEM-006"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-005",
+        "LANG-OP-009",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [
+        "COMP-OP-007"
+      ],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-006",
+          "atom_id": "A031"
+        },
+        {
+          "source_key": "kernel_addendum",
+          "source_clause": "K-08",
+          "atom_id": "A032"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "RELOCATED_BODY_PRESERVED_HEADING_AND_LINKS_ONLY",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_RESTATEMENT_REVIEW",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-001",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "ac77f28c90d9f86b04b7b439b748cc65ffc395229ebf82c2402969eab718eb4b",
+      "rule_exact_bytes_length": 1913,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-002",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "ce1999838d0b64d07e6203fbd56f04222213ec15a1513519f448b7486654036b",
+      "rule_exact_bytes_length": 2321,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-001"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-003",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "8d213d3b76ec52abd837da152913d211db2c0316b75afa1c8ed3c16b20b3b37f",
+      "rule_exact_bytes_length": 4027,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-001"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXPLICIT_CLASSIFICATION_CONVENTION",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-004",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "0b7c3977b53f8cff40b29a0b4becc142bc0d628097ea41018877ddcbbdbb7baa",
+      "rule_exact_bytes_length": 2736,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-003"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-005",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "d93094aa943f56ef86e205c1c739f75bd76f98c83d8950706d1e2f8fb1a09d61",
+      "rule_exact_bytes_length": 2134,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-001"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-006",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "ae1ff4920448fd6c365177b031a867f2633663f42b8f9a2e2190e329824ac16f",
+      "rule_exact_bytes_length": 2263,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-002",
+        "SUITE-CONV-003",
+        "SUITE-CONV-004"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-007",
+      "path": "README.md",
+      "rule_exact_bytes_sha256": "cbec96a7b08ba3c9f7aa21032ddbc71ecf6650d0ec67100377fe43f88ae64d21",
+      "rule_exact_bytes_length": 1171,
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Apply only under the named source obligations, enabled capability and local qualifiers; dependency inclusion adds no obligations",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-001",
+        "SUITE-CONV-002",
+        "SUITE-CONV-003"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": []
+      },
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "SUITE-CONV-008",
+      "path": "README.md",
+      "conformance_subjects": [
+        "suite_interpretation"
+      ],
+      "applicability": {
+        "status": "DRAFT_SUITE_INTERPRETATION",
+        "condition": "Read this incomplete draft under exact retained owning contracts; no semantic adoption",
+        "source_requirements": []
+      },
+      "depends_on": [
+        "SUITE-CONV-001",
+        "SUITE-CONV-003",
+        "SUITE-CONV-004",
+        "SUITE-CONV-006"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [],
+      "governance_design": true,
+      "open_semantic_dependencies": [],
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "rule_exact_bytes_sha256": "8e51a38575782306fba14869aa839ba09b59f3f7a801cc3cd102292229ddb24c",
+      "rule_exact_bytes_length": 1556,
+      "decision_provenance": {
+        "role": "DRAFT_SUITE_ORGANIZATION_NOT_SEMANTIC_ADOPTION",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_TAGS_NOT_AUTOMATIC_SEMANTIC_PROOF",
+        "tags": [
+          "INTERPRETATION_CONVENTION"
+        ]
+      },
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "PRIMARY_RULE"
+    },
+    {
+      "id": "LANG-EVAL-001",
+      "path": "language/expressions-and-evaluation.md",
+      "conformance_subjects": [
+        "program_semantics"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Common-core explanation under exact retained profile applicability; not all syntax/entity variants are enabled everywhere",
+        "source_requirements": [
+          "TARGET-FN-001",
+          "TARGET-SEM-007"
+        ]
+      },
+      "depends_on": [
+        "LANG-FOUND-001",
+        "LANG-FOUND-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-007",
+          "atom_id": "A119"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-FN-001",
+          "atom_id": "A120"
+        },
+        {
+          "source_key": "kernel_base",
+          "source_clause": "SEM-PRODUCT-001",
+          "atom_id": "A121"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_SUBORDINATE_RESTATEMENT",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_REVIEW_NOT_SEMANTIC_PROOF",
+        "tags": [
+          "PRESERVATION",
+          "NO_NEW_CAPABILITY"
+        ]
+      },
+      "rule_exact_bytes_sha256": "052228c33342c31e52cdec91405fa52954157ce10d459fb50a0b8e8021195a8c",
+      "rule_exact_bytes_length": 679,
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "LEGACY_NORMATIVE_RESTATEMENT"
+    },
+    {
+      "id": "LANG-EVAL-002",
+      "path": "language/expressions-and-evaluation.md",
+      "conformance_subjects": [
+        "program_semantics",
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Common-core explanation under exact retained profile applicability; not all syntax/entity variants are enabled everywhere",
+        "source_requirements": [
+          "TARGET-SEM-008"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-006",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A122"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A123"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A124"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A125"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A126"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A127"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_SUBORDINATE_RESTATEMENT",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_REVIEW_NOT_SEMANTIC_PROOF",
+        "tags": [
+          "PRESERVATION",
+          "NO_NEW_CAPABILITY"
+        ]
+      },
+      "rule_exact_bytes_sha256": "75d3ab54c731ff8a9b05ad357c9b246a2a3307e04ddba59d89b60e3f7170e0ab",
+      "rule_exact_bytes_length": 619,
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "LEGACY_NORMATIVE_RESTATEMENT"
+    },
+    {
+      "id": "LANG-EVAL-003",
+      "path": "language/expressions-and-evaluation.md",
+      "conformance_subjects": [
+        "program_semantics",
+        "runtime_boundary"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Common-core explanation under exact retained profile applicability; not all syntax/entity variants are enabled everywhere",
+        "source_requirements": [
+          "TARGET-CHECK-008",
+          "TARGET-SEM-009"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-007",
+        "LANG-OP-008",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "primitive",
+          "source_clause": "2",
+          "atom_id": "A128"
+        },
+        {
+          "source_key": "primitive",
+          "source_clause": "3",
+          "atom_id": "A129"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-009",
+          "atom_id": "A130"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A131"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_SUBORDINATE_RESTATEMENT",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_REVIEW_NOT_SEMANTIC_PROOF",
+        "tags": [
+          "PRESERVATION",
+          "NO_NEW_CAPABILITY"
+        ]
+      },
+      "rule_exact_bytes_sha256": "8c2a6bd9b16606d2d76fc8e7c28eda409ad94a931f631849bfcba67234dff0f0",
+      "rule_exact_bytes_length": 940,
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "LEGACY_NORMATIVE_RESTATEMENT"
+    },
+    {
+      "id": "COMP-EVAL-001",
+      "path": "compiler/preserving-evaluation.md",
+      "conformance_subjects": [
+        "compiler_phase",
+        "source_admission"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Common-core explanation under exact retained profile applicability; not all syntax/entity variants are enabled everywhere",
+        "source_requirements": [
+          "TARGET-PARSE-001",
+          "TARGET-PARSE-002",
+          "TARGET-PIPE-002"
+        ]
+      },
+      "depends_on": [
+        "COMP-FOUND-001",
+        "COMP-FOUND-002",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-001",
+          "atom_id": "A132"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-001",
+          "atom_id": "A133"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-001",
+          "atom_id": "A134"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PARSE-002",
+          "atom_id": "A135"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-002",
+          "atom_id": "A136"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_SUBORDINATE_RESTATEMENT",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_REVIEW_NOT_SEMANTIC_PROOF",
+        "tags": [
+          "PRESERVATION",
+          "NO_NEW_CAPABILITY"
+        ]
+      },
+      "rule_exact_bytes_sha256": "3d2924072164e4a6728207bbee46f3a0d35e0788bf69f757bbb1ef3e5067022b",
+      "rule_exact_bytes_length": 654,
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "LEGACY_NORMATIVE_RESTATEMENT"
+    },
+    {
+      "id": "COMP-EVAL-002",
+      "path": "compiler/preserving-evaluation.md",
+      "conformance_subjects": [
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Common-core explanation under exact retained profile applicability; not all syntax/entity variants are enabled everywhere",
+        "source_requirements": [
+          "TARGET-PIPE-003",
+          "TARGET-PIPE-006",
+          "TARGET-PIPE-008",
+          "TARGET-SEM-008"
+        ]
+      },
+      "depends_on": [
+        "LANG-OP-006",
+        "COMP-FOUND-003",
+        "COMP-OP-008",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-008",
+          "atom_id": "A137"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-003",
+          "atom_id": "A138"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-006",
+          "atom_id": "A139"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-008",
+          "atom_id": "A140"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-008",
+          "atom_id": "A141"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-008",
+          "atom_id": "A142"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-008",
+          "atom_id": "A143"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_SUBORDINATE_RESTATEMENT",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_REVIEW_NOT_SEMANTIC_PROOF",
+        "tags": [
+          "PRESERVATION",
+          "NO_NEW_CAPABILITY"
+        ]
+      },
+      "rule_exact_bytes_sha256": "15ac1c4f898f83f72ea14c58baeda9713a0318c60eb65fca669de19d7c453feb",
+      "rule_exact_bytes_length": 1055,
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "LEGACY_NORMATIVE_RESTATEMENT"
+    },
+    {
+      "id": "COMP-EVAL-003",
+      "path": "compiler/preserving-evaluation.md",
+      "conformance_subjects": [
+        "compiler_phase"
+      ],
+      "applicability": {
+        "status": "DRAFT_METADATA_REFERENCING_RETAINED_CONTRACT",
+        "condition": "Common-core explanation under exact retained profile applicability; not all syntax/entity variants are enabled everywhere",
+        "source_requirements": [
+          "TARGET-CHECK-008",
+          "TARGET-PIPE-011",
+          "TARGET-SEM-010"
+        ]
+      },
+      "depends_on": [
+        "COMP-OP-011",
+        "COMP-OP-010",
+        "SUITE-CONV-001",
+        "SUITE-CONV-004",
+        "SUITE-CONV-005",
+        "SUITE-CONV-007"
+      ],
+      "see_also": [],
+      "corresponds_to": [],
+      "lineage": [
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A144"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-CHECK-008",
+          "atom_id": "A145"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-PIPE-011",
+          "atom_id": "A146"
+        },
+        {
+          "source_key": "target",
+          "source_clause": "TARGET-SEM-010",
+          "atom_id": "A147"
+        }
+      ],
+      "governance_design": false,
+      "open_semantic_dependencies": [],
+      "decision_provenance": {
+        "role": "RETAINED_CLAUSE_SUBORDINATE_RESTATEMENT",
+        "new_semantic_decision": null
+      },
+      "polarity_review": {
+        "status": "PARTIAL_EDITORIAL_REVIEW_NOT_SEMANTIC_PROOF",
+        "tags": [
+          "PRESERVATION",
+          "NO_NEW_CAPABILITY"
+        ]
+      },
+      "rule_exact_bytes_sha256": "ce2b79913d7f9fb802f8f4bc9dfc1e51642781e16a9c23d7654eabcc6eb1ac55",
+      "rule_exact_bytes_length": 1098,
+      "prior_anchor_present": true,
+      "change_status": "EXACT_BLOCK_UNCHANGED",
+      "fingerprint_note": "Exact marked rule bytes; not semantic equality or evidence transfer",
+      "statement_role": "LEGACY_NORMATIVE_RESTATEMENT"
+    }
+  ],
+  "replacement_closure": {
+    "status": "NOT_PROPOSED_FOR_ADOPTION",
+    "adopted_new_rules": [],
+    "superseded_old_clauses": [],
+    "old_authority": "ALL_RETAINED",
+    "known_open_proposal": "MG/SSG/PSG is not a normative prerequisite",
+    "transitive_governing_closure_certified_complete": false,
+    "required_scope_fields": [
+      "affected_subject",
+      "affected_profile",
+      "newly_governing_clauses",
+      "exact_retained_clauses",
+      "ceased_governing_clauses",
+      "transitive_dependency_resolution"
+    ],
+    "unit_rule": "Every normative dependency resolves to newly co-adopted or exact retained adopted authority; chapter/module membership alone supplies none"
+  },
+  "profile_view_contract": "Close selected obligation seeds over depends_on, definitions and conventions; distinguish interpretation inclusions from applicable obligations; no profile renderer supplied.",
+  "component_revision": "suite-core11-r1-2026-09-10.1",
+  "definition_inventory_status": "INCREMENTAL_DECLARED_TERMS_NOT_AN_EXHAUSTIVE_DICTIONARY",
+  "definition_citation_scope": "Exact spans refine citations; normative dependency/adoption closure remains at rule-block granularity",
+  "statement_role_contract": {
+    "primary_role": "PRIMARY_RULE",
+    "legacy_role": "LEGACY_NORMATIVE_RESTATEMENT",
+    "legacy_rule_ids": [
+      "LANG-EVAL-001",
+      "LANG-EVAL-002",
+      "LANG-EVAL-003",
+      "COMP-EVAL-001",
+      "COMP-EVAL-002",
+      "COMP-EVAL-003"
+    ],
+    "legacy_treatment": "Closed CORE1 compatibility set: retain marked normative intent, exact owners/applicability/dependencies and lineage; no independent override or new semantic obligation",
+    "reserved_uninstantiated_roles": [
+      "DERIVED_COROLLARY",
+      "SEMANTIC_CHANGE"
+    ],
+    "derivation_requirement": "Explicit premises and reviewed derivation; applicability and subjects cannot broaden premises; no new requirement, permission or exception without explicit decision",
+    "exposition_role": "EXPOSITORY_RESTATEMENT",
+    "exposition_treatment": "Outside marked owning blocks, chapter material is expository; declared chapter ownership follows exact source blocks and rule-model paths, not fixed filenames or a permanent rule count",
+    "semantic_change_treatment": "Unadopted proposals supply no governing premise or permission",
+    "semantic_derivation_verified": false,
+    "chapter_records": [
+      {
+        "path": "compiler/binding-and-semantic-identities.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-FOUND-001",
+          "COMP-FOUND-002",
+          "COMP-FOUND-003"
+        ]
+      },
+      {
+        "path": "compiler/checked-transformation-and-consumption.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-OP-005",
+          "COMP-OP-011",
+          "COMP-OP-012"
+        ]
+      },
+      {
+        "path": "compiler/establishing-callable-authority.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "compiler/establishing-model-authority.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-OP-001",
+          "COMP-OP-002",
+          "COMP-OP-003",
+          "COMP-OP-004"
+        ]
+      },
+      {
+        "path": "compiler/establishing-operation-authority.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-OP-009",
+          "COMP-OP-010"
+        ]
+      },
+      {
+        "path": "compiler/preserving-constructors-and-matching.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "compiler/preserving-effects-and-continuations.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-OP-008"
+        ]
+      },
+      {
+        "path": "compiler/preserving-evaluation.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-EVAL-001",
+          "COMP-EVAL-002",
+          "COMP-EVAL-003"
+        ]
+      },
+      {
+        "path": "compiler/specialization-witnesses-and-erasure.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "COMP-OP-006",
+          "COMP-OP-007"
+        ]
+      },
+      {
+        "path": "compiler/validating-module-interfaces.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "language/avs-constructors-and-matching.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "language/effects-failure-and-continuations.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-OP-008"
+        ]
+      },
+      {
+        "path": "language/expressions-and-evaluation.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-EVAL-001",
+          "LANG-EVAL-002",
+          "LANG-EVAL-003"
+        ]
+      },
+      {
+        "path": "language/functions-scope-and-callables.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-FOUND-005"
+        ]
+      },
+      {
+        "path": "language/generics-and-staged-requirements.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-OP-005",
+          "LANG-OP-010"
+        ]
+      },
+      {
+        "path": "language/modules-and-interfaces.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "language/operations-definedness-and-failure.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-OP-001",
+          "LANG-OP-002",
+          "LANG-OP-006",
+          "LANG-OP-007",
+          "LANG-OP-009"
+        ]
+      },
+      {
+        "path": "language/structural-algorithms-and-library-contracts.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "language/theories-models-and-interpretations.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-OP-003",
+          "LANG-OP-004"
+        ]
+      },
+      {
+        "path": "language/values-bindings-and-functions.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": [
+          "LANG-FOUND-001",
+          "LANG-FOUND-002",
+          "LANG-FOUND-003",
+          "LANG-FOUND-004"
+        ]
+      },
+      {
+        "path": "language/summaries-observations-and-reusable-answers.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      },
+      {
+        "path": "compiler/checking-summaries-and-incremental-answers.md",
+        "outside_rule_material_role": "EXPOSITORY_RESTATEMENT",
+        "owned_rule_ids": []
+      }
+    ]
+  }
+}

@@ -128,3 +128,81 @@ status = "Superseded"
 authority = "docs/archive/architecture-decision-ledger.md#adl-super-007"
 reason = "Candidate-generation methods may be probabilistic; only evidence controls admission."
 replacement = "Method-agnostic candidate generation with proof-gated production authorization"
+
+# Bounded open decisions. The existing records above retain their exact text.
+# Flat extension fields are interpreted by the suite documentary checker;
+# the legacy xtask reader does not validate their scope/effect semantics.
+[[decision]]
+id = "ADL-RESEARCH-003"
+title = "Selected-F05 early-erasure allocation"
+status = "ResearchOnly"
+authority = "docs/adr/002-selected-f05-erasure-allocation.md#adr-002-selected-f05-early-erasure-allocation"
+reason = "Allocate each required early claim and later fulfillment without circularity or deferred early obligations."
+replacement = ""
+traceability_version = 1
+decision_state = "Open"
+decision_kind = "ImplementationContractAllocation"
+effect = "NoSemanticOrImplementationAuthorization"
+governed_by = ["generic#G-01", "generic#G-02", "generic#G-04", "algebra#LA-05", "algebra#LA-08", "algebra#LA-09", "algebra#LA-10", "target#TARGET-PIPE-004", "target#TARGET-PIPE-005", "target#TARGET-PIPE-006", "target#TARGET-PIPE-008", "target#TARGET-PIPE-009"]
+governing_source_pins = ["generic@9bdc9772199cba908ad5299aaa4e8ea07f04633e8e8b5b89ae3ed20e10ded92b", "algebra@33e809537aca9376ad02854e79ec313152f465f52548d47c620c3eb468b28928", "target@bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b"]
+affected_rules = ["COMP-OP-005", "COMP-OP-006", "COMP-OP-007", "COMP-OP-008", "LANG-OP-010"]
+blocks_transitions = ["T04:early-erasure-implementation", "T05:early-erasure-implementation"]
+scope_authority = "Foundation-1-R1 selected F01-F05 local-algebra/generic handoff"
+scope_profiles = ["CoreCompiler", "PublicLanguage", "SemanticIntegration"]
+scope_lane = "Future selected local-algebra/generic executable handoff; no frozen-lane change"
+retained_scope = "Frozen I1/I2A/I2B/private I2-P-A and production V4 remain governed; unrelated drafting continues"
+put_into_effect_by = []
+claims_to_realize = []
+evidence_checks = []
+supersedes = []
+reconsider_when = "A required early claim depends on a later result, or exact use bindings cannot survive erasure without changing semantic identity."
+
+[[decision]]
+id = "ADL-RESEARCH-004"
+title = "Public outcome information and usable continuations"
+status = "ResearchOnly"
+authority = "docs/adr/003-public-outcome-information.md#adr-003-public-outcome-information-and-usable-continuations"
+reason = "An opaque caller must have an admitted way to fulfill the outcome-specific usage and recovery contract it is promised."
+replacement = ""
+traceability_version = 1
+decision_state = "Open"
+decision_kind = "ImplementationContractAllocation"
+effect = "NoSemanticOrImplementationAuthorization"
+governed_by = ["target#TARGET-EFFECT-004", "target#TARGET-EFFECT-005", "target#TARGET-EFFECT-009", "target#TARGET-CHECK-001", "target#TARGET-CHECK-008", "target#TARGET-REUSE-003", "target#TARGET-PIPE-005", "target#TARGET-PIPE-008", "target#TARGET-PIPE-009", "generic#G-04"]
+governing_source_pins = ["target@bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b", "generic@9bdc9772199cba908ad5299aaa4e8ea07f04633e8e8b5b89ae3ed20e10ded92b"]
+affected_rules = ["LANG-FOUND-005", "LANG-OP-008", "LANG-OP-010", "COMP-OP-008", "COMP-OP-011"]
+blocks_transitions = ["T05:opaque-interface-admission"]
+scope_authority = "Prospective opaque outcome/interface mechanism under the retained target and generic contracts"
+scope_profiles = ["PublicLanguage", "PortableNative"]
+scope_lane = "Future module/ABI mechanism; no frozen-lane change"
+retained_scope = "Existing admitted interfaces, frozen compiler lanes and unrelated T07 drafting retain authority"
+put_into_effect_by = []
+claims_to_realize = []
+evidence_checks = []
+supersedes = []
+reconsider_when = "The interface hides information required by a promised continuation, or portable callers cannot honor a hidden-control contract."
+
+[[decision]]
+id = "ADL-RESEARCH-005"
+title = "Application evaluation order"
+status = "ResearchOnly"
+authority = "docs/adr/004-application-evaluation-order.md#adr-004-application-evaluation-order"
+reason = "Settle the broader callee/argument/capture/partial-application schedule explicitly while preserving existing local ordering."
+replacement = ""
+traceability_version = 1
+decision_state = "Open"
+decision_kind = "SemanticChoice"
+effect = "NoSemanticOrImplementationAuthorization"
+governed_by = ["target#TARGET-SEM-008", "target#TARGET-FN-007", "target#TARGET-STDLIB-003", "target#TARGET-STDLIB-004", "target#TARGET-CHECK-008", "kernel_base#SEM-EVALUATION-ORDER-001"]
+governing_source_pins = ["target@bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b", "kernel_base@ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0"]
+affected_rules = ["LANG-OP-006", "LANG-EVAL-002", "COMP-EVAL-002", "COMP-OP-011"]
+blocks_transitions = ["T07:broader-order-adoption", "T05:broader-order-dependent-implementation"]
+scope_authority = "Broader source-order amendment to retained TARGET-SEM-008; existing local orders remain"
+scope_profiles = ["CoreCompiler", "PublicLanguage", "RecursiveAVSA", "RecursiveAVSB", "SemanticIntegration", "CoreLibraryAndRuntime", "PortableNative", "ExtendedSemanticAndNumeric"]
+scope_lane = "Future affected source forms; no frozen-lane change"
+retained_scope = "Current strict let/composition, selected branches, vector/fold and loop-local orders; all unaffected frozen contracts"
+put_into_effect_by = []
+claims_to_realize = []
+evidence_checks = []
+supersedes = []
+reconsider_when = "The proposed deterministic convention conflicts with an admitted source form or retained local contract."

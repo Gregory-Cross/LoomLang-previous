@@ -16,6 +16,13 @@ enumeration. Six deterministic reference heuristics use a fixed start city,
 stable city-ID tie breaks, exact tour validation, and deterministic work
 counters.
 
+These size limits do not alone form a complete executable numeric-input
+contract. The [inherited numeric-domain audit](inherited-numeric-domain-findings.md)
+records the exhaustive oracle's checked-sum/assertion path and the MST helper's
+maximum-weight/absence collision. Strict metric axioms do not bound tour sums.
+Neither source-traced finding is a newly executed Rust failure or demonstrated
+failure of the selected corpus; numeric repair remains separately scoped.
+
 Each paired experiment executes every alternative against the same immutable
 distance matrix. Outcomes retain tour quality, representation work, metric
 work, decision work, allocation count, and peak bytes as separate dimensions.
@@ -46,11 +53,70 @@ partial searches.
 ## Policy-induction readiness audit
 
 Checkpoint 3.5 evaluates the complete discovery corpus without inducing a
-policy. Per-instance quality is represented by exact absolute regret and exact
-rational approximation ratios. The best fixed decision minimizes the exact sum
+policy. For tour cost `C` and exact optimum `OPT`, absolute regret is `C−OPT`,
+approximation ratio is `C/OPT`, and normalized regret is `(C−OPT)/OPT`. The last
+two require `OPT > 0`. The admitted strict finite metrics in the selected
+six-through-ten-city corpus supply that condition; this is not a promise for
+arbitrary raw symmetric matrices. The best fixed decision minimizes the exact sum
 of normalized regrets, then worst regret, deterministic decision work,
 allocations, and stable operator identity. Raw tour costs from differently
 scaled instances are not summed as the cross-instance objective.
+
+### Zero optimum and the boundary of current reporting
+
+The source-bound CORE9-R1 inspection found no universal zero-optimum convention.
+[`ExactRatio::new` and `ExactRegret::new`](../../../src/loomlab/metrics/observation.rs)
+return `None` for optimum zero. Neither defines infinity or assigns a value to
+`0/0`; the public fields of `ExactRatio` are not a sealed constructor invariant.
+The currently inspected callers treat missing ratios differently:
+
+| Reporting path | Treatment relevant to optimum zero |
+|---|---|
+| [`run_paired_experiment`](../../../src/loomlab/experiment/runner.rs) | Maps failed ratio construction to `CostOverflow`; its `optimality_gap` is the ratio `C/OPT` |
+| [`readiness` audit](../../../src/loomlab/experiment/readiness.rs) | Expects positive optimum; its preceding all-operator execution includes [metric-gated MST double-tree](../../../src/loomlab/tsp/heuristics.rs), which rejects an all-zero nonmetric matrix before those ratio expectations |
+| [`audit_metric_trajectory`](../../../src/loomlab/experiment/dynamic_optimal_support.rs) | Rejects a completed trajectory without constructible regret as `TraceMismatch` |
+| [`evaluate_policy_run`](../../../src/loomlab/experiment/policy_evaluation.rs) | Can retain completion, cost, optimum and `optimal` while regret is `None`; aggregates filter absent regrets |
+
+Thus absent regret is not in general a synonym for noncompletion. The
+[`policy_frontier`](../../../src/loomlab/experiment/policy_frontier.rs) comment
+describing it that way must be read against its narrower expected input domain,
+not promoted into a universal reporting guarantee. The
+[`dynamic_metric_report`](../../../src/loomlab/experiment/dynamic_metric_report.rs)
+empty aggregate uses numerator `"0"`, denominator `"0"` and sample count zero;
+this is an empty-aggregate encoding, not an individual arithmetic value. Sample
+count and missingness must accompany any interpretation of that output.
+
+Carry that distinction through a policy comparison. Run A can complete with
+`C = OPT = 0`, absolute regret zero and inapplicable normalized regret. Run B can
+fail to complete, returning no tour cost and no normalized regret. Both contribute
+no normalized-regret value, but they are different experimental outcomes. The
+inspected `aggregate_fold`/`aggregate_results` paths filter absent regrets while
+retaining completion and other outcome fields. An empty aggregate is not evidence
+that all runs failed or that they all achieved zero regret.
+
+A regret aggregate describes only its contributing observations. Two policies
+can have equal sample counts on different instance subsets; count equality alone
+does not make their comparison scope equal. Interpret comparisons under the
+selected objective, missing-outcome treatment and exact instance coverage. This
+does not show that the current ranking is wrong or choose a new penalty policy.
+In particular, do not replace every missing observation by zero. A broader
+pseudometric reporting profile must separately specify how zero-optimum completion
+and noncompletion affect its comparison.
+
+These are inspected source behaviors, not newly executed zero-optimum tests or
+an accepted unified policy. Raw [`TspExecutorInstance::new`](../../../src/loomlab/atomic_metric/executor.rs)
+accepts correctly sized zero-weight matrices with at least three vertices;
+the [exact oracle](../../../src/loomlab/tsp/exact.rs) has its separate two-through-ten
+boundary. Those APIs should not be conflated with strict-metric admission.
+Dedicated zero-optimum regression coverage was not established by this audit.
+
+For a future pseudometric reporting profile, retaining cost/absolute regret with
+an explicitly inapplicable ratio and selecting a named reporting convention are
+still alternatives. Neither is adopted here. The approximation inequality
+`C ≤ α·OPT` remains meaningful at `OPT = 0` and then requires `C = 0`.
+The [restricted quotient proposal](../recovery/recovery-to-target-design.md)
+keeps every required source vertex through an explicit expansion; it does not
+change historical corpus identities, reporting records or current admission.
 
 Quality, representation work, metric work, decision work, allocations, and
 peak memory remain separate dimensions. The report contains both an
@@ -143,3 +209,19 @@ authorize policy induction unless every existing readiness gate passes. In
 particular, missing repeated strict winners blocks induction even when an oracle
 or representation predicate improves aggregate quality. No new deployable
 metric is added merely to manufacture separability.
+
+## CORE9 opportunity and cost questions
+
+The proposed Observatory should explain which checked opportunities exist,
+which premise is missing, and what acquisition, validation and execution work
+each route requires. Missing opportunity is not poor ranking of available
+actions. Extend the existing ledger rather than collapsing quality, proof work,
+performed work, allocation and peak memory into a universal score. Summary
+construction or input acquisition can dominate a cheaper consumer operation.
+
+The [checked-translation probes](../recovery/probes/README.md) are finite
+mathematical experiments, not TSP observations, Loom conformance runs, timing
+comparisons or a policy-readiness pass. Learned constructions need the same
+discovery/evaluation separation and oracle firewall as fixed vocabularies.
+Future comparisons bind the same problem, observations and cost model; an
+oracle-selected answer is not a deployable capability.

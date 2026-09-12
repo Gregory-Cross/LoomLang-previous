@@ -1,4 +1,5 @@
 use crate::pcg::ids::{BoundId, CatId};
+use crate::pcg::primitive::PrimitiveId;
 use smallvec::SmallVec;
 
 /// A node in the purely Categorical Graph (Phase 6).
@@ -70,7 +71,17 @@ pub enum CatNode {
         state_components: u16,
     },
 
-    /// Builtin primitive function
+    /// Scalar HIR primitive whose semantic identity is already resolved.
+    /// Arity is retained explicitly for validation at the existing later boundary.
+    ResolvedPrimitive {
+        primitive: PrimitiveId,
+        arity: usize,
+    },
+
+    /// Legacy compatibility path for unsupported HIR, constructors and raw fixtures.
+    /// Reachable names are resolved or rejected during monomorphization, preserving
+    /// the existing aliases and failure boundary. Supported scalar HIR uses
+    /// `ResolvedPrimitive` instead.
     Primitive { name: String, arity: usize },
 
     /// Constant function (const x)

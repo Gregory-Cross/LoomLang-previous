@@ -1,0 +1,197 @@
+{
+  "clauses": {
+    "A01": [
+      {
+        "clause": "K-01",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "K-02",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "S-01",
+        "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "LA-02",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A02": [
+      {
+        "clause": "S-02",
+        "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "LA-04",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A03": [
+      {
+        "clause": "K-04",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "LA-05",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A04": [
+      {
+        "clause": "K-05",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "S-02",
+        "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "LA-06",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A05": [
+      {
+        "clause": "K-07",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "LA-07",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A06": [
+      {
+        "clause": "ST-01",
+        "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "ST-02",
+        "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "S-05",
+        "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+      }
+    ],
+    "A07": [
+      {
+        "clause": "LA-09",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A08": [
+      {
+        "clause": "LA-12",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "A09": [
+      {
+        "clause": "ST-04",
+        "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "LA-11",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      }
+    ],
+    "N01": [
+      {
+        "clause": "CH-02",
+        "path": "semantic-charter-v1.3-local-algebra-proposal.1.md"
+      }
+    ],
+    "N02": [
+      {
+        "clause": "K-01",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "K-02",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "K-03",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "K-04",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    ],
+    "N03": [
+      {
+        "clause": "S-02",
+        "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "S-05",
+        "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+      }
+    ],
+    "N04": [
+      {
+        "clause": "ST-01",
+        "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "ST-02",
+        "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "ST-03",
+        "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+      }
+    ],
+    "N05": [
+      {
+        "clause": "K-05",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "K-06",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      },
+      {
+        "clause": "K-07",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    ],
+    "N06": [
+      {
+        "clause": "LA-10",
+        "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+      },
+      {
+        "clause": "G-01",
+        "path": "GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md"
+      },
+      {
+        "clause": "DC-01",
+        "path": "DERIVED_CONTRACT_AMENDMENTS.md"
+      },
+      {
+        "clause": "DC-02",
+        "path": "DERIVED_CONTRACT_AMENDMENTS.md"
+      }
+    ],
+    "N07": [
+      {
+        "clause": "U-04",
+        "path": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md"
+      },
+      {
+        "clause": "U-05",
+        "path": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md"
+      },
+      {
+        "clause": "E-03",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    ]
+  },
+  "schema": "loom.foundation.coverage.v1"
+}

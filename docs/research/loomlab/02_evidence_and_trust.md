@@ -13,3 +13,14 @@ stable research identity.
 Oracle-only information is forbidden from representation construction and
 from future executable policy inputs. Provenance records every semantic parent
 and catalog input needed to replay a view.
+
+## Proposed connection: reusable constructions
+
+A learned parameterized composition of admitted steps can help without a new
+trusted kernel rule. Its exact application still needs checked parameters,
+premises, correspondence and operational conditions. A compact DAG can support
+modular checking without full expansion; compact syntax and shorter checking
+do not establish accelerated execution. Alternative proofs, distinct eligible
+models and realizations of fixed mathematics remain different choices. The
+[companion](../recovery/recovery-to-target-design.md) develops these research
+contracts; this note admits no learner or executable policy.

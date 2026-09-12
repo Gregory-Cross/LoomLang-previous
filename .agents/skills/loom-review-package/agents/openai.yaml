@@ -1,0 +1,5 @@
+interface:
+  display_name: Loom Review Package
+  short_description: Deterministic complete review package build and verification
+policy:
+  allow_implicit_invocation: false

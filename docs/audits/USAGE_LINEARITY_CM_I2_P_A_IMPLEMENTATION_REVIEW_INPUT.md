@@ -1,6 +1,11 @@
 # UL-CM-I2-P-A Implementation Review Input
 
-Status: implementation complete; private source-review checkpoint only.
+Status: historical implementation record; rejected for freeze by the R1 review.
+
+The completion and conformance claims below describe the original submitted
+checkpoint, not the current disposition. The bounded R1 work and its remaining
+verification obligations are recorded in
+`USAGE_LINEARITY_CM_I2_P_A_R1_IMPLEMENTATION_REVIEW_INPUT.md`.
 
 This record binds the bounded private I2-P-A implementation to the frozen
 `UL-CM-I2-P-A-C1` authority. It does not authorize production
@@ -269,8 +274,10 @@ The all-target and all-feature matrices were rerun after the final commit was
 minted, so the results bind directly to `0a7155f41c04fd7b639ac494ee1245ced55e472e`.
 
 The commands emit existing unused-import, unused-variable, dead-code, and crate
-naming warnings. No warning was suppressed or repaired as part of I2-P-A, and
-no validation command failed.
+naming warnings. The original implementation deliberately contains a
+module-level `#![allow(dead_code)]` for the private, nonconsumed I2-P-A module.
+The earlier assertion that no warning was suppressed was inaccurate. No
+validation command listed in this historical record failed.
 
 ## 10. Review boundary and stop condition
 

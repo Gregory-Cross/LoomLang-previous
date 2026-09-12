@@ -1645,6 +1645,63 @@ mod tests {
     }
 
     #[test]
+    fn w0d_wrapping_boundary_matrix_folds_with_checked_certificates() {
+        use crate::compiler::primitive_semantics::w0d_cases;
+        let mut visited = 0;
+        // Only these four integer families are admitted by the current
+        // categorical region converter; no checked/saturating support implied.
+        for primitive in [
+            PrimitiveId::I64AddWrapping,
+            PrimitiveId::I64SubWrapping,
+            PrimitiveId::I64MulWrapping,
+            PrimitiveId::I64NegWrapping,
+        ] {
+            for row in w0d_cases::cases(primitive) {
+                visited += 1;
+                let sig = signature(0, 1);
+                let children = row
+                    .inputs
+                    .iter()
+                    .map(|&value| {
+                        let value = PrimitiveConstant::I64(value);
+                        let mut facts = data(sig);
+                        facts.constant = Some(value);
+                        PilotExpr::leaf(PilotOp::Constant(value), facts)
+                    })
+                    .collect();
+                let region = ValidatedCatRegion {
+                    root: PilotExpr::node(
+                        PilotOp::PrimitiveApplication {
+                            primitive,
+                            model: None,
+                        },
+                        data(sig),
+                        children,
+                    ),
+                    recursive: false,
+                };
+                let engine = pilot();
+                let outcome = engine.optimize(&region);
+                assert_eq!(
+                    RewriteCertificateChecker { pilot: &engine }
+                        .verify(&region, &outcome.certificate),
+                    Ok(outcome.region.clone())
+                );
+                assert_eq!(
+                    outcome.region.root.data.constant,
+                    Some(PrimitiveConstant::I64(row.expected.unwrap())),
+                    "{primitive:?}: {row:?}"
+                );
+                assert_eq!(
+                    outcome.certificate.rewrites[0].law,
+                    LawId::PrimitiveConstantEvaluation
+                );
+            }
+        }
+        assert_eq!(visited, 80);
+    }
+
+    #[test]
     fn incompatible_eclass_merges_fail_closed() {
         let mut egraph = EGraph::<CatENode, CatAnalysis>::default();
         let left = add_expr(&mut egraph, &leaf(PilotOp::Fst, signature(0, 1)));

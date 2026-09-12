@@ -1,0 +1,141 @@
+{
+  "schema": "loom.spec-suite.candidate-conformance-vectors.v2",
+  "status": "PROPOSED_REVIEW_ONLY",
+  "acceptance": "NOT_ACCEPTED",
+  "execution_status": "NOT_RUN",
+  "gate_effect": "CREATES_NO_GATE",
+  "normative_adoption": null,
+  "authority_note": "Required outcomes are derived from retained rules, but this vector selection is not itself adopted or a new mandatory gate. Profile row historical status text is preserved exactly; the later installed route selects its documentary authority.",
+  "vectors": [
+    {
+      "id": "CV-I64-CHECKED-REASSOC-001",
+      "governing_rules": [
+        "LANG-OP-006",
+        "LANG-OP-007",
+        "COMP-OP-011"
+      ],
+      "governing_sources": [
+        {
+          "source_key": "primitive",
+          "clause": "6"
+        },
+        {
+          "source_key": "target",
+          "clause": "TARGET-CORE-002"
+        },
+        {
+          "source_key": "target",
+          "clause": "TARGET-SEM-008"
+        }
+      ],
+      "profile_bindings": [
+        {
+          "specification_version": "0.5.0-review.2",
+          "requirement_id": "TARGET-CORE-002",
+          "title": "Integer standard and primitive identities",
+          "primary_profile": "CoreCompiler",
+          "applicability": "BASELINE",
+          "trigger": "Mandatory within the requirement's named profile and admitted feature scope; no completion inferred.",
+          "first_roadmap_gate": "W0-D",
+          "evidence_gates": "W1-FND",
+          "status": "PROPOSED_NOT_ADOPTED"
+        },
+        {
+          "specification_version": "0.5.0-review.2",
+          "requirement_id": "TARGET-SEM-008",
+          "title": "Strict ordered evaluation",
+          "primary_profile": "All",
+          "applicability": "BASELINE",
+          "trigger": "Every adopted profile; recheck affected consumers at each profile claim.",
+          "first_roadmap_gate": "A0-PACKAGE",
+          "evidence_gates": "A0-ADOPT;W4-CONF",
+          "status": "PROPOSED_NOT_ADOPTED"
+        }
+      ],
+      "capability": "Exact I64AddChecked semantics; transformation use additionally requires all target-signed audited-input and correspondence prerequisites",
+      "prerequisites": [
+        "Signed two-complement i64; MAX=9223372036854775807",
+        "Exact checked primitive identity, strict grouping, specified status/cleanup contract",
+        "Runtime arithmetic outcomes are not automatically source-admission outcomes"
+      ],
+      "cases": [
+        {
+          "grouping": "(MAX +checked 1) +checked (-1)",
+          "required_outcome": "STATUS_INTEGER_OVERFLOW at inner add; no result or outer add evaluation",
+          "observed_outcome": null
+        },
+        {
+          "grouping": "MAX +checked (1 +checked (-1))",
+          "required_outcome": "Value MAX",
+          "observed_outcome": null
+        }
+      ],
+      "counterexample_owner": "LANG-OP-007",
+      "existing_requirement": "Primitive section 6 already names this mandatory counterexample; current profile map identifies W0-D/W1-FND context. This draft creates or closes no gate.",
+      "selection_review": "Exact capability/profile applicability must be accepted with any future vector adoption"
+    },
+    {
+      "id": "CV-F05-EXACT-USE-001",
+      "governing_rules": [
+        "LANG-OP-001",
+        "LANG-OP-005",
+        "LANG-OP-008",
+        "COMP-OP-006"
+      ],
+      "governing_sources": [
+        {
+          "source_key": "algebra",
+          "clause": "LA-05"
+        },
+        {
+          "source_key": "algebra",
+          "clause": "LA-08"
+        },
+        {
+          "source_key": "algebra",
+          "clause": "LA-09"
+        },
+        {
+          "source_key": "target",
+          "clause": "TARGET-ALG-003"
+        }
+      ],
+      "profile_bindings": [
+        {
+          "specification_version": "0.5.0-review.2",
+          "requirement_id": "TARGET-ALG-003",
+          "title": "Model resolution",
+          "primary_profile": "PublicLanguage;SemanticIntegration",
+          "applicability": "BASELINE",
+          "trigger": "Program-local static declarations/eligible evidence/selection required for admitted Public Language schemas; imported/global extension only when enabled. Sorts-specific amendments apply only within the admitted theory/domain capability; existing baseline obligations remain active.",
+          "first_roadmap_gate": "W2-ALG",
+          "evidence_gates": "W2-ALG;W2-GEN;W2-PREVIEW;W4-MG-BRIDGE",
+          "status": "PROPOSED_NOT_ADOPTED"
+        }
+      ],
+      "capability": "Selected local finite F05 capability only; not all PublicLanguage/SemanticIntegration cases or imported/global capability",
+      "prerequisites": [
+        "Exact complete F05 interpretation p(False)=True, p(True) undefined, D={False}",
+        "Current eligible certified-model authority and independently checked full realization under exact operational contracts",
+        "Exact selected model/operation, sorted substitution and live context",
+        "Completed admitted exact-domain query at each actual argument; no missing earlier prerequisite confounds the negative case"
+      ],
+      "cases": [
+        {
+          "argument": "False",
+          "required_outcome": "Domain condition established; authorized application yields True under the F05 realization contract",
+          "observed_outcome": null
+        },
+        {
+          "argument": "True",
+          "required_outcome": "Source application rejected because exact domain false; no automatic runtime test/wrapper fallback",
+          "observed_outcome": null
+        }
+      ],
+      "counterexample_owner": "LANG-OP-005",
+      "existing_requirement": "LA-08/09 already require exact use-domain authority and rejection at True. This newly named vector is not asserted to be an already adopted test ID or gate criterion.",
+      "selection_review": "Reference selection and executable evidence-method readiness remain separate; no production F05 support claim"
+    }
+  ],
+  "component_revision": "suite-core1-2026-09-10.1"
+}

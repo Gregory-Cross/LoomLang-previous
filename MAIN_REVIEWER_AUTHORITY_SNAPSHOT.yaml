@@ -1,0 +1,198 @@
+repository: "C:\\Users\\gregg\\Loom-release-repair"
+branch: "codex/w1-cm-t-r2"
+head: "4fcd3e18819a3b45e1ab92ce9bf943cbee7d1d16"
+head_subject: "Bound private candidate peak reservation and stack fixtures"
+worktree_status: "DIRTY"
+remote_tracking: "loom-private/codex/w1-cm-t-r2"
+ahead_count: 10
+behind_count: 0
+protected_files:
+  src/lib.rs: "AE719ADF3F05473EFF7D882D9AAC082C89E8ED2BF91AB3AFE94758E45DCA2802"
+
+production:
+  pipeline_entry: "CompilerPipeline::audit_effects"
+  callable_topology: "V4 (header: LOOM\\0CALLABLE_TOPOLOGY\\0V4)"
+  effect_audit: "V4-bound (consumes CallableMaterializedMonoCatProgram containing V4 topology)"
+  final_published_artifact: "EffectAuditedCompilation"
+  usage_linearity: "NOT IMPLEMENTED (CompilerPipeline::lower_to_lir returns CompilerPipelineError::UsageLinearityAuditUnavailable)"
+  backend_reachability: "SEALED (unreachable in production; accessible only via test-only BackendRegressionPipeline)"
+
+frozen:
+  - checkpoint: "W0 Baseline"
+    contract: "docs/audits/LOOM_AUTHORITY_INSTALLATION_v0.3.2.md"
+    implementation: "Baseline release repair & mastergraph source"
+    commit: "69f15d6"
+    tag: "loom-v0.3.2-wave0"
+    production_authority: true
+
+  - checkpoint: "W1-SIG"
+    contract: "docs/audits/SEMANTIC_SIGNATURE_W1SIG.md"
+    implementation: "src/compiler/semantic_signature.rs"
+    commit: "3768751"
+    tag: null
+    production_authority: true
+
+  - checkpoint: "W1-CM-T-R2"
+    contract: "docs/audits/CALLABLE_MATERIALIZATION_W1_CM_T_R2.md"
+    implementation: "src/compiler/callable_materialization.rs"
+    commit: "668da15"
+    tag: "loom-v0.3.2-w1-cm-t-r2"
+    production_authority: true
+
+  - checkpoint: "EA-1 .. EA-4"
+    contract: "docs/compiler/EFFECT_AUDIT_CONTRACT.md"
+    implementation: "src/compiler/effect_preparation.rs, effect_resolution.rs"
+    commit: "2639184"
+    tag: "loom-v0.3.2-ea4"
+    production_authority: true
+
+  - checkpoint: "UL Umbrella"
+    contract: "docs/audits/USAGE_LINEARITY_CONTRACT_C1.md, USAGE_LINEARITY_CONTRACT_C2.md"
+    implementation: "Documentation only"
+    commit: "42b14b1"
+    tag: null
+    production_authority: false
+
+  - checkpoint: "UL-CM Handoff"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_HANDOFF_CONTRACT.md"
+    implementation: "docs/compiler/USAGE_LINEARITY_CM_HANDOFF_IMPLEMENTATION.md"
+    commit: "65a1560"
+    tag: null
+    production_authority: false
+
+  - checkpoint: "UL-CM-I1"
+    contract: "docs/audits/USAGE_LINEARITY_CM_HANDOFF_I_CONTRACT.md"
+    implementation: "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs"
+    commit: "566a4a5"
+    tag: null
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2A"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_I2A_SOURCE_DECLARATION_CONTRACT.md"
+    implementation: "src/pcg/source_identity.rs"
+    commit: "e28b9d1"
+    tag: null
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2B-A"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_I2B_A_ORIGIN_REPLAY.md"
+    implementation: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs"
+    commit: "348a084"
+    tag: "loom-v0.3.2-ul-cm-i2b-a"
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2B-B"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_I2B_B_SUBJECT_REQUIREMENTS.md"
+    implementation: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs"
+    commit: "a443389"
+    tag: "loom-v0.3.2-ul-cm-i2b-b"
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2B-C-R1"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_I2B_C_CANDIDATE_PROTOCOL_MEETS.md"
+    implementation: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs"
+    commit: "ea3071d"
+    tag: "loom-v0.3.2-ul-cm-i2b-c"
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2B-D C4"
+    contract: "docs/audits/USAGE_LINEARITY_CM_I2B_D_C4_FREEZE.md"
+    implementation: "Contract only"
+    commit: "1ec873e"
+    tag: "loom-v0.3.2-ul-cm-i2b-d-c4"
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2B-D-R3"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md"
+    implementation: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs"
+    commit: "e330ae2"
+    tag: "loom-v0.3.2-ul-cm-i2b-d"
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2-P / I3-CUTOVER Umbrella"
+    contract: "docs/compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md"
+    implementation: "Contracts C1 & C2"
+    commit: "0aa0e07"
+    tag: null
+    production_authority: false
+
+  - checkpoint: "UL-CM-I2-P-A Contract C1"
+    contract: "docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1.md"
+    implementation: "Contract C1"
+    commit: "82cc23e"
+    tag: null
+    production_authority: false
+
+active_review:
+  checkpoint: "UL-CM-I2-P-A / R1"
+  contract: "docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1.md"
+  contract_commit: "82cc23e9ec1523592c72c37749e02774e87001e2"
+  base_commit: "0a7155f41c04fd7b639ac494ee1245ced55e472e"
+  committed_head: "4fcd3e18819a3b45e1ab92ce9bf943cbee7d1d16"
+  status: "UNDER REVIEW (bounded R1 repair; not a freeze authorization)"
+  last_verdict: "REJECTED / REPAIR REQUIRED (R1) against 0a7155f at 4347891"
+  changed_paths:
+    - "docs/audits/USAGE_LINEARITY_CM_I2_P_A_IMPLEMENTATION_REVIEW_INPUT.md"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs"
+    - "src/pcg/source_identity.rs"
+  untracked_paths:
+    - "docs/audits/USAGE_LINEARITY_CM_I2_P_A_R1_IMPLEMENTATION_REVIEW_INPUT.md"
+    - "src/compiler/callable_materialization/usage_linearity_handoff_v5/authority_observation.rs"
+  open_blockers:
+    - id: "BLOCKER-D-RAW-COMPARE"
+      file: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs"
+      lines: "2769-2771"
+      function: "direct_protocol_ref_observed"
+      description: "Direct slice comparison reference.semantic.canonical_bytes() != semantic.canonical_bytes() occurs without authority_observer.compare_bytes"
+    - id: "BLOCKER-D-UNOBSERVED-CLONES"
+      file: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs"
+      lines: "2774, 2867"
+      function: "direct_protocol_ref_observed, direct_code_target_authority_observed"
+      description: "Clones TopologyBoundCallableProtocolRefV5 and StableSourceOwnerIdentityV1 containing owned canonical byte buffers without observation charge"
+    - id: "BLOCKER-WORKTREE-DIRTY"
+      file: "Working tree"
+      lines: "All"
+      function: "Git state"
+      description: "R1 repairs are uncommitted; worktree must be clean and committed before freeze authorization"
+
+next_authorized:
+  checkpoint: "I3-A"
+  description: "Private EffectAudit V5 predecessor adapter and EA-3B V3 source/SCC authority"
+  prerequisite: "Clean review approval, commit, and freeze tag of UL-CM-I2-P-A-R1"
+
+forbidden_next:
+  - "Production CallableTopology V5 publication"
+  - "Removing #![allow(dead_code)] from usage_linearity_handoff_v5"
+  - "EffectAudit production predecessor migration before I3-E"
+  - "UsageLinearityAudit implementation"
+  - "TargetSigning, Optimizer, Representation, Ownership, SSA, LIR, JIT, or AOT unsealing"
+
+key_files:
+  bootstrap_packet: "MAIN_REVIEWER_BOOTSTRAP.md"
+  reviewer_start_prompt: "NEW_MAIN_REVIEWER_START_PROMPT.md"
+  r1_review_input: "docs/audits/USAGE_LINEARITY_CM_I2_P_A_R1_IMPLEMENTATION_REVIEW_INPUT.md"
+  production_pipeline: "src/compiler/pipeline.rs"
+  production_cm: "src/compiler/callable_materialization.rs"
+  v5_private_root: "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs"
+  neutral_observer: "src/compiler/callable_materialization/usage_linearity_handoff_v5/authority_observation.rs"
+  private_candidate: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs"
+  prospective_topology_d: "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs"
+  source_identity_i2a: "src/pcg/source_identity.rs"
+
+validation:
+  toolchain: "stable-x86_64-pc-windows-msvc"
+  rustc: "1.96.1 (31fca3adb 2026-06-26)"
+  cargo: "1.96.1 (356927216 2026-06-26)"
+  measured_admission_boundary:
+    acyclic_chain_max_accepted: 12
+    acyclic_chain_first_rejected: 13
+    cyclic_scc_max_accepted: 11
+    cyclic_scc_first_rejected: 12
+    rejection_stage: "SuccessfulSourceValidation"
+    rejection_resource: "I2-P-A canonical output bytes"
+    rejection_limit: 134217728

@@ -1,0 +1,122 @@
+{
+  "gate_edges_changed": false,
+  "inputs": [
+    {
+      "copy": "selection/inputs/D01/semantic-charter-v1.md",
+      "id": "D01",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/semantic-charter-v1.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "287043543c25a17d6017620224fde83babb9b67c3193c76a0e0438511fe1a4c8"
+    },
+    {
+      "copy": "selection/inputs/D02/semantic-specification-v1.md",
+      "id": "D02",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/semantic-specification-v1.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0"
+    },
+    {
+      "copy": "selection/inputs/D03/mastergraph-schema-v1.md",
+      "id": "D03",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/mastergraph-schema-v1.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "60a8672e1556653b85a6437eeba5cff9d8e19cf0f303e5bbde8e5f5bdb9a5ad9"
+    },
+    {
+      "copy": "selection/inputs/D04/mastergraph-storage-v1.md",
+      "id": "D04",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/mastergraph-storage-v1.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "16e7d8197e21e2b19188f88e7a28cab2e4dd7dcde7e453837317f7845f3e4c66"
+    },
+    {
+      "copy": "selection/inputs/D05/LOOM_SORTS_AND_PARTIAL_THEORIES_v0.1.1-review.1.md",
+      "id": "D05",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/LOOM_SORTS_AND_PARTIAL_THEORIES_v0.1.1-review.1.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "6a458e42fea9dcd0662e5448b0b0d9704c2dc4969439176237022fa3ce90250d"
+    },
+    {
+      "copy": "selection/inputs/D06/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.5.0-review.2.md",
+      "id": "D06",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.5.0-review.2.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b"
+    },
+    {
+      "copy": "selection/inputs/D07/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.4-review.2.md",
+      "id": "D07",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/roadmaps/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.4-review.2.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "73e5fc0bd9bc28a9381a9f8a0ad1130e55c78274205d9e4a5454fe537fa68704"
+    },
+    {
+      "copy": "selection/inputs/D08/LOOM_DEVELOPMENT_GATE_REGISTRY_v0.4-review.2.tsv",
+      "id": "D08",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/roadmaps/LOOM_DEVELOPMENT_GATE_REGISTRY_v0.4-review.2.tsv",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "c831834409e2958f12fcfad97b63f04e6d0b249bc2aa6e5249849f0bc3a83284"
+    },
+    {
+      "copy": "selection/inputs/D09/LOOM_OWNER_ADOPTION_DECISION_v0.4.0-draft.5.md",
+      "id": "D09",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/audits/LOOM_OWNER_ADOPTION_DECISION_v0.4.0-draft.5.md",
+      "provenance": "FROZEN_R1_INPUT_COPY",
+      "sha256": "94b1e55763df79b11ffc4ddfce87d5001dcd7a954bc40fa6d77f73f57b564d38"
+    },
+    {
+      "copy": "inputs/D10/LOOM_TARGET_REQUIREMENT_PROFILE_MAP_v0.4-review.2.tsv",
+      "id": "D10",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/spec/LOOM_TARGET_REQUIREMENT_PROFILE_MAP_v0.4-review.2.tsv",
+      "provenance": "EXACT_CURRENT_INPUT_COPY",
+      "sha256": "86e6b0d3ea139aea321c94356cb0824dfb42d6e323801543b8826442a8884475"
+    },
+    {
+      "copy": "inputs/D11/LOOM_TARGET_REQUIREMENT_DIGESTS_v0.5.0-review.2.tsv",
+      "id": "D11",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/spec/LOOM_TARGET_REQUIREMENT_DIGESTS_v0.5.0-review.2.tsv",
+      "provenance": "EXACT_CURRENT_INPUT_COPY",
+      "sha256": "0c42b1d0a0c8fcda1c388b9f2f0951cf6204afb4d517270f7c85f0c24bdd4aed"
+    },
+    {
+      "copy": "inputs/D12/LOOM_SORTS_REQUIREMENT_DELTA_v0.5.0-review.2.tsv",
+      "id": "D12",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/audits/LOOM_SORTS_REQUIREMENT_DELTA_v0.5.0-review.2.tsv",
+      "provenance": "EXACT_CURRENT_INPUT_COPY",
+      "sha256": "2b86efa6fab603d86754dd4f5843eadb06b16eff4cb2a1123eee06420bca4848"
+    },
+    {
+      "copy": "inputs/D13/verify_loom_successor_package.py",
+      "id": "D13",
+      "path": "C:/Users/gregg/Loom-release-repair/tools/verify_loom_successor_package.py",
+      "provenance": "EXACT_CURRENT_INPUT_COPY",
+      "sha256": "21b08a5a187bf788f101360d2e4341e9b29be8cbee22828930d3fadcc4af3bee"
+    },
+    {
+      "copy": "inputs/D18/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.4.0-draft.5.md",
+      "id": "D18",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.4.0-draft.5.md",
+      "provenance": "EXACT_CURRENT_INPUT_COPY",
+      "sha256": "8edcf5785f056e4a737f7304f11d809e04a130d9194738047f769259265af47b"
+    },
+    {
+      "copy": "inputs/D19/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.3-draft.3.md",
+      "id": "D19",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/roadmaps/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.3-draft.3.md",
+      "provenance": "EXACT_CURRENT_INPUT_COPY",
+      "sha256": "1946a380fffb065179146578d7f5d0857647539cf4e720346d72bb041f9af3c1"
+    }
+  ],
+  "interpretation_addendum": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md",
+  "old_evidence_transferred": false,
+  "schema": "loom.foundation.authority.v1",
+  "status": "PROPOSED_NOT_ADOPTED",
+  "successor_implementation_authorized": false,
+  "version_tuple": {
+    "digest": "0.5.0-review.2",
+    "foundation": "proposal.1/Foundation-1-R1",
+    "profile": "0.4-review.2",
+    "roadmap": "0.4-review.2",
+    "target": "0.5.0-review.2"
+  }
+}

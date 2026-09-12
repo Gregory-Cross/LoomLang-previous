@@ -390,6 +390,17 @@ fn join_origin_flows(
     right: &OriginFlowTree,
     budget: &mut I2bOriginBudget,
 ) -> Result<OriginFlowTree, I2bOriginError> {
+    join_origin_flows_observed(left, right, budget, &AuthorityObservationV1::disabled())
+}
+
+fn join_origin_flows_observed(
+    left: &OriginFlowTree,
+    right: &OriginFlowTree,
+    budget: &mut I2bOriginBudget,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     budget.work()?;
     match (left, right) {
         (OriginFlowTree::NonCallable, OriginFlowTree::NonCallable) => {
@@ -417,8 +428,10 @@ fn join_origin_flows(
                 (OriginKnowledgeState::Closed(left), OriginKnowledgeState::Closed(right)) => {
                     let mut joined = left.clone();
                     for (candidate, origins) in right {
+                        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                         let destination = joined.entry(*candidate).or_default();
                         for origin in origins {
+                            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                             destination.insert(origin.clone());
                         }
                         if destination.len() > budget.limits.origins_per_candidate {
@@ -445,6 +458,17 @@ fn join_origin_flows_exact(
     right: &OriginFlowTree,
     budget: &mut I2bOriginBudget,
 ) -> Result<OriginFlowTree, I2bOriginError> {
+    join_origin_flows_exact_observed(left, right, budget, &AuthorityObservationV1::disabled())
+}
+
+fn join_origin_flows_exact_observed(
+    left: &OriginFlowTree,
+    right: &OriginFlowTree,
+    budget: &mut I2bOriginBudget,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     match (left, right) {
         (OriginFlowTree::Product(left_fields), OriginFlowTree::Product(right_fields)) => {
             budget.work()?;
@@ -455,7 +479,9 @@ fn join_origin_flows_exact(
                 left_fields
                     .iter()
                     .zip(right_fields)
-                    .map(|(left, right)| join_origin_flows_exact(left, right, budget))
+                    .map(|(left, right)| {
+                        join_origin_flows_exact_observed(left, right, budget, authority_observer)
+                    })
                     .collect::<Result<Vec<_>, _>>()?
                     .into_boxed_slice(),
             ))
@@ -469,25 +495,37 @@ fn join_origin_flows_exact(
                 left_fields
                     .iter()
                     .zip(right_fields)
-                    .map(|(left, right)| join_origin_flows_exact(left, right, budget))
+                    .map(|(left, right)| {
+                        join_origin_flows_exact_observed(left, right, budget, authority_observer)
+                    })
                     .collect::<Result<Vec<_>, _>>()?
                     .into_boxed_slice(),
             ))
         }
-        _ => join_origin_flows(left, right, budget),
+        _ => join_origin_flows_observed(left, right, budget, authority_observer),
     }
 }
 
 fn origin_memberships(flow: &OriginFlowTree) -> Result<usize, I2bOriginError> {
+    origin_memberships_observed(flow, &AuthorityObservationV1::disabled())
+}
+
+fn origin_memberships_observed(
+    flow: &OriginFlowTree,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<usize, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut total = 0usize;
     let mut pending = vec![flow];
     while let Some(flow) = pending.pop() {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         match flow {
             OriginFlowTree::Callable {
                 knowledge: OriginKnowledgeState::Closed(candidates),
                 ..
             } => {
                 for origins in candidates.values() {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                     total = total.checked_add(origins.len()).ok_or(
                         I2bOriginError::ResourceCounterOverflow("origin memberships"),
                     )?;
@@ -511,14 +549,27 @@ fn merge_origin_slot(
     incoming: OriginFlowTree,
     budget: &mut I2bOriginBudget,
 ) -> Result<bool, I2bOriginError> {
+    merge_origin_slot_observed(slot, incoming, budget, &AuthorityObservationV1::disabled())
+}
+
+fn merge_origin_slot_observed(
+    slot: &mut Option<OriginFlowTree>,
+    incoming: OriginFlowTree,
+    budget: &mut I2bOriginBudget,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<bool, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let merged = match slot.as_ref() {
-        Some(existing) => join_origin_flows_exact(existing, &incoming, budget)?,
+        Some(existing) => {
+            join_origin_flows_exact_observed(existing, &incoming, budget, authority_observer)?
+        }
         None => incoming,
     };
     if slot.as_ref() == Some(&merged) {
         return Ok(false);
     }
-    budget.memberships(origin_memberships(&merged)?)?;
+    budget.memberships(origin_memberships_observed(&merged, authority_observer)?)?;
     *slot = Some(merged);
     Ok(true)
 }
@@ -530,10 +581,30 @@ fn assign_origin_input(
     child_path: Vec<u16>,
     incoming: OriginFlowTree,
 ) -> Result<(), I2bOriginError> {
+    assign_origin_input_observed(
+        states,
+        pending,
+        budget,
+        child_path,
+        incoming,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn assign_origin_input_observed(
+    states: &mut BTreeMap<Vec<u16>, OriginOccurrenceState>,
+    pending: &mut VecDeque<Vec<u16>>,
+    budget: &mut I2bOriginBudget,
+    child_path: Vec<u16>,
+    incoming: OriginFlowTree,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let state = states
         .get_mut(&child_path)
         .ok_or(I2bOriginError::MissingOccurrenceState)?;
-    if merge_origin_slot(&mut state.input, incoming, budget)? {
+    if merge_origin_slot_observed(&mut state.input, incoming, budget, authority_observer)? {
         pending.push_back(child_path);
     }
     Ok(())
@@ -641,6 +712,14 @@ pub(super) struct PrivateOrdinaryOriginReplayV1 {
 }
 
 fn traversal_primitive_tag(primitive: PrimitiveId) -> Result<u8, I2bOriginError> {
+    traversal_primitive_tag_observed(primitive, &AuthorityObservationV1::disabled())
+}
+
+fn traversal_primitive_tag_observed(
+    primitive: PrimitiveId,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<u8, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     match primitive {
         PrimitiveId::OptionMap => Ok(1),
         PrimitiveId::VectorMap => Ok(2),
@@ -677,6 +756,22 @@ fn open_source_shape(
     definition: DefId,
     node: MonoCatId,
 ) -> Result<OriginFlowTree, I2bOriginError> {
+    open_source_shape_observed(
+        module,
+        definition,
+        node,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn open_source_shape_observed(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     candidate_source_flow(module, definition, node)
         .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
         .map_err(|_| I2bOriginError::PredecessorReplayFailure)
@@ -686,12 +781,31 @@ fn open_target_shape(
     module: &MonoCatModule,
     node: MonoCatId,
 ) -> Result<OriginFlowTree, I2bOriginError> {
+    open_target_shape_observed(module, node, &AuthorityObservationV1::disabled())
+}
+
+fn open_target_shape_observed(
+    module: &MonoCatModule,
+    node: MonoCatId,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     candidate_target_flow(module, node)
         .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
         .map_err(|_| I2bOriginError::PredecessorReplayFailure)
 }
 
 fn child_path(path: &[u16], ordinal: usize) -> Result<Vec<u16>, I2bOriginError> {
+    child_path_observed(path, ordinal, &AuthorityObservationV1::disabled())
+}
+
+fn child_path_observed(
+    path: &[u16],
+    ordinal: usize,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<u16>, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     append_occurrence(path, ordinal).map_err(|_| I2bOriginError::CanonicalLengthOverflow)
 }
 
@@ -711,6 +825,37 @@ fn construction_origins(
     )>,
     I2bOriginError,
 > {
+    construction_origins_observed(
+        topology,
+        shadow,
+        owner,
+        node,
+        path,
+        session,
+        budget,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn construction_origins_observed(
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    owner: DefId,
+    node: MonoCatId,
+    path: &[u16],
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<
+    Option<(
+        CallableEntrySignatureId,
+        DefId,
+        BTreeSet<CallableCandidateOriginV1>,
+    )>,
+    I2bOriginError,
+> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let Some(construction_id) = topology.construction_at(owner, node) else {
         return Ok(None);
     };
@@ -753,6 +898,7 @@ fn construction_origins(
     // producer proves that exact origin independently.
     let mut origins = BTreeSet::new();
     for stable in stable_origins {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let origin =
             CallableCandidateOriginV1::construction(stable, produced.clone(), session, budget)?;
         if !origins.insert(origin) {
@@ -770,7 +916,18 @@ fn validate_occurrence_index(
     topology: &CallableTopology,
     occurrences: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
 ) -> Result<(), I2bOriginError> {
+    validate_occurrence_index_observed(topology, occurrences, &AuthorityObservationV1::disabled())
+}
+
+fn validate_occurrence_index_observed(
+    topology: &CallableTopology,
+    occurrences: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     for ((owner, node), paths) in occurrences {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let stored = topology
             .structural_occurrences()
             .at(*owner, *node)
@@ -791,20 +948,47 @@ fn replay_raw_origins(
     order: TraversalOrder,
     include_ordinary: bool,
 ) -> Result<RawOriginReplays, I2bOriginError> {
+    replay_raw_origins_observed(
+        module,
+        topology,
+        shadow,
+        session,
+        budget,
+        order,
+        include_ordinary,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn replay_raw_origins_observed(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+    order: TraversalOrder,
+    include_ordinary: bool,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<RawOriginReplays, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let occurrence_paths =
         collect_occurrence_paths(module).map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
-    validate_occurrence_index(topology, &occurrence_paths)?;
+    validate_occurrence_index_observed(topology, &occurrence_paths, authority_observer)?;
     let mut invocations = BTreeMap::<(DefId, Vec<u16>), RawOriginInvocation>::new();
     let mut ordinary = BTreeMap::<(DefId, Vec<u16>), RawOrdinaryOriginInvocation>::new();
 
     for definition in ordered(module.definitions.keys().collect(), order) {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let data = &module.definitions[definition];
         let mut node_by_path = BTreeMap::<Vec<u16>, MonoCatId>::new();
         for ((owner, node), paths) in &occurrence_paths {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
             if *owner != definition {
                 continue;
             }
             for path in paths {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                 budget.coordinate()?;
                 // Charge the complete indexed path corpus once. The replay's
                 // maps and worklist may hold constant-factor copies of these
@@ -838,7 +1022,8 @@ fn replay_raw_origins(
             continue;
         }
         let root_path = Vec::new();
-        let root_input = open_source_shape(module, definition, data.root)?;
+        let root_input =
+            open_source_shape_observed(module, definition, data.root, authority_observer)?;
         let root = node_by_path
             .contains_key(&root_path)
             .then_some(())
@@ -849,13 +1034,14 @@ fn replay_raw_origins(
             .cloned()
             .map(|path| (path, OriginOccurrenceState::default()))
             .collect::<BTreeMap<_, _>>();
-        merge_origin_slot(
+        merge_origin_slot_observed(
             &mut states
                 .get_mut(&root_path)
                 .ok_or(I2bOriginError::MissingOccurrenceState)?
                 .input,
             root_input,
             budget,
+            authority_observer,
         )?;
         let mut pending = VecDeque::from([root_path]);
 
@@ -863,6 +1049,7 @@ fn replay_raw_origins(
             TraversalOrder::Forward => pending.pop_front(),
             TraversalOrder::Reverse => pending.pop_back(),
         } {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
             budget.work()?;
             let node = *node_by_path
                 .get(&path)
@@ -873,14 +1060,28 @@ fn replay_raw_origins(
 
             macro_rules! assign {
                 ($ordinal:expr, $incoming:expr) => {{
-                    let child = child_path(&path, $ordinal)?;
-                    assign_origin_input(&mut states, &mut pending, budget, child, $incoming)?;
+                    let child = child_path_observed(&path, $ordinal, authority_observer)?;
+                    assign_origin_input_observed(
+                        &mut states,
+                        &mut pending,
+                        budget,
+                        child,
+                        $incoming,
+                        authority_observer,
+                    )?;
                 }};
             }
 
-            let output = if let Some((protocol, helper, origins)) =
-                construction_origins(topology, shadow, definition, node, &path, session, budget)?
-            {
+            let output = if let Some((protocol, helper, origins)) = construction_origins_observed(
+                topology,
+                shadow,
+                definition,
+                node,
+                &path,
+                session,
+                budget,
+                authority_observer,
+            )? {
                 Some(OriginFlowTree::closed(protocol, helper, origins)?)
             } else {
                 match module
@@ -891,24 +1092,26 @@ fn replay_raw_origins(
                 {
                     MonoCatNode::CatIdentity => Some(input.clone()),
                     MonoCatNode::CatCompose { .. } => {
-                        let inner = child_path(&path, 1)?;
-                        assign_origin_input(
+                        let inner = child_path_observed(&path, 1, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             inner.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         if let Some(inner_output) =
                             states.get(&inner).and_then(|state| state.output.clone())
                         {
-                            let outer = child_path(&path, 0)?;
-                            assign_origin_input(
+                            let outer = child_path_observed(&path, 0, authority_observer)?;
+                            assign_origin_input_observed(
                                 &mut states,
                                 &mut pending,
                                 budget,
                                 outer.clone(),
                                 inner_output,
+                                authority_observer,
                             )?;
                             states.get(&outer).and_then(|state| state.output.clone())
                         } else {
@@ -916,21 +1119,23 @@ fn replay_raw_origins(
                         }
                     }
                     MonoCatNode::CatFanout { .. } => {
-                        let left = child_path(&path, 0)?;
-                        let right = child_path(&path, 1)?;
-                        assign_origin_input(
+                        let left = child_path_observed(&path, 0, authority_observer)?;
+                        let right = child_path_observed(&path, 1, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             left.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
-                        assign_origin_input(
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             right.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         match (
                             states.get(&left).and_then(|state| state.output.clone()),
@@ -958,7 +1163,8 @@ fn replay_raw_origins(
                     ),
                     MonoCatNode::CatUnit => Some(OriginFlowTree::NonCallable),
                     MonoCatNode::CatInl | MonoCatNode::CatInr => {
-                        let mut target = open_target_shape(module, node)?;
+                        let mut target =
+                            open_target_shape_observed(module, node, authority_observer)?;
                         let OriginFlowTree::Sum(fields) = &mut target else {
                             return Err(I2bOriginError::CandidateFlowShapeMismatch);
                         };
@@ -976,49 +1182,56 @@ fn replay_raw_origins(
                         let [left_input, right_input] = fields else {
                             return Err(I2bOriginError::CandidateFlowShapeMismatch);
                         };
-                        let left = child_path(&path, 0)?;
-                        let right = child_path(&path, 1)?;
-                        assign_origin_input(
+                        let left = child_path_observed(&path, 0, authority_observer)?;
+                        let right = child_path_observed(&path, 1, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             left.clone(),
                             left_input.clone(),
+                            authority_observer,
                         )?;
-                        assign_origin_input(
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             right.clone(),
                             right_input.clone(),
+                            authority_observer,
                         )?;
                         match (
                             states.get(&left).and_then(|state| state.output.clone()),
                             states.get(&right).and_then(|state| state.output.clone()),
                         ) {
-                            (Some(left), Some(right)) => {
-                                Some(join_origin_flows_exact(&left, &right, budget)?)
-                            }
+                            (Some(left), Some(right)) => Some(join_origin_flows_exact_observed(
+                                &left,
+                                &right,
+                                budget,
+                                authority_observer,
+                            )?),
                             _ => None,
                         }
                     }
                     MonoCatNode::CatSelect { .. } | MonoCatNode::CatIf { .. } => {
                         assign!(0, input.clone());
-                        let then_path = child_path(&path, 1)?;
-                        let else_path = child_path(&path, 2)?;
-                        assign_origin_input(
+                        let then_path = child_path_observed(&path, 1, authority_observer)?;
+                        let else_path = child_path_observed(&path, 2, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             then_path.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
-                        assign_origin_input(
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             else_path.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         match (
                             states
@@ -1028,9 +1241,12 @@ fn replay_raw_origins(
                                 .get(&else_path)
                                 .and_then(|state| state.output.clone()),
                         ) {
-                            (Some(left), Some(right)) => {
-                                Some(join_origin_flows_exact(&left, &right, budget)?)
-                            }
+                            (Some(left), Some(right)) => Some(join_origin_flows_exact_observed(
+                                &left,
+                                &right,
+                                budget,
+                                authority_observer,
+                            )?),
                             _ => None,
                         }
                     }
@@ -1074,11 +1290,15 @@ fn replay_raw_origins(
                                 "origin structural-path ordinals",
                             ),
                         )?)?;
-                        Some(open_target_shape(module, node)?)
+                        Some(open_target_shape_observed(
+                            module,
+                            node,
+                            authority_observer,
+                        )?)
                     }
-                    MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => {
-                        Some(open_target_shape(module, node)?)
-                    }
+                    MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => Some(
+                        open_target_shape_observed(module, node, authority_observer)?,
+                    ),
                     MonoCatNode::CatEvidenceOperation { .. } => {
                         return Err(I2bOriginError::PredecessorReplayFailure);
                     }
@@ -1089,15 +1309,17 @@ fn replay_raw_origins(
                         return Err(I2bOriginError::MissingConstructionOrigin);
                     }
                     MonoCatNode::CatEval { arguments, .. } => {
-                        let closure_path = child_path(&path, 0)?;
-                        assign_origin_input(
+                        let closure_path = child_path_observed(&path, 0, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             closure_path.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         for index in 0..arguments.len() {
+                            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                             assign!(index + 1, input.clone());
                         }
                         if include_ordinary {
@@ -1139,29 +1361,46 @@ fn replay_raw_origins(
                         }
                         // Call results carry no exact returned-origin contract
                         // in current CM, so every callable leaf remains Open.
-                        Some(open_target_shape(module, node)?)
+                        Some(open_target_shape_observed(
+                            module,
+                            node,
+                            authority_observer,
+                        )?)
                     }
                     MonoCatNode::CatApplyStatic { .. } => {
                         assign!(0, input.clone());
-                        Some(open_target_shape(module, node)?)
+                        Some(open_target_shape_observed(
+                            module,
+                            node,
+                            authority_observer,
+                        )?)
                     }
-                    MonoCatNode::CatTailRec { .. } => Some(open_target_shape(module, node)?),
+                    MonoCatNode::CatTailRec { .. } => Some(open_target_shape_observed(
+                        module,
+                        node,
+                        authority_observer,
+                    )?),
                     MonoCatNode::CatIterate {
                         capture_components, ..
                     } => {
                         let step_input = input
                             .open_flattened_product_suffix(usize::from(*capture_components))?;
                         assign!(0, step_input);
-                        Some(open_target_shape(module, node)?)
+                        Some(open_target_shape_observed(
+                            module,
+                            node,
+                            authority_observer,
+                        )?)
                     }
                     MonoCatNode::CatCaptureAccess { capture_index, .. } => {
-                        let environment = child_path(&path, 0)?;
-                        assign_origin_input(
+                        let environment = child_path_observed(&path, 0, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             environment.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         states
                             .get(&environment)
@@ -1175,16 +1414,21 @@ fn replay_raw_origins(
                         if cascade.is_some() {
                             assign!(1, input.clone());
                         }
-                        Some(open_target_shape(module, node)?)
+                        Some(open_target_shape_observed(
+                            module,
+                            node,
+                            authority_observer,
+                        )?)
                     }
                     MonoCatNode::RcInc { cascade, .. } => {
-                        let value = child_path(&path, 0)?;
-                        assign_origin_input(
+                        let value = child_path_observed(&path, 0, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             value.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         if cascade.is_some() {
                             assign!(1, input.clone());
@@ -1192,13 +1436,14 @@ fn replay_raw_origins(
                         states.get(&value).and_then(|state| state.output.clone())
                     }
                     MonoCatNode::Metadata { .. } => {
-                        let target = child_path(&path, 0)?;
-                        assign_origin_input(
+                        let target = child_path_observed(&path, 0, authority_observer)?;
+                        assign_origin_input_observed(
                             &mut states,
                             &mut pending,
                             budget,
                             target.clone(),
                             input.clone(),
+                            authority_observer,
                         )?;
                         states.get(&target).and_then(|state| state.output.clone())
                     }
@@ -1206,13 +1451,14 @@ fn replay_raw_origins(
             };
 
             if let Some(output) = output {
-                let changed = merge_origin_slot(
+                let changed = merge_origin_slot_observed(
                     &mut states
                         .get_mut(&path)
                         .ok_or(I2bOriginError::MissingOccurrenceState)?
                         .output,
                     output,
                     budget,
+                    authority_observer,
                 )?;
                 if changed && !path.is_empty() {
                     pending.push_back(path[..path.len() - 1].to_vec());
@@ -1232,6 +1478,24 @@ fn finalize_invocation(
     session: &mut I1Session,
     budget: &mut I2bOriginBudget,
 ) -> Result<OriginAwareTraversalInvocationV1, I2bOriginError> {
+    finalize_invocation_observed(
+        raw,
+        shadow,
+        session,
+        budget,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn finalize_invocation_observed(
+    raw: RawOriginInvocation,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<OriginAwareTraversalInvocationV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let owner = shadow
         .owners
         .get(&raw.owner_definition)
@@ -1242,7 +1506,7 @@ fn finalize_invocation(
         .get(&raw.callable_protocol)
         .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?
         .clone();
-    let primitive_tag = traversal_primitive_tag(raw.primitive)?;
+    let primitive_tag = traversal_primitive_tag_observed(raw.primitive, authority_observer)?;
     let candidates = match raw.candidates {
         OriginKnowledgeState::NoFlowYet => {
             return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
@@ -1253,6 +1517,7 @@ fn finalize_invocation(
                 return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
             }
             let mut ordered = candidates.into_iter().collect::<Vec<_>>();
+            authority_observer.charge(AuthorityWorkV1::Ordering, ordered.len())?;
             ordered.sort_by(|(left, _), (right, _)| {
                 shadow.owners[left]
                     .canonical_bytes()
@@ -1260,6 +1525,7 @@ fn finalize_invocation(
             });
             let mut arms = Vec::with_capacity(ordered.len());
             for (ordinal, (definition, origins)) in ordered.into_iter().enumerate() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                 if origins.is_empty() {
                     return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
                 }
@@ -1277,11 +1543,31 @@ fn finalize_invocation(
                     .ok_or(I2bOriginError::MissingConstructionOrigin)?
                     .clone();
                 let mut occurrence_payload = Vec::new();
-                write_bytes(&mut occurrence_payload, owner.canonical_bytes())?;
-                write_path(&mut occurrence_payload, &raw.structural_occurrence)?;
-                occurrence_payload.push(primitive_tag);
-                write_path(&mut occurrence_payload, &raw.callback_component_path)?;
-                occurrence_payload.extend_from_slice(&ordinal.to_le_bytes());
+                write_bytes_observed(
+                    &mut occurrence_payload,
+                    owner.canonical_bytes(),
+                    authority_observer,
+                )?;
+                write_path_observed(
+                    &mut occurrence_payload,
+                    &raw.structural_occurrence,
+                    authority_observer,
+                )?;
+                authority_observation::emit_canonical_bytes(
+                    &mut occurrence_payload,
+                    &[primitive_tag],
+                    authority_observer,
+                )?;
+                write_path_observed(
+                    &mut occurrence_payload,
+                    &raw.callback_component_path,
+                    authority_observer,
+                )?;
+                authority_observation::emit_canonical_bytes(
+                    &mut occurrence_payload,
+                    &ordinal.to_le_bytes(),
+                    authority_observer,
+                )?;
                 budget.canonical_bytes(
                     StableCallableFlowOccurrenceIdentityV1::DOMAIN.len() + occurrence_payload.len(),
                 )?;
@@ -1289,6 +1575,7 @@ fn finalize_invocation(
                     StableCallableFlowOccurrenceIdentityV1::mint(session, occurrence_payload)?;
 
                 let mut origins = origins.into_iter().collect::<Vec<_>>();
+                authority_observer.charge(AuthorityWorkV1::Ordering, origins.len())?;
                 origins.sort_by(|left, right| {
                     left.identity()
                         .canonical_bytes()
@@ -1296,8 +1583,11 @@ fn finalize_invocation(
                 });
                 let mut seen = BTreeSet::new();
                 for origin in &origins {
-                    origin.identity().validate()?;
-                    if !seen.insert(origin.identity().canonical_bytes().to_vec()) {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                    origin.identity().validate_observed(authority_observer)?;
+                    let origin_key = authority_observer
+                        .copy_source_canonical_bytes(origin.identity().canonical_bytes())?;
+                    if !seen.insert(origin_key) {
                         return Err(I2bOriginError::DuplicateCandidateOrigin);
                     }
                     let produced = match origin {
@@ -1309,16 +1599,31 @@ fn finalize_invocation(
                             ..
                         } => produced_definition,
                     };
-                    if produced.canonical_bytes() != candidate.canonical_bytes() {
+                    if !authority_observer
+                        .compare_bytes(produced.canonical_bytes(), candidate.canonical_bytes())?
+                    {
                         return Err(I2bOriginError::MissingConstructionOrigin);
                     }
                 }
                 let mut origin_set_payload = Vec::new();
-                write_bytes(&mut origin_set_payload, occurrence.canonical_bytes())?;
-                write_bytes(&mut origin_set_payload, candidate.canonical_bytes())?;
-                write_len(&mut origin_set_payload, origins.len())?;
+                write_bytes_observed(
+                    &mut origin_set_payload,
+                    occurrence.canonical_bytes(),
+                    authority_observer,
+                )?;
+                write_bytes_observed(
+                    &mut origin_set_payload,
+                    candidate.canonical_bytes(),
+                    authority_observer,
+                )?;
+                write_len_observed(&mut origin_set_payload, origins.len(), authority_observer)?;
                 for origin in &origins {
-                    write_bytes(&mut origin_set_payload, origin.identity().canonical_bytes())?;
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                    write_bytes_observed(
+                        &mut origin_set_payload,
+                        origin.identity().canonical_bytes(),
+                        authority_observer,
+                    )?;
                 }
                 budget.canonical_bytes(
                     StableCallableCandidateOriginSetIdentityV1::DOMAIN.len()
@@ -1342,18 +1647,33 @@ fn finalize_invocation(
     };
 
     let mut payload = Vec::new();
-    write_bytes(&mut payload, owner.canonical_bytes())?;
-    write_path(&mut payload, &raw.structural_occurrence)?;
-    payload.push(primitive_tag);
-    write_path(&mut payload, &raw.callback_component_path)?;
-    write_bytes(&mut payload, semantic.canonical_bytes())?;
+    write_bytes_observed(&mut payload, owner.canonical_bytes(), authority_observer)?;
+    write_path_observed(&mut payload, &raw.structural_occurrence, authority_observer)?;
+    authority_observation::emit_canonical_bytes(
+        &mut payload,
+        &[primitive_tag],
+        authority_observer,
+    )?;
+    write_path_observed(
+        &mut payload,
+        &raw.callback_component_path,
+        authority_observer,
+    )?;
+    write_bytes_observed(&mut payload, semantic.canonical_bytes(), authority_observer)?;
     match &candidates {
-        OriginAwareCandidateKnowledgeV1::Open => payload.push(1),
+        OriginAwareCandidateKnowledgeV1::Open => {
+            authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
+        }
         OriginAwareCandidateKnowledgeV1::Closed { arms } => {
-            payload.push(2);
-            write_len(&mut payload, arms.len())?;
+            authority_observation::emit_canonical_bytes(&mut payload, &[2], authority_observer)?;
+            write_len_observed(&mut payload, arms.len(), authority_observer)?;
             for arm in arms.iter() {
-                write_bytes(&mut payload, arm.identity.canonical_bytes())?;
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                write_bytes_observed(
+                    &mut payload,
+                    arm.identity.canonical_bytes(),
+                    authority_observer,
+                )?;
             }
         }
     }
@@ -1374,16 +1694,31 @@ fn finalize_invocation(
 fn direct_declaration_bytes(
     definition: &StableCallableOwnerDefinitionIdentityV5,
 ) -> Result<Vec<u8>, I2bOriginError> {
-    let mut session = I1Session::new(I1Limits::default());
-    let producer = producer_identity(&mut session, GeneratedCallableRuleV1::DirectDefinition)?;
-    let mut payload = vec![1];
-    write_bytes(&mut payload, definition.canonical_bytes())?;
-    write_bytes(&mut payload, producer.canonical_bytes())?;
-    Ok(
-        StableCallableProtocolDeclarationIdentity::mint(&mut session, payload)?
-            .canonical_bytes()
-            .to_vec(),
-    )
+    direct_declaration_bytes_observed(definition, &AuthorityObservationV1::disabled())
+}
+
+fn direct_declaration_bytes_observed(
+    definition: &StableCallableOwnerDefinitionIdentityV5,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<u8>, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let mut session = I1Session::observed(I1Limits::default(), authority_observer);
+    let producer = producer_identity_observed(
+        &mut session,
+        GeneratedCallableRuleV1::DirectDefinition,
+        authority_observer,
+    )?;
+    let mut payload = Vec::new();
+    authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
+    write_bytes_observed(
+        &mut payload,
+        definition.canonical_bytes(),
+        authority_observer,
+    )?;
+    write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
+    let declaration = StableCallableProtocolDeclarationIdentity::mint(&mut session, payload)?;
+    Ok(authority_observer.copy_source_canonical_bytes(declaration.canonical_bytes())?)
 }
 
 fn declarations_for_candidates(
@@ -1391,15 +1726,34 @@ fn declarations_for_candidates(
     local: CallableEntrySignatureId,
     candidates: &OriginAwareCandidateKnowledgeV1,
 ) -> Result<Box<[StableCallableProtocolDeclarationIdentity]>, I2bOriginError> {
+    declarations_for_candidates_observed(
+        shadow,
+        local,
+        candidates,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn declarations_for_candidates_observed(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    local: CallableEntrySignatureId,
+    candidates: &OriginAwareCandidateKnowledgeV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Box<[StableCallableProtocolDeclarationIdentity]>, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let OriginAwareCandidateKnowledgeV1::Closed { arms } = candidates else {
         return Ok(Box::new([]));
     };
     let mut declarations = Vec::new();
     for arm in arms.iter() {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         for origin in arm.origins.iter() {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
             let declaration = match origin {
                 CallableCandidateOriginV1::DirectDefinition { definition, .. } => {
-                    let expected = direct_declaration_bytes(definition)?;
+                    let expected =
+                        direct_declaration_bytes_observed(definition, authority_observer)?;
                     shadow
                         .relations
                         .references
@@ -1426,6 +1780,7 @@ fn declarations_for_candidates(
             declarations.push(declaration);
         }
     }
+    authority_observer.charge(AuthorityWorkV1::Ordering, declarations.len())?;
     declarations.sort_by(|left, right| left.canonical_bytes().cmp(right.canonical_bytes()));
     declarations.dedup_by(|left, right| left.canonical_bytes() == right.canonical_bytes());
     if declarations.is_empty() {
@@ -1450,6 +1805,24 @@ fn finalize_ordinary_invocation(
     session: &mut I1Session,
     budget: &mut I2bOriginBudget,
 ) -> Result<OriginAwareOrdinaryInvocationV1, I2bOriginError> {
+    finalize_ordinary_invocation_observed(
+        raw,
+        shadow,
+        session,
+        budget,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn finalize_ordinary_invocation_observed(
+    raw: RawOrdinaryOriginInvocation,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<OriginAwareOrdinaryInvocationV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let owner = shadow
         .owners
         .get(&raw.owner_definition)
@@ -1470,6 +1843,7 @@ fn finalize_ordinary_invocation(
                 return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
             }
             let mut ordered = candidates.into_iter().collect::<Vec<_>>();
+            authority_observer.charge(AuthorityWorkV1::Ordering, ordered.len())?;
             ordered.sort_by(|(left, _), (right, _)| {
                 shadow.owners[left]
                     .canonical_bytes()
@@ -1477,6 +1851,7 @@ fn finalize_ordinary_invocation(
             });
             let mut arms = Vec::with_capacity(ordered.len());
             for (ordinal, (definition, origins)) in ordered.into_iter().enumerate() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                 if origins.is_empty() {
                     return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
                 }
@@ -1494,10 +1869,26 @@ fn finalize_ordinary_invocation(
                     .ok_or(I2bOriginError::MissingConstructionOrigin)?
                     .clone();
                 let mut occurrence_payload = Vec::new();
-                write_bytes(&mut occurrence_payload, owner.canonical_bytes())?;
-                write_path(&mut occurrence_payload, &raw.structural_occurrence)?;
-                occurrence_payload.push(0x80);
-                occurrence_payload.extend_from_slice(&ordinal.to_le_bytes());
+                write_bytes_observed(
+                    &mut occurrence_payload,
+                    owner.canonical_bytes(),
+                    authority_observer,
+                )?;
+                write_path_observed(
+                    &mut occurrence_payload,
+                    &raw.structural_occurrence,
+                    authority_observer,
+                )?;
+                authority_observation::emit_canonical_bytes(
+                    &mut occurrence_payload,
+                    &[0x80],
+                    authority_observer,
+                )?;
+                authority_observation::emit_canonical_bytes(
+                    &mut occurrence_payload,
+                    &ordinal.to_le_bytes(),
+                    authority_observer,
+                )?;
                 budget.canonical_bytes(
                     StableCallableFlowOccurrenceIdentityV1::DOMAIN.len() + occurrence_payload.len(),
                 )?;
@@ -1505,6 +1896,7 @@ fn finalize_ordinary_invocation(
                     StableCallableFlowOccurrenceIdentityV1::mint(session, occurrence_payload)?;
 
                 let mut origins = origins.into_iter().collect::<Vec<_>>();
+                authority_observer.charge(AuthorityWorkV1::Ordering, origins.len())?;
                 origins.sort_by(|left, right| {
                     left.identity()
                         .canonical_bytes()
@@ -1512,7 +1904,8 @@ fn finalize_ordinary_invocation(
                 });
                 let mut previous = None::<&[u8]>;
                 for origin in &origins {
-                    origin.identity().validate()?;
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                    origin.identity().validate_observed(authority_observer)?;
                     if previous.is_some_and(|bytes| bytes >= origin.identity().canonical_bytes()) {
                         return Err(I2bOriginError::DuplicateCandidateOrigin);
                     }
@@ -1531,11 +1924,24 @@ fn finalize_ordinary_invocation(
                     previous = Some(origin.identity().canonical_bytes());
                 }
                 let mut origin_set_payload = Vec::new();
-                write_bytes(&mut origin_set_payload, occurrence.canonical_bytes())?;
-                write_bytes(&mut origin_set_payload, candidate.canonical_bytes())?;
-                write_len(&mut origin_set_payload, origins.len())?;
+                write_bytes_observed(
+                    &mut origin_set_payload,
+                    occurrence.canonical_bytes(),
+                    authority_observer,
+                )?;
+                write_bytes_observed(
+                    &mut origin_set_payload,
+                    candidate.canonical_bytes(),
+                    authority_observer,
+                )?;
+                write_len_observed(&mut origin_set_payload, origins.len(), authority_observer)?;
                 for origin in &origins {
-                    write_bytes(&mut origin_set_payload, origin.identity().canonical_bytes())?;
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                    write_bytes_observed(
+                        &mut origin_set_payload,
+                        origin.identity().canonical_bytes(),
+                        authority_observer,
+                    )?;
                 }
                 budget.canonical_bytes(
                     StableCallableCandidateOriginSetIdentityV1::DOMAIN.len()
@@ -1565,25 +1971,49 @@ fn finalize_ordinary_invocation(
             OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
         }
     };
-    let candidate_origin_declarations =
-        declarations_for_candidates(shadow, raw.callable_protocol, &candidates)?;
+    let candidate_origin_declarations = declarations_for_candidates_observed(
+        shadow,
+        raw.callable_protocol,
+        &candidates,
+        authority_observer,
+    )?;
 
     let mut payload = Vec::new();
-    write_bytes(&mut payload, owner.canonical_bytes())?;
-    write_path(&mut payload, &raw.structural_occurrence)?;
-    payload.push(protocol_use_declaration.tag());
-    write_len(&mut payload, candidate_origin_declarations.len())?;
+    write_bytes_observed(&mut payload, owner.canonical_bytes(), authority_observer)?;
+    write_path_observed(&mut payload, &raw.structural_occurrence, authority_observer)?;
+    authority_observation::emit_canonical_bytes(
+        &mut payload,
+        &[protocol_use_declaration.tag()],
+        authority_observer,
+    )?;
+    write_len_observed(
+        &mut payload,
+        candidate_origin_declarations.len(),
+        authority_observer,
+    )?;
     for declaration in candidate_origin_declarations.iter() {
-        write_bytes(&mut payload, declaration.canonical_bytes())?;
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        write_bytes_observed(
+            &mut payload,
+            declaration.canonical_bytes(),
+            authority_observer,
+        )?;
     }
-    write_bytes(&mut payload, semantic.canonical_bytes())?;
+    write_bytes_observed(&mut payload, semantic.canonical_bytes(), authority_observer)?;
     match &candidates {
-        OriginAwareCandidateKnowledgeV1::Open => payload.push(1),
+        OriginAwareCandidateKnowledgeV1::Open => {
+            authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
+        }
         OriginAwareCandidateKnowledgeV1::Closed { arms } => {
-            payload.push(2);
-            write_len(&mut payload, arms.len())?;
+            authority_observation::emit_canonical_bytes(&mut payload, &[2], authority_observer)?;
+            write_len_observed(&mut payload, arms.len(), authority_observer)?;
             for arm in arms.iter() {
-                write_bytes(&mut payload, arm.identity.canonical_bytes())?;
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                write_bytes_observed(
+                    &mut payload,
+                    arm.identity.canonical_bytes(),
+                    authority_observer,
+                )?;
             }
         }
     }
@@ -1607,10 +2037,27 @@ pub(super) fn compare_v4_projection(
     shadow: &ShadowCallableUsageAuthorityV1,
     replay: &[OriginAwareTraversalInvocationV1],
 ) -> Result<(), I2bOriginError> {
+    compare_v4_projection_observed(
+        topology,
+        shadow,
+        replay,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+pub(super) fn compare_v4_projection_observed(
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    replay: &[OriginAwareTraversalInvocationV1],
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     if topology.traversal_invocations().len() != replay.len() {
         return Err(I2bOriginError::V4ProjectionMismatch);
     }
     for invocation in replay {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let predecessor = topology
             .traversal_invocations()
             .iter()
@@ -1635,6 +2082,7 @@ pub(super) fn compare_v4_projection(
                 let mut v5_by_definition = BTreeMap::new();
                 let mut previous_v5_owner = None::<&[u8]>;
                 for (v5_position, arm) in arms.iter().enumerate() {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                     let expected_v5_ordinal = u32::try_from(v5_position)
                         .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
                     let expected_owner = shadow
@@ -1656,6 +2104,7 @@ pub(super) fn compare_v4_projection(
                 let mut seen_v4_definitions = BTreeSet::new();
                 let mut previous_v4_identity = None::<&[u8]>;
                 for (v4_position, candidate) in candidates.iter().enumerate() {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                     let expected_v4_ordinal = u32::try_from(v4_position)
                         .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
                     let v4_identity = topology
@@ -1681,15 +2130,30 @@ pub(super) fn compare_v4_projection(
 fn canonical_replay_payload(
     invocations: &[OriginAwareTraversalInvocationV1],
 ) -> Result<Vec<u8>, I2bOriginError> {
+    canonical_replay_payload_observed(invocations, &AuthorityObservationV1::disabled())
+}
+
+fn canonical_replay_payload_observed(
+    invocations: &[OriginAwareTraversalInvocationV1],
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<u8>, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut identities = invocations
         .iter()
-        .map(|invocation| invocation.identity.canonical_bytes().to_vec())
-        .collect::<Vec<_>>();
+        .map(|invocation| {
+            authority_observer
+                .copy_source_canonical_bytes(invocation.identity.canonical_bytes())
+                .map_err(I2bOriginError::from)
+        })
+        .collect::<Result<Vec<_>, I2bOriginError>>()?;
+    authority_observer.charge(AuthorityWorkV1::Ordering, identities.len())?;
     identities.sort();
     let mut payload = Vec::new();
-    write_len(&mut payload, identities.len())?;
+    write_len_observed(&mut payload, identities.len(), authority_observer)?;
     for identity in identities {
-        write_bytes(&mut payload, &identity)?;
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        write_bytes_observed(&mut payload, &identity, authority_observer)?;
     }
     Ok(payload)
 }
@@ -1698,6 +2162,16 @@ fn ordinary_call_for_occurrence<'a>(
     topology: &'a CallableTopology,
     invocation: &OriginAwareOrdinaryInvocationV1,
 ) -> Result<&'a CallableCallSite, I2bOriginError> {
+    ordinary_call_for_occurrence_observed(topology, invocation, &AuthorityObservationV1::disabled())
+}
+
+fn ordinary_call_for_occurrence_observed<'a>(
+    topology: &'a CallableTopology,
+    invocation: &OriginAwareOrdinaryInvocationV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<&'a CallableCallSite, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut matching = topology.call_sites().values().filter(|call| {
         call.owner_definition == invocation.owner_definition
             && matches!(call.edge, CallableEdge::Indirect { .. })
@@ -1724,6 +2198,22 @@ pub(super) fn compare_ordinary_v4_projection(
     shadow: &ShadowCallableUsageAuthorityV1,
     replay: &[OriginAwareOrdinaryInvocationV1],
 ) -> Result<(), I2bOriginError> {
+    compare_ordinary_v4_projection_observed(
+        topology,
+        shadow,
+        replay,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+pub(super) fn compare_ordinary_v4_projection_observed(
+    topology: &CallableTopology,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    replay: &[OriginAwareOrdinaryInvocationV1],
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let expected = topology
         .call_sites()
         .values()
@@ -1743,7 +2233,8 @@ pub(super) fn compare_ordinary_v4_projection(
         return Err(I2bOriginError::V4ProjectionMismatch);
     }
     for invocation in replay {
-        let call = ordinary_call_for_occurrence(topology, invocation)?;
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        let call = ordinary_call_for_occurrence_observed(topology, invocation, authority_observer)?;
         let CallableEdge::Indirect {
             protocol,
             closed_candidates,
@@ -1756,7 +2247,10 @@ pub(super) fn compare_ordinary_v4_projection(
             .protocols
             .get(protocol)
             .ok_or(I2bOriginError::V4ProjectionMismatch)?;
-        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+        if !authority_observer.compare_bytes(
+            semantic.canonical_bytes(),
+            invocation.semantic_protocol.canonical_bytes(),
+        )? {
             return Err(I2bOriginError::V4ProjectionMismatch);
         }
         match (closed_candidates, &invocation.candidates) {
@@ -1770,6 +2264,7 @@ pub(super) fn compare_ordinary_v4_projection(
                 let mut v5_by_definition = BTreeMap::new();
                 let mut previous_v5_owner = None::<&[u8]>;
                 for (position, arm) in arms.iter().enumerate() {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                     let ordinal = u32::try_from(position)
                         .map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
                     let owner = shadow
@@ -1789,6 +2284,7 @@ pub(super) fn compare_ordinary_v4_projection(
                 let mut previous_v4_identity = None::<&[u8]>;
                 let mut seen_v4_definitions = BTreeSet::new();
                 for definition in v4.iter().copied() {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                     let v4_identity = topology
                         .canonical_definition_identity(definition)
                         .ok_or(I2bOriginError::V4ProjectionMismatch)?
@@ -1813,8 +2309,12 @@ pub(super) fn compare_ordinary_v4_projection(
             }
         };
         if invocation.protocol_use_declaration != expected_use_declaration
-            || declarations_for_candidates(shadow, *protocol, &invocation.candidates)?
-                != invocation.candidate_origin_declarations
+            || declarations_for_candidates_observed(
+                shadow,
+                *protocol,
+                &invocation.candidates,
+                authority_observer,
+            )? != invocation.candidate_origin_declarations
         {
             return Err(I2bOriginError::V4ProjectionMismatch);
         }
@@ -1825,15 +2325,30 @@ pub(super) fn compare_ordinary_v4_projection(
 fn canonical_ordinary_replay_payload(
     invocations: &[OriginAwareOrdinaryInvocationV1],
 ) -> Result<Vec<u8>, I2bOriginError> {
+    canonical_ordinary_replay_payload_observed(invocations, &AuthorityObservationV1::disabled())
+}
+
+fn canonical_ordinary_replay_payload_observed(
+    invocations: &[OriginAwareOrdinaryInvocationV1],
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<u8>, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut identities = invocations
         .iter()
-        .map(|invocation| invocation.identity.canonical_bytes().to_vec())
-        .collect::<Vec<_>>();
+        .map(|invocation| {
+            authority_observer
+                .copy_source_canonical_bytes(invocation.identity.canonical_bytes())
+                .map_err(I2bOriginError::from)
+        })
+        .collect::<Result<Vec<_>, I2bOriginError>>()?;
+    authority_observer.charge(AuthorityWorkV1::Ordering, identities.len())?;
     identities.sort();
     let mut payload = Vec::new();
-    write_len(&mut payload, identities.len())?;
+    write_len_observed(&mut payload, identities.len(), authority_observer)?;
     for identity in identities {
-        write_bytes(&mut payload, &identity)?;
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        write_bytes_observed(&mut payload, &identity, authority_observer)?;
     }
     Ok(payload)
 }
@@ -1844,13 +2359,31 @@ fn derive_native_origin_replay_with_order(
     limits: I2bOriginLimits,
     order: TraversalOrder,
 ) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_native_origin_replay_with_order_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn derive_native_origin_replay_with_order_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let topology = module
         .callable_topology
         .as_ref()
         .ok_or(I2bOriginError::MissingTopology)?;
-    let mut identity_session = I1Session::new(I1Limits::default());
+    let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
-    let raw = replay_raw_origins(
+    let raw = replay_raw_origins_observed(
         module,
         topology,
         shadow,
@@ -1858,20 +2391,28 @@ fn derive_native_origin_replay_with_order(
         &mut budget,
         order,
         false,
+        authority_observer,
     )?;
     let mut invocations = raw
         .traversals
         .into_iter()
         .map(|invocation| {
-            finalize_invocation(invocation, shadow, &mut identity_session, &mut budget)
+            finalize_invocation_observed(
+                invocation,
+                shadow,
+                &mut identity_session,
+                &mut budget,
+                authority_observer,
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    authority_observer.charge(AuthorityWorkV1::Ordering, invocations.len())?;
     invocations.sort_by(|left, right| {
         left.identity
             .canonical_bytes()
             .cmp(right.identity.canonical_bytes())
     });
-    let payload = canonical_replay_payload(&invocations)?;
+    let payload = canonical_replay_payload_observed(&invocations, authority_observer)?;
     budget.canonical_bytes(StableCandidateOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
     let root = StableCandidateOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
     Ok(PrivateCandidateOriginReplayV1 {
@@ -1887,16 +2428,40 @@ fn derive_origin_replay_with_order(
     limits: I2bOriginLimits,
     order: TraversalOrder,
 ) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_origin_replay_with_order_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn derive_origin_replay_with_order_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     // Seal the complete V5-safe replay before consulting V4 candidate
     // knowledge.  V4 is a terminal regression oracle only: neither its
     // candidate ordinals nor its canonical definition bytes can participate
     // in occurrence, origin-set, invocation, or replay-root identity.
-    let replay = derive_native_origin_replay_with_order(module, shadow, limits, order)?;
+    let replay = derive_native_origin_replay_with_order_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        authority_observer,
+    )?;
     let topology = module
         .callable_topology
         .as_ref()
         .ok_or(I2bOriginError::MissingTopology)?;
-    compare_v4_projection(topology, shadow, &replay.invocations)?;
+    compare_v4_projection_observed(topology, shadow, &replay.invocations, authority_observer)?;
     Ok(replay)
 }
 
@@ -1944,11 +2509,22 @@ pub(super) fn derive_origin_replay(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
 ) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
-    derive_origin_replay_with_order(
+    derive_origin_replay_observed(module, shadow, &AuthorityObservationV1::disabled())
+}
+
+pub(super) fn derive_origin_replay_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    derive_origin_replay_with_order_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Forward,
+        authority_observer,
     )
 }
 
@@ -1980,27 +2556,52 @@ pub(super) fn independently_reconstruct_origin_replay(
     shadow: &ShadowCallableUsageAuthorityV1,
     stored: &PrivateCandidateOriginReplayV1,
 ) -> Result<(), I2bOriginError> {
-    let reconstructed = derive_origin_replay_with_order(
+    independently_reconstruct_origin_replay_observed(
+        module,
+        shadow,
+        stored,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+pub(super) fn independently_reconstruct_origin_replay_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateCandidateOriginReplayV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let reconstructed = derive_origin_replay_with_order_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Reverse,
+        authority_observer,
+    )?;
+    authority_observer.precharge_structural_equality(
+        stored.readiness.canonical_bytes,
+        reconstructed.readiness.canonical_bytes,
     )?;
     if stored.invocations != reconstructed.invocations
         || stored.root != reconstructed.root
-        || canonical_replay_payload(&stored.invocations)?
-            != canonical_replay_payload(&reconstructed.invocations)?
+        || canonical_replay_payload_observed(&stored.invocations, authority_observer)?
+            != canonical_replay_payload_observed(&reconstructed.invocations, authority_observer)?
     {
         return Err(I2bOriginError::ReconstructionMismatch);
     }
-    stored.root.validate()?;
+    stored.root.validate_observed(authority_observer)?;
     for invocation in &stored.invocations {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let semantic = shadow
             .semantic
             .protocols
             .get(&invocation.local_protocol)
             .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?;
-        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+        if !authority_observer.compare_bytes(
+            semantic.canonical_bytes(),
+            invocation.semantic_protocol.canonical_bytes(),
+        )? {
             return Err(I2bOriginError::CandidateFlowProtocolMismatch);
         }
     }
@@ -2016,27 +2617,52 @@ pub(super) fn independently_reconstruct_native_origin_replay(
     shadow: &ShadowCallableUsageAuthorityV1,
     stored: &PrivateCandidateOriginReplayV1,
 ) -> Result<(), I2bOriginError> {
-    let reconstructed = derive_native_origin_replay_with_order(
+    independently_reconstruct_native_origin_replay_observed(
+        module,
+        shadow,
+        stored,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+pub(super) fn independently_reconstruct_native_origin_replay_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateCandidateOriginReplayV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let reconstructed = derive_native_origin_replay_with_order_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Reverse,
+        authority_observer,
+    )?;
+    authority_observer.precharge_structural_equality(
+        stored.readiness.canonical_bytes,
+        reconstructed.readiness.canonical_bytes,
     )?;
     if stored.invocations != reconstructed.invocations
         || stored.root != reconstructed.root
-        || canonical_replay_payload(&stored.invocations)?
-            != canonical_replay_payload(&reconstructed.invocations)?
+        || canonical_replay_payload_observed(&stored.invocations, authority_observer)?
+            != canonical_replay_payload_observed(&reconstructed.invocations, authority_observer)?
     {
         return Err(I2bOriginError::ReconstructionMismatch);
     }
-    stored.root.validate()?;
+    stored.root.validate_observed(authority_observer)?;
     for invocation in &stored.invocations {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let semantic = shadow
             .semantic
             .protocols
             .get(&invocation.local_protocol)
             .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?;
-        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+        if !authority_observer.compare_bytes(
+            semantic.canonical_bytes(),
+            invocation.semantic_protocol.canonical_bytes(),
+        )? {
             return Err(I2bOriginError::CandidateFlowProtocolMismatch);
         }
     }
@@ -2049,13 +2675,31 @@ fn derive_native_ordinary_origin_replay_with_order(
     limits: I2bOriginLimits,
     order: TraversalOrder,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_native_ordinary_origin_replay_with_order_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn derive_native_ordinary_origin_replay_with_order_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let topology = module
         .callable_topology
         .as_ref()
         .ok_or(I2bOriginError::MissingTopology)?;
-    let mut identity_session = I1Session::new(I1Limits::default());
+    let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
-    let raw = replay_raw_origins(
+    let raw = replay_raw_origins_observed(
         module,
         topology,
         shadow,
@@ -2063,20 +2707,28 @@ fn derive_native_ordinary_origin_replay_with_order(
         &mut budget,
         order,
         true,
+        authority_observer,
     )?;
     let mut invocations = raw
         .ordinary
         .into_iter()
         .map(|invocation| {
-            finalize_ordinary_invocation(invocation, shadow, &mut identity_session, &mut budget)
+            finalize_ordinary_invocation_observed(
+                invocation,
+                shadow,
+                &mut identity_session,
+                &mut budget,
+                authority_observer,
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    authority_observer.charge(AuthorityWorkV1::Ordering, invocations.len())?;
     invocations.sort_by(|left, right| {
         left.identity
             .canonical_bytes()
             .cmp(right.identity.canonical_bytes())
     });
-    let payload = canonical_ordinary_replay_payload(&invocations)?;
+    let payload = canonical_ordinary_replay_payload_observed(&invocations, authority_observer)?;
     budget.canonical_bytes(StableOrdinaryOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
     let root = StableOrdinaryOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
     Ok(PrivateOrdinaryOriginReplayV1 {
@@ -2092,15 +2744,44 @@ fn derive_ordinary_origin_replay_with_order(
     limits: I2bOriginLimits,
     order: TraversalOrder,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_ordinary_origin_replay_with_order_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+fn derive_ordinary_origin_replay_with_order_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     // Seal the complete ordinary V5 replay before consulting legacy V4.
     // Candidate declarations remain plural provenance evidence and cannot be
     // promoted to the singular use-site declaration by this adapter.
-    let replay = derive_native_ordinary_origin_replay_with_order(module, shadow, limits, order)?;
+    let replay = derive_native_ordinary_origin_replay_with_order_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        authority_observer,
+    )?;
     let topology = module
         .callable_topology
         .as_ref()
         .ok_or(I2bOriginError::MissingTopology)?;
-    compare_ordinary_v4_projection(topology, shadow, &replay.invocations)?;
+    compare_ordinary_v4_projection_observed(
+        topology,
+        shadow,
+        &replay.invocations,
+        authority_observer,
+    )?;
     Ok(replay)
 }
 
@@ -2108,11 +2789,22 @@ pub(super) fn derive_ordinary_origin_replay(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
-    derive_ordinary_origin_replay_with_order(
+    derive_ordinary_origin_replay_observed(module, shadow, &AuthorityObservationV1::disabled())
+}
+
+pub(super) fn derive_ordinary_origin_replay_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    derive_ordinary_origin_replay_with_order_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Forward,
+        authority_observer,
     )
 }
 
@@ -2173,34 +2865,65 @@ pub(super) fn independently_reconstruct_ordinary_origin_replay(
     shadow: &ShadowCallableUsageAuthorityV1,
     stored: &PrivateOrdinaryOriginReplayV1,
 ) -> Result<(), I2bOriginError> {
-    let reconstructed = derive_ordinary_origin_replay_with_order(
+    independently_reconstruct_ordinary_origin_replay_observed(
+        module,
+        shadow,
+        stored,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+pub(super) fn independently_reconstruct_ordinary_origin_replay_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateOrdinaryOriginReplayV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let reconstructed = derive_ordinary_origin_replay_with_order_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Reverse,
+        authority_observer,
+    )?;
+    authority_observer.precharge_structural_equality(
+        stored.readiness.canonical_bytes,
+        reconstructed.readiness.canonical_bytes,
     )?;
     if stored.invocations != reconstructed.invocations
         || stored.root != reconstructed.root
-        || canonical_ordinary_replay_payload(&stored.invocations)?
-            != canonical_ordinary_replay_payload(&reconstructed.invocations)?
+        || canonical_ordinary_replay_payload_observed(&stored.invocations, authority_observer)?
+            != canonical_ordinary_replay_payload_observed(
+                &reconstructed.invocations,
+                authority_observer,
+            )?
     {
         return Err(I2bOriginError::ReconstructionMismatch);
     }
-    stored.root.validate()?;
+    stored.root.validate_observed(authority_observer)?;
     for invocation in &stored.invocations {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let semantic = shadow
             .semantic
             .protocols
             .get(&invocation.local_protocol)
             .ok_or(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch)?;
-        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+        if !authority_observer.compare_bytes(
+            semantic.canonical_bytes(),
+            invocation.semantic_protocol.canonical_bytes(),
+        )? {
             return Err(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch);
         }
-        invocation.identity.validate()?;
+        invocation.identity.validate_observed(authority_observer)?;
         for declaration in invocation.candidate_origin_declarations.iter() {
-            declaration.validate()?;
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            declaration.validate_observed(authority_observer)?;
         }
-        invocation.semantic_protocol.validate()?;
+        invocation
+            .semantic_protocol
+            .validate_observed(authority_observer)?;
     }
     Ok(())
 }
@@ -2213,34 +2936,65 @@ pub(super) fn independently_reconstruct_native_ordinary_origin_replay(
     shadow: &ShadowCallableUsageAuthorityV1,
     stored: &PrivateOrdinaryOriginReplayV1,
 ) -> Result<(), I2bOriginError> {
-    let reconstructed = derive_native_ordinary_origin_replay_with_order(
+    independently_reconstruct_native_ordinary_origin_replay_observed(
+        module,
+        shadow,
+        stored,
+        &AuthorityObservationV1::disabled(),
+    )
+}
+
+pub(super) fn independently_reconstruct_native_ordinary_origin_replay_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateOrdinaryOriginReplayV1,
+
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let reconstructed = derive_native_ordinary_origin_replay_with_order_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Reverse,
+        authority_observer,
+    )?;
+    authority_observer.precharge_structural_equality(
+        stored.readiness.canonical_bytes,
+        reconstructed.readiness.canonical_bytes,
     )?;
     if stored.invocations != reconstructed.invocations
         || stored.root != reconstructed.root
-        || canonical_ordinary_replay_payload(&stored.invocations)?
-            != canonical_ordinary_replay_payload(&reconstructed.invocations)?
+        || canonical_ordinary_replay_payload_observed(&stored.invocations, authority_observer)?
+            != canonical_ordinary_replay_payload_observed(
+                &reconstructed.invocations,
+                authority_observer,
+            )?
     {
         return Err(I2bOriginError::ReconstructionMismatch);
     }
-    stored.root.validate()?;
+    stored.root.validate_observed(authority_observer)?;
     for invocation in &stored.invocations {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let semantic = shadow
             .semantic
             .protocols
             .get(&invocation.local_protocol)
             .ok_or(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch)?;
-        if semantic.canonical_bytes() != invocation.semantic_protocol.canonical_bytes() {
+        if !authority_observer.compare_bytes(
+            semantic.canonical_bytes(),
+            invocation.semantic_protocol.canonical_bytes(),
+        )? {
             return Err(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch);
         }
-        invocation.identity.validate()?;
+        invocation.identity.validate_observed(authority_observer)?;
         for declaration in invocation.candidate_origin_declarations.iter() {
-            declaration.validate()?;
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            declaration.validate_observed(authority_observer)?;
         }
-        invocation.semantic_protocol.validate()?;
+        invocation
+            .semantic_protocol
+            .validate_observed(authority_observer)?;
     }
     Ok(())
 }

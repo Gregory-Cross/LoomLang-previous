@@ -310,7 +310,9 @@ pub fn validate_operational_reassociation(
     }
 
     let ResolvedOperation::Intrinsic {
-        primitive, arity, ..
+        primitive,
+        signature,
+        arity,
     } = operation
     else {
         return Err(ReassociationAuthorizationError::UnsupportedOperation);
@@ -323,6 +325,7 @@ pub fn validate_operational_reassociation(
     {
         return Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch);
     }
+    validate_wrapping_i64_intrinsic_signature(carrier, signature, structures)?;
 
     let (model_fingerprint, evidence_fingerprint) =
         algebraic_fingerprints(&candidate, algebra, structures)?;
@@ -344,6 +347,34 @@ const fn is_supported_wrapping_associative_primitive(primitive: PrimitiveId) -> 
         primitive,
         PrimitiveId::I64AddWrapping | PrimitiveId::I64MulWrapping
     )
+}
+
+fn validate_wrapping_i64_intrinsic_signature(
+    carrier: crate::pcg::ids::StructureId,
+    signature: &crate::lir::types::ConcreteMorphismSignature,
+    structures: &StructureGraph,
+) -> Result<(), ReassociationAuthorizationError> {
+    use crate::structure_graph::ConcreteStructure;
+    validate_wrapping_i64_carrier(carrier, structures)?;
+    let Some(ConcreteStructure::Scalar(carrier_scalar)) = structures.nodes.get(carrier) else {
+        return Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch);
+    };
+    let Some(ConcreteStructure::Product { fields }) = structures.nodes.get(signature.source) else {
+        return Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch);
+    };
+    // The allowed carrier is scalar: compare exact structure, not arena IDs or
+    // digest equality. Equivalent separately allocated nodes remain valid.
+    let same_scalar = |id| {
+        matches!(structures.nodes.get(id),
+        Some(ConcreteStructure::Scalar(actual)) if actual == carrier_scalar)
+    };
+    if fields.len() != 2
+        || !fields.iter().copied().all(same_scalar)
+        || !same_scalar(signature.target)
+    {
+        return Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch);
+    }
+    Ok(())
 }
 
 pub fn fingerprint_operational_evidence(
@@ -450,7 +481,9 @@ pub fn validate_wrapping_i64_carrier(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compiler::evidence::register_initial_i64_models;
+    use crate::compiler::evidence::{
+        AlgebraicTheory, EvidenceStatus, TheoryLaw, TheoryOperation, register_initial_i64_models,
+    };
     use crate::lir::types::ConcreteMorphismSignature;
     use crate::pcg::ids::StructureId;
     use crate::structure_graph::ConcreteStructure;
@@ -517,6 +550,186 @@ mod tests {
             ownership_behavior: ReassociationOwnershipBehavior::OwnershipNeutral,
             floating_policy_requirement: FloatingPointOptimizationPolicyRequirement::NONE,
             active_floating_policy: FloatingPointOptimizationPolicy::STRICT_IEEE,
+        }
+    }
+
+    fn custom_fixture(
+        carrier_scalar: ScalarStructure,
+        source_fields: &[ScalarStructure],
+        product_source: bool,
+        target_scalar: ScalarStructure,
+        primitive: PrimitiveId,
+    ) -> (
+        EvidenceRegistry,
+        StructureGraph,
+        OperationalReassociationEvidence,
+    ) {
+        let mut structures = StructureGraph::new();
+        // Equal structures intentionally have distinct arena identities.
+        let carrier = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(carrier_scalar));
+        let source = if product_source {
+            let fields = source_fields
+                .iter()
+                .cloned()
+                .map(|scalar| structures.nodes.push(ConcreteStructure::Scalar(scalar)))
+                .collect();
+            structures.nodes.push(ConcreteStructure::Product { fields })
+        } else {
+            structures
+                .nodes
+                .push(ConcreteStructure::Scalar(source_fields[0].clone()))
+        };
+        let target = structures
+            .nodes
+            .push(ConcreteStructure::Scalar(target_scalar));
+        let signature = ConcreteMorphismSignature { source, target };
+        let mut registry = EvidenceRegistry::new();
+        let theory = registry.register_theory(AlgebraicTheory {
+            name: "ForgedMonoid".into(),
+            sort_count: 1,
+            operations: Box::new([TheoryOperation {
+                name: "combine".into(),
+                signature: signature.clone(),
+            }]),
+            laws: Box::new([TheoryLaw {
+                name: "associative".into(),
+            }]),
+        });
+        let model = registry
+            .register_model(
+                "ForgedModel",
+                theory,
+                Box::new([carrier]),
+                Box::new([ResolvedOperation::Intrinsic {
+                    primitive,
+                    signature,
+                    arity: 2,
+                }]),
+                true,
+                EvidenceStatus::TrustedBuiltin,
+            )
+            .unwrap();
+        let registered = registry.model(model).unwrap();
+        let candidate = valid_candidate(
+            &registry,
+            &structures,
+            model,
+            registered.evidence,
+            registered.operations[0].clone(),
+        );
+        (registry, structures, candidate)
+    }
+
+    #[test]
+    fn forged_carrier_and_intrinsic_signature_are_rejected() {
+        for (carrier, signature_scalar) in [
+            (ScalarStructure::Bool, ScalarStructure::Bool),
+            (ScalarStructure::I64, ScalarStructure::Bool),
+        ] {
+            let fields = [signature_scalar.clone(), signature_scalar.clone()];
+            let (algebra, structures, candidate) = custom_fixture(
+                carrier,
+                &fields,
+                true,
+                signature_scalar,
+                PrimitiveId::I64AddWrapping,
+            );
+            assert_eq!(
+                OperationalReassociationEvidenceRegistry::new().register_validated(
+                    candidate,
+                    &algebra,
+                    &structures
+                ),
+                Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn equivalent_distinct_i64_signature_nodes_are_accepted() {
+        for scalar in [ScalarStructure::I64, ScalarStructure::MachineI64] {
+            for primitive in [PrimitiveId::I64AddWrapping, PrimitiveId::I64MulWrapping] {
+                let (algebra, structures, candidate) = custom_fixture(
+                    scalar.clone(),
+                    &[scalar.clone(), scalar.clone()],
+                    true,
+                    scalar.clone(),
+                    primitive,
+                );
+                let carrier = algebra.model(candidate.model).unwrap().sort_mapping[0];
+                let ResolvedOperation::Intrinsic { signature, .. } = &candidate.operation else {
+                    unreachable!()
+                };
+                let ConcreteStructure::Product { fields } = &structures.nodes[signature.source]
+                else {
+                    unreachable!()
+                };
+                assert_ne!(signature.target, carrier);
+                assert!(
+                    fields
+                        .iter()
+                        .all(|f| *f != carrier && *f != signature.target)
+                );
+                assert!(
+                    OperationalReassociationEvidenceRegistry::new()
+                        .register_validated(candidate, &algebra, &structures)
+                        .is_ok()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_wrapping_i64_signatures_are_rejected() {
+        use ScalarStructure::{Bool, I64, MachineI64};
+        for (fields, product, target) in [
+            (vec![I64, I64], true, Bool),
+            (vec![I64], true, I64),
+            (vec![], true, I64),
+            (vec![I64, I64, I64], true, I64),
+            (vec![I64], false, I64),
+            (vec![Bool, I64], true, I64),
+            (vec![I64, Bool], true, I64),
+            (vec![MachineI64, I64], true, I64),
+        ] {
+            let (algebra, structures, candidate) =
+                custom_fixture(I64, &fields, product, target, PrimitiveId::I64AddWrapping);
+            assert_eq!(
+                OperationalReassociationEvidenceRegistry::new().register_validated(
+                    candidate,
+                    &algebra,
+                    &structures
+                ),
+                Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn checked_and_saturating_add_mul_fail_through_registration() {
+        for primitive in [
+            PrimitiveId::I64AddChecked,
+            PrimitiveId::I64AddSaturating,
+            PrimitiveId::I64MulChecked,
+            PrimitiveId::I64MulSaturating,
+        ] {
+            let (algebra, structures, candidate) = custom_fixture(
+                ScalarStructure::I64,
+                &[ScalarStructure::I64, ScalarStructure::I64],
+                true,
+                ScalarStructure::I64,
+                primitive,
+            );
+            assert_eq!(
+                OperationalReassociationEvidenceRegistry::new().register_validated(
+                    candidate,
+                    &algebra,
+                    &structures
+                ),
+                Err(ReassociationAuthorizationError::UnsupportedOperation)
+            );
         }
     }
 

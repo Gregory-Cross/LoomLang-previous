@@ -28,7 +28,18 @@ carries checked metric-law evidence.
 
 ## Authority boundary
 
-The production pipeline remains SurfaceGraph through MonoCat, representation,
-ownership, storage, LIR, and native lowering. LoomLab records research events
-and cannot authorize a production rewrite without the compiler's existing
-proof and evidence boundary.
+The intended compiler journey continues from SurfaceGraph through MonoCat,
+representation, ownership, storage, LIR, and native lowering. This is not a
+claim that today's production entry point reaches every stage. Consult the
+[pinned implementation baseline](../../spec/drafts/specification-suite/implementation-baseline.md)
+and active lane authority for the established stopping point. LoomLab cannot
+authorize a production rewrite without the existing proof/evidence boundary.
+
+## CORE9 research connection
+
+The [recovery companion](../recovery/recovery-to-target-design.md) connects this
+pilot to structural discovery, constructive reformulation, boundary composition
+and learned vocabularies. These are proposed extensions, not a pilot rerun.
+Documents 01–05 retain their historical experiment scopes and results; this
+editorial increment does not revalidate those results against current source
+or advance a gate.

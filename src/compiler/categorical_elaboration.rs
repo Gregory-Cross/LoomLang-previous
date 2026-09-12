@@ -3,6 +3,7 @@ use crate::pcg::arena::{BoundGraph, CatGraph, SourceAnchor};
 use crate::pcg::bound_node::BoundNode;
 use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{BoundId, CatId};
+use crate::pcg::primitive::PrimitiveId;
 use crate::pcg::types::Intrinsic;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
@@ -618,14 +619,7 @@ impl<'a> ElabCtx<'a> {
             }),
 
             BoundNode::HIR(intrinsic) => {
-                let mut res = if matches!(intrinsic, Intrinsic::Inl) {
-                    self.add_cat(CatNode::Inl, anchor.clone())
-                } else if matches!(intrinsic, Intrinsic::Inr) {
-                    self.add_cat(CatNode::Inr, anchor.clone())
-                } else {
-                    let (name, arity) = intrinsic_info(&intrinsic);
-                    self.add_cat(CatNode::Primitive { name, arity }, anchor.clone())
-                };
+                let mut res = self.add_cat(intrinsic_node(&intrinsic), anchor.clone());
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
@@ -984,49 +978,62 @@ impl<'a> ElabCtx<'a> {
         }
     }
 }
-fn intrinsic_info(intrinsic: &Intrinsic) -> (String, usize) {
-    match intrinsic {
-        Intrinsic::AddChecked => ("add_checked".into(), 2),
-        Intrinsic::AddWrapping => ("add_wrapping".into(), 2),
-        Intrinsic::AddSaturating => ("add_saturating".into(), 2),
-        Intrinsic::SubChecked => ("sub_checked".into(), 2),
-        Intrinsic::SubWrapping => ("sub_wrapping".into(), 2),
-        Intrinsic::SubSaturating => ("sub_saturating".into(), 2),
-        Intrinsic::MulChecked => ("mul_checked".into(), 2),
-        Intrinsic::MulWrapping => ("mul_wrapping".into(), 2),
-        Intrinsic::MulSaturating => ("mul_saturating".into(), 2),
-        Intrinsic::NegChecked => ("neg_checked".into(), 1),
-        Intrinsic::NegWrapping => ("neg_wrapping".into(), 1),
-        Intrinsic::NegSaturating => ("neg_saturating".into(), 1),
-        Intrinsic::DivChecked => ("div_checked".into(), 2),
-        Intrinsic::ModChecked => ("mod_checked".into(), 2),
-        Intrinsic::ShiftLeftChecked => ("shl_checked".into(), 2),
-        Intrinsic::ShiftRightChecked => ("shr_checked".into(), 2),
-        Intrinsic::Eq => ("eq".into(), 2),
-        Intrinsic::Neq => ("neq".into(), 2),
-        Intrinsic::Lt => ("lt".into(), 2),
-        Intrinsic::Lte => ("lte".into(), 2),
-        Intrinsic::Gt => ("gt".into(), 2),
-        Intrinsic::Gte => ("gte".into(), 2),
-        Intrinsic::And => ("and".into(), 2),
-        Intrinsic::Or => ("or".into(), 2),
-        Intrinsic::Not => ("not".into(), 1),
-        Intrinsic::TupleNew => ("tuple_new".into(), 0),
-        Intrinsic::TupleGet => ("tuple_get".into(), 2),
-        Intrinsic::TupleSet => ("tuple_set".into(), 3),
-        Intrinsic::IsVariant => ("is_variant".into(), 2),
-        Intrinsic::GetField => ("get_field".into(), 2),
-        Intrinsic::Panic => ("panic".into(), 1),
-        Intrinsic::Print => ("print".into(), 1),
-        Intrinsic::Inl => ("inl".into(), 1),
-        Intrinsic::Inr => ("inr".into(), 1),
+fn intrinsic_node(intrinsic: &Intrinsic) -> CatNode {
+    let legacy = |name: &str, arity| CatNode::Primitive {
+        name: name.into(),
+        arity,
+    };
+    let primitive = match intrinsic {
+        Intrinsic::AddChecked => PrimitiveId::I64AddChecked,
+        Intrinsic::AddWrapping => PrimitiveId::I64AddWrapping,
+        Intrinsic::AddSaturating => PrimitiveId::I64AddSaturating,
+        Intrinsic::SubChecked => PrimitiveId::I64SubChecked,
+        Intrinsic::SubWrapping => PrimitiveId::I64SubWrapping,
+        Intrinsic::SubSaturating => PrimitiveId::I64SubSaturating,
+        Intrinsic::MulChecked => PrimitiveId::I64MulChecked,
+        Intrinsic::MulWrapping => PrimitiveId::I64MulWrapping,
+        Intrinsic::MulSaturating => PrimitiveId::I64MulSaturating,
+        Intrinsic::NegChecked => PrimitiveId::I64NegChecked,
+        Intrinsic::NegWrapping => PrimitiveId::I64NegWrapping,
+        Intrinsic::NegSaturating => PrimitiveId::I64NegSaturating,
+        Intrinsic::DivChecked => PrimitiveId::I64DivChecked,
+        Intrinsic::ModChecked => PrimitiveId::I64ModChecked,
+        Intrinsic::ShiftLeftChecked => PrimitiveId::I64ShiftLeftChecked,
+        Intrinsic::ShiftRightChecked => PrimitiveId::I64ShiftRightChecked,
+        Intrinsic::Eq => PrimitiveId::I64Eq,
+        Intrinsic::Neq => PrimitiveId::I64Ne,
+        Intrinsic::Lt => PrimitiveId::I64Lt,
+        Intrinsic::Lte => PrimitiveId::I64Le,
+        Intrinsic::Gt => PrimitiveId::I64Gt,
+        Intrinsic::Gte => PrimitiveId::I64Ge,
+        Intrinsic::And => PrimitiveId::BoolAnd,
+        Intrinsic::Or => PrimitiveId::BoolOr,
+        Intrinsic::Not => PrimitiveId::BoolNot,
+        // These retain their legacy names and fail only if monomorphization
+        // reaches them. Elaboration does not introduce new rejection behavior.
+        Intrinsic::TupleNew => return legacy("tuple_new", 0),
+        Intrinsic::TupleGet => return legacy("tuple_get", 2),
+        Intrinsic::TupleSet => return legacy("tuple_set", 3),
+        Intrinsic::IsVariant => return legacy("is_variant", 2),
+        Intrinsic::GetField => return legacy("get_field", 2),
+        Intrinsic::Panic => return legacy("panic", 1),
+        Intrinsic::Print => return legacy("print", 1),
+        Intrinsic::Inl => return CatNode::Inl,
+        Intrinsic::Inr => return CatNode::Inr,
+    };
+    CatNode::ResolvedPrimitive {
+        primitive,
+        arity: primitive.semantic_arity(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler::monomorphization::Monomorphizer;
+    use crate::pcg::mono_cat_node::MonoCatNode;
     use crate::pcg::types::{DelimiterPair, EscapeAnalysis};
+    use crate::structure_graph::StructureGraph;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     fn add(graph: &mut BoundGraph, node: BoundNode) -> BoundId {
@@ -1045,6 +1052,212 @@ mod tests {
 
     fn contains_node(graph: &CatGraph, predicate: impl Fn(&CatNode) -> bool) -> bool {
         graph.nodes.values().any(predicate)
+    }
+
+    #[test]
+    fn supported_scalar_hir_preserves_exact_typed_identity_through_monomorphization() {
+        // Independent expectations: do not derive the expected ID or arity from
+        // intrinsic_node, source spellings or PrimitiveId::semantic_arity.
+        let cases = [
+            (Intrinsic::AddChecked, PrimitiveId::I64AddChecked, 2),
+            (Intrinsic::AddWrapping, PrimitiveId::I64AddWrapping, 2),
+            (Intrinsic::AddSaturating, PrimitiveId::I64AddSaturating, 2),
+            (Intrinsic::SubChecked, PrimitiveId::I64SubChecked, 2),
+            (Intrinsic::SubWrapping, PrimitiveId::I64SubWrapping, 2),
+            (Intrinsic::SubSaturating, PrimitiveId::I64SubSaturating, 2),
+            (Intrinsic::MulChecked, PrimitiveId::I64MulChecked, 2),
+            (Intrinsic::MulWrapping, PrimitiveId::I64MulWrapping, 2),
+            (Intrinsic::MulSaturating, PrimitiveId::I64MulSaturating, 2),
+            (Intrinsic::NegChecked, PrimitiveId::I64NegChecked, 1),
+            (Intrinsic::NegWrapping, PrimitiveId::I64NegWrapping, 1),
+            (Intrinsic::NegSaturating, PrimitiveId::I64NegSaturating, 1),
+            (Intrinsic::DivChecked, PrimitiveId::I64DivChecked, 2),
+            (Intrinsic::ModChecked, PrimitiveId::I64ModChecked, 2),
+            (
+                Intrinsic::ShiftLeftChecked,
+                PrimitiveId::I64ShiftLeftChecked,
+                2,
+            ),
+            (
+                Intrinsic::ShiftRightChecked,
+                PrimitiveId::I64ShiftRightChecked,
+                2,
+            ),
+            (Intrinsic::Eq, PrimitiveId::I64Eq, 2),
+            (Intrinsic::Neq, PrimitiveId::I64Ne, 2),
+            (Intrinsic::Lt, PrimitiveId::I64Lt, 2),
+            (Intrinsic::Lte, PrimitiveId::I64Le, 2),
+            (Intrinsic::Gt, PrimitiveId::I64Gt, 2),
+            (Intrinsic::Gte, PrimitiveId::I64Ge, 2),
+            (Intrinsic::And, PrimitiveId::BoolAnd, 2),
+            (Intrinsic::Or, PrimitiveId::BoolOr, 2),
+            (Intrinsic::Not, PrimitiveId::BoolNot, 1),
+        ];
+        assert_eq!(cases.len(), 25);
+        let mut observed = std::collections::BTreeSet::new();
+        for (intrinsic, expected, arity) in cases {
+            let mut graph = BoundGraph::new();
+            root(&mut graph, BoundNode::HIR(intrinsic.clone()));
+            let elaborated = elaborate(&graph).unwrap();
+            assert_eq!(
+                cat(&elaborated, elaborated.roots[0]),
+                &CatNode::ResolvedPrimitive {
+                    primitive: expected,
+                    arity
+                },
+                "{intrinsic:?}"
+            );
+            let program = Monomorphizer::new()
+                .monomorphize(&elaborated, StructureGraph::new())
+                .unwrap();
+            let module = program.module();
+            assert_eq!(
+                module.graph.get_node(module.graph.roots[0]),
+                Some(&MonoCatNode::CatPrimitive {
+                    primitive: expected,
+                    arity
+                }),
+                "{intrinsic:?}"
+            );
+            let MonoCatNode::CatPrimitive { primitive, .. } =
+                module.graph.nodes[module.graph.roots[0]]
+            else {
+                panic!("supported HIR did not remain a primitive")
+            };
+            observed.insert(primitive);
+        }
+        // In particular, checked/wrapping/saturating families cannot collapse.
+        assert_eq!(observed.len(), 25);
+    }
+
+    #[test]
+    fn unsupported_hir_keeps_legacy_names_and_rejects_only_at_monomorphization() {
+        for (intrinsic, name, arity) in [
+            (Intrinsic::TupleNew, "tuple_new", 0),
+            (Intrinsic::TupleGet, "tuple_get", 2),
+            (Intrinsic::TupleSet, "tuple_set", 3),
+            (Intrinsic::IsVariant, "is_variant", 2),
+            (Intrinsic::GetField, "get_field", 2),
+            (Intrinsic::Panic, "panic", 1),
+            (Intrinsic::Print, "print", 1),
+        ] {
+            let mut graph = BoundGraph::new();
+            root(&mut graph, BoundNode::Literal("42".into()));
+            let unsupported = add(&mut graph, BoundNode::HIR(intrinsic));
+            let unreachable = elaborate(&graph).unwrap();
+            assert!(!contains_node(&unreachable, |node| matches!(
+                node,
+                CatNode::Primitive { .. }
+            )));
+            assert!(
+                Monomorphizer::new()
+                    .monomorphize(&unreachable, StructureGraph::new())
+                    .is_ok()
+            );
+
+            graph.mark_as_root(unsupported);
+            let elaborated = elaborate(&graph).expect("legacy HIR still elaborates");
+            assert_eq!(
+                cat(&elaborated, *elaborated.roots.last().unwrap()),
+                &CatNode::Primitive {
+                    name: name.into(),
+                    arity
+                }
+            );
+            let error = Monomorphizer::new()
+                .monomorphize(&elaborated, StructureGraph::new())
+                .err()
+                .expect("reachable unsupported HIR must fail at monomorphization");
+            assert_eq!(error.to_string(), format!("unknown primitive '{name}'"));
+        }
+    }
+
+    #[test]
+    fn sum_intrinsics_remain_structural_through_monomorphization() {
+        for (intrinsic, expected_cat, expected_mono) in [
+            (Intrinsic::Inl, CatNode::Inl, MonoCatNode::CatInl),
+            (Intrinsic::Inr, CatNode::Inr, MonoCatNode::CatInr),
+        ] {
+            let mut graph = BoundGraph::new();
+            root(&mut graph, BoundNode::HIR(intrinsic));
+            let elaborated = elaborate(&graph).unwrap();
+            assert_eq!(cat(&elaborated, elaborated.roots[0]), &expected_cat);
+            let program = Monomorphizer::new()
+                .monomorphize(&elaborated, StructureGraph::new())
+                .unwrap();
+            let module = program.module();
+            assert_eq!(
+                module.graph.get_node(module.graph.roots[0]),
+                Some(&expected_mono)
+            );
+        }
+    }
+
+    #[test]
+    fn constructor_primitives_preserve_legacy_aliases_and_unknown_rejection() {
+        for (name, expected) in [
+            ("add", Some(PrimitiveId::I64AddChecked)),
+            ("add_checked", Some(PrimitiveId::I64AddChecked)),
+            ("add_wrapping", Some(PrimitiveId::I64AddWrapping)),
+            ("add_saturating", Some(PrimitiveId::I64AddSaturating)),
+            ("div", Some(PrimitiveId::I64DivChecked)),
+            ("mod", Some(PrimitiveId::I64ModChecked)),
+            ("Pair", None),
+        ] {
+            let mut graph = BoundGraph::new();
+            let one = root(&mut graph, BoundNode::Literal("1".into()));
+            let two = add(&mut graph, BoundNode::Literal("2".into()));
+            let constructor = add(
+                &mut graph,
+                BoundNode::Constructor {
+                    name: name.into(),
+                    fields: smallvec::smallvec![one, two],
+                },
+            );
+            let unreachable = elaborate(&graph).unwrap();
+            assert!(
+                Monomorphizer::new()
+                    .monomorphize(&unreachable, StructureGraph::new())
+                    .is_ok()
+            );
+
+            graph.mark_as_root(constructor);
+            let elaborated = elaborate(&graph).expect("legacy constructor still elaborates");
+            let CatNode::Compose { outer, .. } =
+                cat(&elaborated, *elaborated.roots.last().unwrap())
+            else {
+                panic!("nonempty constructor must remain a composed legacy primitive")
+            };
+            assert_eq!(
+                cat(&elaborated, *outer),
+                &CatNode::Primitive {
+                    name: name.into(),
+                    arity: 2
+                }
+            );
+            let result = Monomorphizer::new().monomorphize(&elaborated, StructureGraph::new());
+            if let Some(primitive) = expected {
+                let program = result.unwrap();
+                let module = program.module();
+                let MonoCatNode::CatCompose { outer, .. } =
+                    module.graph.nodes[*module.graph.roots.last().unwrap()]
+                else {
+                    panic!("constructor composition changed")
+                };
+                assert_eq!(
+                    module.graph.get_node(outer),
+                    Some(&MonoCatNode::CatPrimitive {
+                        primitive,
+                        arity: 2
+                    })
+                );
+            } else {
+                let error = result
+                    .err()
+                    .expect("unknown reachable constructor must fail");
+                assert_eq!(error.to_string(), "unknown primitive 'Pair'");
+            }
+        }
     }
 
     #[test]
@@ -1099,7 +1312,10 @@ mod tests {
         );
         assert!(contains_node(&elaborated, |node| matches!(
             node,
-            CatNode::Primitive { name, arity } if name == "add_checked" && *arity == 2
+            CatNode::ResolvedPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: 2,
+            }
         )));
 
         let mut structural = CatGraph::new();

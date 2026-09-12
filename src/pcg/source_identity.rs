@@ -9,6 +9,45 @@ use crate::pcg::ids::DefId;
 use crate::pcg::module::MonoCatModule;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Nonsemantic observation events for the private I2-P-A resource proof.
+///
+/// The source-identity layer owns this neutral vocabulary so frozen I2A never
+/// depends on I2-P-A readiness, identity, limit, or error types. The observed
+/// entry point below is private to the crate; the ordinary frozen entry point
+/// remains unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceIdentityObservationV1 {
+    RecordVisit,
+    CanonicalByteRead,
+    CanonicalByteWrite,
+    Operation,
+    Ordering,
+    RecordReservation,
+}
+
+#[derive(Debug)]
+pub(crate) enum ObservedSourceIdentityErrorV1 {
+    Semantic(SourceIdentityError),
+    ObservationInterrupted,
+}
+
+impl From<SourceIdentityError> for ObservedSourceIdentityErrorV1 {
+    fn from(error: SourceIdentityError) -> Self {
+        Self::Semantic(error)
+    }
+}
+
+type SourceIdentityObserverV1<'a> =
+    dyn FnMut(SourceIdentityObservationV1, usize) -> Result<(), ()> + 'a;
+
+fn observe_source_identity(
+    observer: &mut SourceIdentityObserverV1<'_>,
+    event: SourceIdentityObservationV1,
+    amount: usize,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    observer(event, amount).map_err(|()| ObservedSourceIdentityErrorV1::ObservationInterrupted)
+}
+
 const MAX_SOURCE_UNITS: usize = 16_384;
 const MAX_IMPORT_EDGES: usize = 65_536;
 const MAX_DECLARATIONS: usize = 65_536;
@@ -74,6 +113,66 @@ fn write_segments(bytes: &mut Vec<u8>, segments: &[String]) -> Result<(), Source
     Ok(())
 }
 
+fn write_len_observed(
+    bytes: &mut Vec<u8>,
+    value: usize,
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    observe_source_identity(
+        observer,
+        SourceIdentityObservationV1::CanonicalByteWrite,
+        std::mem::size_of::<u64>(),
+    )?;
+    write_len(bytes, value).map_err(Into::into)
+}
+
+fn write_bytes_observed(
+    bytes: &mut Vec<u8>,
+    value: &[u8],
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    observe_source_identity(
+        observer,
+        SourceIdentityObservationV1::CanonicalByteRead,
+        value.len(),
+    )?;
+    write_len_observed(bytes, value.len(), observer)?;
+    observe_source_identity(
+        observer,
+        SourceIdentityObservationV1::CanonicalByteWrite,
+        value.len(),
+    )?;
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+fn emit_bytes_observed(
+    bytes: &mut Vec<u8>,
+    value: &[u8],
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    observe_source_identity(
+        observer,
+        SourceIdentityObservationV1::CanonicalByteWrite,
+        value.len(),
+    )?;
+    bytes.extend_from_slice(value);
+    Ok(())
+}
+
+fn write_segments_observed(
+    bytes: &mut Vec<u8>,
+    segments: &[String],
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    write_len_observed(bytes, segments.len(), observer)?;
+    for segment in segments {
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+        write_bytes_observed(bytes, segment.as_bytes(), observer)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct StableIdentityV1 {
     bytes: Box<[u8]>,
@@ -115,6 +214,42 @@ impl StableIdentityV1 {
             return Err(SourceIdentityError::CorruptStoredIdentity);
         }
         Ok(())
+    }
+
+    fn mint_observed(
+        domain: &[u8],
+        payload: Vec<u8>,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        let output_len = domain
+            .len()
+            .checked_add(payload.len())
+            .ok_or(SourceIdentityError::CanonicalLengthOverflow)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            output_len,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            output_len,
+        )?;
+        Self::mint(domain, payload).map_err(Into::into)
+    }
+
+    fn validate_observed(
+        &self,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<(), ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            self.bytes.len(),
+        )?;
+        self.validate().map_err(Into::into)
     }
 }
 
@@ -401,6 +536,282 @@ impl SourceCompilationIdentityContextV1 {
                 .chain(self.unit_identities.values().map(|identity| &identity.0)),
         )
     }
+
+    fn new_observed(
+        namespace_segments: Vec<String>,
+        entry_unit: Vec<String>,
+        import_mappings: Vec<SourceImportIdentityMappingV1>,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        validate_segments("source namespace", &namespace_segments)?;
+        let entry_unit = LogicalSourceUnitCoordinateV1::new(entry_unit)?;
+        if import_mappings.len() > MAX_IMPORT_EDGES {
+            return Err(SourceIdentityError::ResourceLimitExceeded {
+                resource: "import edges",
+                limit: MAX_IMPORT_EDGES,
+            }
+            .into());
+        }
+
+        let mut namespace_payload = Vec::new();
+        emit_bytes_observed(&mut namespace_payload, &[1], observer)?;
+        write_segments_observed(&mut namespace_payload, &namespace_segments, observer)?;
+        let namespace_identity = StableSourceNamespaceIdentityV1(StableIdentityV1::mint_observed(
+            NAMESPACE_DOMAIN,
+            namespace_payload,
+            observer,
+        )?);
+
+        let mut imports = BTreeMap::new();
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+        let mut units = BTreeSet::from([entry_unit.clone()]);
+        for mapping in import_mappings {
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+            let edge = ImportEdgeCoordinateV1 {
+                importing_unit: mapping.importing_unit.clone(),
+                import_segments: mapping.import_segments,
+            };
+            observe_source_identity(observer, SourceIdentityObservationV1::Ordering, 1)?;
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+            if imports
+                .insert(edge.clone(), mapping.imported_unit.clone())
+                .is_some()
+            {
+                return Err(SourceIdentityError::DuplicateImportEdge {
+                    importing_unit: edge.importing_unit,
+                    import_segments: edge.import_segments,
+                }
+                .into());
+            }
+            observe_source_identity(observer, SourceIdentityObservationV1::Ordering, 2)?;
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 2)?;
+            units.insert(mapping.importing_unit);
+            units.insert(mapping.imported_unit);
+        }
+        if units.len() > MAX_SOURCE_UNITS {
+            return Err(SourceIdentityError::ResourceLimitExceeded {
+                resource: "source units",
+                limit: MAX_SOURCE_UNITS,
+            }
+            .into());
+        }
+
+        let mut unit_identities = BTreeMap::new();
+        for unit in units {
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+            let mut payload = Vec::new();
+            emit_bytes_observed(&mut payload, &[1], observer)?;
+            write_bytes_observed(&mut payload, namespace_identity.canonical_bytes(), observer)?;
+            write_segments_observed(&mut payload, unit.segments(), observer)?;
+            let identity = StableSourceCompilationUnitIdentityV1(StableIdentityV1::mint_observed(
+                UNIT_DOMAIN,
+                payload,
+                observer,
+            )?);
+            observe_source_identity(observer, SourceIdentityObservationV1::Ordering, 1)?;
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+            unit_identities.insert(unit, identity);
+        }
+        let entry_identity = unit_identities
+            .get(&entry_unit)
+            .expect("entry unit was inserted");
+        let mut scope_payload = Vec::new();
+        emit_bytes_observed(&mut scope_payload, &[1], observer)?;
+        write_bytes_observed(
+            &mut scope_payload,
+            namespace_identity.canonical_bytes(),
+            observer,
+        )?;
+        write_bytes_observed(
+            &mut scope_payload,
+            entry_identity.canonical_bytes(),
+            observer,
+        )?;
+        let binding_scope_identity = StableBindingScopeIdentityV1(StableIdentityV1::mint_observed(
+            BINDING_SCOPE_DOMAIN,
+            scope_payload,
+            observer,
+        )?);
+
+        let mut context_payload = Vec::new();
+        emit_bytes_observed(&mut context_payload, &[1], observer)?;
+        write_bytes_observed(
+            &mut context_payload,
+            namespace_identity.canonical_bytes(),
+            observer,
+        )?;
+        write_segments_observed(&mut context_payload, entry_unit.segments(), observer)?;
+        write_len_observed(&mut context_payload, imports.len(), observer)?;
+        for (edge, imported) in &imports {
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+            write_segments_observed(
+                &mut context_payload,
+                edge.importing_unit.segments(),
+                observer,
+            )?;
+            write_segments_observed(&mut context_payload, &edge.import_segments, observer)?;
+            write_segments_observed(&mut context_payload, imported.segments(), observer)?;
+        }
+        let identity = StableIdentityV1::mint_observed(CONTEXT_DOMAIN, context_payload, observer)?;
+
+        let context = Self {
+            namespace_segments: namespace_segments.into_boxed_slice(),
+            entry_unit,
+            imports,
+            unit_identities,
+            namespace_identity,
+            binding_scope_identity,
+            identity,
+        };
+        let canonical_bytes = context.unit_identities.values().try_fold(
+            context
+                .identity
+                .canonical_bytes()
+                .len()
+                .checked_add(context.namespace_identity.canonical_bytes().len())
+                .and_then(|value| {
+                    value.checked_add(context.binding_scope_identity.canonical_bytes().len())
+                })
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+            |total, identity| {
+                total
+                    .checked_add(identity.canonical_bytes().len())
+                    .ok_or(SourceIdentityError::ResourceCounterOverflow)
+            },
+        )?;
+        enforce_limit("canonical bytes", canonical_bytes, MAX_CANONICAL_BYTES)?;
+        let aggregate_work = canonical_bytes
+            .checked_add(context.imports.len())
+            .and_then(|value| value.checked_add(context.unit_identities.len()))
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        enforce_limit(
+            "aggregate source identity work",
+            aggregate_work,
+            MAX_AGGREGATE_WORK,
+        )?;
+        Ok(context)
+    }
+
+    fn validate_observed(
+        &self,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<(), ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        self.identity.validate_observed(observer)?;
+        self.namespace_identity.0.validate_observed(observer)?;
+        self.binding_scope_identity.0.validate_observed(observer)?;
+        for identity in self.unit_identities.values() {
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+            identity.0.validate_observed(observer)?;
+        }
+        let cloned_coordinate_bytes = self
+            .namespace_segments
+            .iter()
+            .chain(self.entry_unit.segments())
+            .chain(self.imports.iter().flat_map(|(edge, imported)| {
+                edge.importing_unit
+                    .segments()
+                    .iter()
+                    .chain(edge.import_segments.iter())
+                    .chain(imported.segments().iter())
+            }))
+            .try_fold(0usize, |total, segment| {
+                total
+                    .checked_add(segment.len())
+                    .ok_or(SourceIdentityError::ResourceCounterOverflow)
+            })?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            cloned_coordinate_bytes,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            cloned_coordinate_bytes,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::RecordReservation,
+            self.namespace_segments
+                .len()
+                .checked_add(self.entry_unit.segments().len())
+                .and_then(|value| value.checked_add(self.imports.len()))
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        let reconstructed = Self::new_observed(
+            self.namespace_segments.to_vec(),
+            self.entry_unit.segments().to_vec(),
+            self.imports
+                .iter()
+                .rev()
+                .map(|(edge, imported)| SourceImportIdentityMappingV1 {
+                    importing_unit: edge.importing_unit.clone(),
+                    import_segments: edge.import_segments.clone(),
+                    imported_unit: imported.clone(),
+                })
+                .collect(),
+            observer,
+        )?;
+        for (left, right) in [
+            (&reconstructed.identity, &self.identity),
+            (
+                &reconstructed.namespace_identity.0,
+                &self.namespace_identity.0,
+            ),
+            (
+                &reconstructed.binding_scope_identity.0,
+                &self.binding_scope_identity.0,
+            ),
+        ] {
+            observe_source_identity(
+                observer,
+                SourceIdentityObservationV1::CanonicalByteRead,
+                left.canonical_bytes().len(),
+            )?;
+            if left != right {
+                return Err(SourceIdentityError::ReconstructionMismatch.into());
+            }
+        }
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::Ordering,
+            self.unit_identities.len(),
+        )?;
+        let stored_map_bytes =
+            self.unit_identities
+                .values()
+                .try_fold(0usize, |total, identity| {
+                    total
+                        .checked_add(identity.canonical_bytes().len())
+                        .ok_or(SourceIdentityError::ResourceCounterOverflow)
+                })?;
+        let reconstructed_map_bytes =
+            reconstructed
+                .unit_identities
+                .values()
+                .try_fold(0usize, |total, identity| {
+                    total
+                        .checked_add(identity.canonical_bytes().len())
+                        .ok_or(SourceIdentityError::ResourceCounterOverflow)
+                })?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            stored_map_bytes.max(reconstructed_map_bytes),
+        )?;
+        if reconstructed.unit_identities != self.unit_identities {
+            return Err(SourceIdentityError::ReconstructionMismatch.into());
+        }
+        collision_check_observed(
+            std::iter::once(&self.identity)
+                .chain(std::iter::once(&self.namespace_identity.0))
+                .chain(std::iter::once(&self.binding_scope_identity.0))
+                .chain(self.unit_identities.values().map(|identity| &identity.0)),
+            observer,
+        )
+    }
 }
 
 fn validate_segments(kind: &'static str, segments: &[String]) -> Result<(), SourceIdentityError> {
@@ -495,6 +906,47 @@ impl SourceRootDeclarationOriginV1 {
             self.exact_name.to_string(),
         )
     }
+
+    fn named_root_observed(
+        context: &SourceCompilationIdentityContextV1,
+        logical_unit: LogicalSourceUnitCoordinateV1,
+        exact_name: String,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        if exact_name.is_empty() || exact_name == "_" {
+            return Err(SourceIdentityError::AnonymousSourceDeclaration.into());
+        }
+        let unit_identity = context.unit_identity(&logical_unit)?.clone();
+        let kind = SourceDeclarationKindV1::NamedRootFunction;
+        let mut payload = Vec::new();
+        emit_bytes_observed(&mut payload, &[1, kind.tag()], observer)?;
+        write_bytes_observed(&mut payload, unit_identity.canonical_bytes(), observer)?;
+        write_bytes_observed(&mut payload, exact_name.as_bytes(), observer)?;
+        let declaration_identity = StableSourceDeclarationIdentityV1(
+            StableIdentityV1::mint_observed(DECLARATION_DOMAIN, payload, observer)?,
+        );
+        Ok(Self {
+            logical_unit,
+            unit_identity,
+            kind,
+            exact_name: exact_name.into_boxed_str(),
+            declaration_identity,
+        })
+    }
+
+    fn reconstruct_observed(
+        &self,
+        context: &SourceCompilationIdentityContextV1,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        Self::named_root_observed(
+            context,
+            self.logical_unit.clone(),
+            self.exact_name.to_string(),
+            observer,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -574,6 +1026,64 @@ impl BoundRootDeclarationAuthorityV1 {
     ) -> Result<Self, SourceIdentityError> {
         let source = self.source.reconstruct(context)?;
         Self::bind(context, source, usize::from(self.logical_parameter_count))
+    }
+
+    fn bind_observed(
+        context: &SourceCompilationIdentityContextV1,
+        source: SourceRootDeclarationOriginV1,
+        logical_parameter_count: usize,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let logical_parameter_count = u16::try_from(logical_parameter_count)
+            .map_err(|_| SourceIdentityError::ParameterCountOverflow(logical_parameter_count))?;
+        let bound_kind = BoundDeclarationKindV1::NamedRootFunction;
+        let binding_scope = context.binding_scope_identity().clone();
+        let mut payload = Vec::new();
+        emit_bytes_observed(&mut payload, &[1, bound_kind.tag()], observer)?;
+        write_bytes_observed(
+            &mut payload,
+            source.declaration_identity().canonical_bytes(),
+            observer,
+        )?;
+        write_bytes_observed(&mut payload, binding_scope.canonical_bytes(), observer)?;
+        emit_bytes_observed(
+            &mut payload,
+            &logical_parameter_count.to_le_bytes(),
+            observer,
+        )?;
+        write_len_observed(&mut payload, usize::from(logical_parameter_count), observer)?;
+        for ordinal in 0..logical_parameter_count {
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+            emit_bytes_observed(&mut payload, &[1], observer)?;
+            emit_bytes_observed(&mut payload, &ordinal.to_le_bytes(), observer)?;
+        }
+        let authority = StableBoundDeclarationAuthorityV1(StableIdentityV1::mint_observed(
+            BOUND_DOMAIN,
+            payload,
+            observer,
+        )?);
+        Ok(Self {
+            source,
+            binding_scope,
+            bound_kind,
+            logical_parameter_count,
+            authority,
+        })
+    }
+
+    fn reconstruct_observed(
+        &self,
+        context: &SourceCompilationIdentityContextV1,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        let source = self.source.reconstruct_observed(context, observer)?;
+        Self::bind_observed(
+            context,
+            source,
+            usize::from(self.logical_parameter_count),
+            observer,
+        )
     }
 }
 
@@ -691,6 +1201,94 @@ impl SemanticSpecializationRecordV1 {
         }
         Ok(reconstructed)
     }
+
+    fn mint_observed(
+        form: SemanticSpecializationCanonicalFormV1,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let mut payload = Vec::new();
+        emit_bytes_observed(&mut payload, &[1], observer)?;
+        match &form {
+            SemanticSpecializationCanonicalFormV1::MonomorphicNoSubstitutionV1 => {
+                emit_bytes_observed(&mut payload, &[1], observer)?;
+            }
+            SemanticSpecializationCanonicalFormV1::ExplicitSemanticSubstitutionV1(entries) => {
+                if entries.is_empty() {
+                    return Err(SourceIdentityError::EmptyExplicitSemanticSubstitution.into());
+                }
+                enforce_limit(
+                    "semantic substitution entries",
+                    entries.len(),
+                    MAX_PARAMETER_BINDERS,
+                )?;
+                emit_bytes_observed(&mut payload, &[2], observer)?;
+                write_len_observed(&mut payload, entries.len(), observer)?;
+                for (index, entry) in entries.iter().enumerate() {
+                    observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+                    let expected = u32::try_from(index)
+                        .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+                    if entry.parameter_ordinal != expected {
+                        return Err(SourceIdentityError::NonCanonicalSemanticSubstitution {
+                            expected,
+                            actual: entry.parameter_ordinal,
+                        }
+                        .into());
+                    }
+                    entry.semantic_object.0.validate_observed(observer)?;
+                    observe_source_identity(
+                        observer,
+                        SourceIdentityObservationV1::CanonicalByteRead,
+                        SEMANTIC_OBJECT_DOMAIN.len(),
+                    )?;
+                    if !entry
+                        .semantic_object
+                        .0
+                        .canonical_bytes()
+                        .starts_with(SEMANTIC_OBJECT_DOMAIN)
+                    {
+                        return Err(SourceIdentityError::InvalidSemanticObjectIdentity.into());
+                    }
+                    let mut record = Vec::new();
+                    emit_bytes_observed(&mut record, &[1], observer)?;
+                    emit_bytes_observed(
+                        &mut record,
+                        &entry.parameter_ordinal.to_le_bytes(),
+                        observer,
+                    )?;
+                    write_bytes_observed(
+                        &mut record,
+                        entry.semantic_object.0.canonical_bytes(),
+                        observer,
+                    )?;
+                    write_bytes_observed(&mut payload, &record, observer)?;
+                }
+            }
+        }
+        let identity = StableSemanticSpecializationIdentityV1(StableIdentityV1::mint_observed(
+            SPECIALIZATION_DOMAIN,
+            payload,
+            observer,
+        )?);
+        Ok(Self { form, identity })
+    }
+
+    fn reconstruct_observed(
+        &self,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        self.identity.0.validate_observed(observer)?;
+        let reconstructed = Self::mint_observed(self.form.clone(), observer)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            self.identity.canonical_bytes().len(),
+        )?;
+        if reconstructed != *self {
+            return Err(SourceIdentityError::ReconstructionMismatch.into());
+        }
+        Ok(reconstructed)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -762,6 +1360,48 @@ impl SourceExecutableDefinitionOriginV1 {
         Self::with_specialization(
             self.bound.reconstruct(context)?,
             self.specialization.reconstruct()?,
+        )
+    }
+
+    fn with_specialization_observed(
+        bound: BoundRootDeclarationAuthorityV1,
+        specialization: SemanticSpecializationRecordV1,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let mut executable_payload = Vec::new();
+        emit_bytes_observed(&mut executable_payload, &[1], observer)?;
+        write_bytes_observed(
+            &mut executable_payload,
+            bound.source().declaration_identity().canonical_bytes(),
+            observer,
+        )?;
+        write_bytes_observed(
+            &mut executable_payload,
+            specialization.identity.canonical_bytes(),
+            observer,
+        )?;
+        let executable = StableExecutableDefinitionIdentityV1(StableIdentityV1::mint_observed(
+            EXECUTABLE_DOMAIN,
+            executable_payload,
+            observer,
+        )?);
+        Ok(Self {
+            bound,
+            specialization,
+            executable,
+        })
+    }
+
+    fn reconstruct_observed(
+        &self,
+        context: &SourceCompilationIdentityContextV1,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        Self::with_specialization_observed(
+            self.bound.reconstruct_observed(context, observer)?,
+            self.specialization.reconstruct_observed(observer)?,
+            observer,
         )
     }
 }
@@ -895,6 +1535,181 @@ pub(crate) fn independently_validate_module_source_authority(
     Ok(readiness)
 }
 
+/// Runs the exact frozen I2A validation semantics while reporting the work to
+/// a caller-owned, nonsemantic observer. Observation may interrupt the private
+/// I2-P-A transaction, but cannot substitute an I2A semantic result.
+pub(crate) fn independently_validate_module_source_authority_observed(
+    module: &MonoCatModule,
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<SourceIdentityReadinessV1, ObservedSourceIdentityErrorV1> {
+    observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+    let Some(context) = module.source_identity_context.as_ref() else {
+        return Err(SourceIdentityError::MissingSourceIdentityContext.into());
+    };
+    context.validate_observed(observer)?;
+    let mut readiness = SourceIdentityReadinessV1 {
+        source_units: context.unit_identities.len(),
+        import_edges: context.imports.len(),
+        binding_scope_records: 1,
+        ..SourceIdentityReadinessV1::default()
+    };
+    observe_source_identity(
+        observer,
+        SourceIdentityObservationV1::RecordVisit,
+        readiness
+            .source_units
+            .checked_add(readiness.import_edges)
+            .and_then(|value| value.checked_add(readiness.binding_scope_records))
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+    )?;
+    let mut identities = Vec::new();
+    let mut declaration_keys = BTreeSet::new();
+    for definition in module
+        .source_definition_authority_required
+        .iter()
+        .rev()
+        .copied()
+    {
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+        let Some(origin) = module
+            .source_definition_origins
+            .get(definition)
+            .and_then(Option::as_ref)
+        else {
+            return Err(SourceIdentityError::MissingDefinitionOrigin(definition).into());
+        };
+        let data = &module.definitions[definition];
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            origin.bound().source().exact_name().len(),
+        )?;
+        if origin.bound().source().exact_name() != data.name {
+            return Err(SourceIdentityError::DefinitionNameMismatch(definition).into());
+        }
+        if origin.bound().logical_parameter_count() != data.user_parameter_count {
+            return Err(SourceIdentityError::ExecutableBoundaryMismatch(definition).into());
+        }
+        if origin.specialization_kind() != SemanticSpecializationKindV1::MonomorphicNoSubstitutionV1
+        {
+            return Err(
+                SourceIdentityError::UnsupportedProductionSpecialization(definition).into(),
+            );
+        }
+        let reconstructed = origin.reconstruct_observed(context, observer)?;
+        let origin_identity_bytes = [
+            origin.bound().source().unit_identity().canonical_bytes(),
+            origin
+                .bound()
+                .source()
+                .declaration_identity()
+                .canonical_bytes(),
+            origin.bound().binding_scope().canonical_bytes(),
+            origin.bound().authority().canonical_bytes(),
+            origin.specialization().canonical_bytes(),
+            origin.executable().canonical_bytes(),
+        ]
+        .into_iter()
+        .try_fold(0usize, |total, bytes| total.checked_add(bytes.len()))
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            origin_identity_bytes,
+        )?;
+        if reconstructed != *origin {
+            return Err(SourceIdentityError::ReconstructionMismatch.into());
+        }
+        let scope_bytes = origin.bound().binding_scope().canonical_bytes();
+        let name_bytes = origin.bound().source().exact_name().as_bytes();
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            scope_bytes
+                .len()
+                .checked_add(name_bytes.len())
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            scope_bytes
+                .len()
+                .checked_add(name_bytes.len())
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Ordering, 1)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+        if !declaration_keys.insert((scope_bytes.to_vec(), name_bytes.to_vec())) {
+            return Err(SourceIdentityError::DuplicateBoundName(
+                origin.bound().source().exact_name().to_string(),
+            )
+            .into());
+        }
+        readiness.declarations = readiness
+            .declarations
+            .checked_add(1)
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        readiness.specialization_entries = readiness
+            .specialization_entries
+            .checked_add(1)
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        readiness.parameter_binders = readiness
+            .parameter_binders
+            .checked_add(usize::from(origin.bound().logical_parameter_count()))
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 6)?;
+        identities.extend([
+            &origin.bound().source().unit_identity.0,
+            &origin.bound().source().declaration_identity.0,
+            &origin.bound().binding_scope.0,
+            &origin.bound().authority.0,
+            &origin.specialization.identity.0,
+            &origin.executable.0,
+        ]);
+    }
+    enforce_limit("declarations", readiness.declarations, MAX_DECLARATIONS)?;
+    enforce_limit(
+        "specialization entries",
+        readiness.specialization_entries,
+        MAX_DECLARATIONS,
+    )?;
+    enforce_limit(
+        "parameter binder records",
+        readiness.parameter_binders,
+        MAX_PARAMETER_BINDERS,
+    )?;
+    collision_check_observed(identities.iter().copied(), observer)?;
+    readiness.identity_work = identities.len();
+    enforce_limit("identity work", readiness.identity_work, MAX_IDENTITY_WORK)?;
+    readiness.canonical_bytes = identities.iter().try_fold(0usize, |total, identity| {
+        total
+            .checked_add(identity.canonical_bytes().len())
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)
+    })?;
+    enforce_limit(
+        "canonical bytes",
+        readiness.canonical_bytes,
+        MAX_CANONICAL_BYTES,
+    )?;
+    readiness.aggregate_work = readiness
+        .source_units
+        .checked_add(readiness.import_edges)
+        .and_then(|value| value.checked_add(readiness.declarations))
+        .and_then(|value| value.checked_add(readiness.binding_scope_records))
+        .and_then(|value| value.checked_add(readiness.specialization_entries))
+        .and_then(|value| value.checked_add(readiness.parameter_binders))
+        .and_then(|value| value.checked_add(readiness.identity_work))
+        .and_then(|value| value.checked_add(readiness.canonical_bytes))
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    enforce_limit(
+        "aggregate source identity work",
+        readiness.aggregate_work,
+        MAX_AGGREGATE_WORK,
+    )?;
+    Ok(readiness)
+}
+
 pub(crate) fn validate_i2a_lexical_depth(depth: usize) -> Result<(), SourceIdentityError> {
     if depth > MAX_LEXICAL_DEPTH {
         Err(SourceIdentityError::LexicalDepthExceeded {
@@ -929,6 +1744,30 @@ fn collision_check<'a>(
             return Err(SourceIdentityError::StableDigestCollision);
         }
         identity.validate()?;
+    }
+    Ok(())
+}
+
+fn collision_check_observed<'a>(
+    identities: impl IntoIterator<Item = &'a StableIdentityV1>,
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    let mut index = BTreeMap::<StableSourceIdentityFingerprintV1, &[u8]>::new();
+    for identity in identities {
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Ordering, 1)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+        if let Some(previous) = index.insert(identity.digest, identity.canonical_bytes()) {
+            observe_source_identity(
+                observer,
+                SourceIdentityObservationV1::CanonicalByteRead,
+                identity.canonical_bytes().len(),
+            )?;
+            if previous != identity.canonical_bytes() {
+                return Err(SourceIdentityError::StableDigestCollision.into());
+            }
+        }
+        identity.validate_observed(observer)?;
     }
     Ok(())
 }
@@ -1209,6 +2048,18 @@ mod tests {
             ),
             Err(SourceIdentityError::InvalidCoordinate("source namespace"))
         ));
+        let mut observer = |_: SourceIdentityObservationV1, _: usize| Ok(());
+        assert!(matches!(
+            SourceCompilationIdentityContextV1::new_observed(
+                vec!["C:\\physical".into()],
+                vec!["main".into()],
+                Vec::new(),
+                &mut observer,
+            ),
+            Err(ObservedSourceIdentityErrorV1::Semantic(
+                SourceIdentityError::InvalidCoordinate("source namespace")
+            ))
+        ));
         let context = context("A");
         assert!(matches!(
             context.resolve_import(context.entry_unit(), &["missing".into()]),
@@ -1254,6 +2105,13 @@ mod tests {
             collision_check([&first, &second]),
             Err(SourceIdentityError::StableDigestCollision)
         );
+        let mut observer = |_: SourceIdentityObservationV1, _: usize| Ok(());
+        assert!(matches!(
+            collision_check_observed([&first, &second], &mut observer),
+            Err(ObservedSourceIdentityErrorV1::Semantic(
+                SourceIdentityError::StableDigestCollision
+            ))
+        ));
     }
 
     #[test]

@@ -1,0 +1,58 @@
+gate_id	prerequisites	kind	exit_contract
+A0-PACKAGE	none	DOCUMENT	Reproduce exact successor target, loom-requirement-sections-v2 digests, full profile map, change and migration inventories; preserve old package.
+A0-IMPACT	A0-PACKAGE	DOCUMENT	Review controlling-clause and derived-contract impact; no automatic transfer from retained requirement text.
+A0-CAPACITY	A0-IMPACT	DIAGNOSIS	Pin applicable input/work/storage/charged-budget metrics and role-based policy identities before representation-dependent migration; preregister deterministic bounds and empirical methods separately.
+A0-ADOPT	A0-PACKAGE;A0-IMPACT	OWNER_DECISION	Approve coordinated target/roadmap/profile and contract dispositions; fix owner-bound documentary payload, then attest its digest to containing commit/resolved tag without self-reference; no blanket implementation permission.
+R1-CLOSE	none	EXISTING_LANE	Complete bounded private I2-P-A R1 under its frozen instrumentation exception and exact review gates; no semantic redesign.
+W0-A	A0-ADOPT	BASELINE_REVALIDATION	Verify current integration checkout, source/index identity and provenance; do not recreate worktrees or remerge already integrated MG by default.
+W0-B	W0-A	BASELINE_REVALIDATION	Install adopted version routing only after approval; preserve prior manifests and explicitly migrate conformance evidence.
+W0-C	W0-B	BASELINE_REVALIDATION	Revalidate isolated MG1–MG4 identity substrate and actual schemas; no global compiler resolution or generic-language claim.
+W0-RT0	W0-B	BASELINE_REVALIDATION	Revalidate runtime ABI, threading, status, result publication, caller/artifact cleanup and primitive identity bindings.
+W0-D	W0-RT0	BASELINE_REVALIDATION	Revalidate checked/wrapping/saturating exact operations, ordered failures and evidence restrictions across supported tiers.
+W0-E	W0-C;W0-D	BASELINE_REVALIDATION	Inventory canonical interpreter and existing lower-level backend tests; preserve ordinary UsageLinearity stop until W1 gates.
+W1-SIG	W0-E	BASELINE_REVALIDATION	Revalidate sealed reachable-role signature authority; environment-bearing omissions follow actual downstream contract, never fabricate scalar placeholders.
+W1-CM	W1-SIG	BASELINE_REVALIDATION	Revalidate production V4 topology and traversal-kind SCCs; retain private source/protocol/construction/occurrence identity layers.
+W1-EA	W1-CM	BASELINE_REVALIDATION	Revalidate final ordered effects/failure/resource authority, endpoint semantics, finite recursion and exact source/behavior distinction.
+W1-CM-V5	R1-CLOSE;W1-EA;A0-CAPACITY	ATOMIC_MIGRATION	Use separately authorized I2-P/I3 stages; V5 publication and EffectAudit predecessor migration cut over atomically, or production remains V4; pass selected internal capacity envelope.
+W1-UL	W1-CM-V5	IMPLEMENTATION	Implement real semantic usage/linearity, immutable lineage obligations, path states, transitive borrow roots, callable guarantees, and exact exit/recurrence checks.
+W1-TARGET	W1-UL;W0-RT0	IMPLEMENTATION	Bind exact preselected target/runtime/semantic policy after semantic admissibility; no target substitution or early physical authority.
+W1-O0	W1-TARGET	IMPLEMENTATION	Publish checked OriginalRetained through the canonical optimizer boundary without fictitious transformation proof or skipped audits.
+W1-OPT	W1-TARGET;A0-CAPACITY	CONDITIONAL	For applied rewrites require valid candidate audits AND independently checked source-to-candidate correspondence; no-op pre-audit normalizer remains valid.
+W1-NATIVE	W1-O0;W0-E	IMPLEMENTATION	Reopen canonical representation/ownership/SSA/LIR validation/legalization/JIT only after semantic gates; carry obligations through physical discharge and host lifetime boundaries.
+W1-INTEGRATION	W1-NATIVE	INTEGRATION	Prove consuming sealed phase order for every admitted profile path; preserve lower-level tests without treating test-only backends as production proof.
+W1-FND	W1-INTEGRATION;A0-CAPACITY	RELEASE_CLAIM	Owner-pinned subset/suite and completed validated-LIR-interpreter/JIT outcome/status/ownership/cleanup agreement; exact minimum/exceptions and cold thresholds frozen before selection; no universal-equivalence claim.
+W1-OPT-DEMO	W1-INTEGRATION;W1-OPT	RELEASE_CLAIM	Show an actually transformed source vertical with correspondence and candidate evidence; optional for first runnable foundation release.
+W2-ID	W1-INTEGRATION;W0-C	IMPLEMENTATION	Program-local source/AVS/generic identity via shared schema-compatible substrate; no evidence-to-semantic-key contamination or layout identity shortcuts.
+W2-GEN	W2-ID	IMPLEMENTATION	Rank-1 source parameters and exact substitution; transactional knot-tying, same-key recursion reservations, different-key recursion rejection and failure rollback.
+W2-VF	W2-GEN	IMPLEMENTATION	Source Vector construction/map and borrowed left fold; call-entry consumes accumulator atomically, callee failure discharges it, driver never double-cleans.
+W2-AVS	W2-GEN	IMPLEMENTATION	Named finite AVSs, exhaustive constructor patterns, semantic Case regions, arm-entry ownership commit, borrowed ultimate roots and nonsemantic-byte opacity.
+W2-STDLIB	W2-AVS;W2-VF	IMPLEMENTATION	Pair/Triple, Either, Option, Result and concrete Vector operations as source libraries; acquisition versus callback invocation including zero/failing traversals.
+W2-PREVIEW	W2-STDLIB;W1-FND;A0-CAPACITY	RELEASE_CLAIM	Complete full Public Language Profile generic/AVS/Vector source verticals and cold capacity suite; distinct from earlier foundation and optimizer demonstration.
+W3-ID	W2-PREVIEW	IMPLEMENTATION	Canonical recursive declaration groups, exact constructor polynomial/positions and elimination schema; no layout-derived recursion identity.
+W3-LIST-REP	W3-ID	IMPLEMENTATION	Guarded monotone recursive capability solver and linear-tail List representation/drop; transfer tail before node destruction, stack-safe, no mandatory pointer nulling.
+W3-LIST-LIB	W3-LIST-REP	IMPLEMENTATION	Exact List map/filter/fold/append/reverse/head/tail contracts, failure and usage tests; source library identities, not new opcode families.
+W3-BRANCH	W3-LIST-LIB	DECISION	Approve no-fail branching destruction strategy before support; potentially allocating worklist without failure semantics rejects.
+W4-MG-BRIDGE	W2-ID;W1-INTEGRATION	IMPLEMENTATION	Global snapshot/overlay resolution and controlled models; meaning-selecting model/operation identities versus evidence authorization; no physical state in MasterGraph.
+W4-LI1	W4-MG-BRIDGE	IMPLEMENTATION	Offline lossless Lean normalized IR with pinned environment and exact total universe substitution; no live Lean dependency of loomc.
+W4-LI2	W4-LI1	IMPLEMENTATION	Controlled universe-polymorphic Semigroup import, field-total disposition, atomic transaction, compiler bridge.
+W4-LI3	W4-LI2	IMPLEMENTATION	Controlled Monoid import with exact inherited origins, coherent extensions/reducts and checked evidence.
+W4-LI4	W4-LI3	IMPLEMENTATION	Pinned real Mathlib Semigroup reality check, no blanket Level_0 grounding or implicit Lean model choice.
+W4-LI5	W4-LI4	IMPLEMENTATION	Pinned Mathlib Monoid reality check; broader dependent/quotient/inductive work separately scoped.
+W4-CONF	W0-B	CROSS_CUTTING	Begin profile/source-bound conformance automation before any release; continue through each later profile, not postponed to chronological Wave 4.
+W5-RT	W0-RT0;W1-INTEGRATION	IMPLEMENTATION	Version runtime extensions, FFI ownership/status/noescape/reentrancy, canonical externalization and host lifetimes; no universal runtime value.
+W5-STRING	W5-RT	IMPLEMENTATION	Managed UTF-8 String and scalar Char, exact encoding/equality/status, no implicit normalization or NUL convention.
+W5-RAT	W1-INTEGRATION	IMPLEMENTATION	Canonical Rational construction/comparison/negation/add/sub/mul/div, normalized-result representability; textual Show/Parse waits for String, arithmetic need not.
+W6-AOT	W1-INTEGRATION;W5-RT	IMPLEMENTATION	BackendLegalLirModule to standalone native artifact with exact ABI/status/cleanup; share validated contracts, not mandatory identical JIT/AOT bytes; explicit unsupported until passing.
+W7-FCON	W2-PREVIEW;W4-MG-BRIDGE	EXTENDED_PROFILE	Fixed-arity constructor parameters and exact Functor1/Foldable1/Monad1 theory/model specialization; no inference from shape.
+W7-RECURSION	W3-LIST-LIB	SEPARATE_SUBPROFILE	Pin per-scheme cata/ana/hylo/para/apo disposition, mandatory subset, carriers, termination/productivity and usage; generic F<_> variants also require W7-FCON.
+W7-BRANCH	W3-BRANCH	EXTENDED_PROFILE	Implement approved no-fail branching AVS destruction; cyclic runtime values require separate tracing/construction/equality contract.
+W7-COLLECTIONS	W2-PREVIEW	EXTENDED_PROFILE	Map/Set and other persistent collections under exact equality/order/model and sharing contracts; not automatically blocked on branching AVS support.
+W7-REAL	W5-RAT	EXTENDED_PROFILE	Continued-fraction Real/approximation/productivity/error evidence and explicit resource policy; no floating-point substitute.
+W7-BODY	W1-INTEGRATION	CONDITIONAL	Only after measured code-size pressure, prove backend-legal body equivalence without merging semantic specializations.
+W7-REGION	W1-INTEGRATION	CONDITIONAL	Only after measured need, prove construction rollback/finalization/adoption/lifetimes and resource-failure correspondence.
+W7-NEVER	W1-UL	EXTENDED_PROFILE	Initial object/elimination and witnessed unreachable/no-runtime-representation contract; earlier implementation allowed only by explicit scope.
+M-STORE	A0-CAPACITY	CONDITIONAL	Only after measurement, test immutable sharing/versioned compact encoding with exact identity and phase boundaries; protect active backing/borrows and safely resolve published references across any eviction.
+M-CHECK	A0-CAPACITY	CONDITIONAL	One analysis-specific checking experiment with complete inputs and honest precision; direct validators need no fictional certificate; compare whole cost and test independent roles where present.
+M-BUDGET	A0-CAPACITY	CONDITIONAL	If selected, budget operations by role and applicable logical/work/storage/charged metrics; distinguish actual zero, unavailable and inapplicable without waiving required gates; include comparisons and handled failure/drop.
+M-REUSE	A0-CAPACITY	CONDITIONAL	Validate exact positive/negative/conditional dependencies, cyclic deletion grounding and cold/warm equivalence; module summaries may precede general query engine.
+M-REFINE	W1-UL;A0-CAPACITY	CONDITIONAL	Occurrence-local refinement only where admissible; stable boundary, sound precision order, budgets and fresh validation, not global identity rewriting.

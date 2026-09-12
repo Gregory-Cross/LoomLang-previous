@@ -1,0 +1,102 @@
+{
+  "schema": "loom.spec-suite.profile-register.pilot.v2",
+  "status": "DRAFT_NORMATIVE_METADATA_WITH_RETAINED_APPLICABILITY_AUTHORITY",
+  "applicability_authority": "profile_map",
+  "inheritance_model": "NOT_ASSUMED_TO_BE_A_SINGLE_CHAIN",
+  "profiles": [
+    {
+      "id": "CoreCompiler",
+      "source_label": "Core Compiler Profile"
+    },
+    {
+      "id": "PublicLanguage",
+      "source_label": "Public Language Profile"
+    },
+    {
+      "id": "RecursiveAVSA",
+      "source_label": "Recursive AVS Profile A"
+    },
+    {
+      "id": "RecursiveAVSB",
+      "source_label": "Recursive AVS Profile B"
+    },
+    {
+      "id": "SemanticIntegration",
+      "source_label": "Semantic Integration Profile"
+    },
+    {
+      "id": "CoreLibraryAndRuntime",
+      "source_label": "Core Library and Runtime Profile"
+    },
+    {
+      "id": "PortableNative",
+      "source_label": "Portable Native Profile"
+    },
+    {
+      "id": "ExtendedSemanticAndNumeric",
+      "source_label": "Extended Semantic and Numeric Profile"
+    }
+  ],
+  "claims": [
+    {
+      "id": "FoundationExecutablePreview",
+      "kind": "OWNER_DECLARED_NARROW_RELEASE_CLAIM",
+      "profile": false,
+      "scope": "Freeze constructs, required cases, departures and bounds before selecting favorable tests; no claim made by this pilot."
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "DynamicModelCapability",
+      "kind": "SEPARATELY_ENABLED",
+      "profile": false,
+      "ordinary_indirect_calls_imply_support": false
+    }
+  ],
+  "reference_fragments": [
+    {
+      "id": "LocalFiniteF01F05",
+      "source": "finite_profile",
+      "complete_public_language_profile": false,
+      "production_implementation_claim": false
+    }
+  ],
+  "required_acceptance": "Existing positive acceptance, negative cases and resource bounds remain governing; rejection-only safety is insufficient.",
+  "conformance_claim": "NONE",
+  "relation_kinds": [
+    "requires_conformance_to",
+    "extends_semantically",
+    "orthogonal_capability",
+    "release_claim_selects"
+  ],
+  "relations": [
+    {
+      "from": "DynamicModelCapability",
+      "kind": "orthogonal_capability",
+      "to": "PublicLanguage",
+      "source": "target section 0.1 and TARGET-ALG-004",
+      "qualification": "Separate enabling; ordinary callable obligations remain required"
+    },
+    {
+      "from": "FoundationExecutablePreview",
+      "kind": "release_claim_selects",
+      "to": "owner_declared_subset",
+      "source": "TARGET-CONF-004",
+      "selection_status": "NOT_SELECTED_BY_THIS_DRAFT"
+    }
+  ],
+  "evidence_policies": [
+    {
+      "id": "FiniteExactModelEvidenceV1",
+      "scope": "F01-F05 selected reference",
+      "implementation_claim": false
+    }
+  ],
+  "logic_schemas": [
+    {
+      "id": "LoomPartialHornV1",
+      "scope": "Admitted bounded logic; not entire proposition ontology"
+    }
+  ],
+  "component_revision": "suite-core1-2026-09-10.1"
+}

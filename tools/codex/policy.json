@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "policy_version": "LOOM-CODEX-TOOLS-POLICY-1",
+  "toolkit_version": "LOOM-CODEX-TOOLS-1",
+  "execution_excludes": ["docs/audits/**", "docs/tooling/**", ".agents/skills/**"],
+  "environment": {
+    "CARGO_TARGET_DIR": "C:\\Users\\gregg\\Loom-target-compiler-msvc",
+    "CARGO_BUILD_JOBS": "2"
+  },
+  "lanes": {
+    "i2pa-r1": {
+      "active_brief": "docs/audits/USAGE_LINEARITY_CM_I2_P_A_R1_IMPLEMENTATION_REVIEW_INPUT.md",
+      "stop_rules": [
+        "No commit, push, tag, freeze, I3, V5 publication, or production reachability change.",
+        "Instrumentation may not change frozen I1/I2A/I2B semantic authority."
+      ],
+      "authority": [
+        {"path": "docs/compiler/USAGE_LINEARITY_CM_I2_P_A_PRODUCTION_SHAPED_V5_AUTHORITY.md", "heading": "UL-CM-I2-P-A", "purpose": "private candidate authority and resource bounds", "sha256": "a75405e0f24be026b9ff4b80ec79ee86cf5fb1a41f4888c4074c990c20e4e2a8"},
+        {"path": "docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1_FREEZE.md", "heading": "freeze", "purpose": "accepted bounded contract corrections", "sha256": "ea9a4e5ab54395e5dda7eb386d50ae31eb365254c3d4315eaab5a29501fe58dc"},
+        {"path": "docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md", "heading": "UL-CM-I2B-D", "purpose": "frozen prospective topology predecessor authority", "sha256": "9dee984937f9c9e848afa2575b9cbf0765f0b03ab6ee87084779b154f44dbe57"}
+      ],
+      "profiles": {
+        "edit": ["check-tests", "focused-i2pa"],
+        "review": ["focused-i2pa", "production-preservation", "ignored-admission", "all-targets", "all-features", "check-all-features", "fmt", "spec-manifest", "git-diff-check", "git-show-check"],
+        "freeze-check": ["focused-i2pa", "production-preservation", "ignored-admission", "all-targets", "all-features", "check-all-features", "fmt", "spec-manifest", "git-diff-check", "git-show-check", "git-clean"]
+      },
+      "freeze_prerequisites": ["independent_review_decision", "approved_package_subject_match", "clean_worktree", "reviewed_commit_binding", "current_receipts"]
+    }
+  },
+  "commands": {
+    "check-tests": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "check", "--tests", "-j", "2"], "kind": "cargo-check"},
+    "focused-i2pa": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--lib", "i2pa_", "-j", "2", "--", "--test-threads=1"], "list_argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--lib", "i2pa_", "-j", "2", "--", "--list", "--format", "terse"], "required_test_substrings": ["i2pa_"], "kind": "cargo-test"},
+    "production-preservation": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--lib", "private_i2pa_validation_preserves_production_v4_and_effect_audit_authority", "-j", "2", "--", "--test-threads=1"], "list_argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--lib", "private_i2pa_validation_preserves_production_v4_and_effect_audit_authority", "-j", "2", "--", "--list", "--format", "terse"], "required_test_substrings": ["private_i2pa_validation_preserves_production_v4_and_effect_audit_authority"], "kind": "cargo-test"},
+    "ignored-admission": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--lib", "i2pa_measure_full_transaction_admission_boundary", "-j", "2", "--", "--ignored", "--nocapture", "--test-threads=1"], "list_argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--lib", "i2pa_measure_full_transaction_admission_boundary", "-j", "2", "--", "--ignored", "--list", "--format", "terse"], "required_test_substrings": ["i2pa_measure_full_transaction_admission_boundary"], "kind": "cargo-test-ignored"},
+    "all-targets": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--all-targets", "-j", "2", "--", "--test-threads=1"], "kind": "cargo-test"},
+    "all-features": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "test", "--all-features", "-j", "2", "--", "--test-threads=1"], "kind": "cargo-test"},
+    "check-all-features": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "check", "--all-features", "-j", "2"], "kind": "cargo-check"},
+    "fmt": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "fmt", "--all", "--", "--check"], "kind": "format-check"},
+    "spec-manifest": {"argv": ["cargo", "+stable-x86_64-pc-windows-msvc", "xtask", "spec-check", "manifest"], "kind": "spec-check"},
+    "git-diff-check": {"argv": ["git", "diff", "--check"], "kind": "git-check"},
+    "git-show-check": {"argv": ["git", "show", "--check", "--oneline", "HEAD"], "kind": "git-check"},
+    "git-clean": {"argv": ["git", "status", "--porcelain=v1"], "kind": "cleanliness", "require_empty_stdout": true}
+  }
+}

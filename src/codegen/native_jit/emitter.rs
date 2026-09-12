@@ -2275,7 +2275,7 @@ fn emit_instruction(
                 values,
                 frame,
                 invalid,
-                crate::lir::status::BackendStatusIdentity::InvalidEncodingOrConversion,
+                crate::lir::status::BackendStatusIdentity::InvalidBounds,
                 trap_exit,
                 failure,
                 cleanup_landing_pads,

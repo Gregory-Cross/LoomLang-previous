@@ -1,0 +1,5 @@
+interface:
+  display_name: Loom Adversarial Review
+  short_description: Source-bound compiler review with closure-ledger discipline
+policy:
+  allow_implicit_invocation: false

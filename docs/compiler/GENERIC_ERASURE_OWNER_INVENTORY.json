@@ -1,0 +1,231 @@
+{
+  "schema": "loom.local-algebra-foundation.derived-owners.v1",
+  "status": "PROPOSED_DISPOSITIONS_NOT_ACCEPTED",
+  "census_scope": "docs/compiler, docs/spec, docs/roadmaps, docs/audits and named src/compiler consumers in Loom-release-repair; no claim about all history",
+  "owners": [
+    {
+      "id": "G01",
+      "input": "D02",
+      "classification": "PRESENT_REQUIRES_AMENDMENT",
+      "version": "Semantic Kernel v1.2",
+      "clauses": [
+        "SEM-MORPHISM-INSTANTIATION-001",
+        "SEM-MODEL-RESOLUTION-001",
+        "SEM-MONOMORPHIZATION-001",
+        "SEM-PHASE-MONO-001",
+        "SEM-EVIDENCE-ERASURE-001"
+      ],
+      "disposition": "ADAPT_PROPOSED_NOT_YET_ACCEPTED",
+      "successor": "DERIVED_CONTRACT_AMENDMENTS.md#dc-03--kernel-clauses-not-duplicated-in-the-main-addendum",
+      "scope": "Exact use-bound model/operation/substitution/domain transfer; evidence-free boundary.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/semantic-specification-v1.md",
+      "sha256": "ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0",
+      "affected_consumers": [
+        "S17",
+        "S18",
+        "S19",
+        "S20",
+        "S22"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G02",
+      "input": null,
+      "path": "GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md",
+      "sha256": null,
+      "version": null,
+      "classification": "ABSENT_WITHIN_INSPECTED_DOC_SCOPE",
+      "clauses": [],
+      "disposition": "CREATE_BOUNDED_PROPOSAL",
+      "successor": "GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md",
+      "scope": "New rank-1/local-algebra handoff; full recursive generic source producer remains blocked.",
+      "affected_consumers": [
+        "S19",
+        "S20",
+        "S21",
+        "S22"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G03",
+      "input": "D14",
+      "classification": "PRESENT_FROZEN_REQUIRES_VERSIONED_SUCCESSOR",
+      "version": "I2A-C2 frozen contract and lineage in exact base",
+      "clauses": [
+        "Identity chain lines 55-73",
+        "StableSemanticSpecializationIdentityV1 lines 388-404",
+        "Executable identity lines 406-413",
+        "Reconstruction/crucibles lines 604-632 and 676-680"
+      ],
+      "disposition": "ADAPT_PROPOSED_NOT_YET_ACCEPTED",
+      "successor": "DERIVED_CONTRACT_AMENDMENTS.md#dc-01--i2a-specialization-owner",
+      "scope": "Retain old monomorphic bytes; distinct successor model/op semantic binding; authorization separate.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/USAGE_LINEARITY_CM_I2A_SOURCE_DECLARATION_CONTRACT.md",
+      "sha256": "8a1f88958c62296c999bcc19edcc8700e9c9a09ae4609062608e90480dea7c9a",
+      "affected_consumers": [
+        "S19",
+        "S20",
+        "S21"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G04",
+      "input": "D15",
+      "classification": "PRESENT_PREDECESSOR_EVIDENCE",
+      "version": "Exact specialization-verification audit bytes",
+      "clauses": [
+        "13-17",
+        "21-44",
+        "112-122"
+      ],
+      "disposition": "RETAIN_OLD_SCOPE_NO_TRANSFER",
+      "successor": "REFERENCE_EVIDENCE_MAP.md#e-03--selected-fixtures-and-prior-implementation-evidence",
+      "scope": "cfg(test) explicit substitutions do not constitute production generic implementation.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/audits/USAGE_LINEARITY_CM_I2A_SPECIALIZATION_VERIFICATION.md",
+      "sha256": "549d7e93b8e3101507c4b8978fa13e87e000337a63ab68c3356768bc15472d52",
+      "affected_consumers": [
+        "S19",
+        "S20",
+        "S21"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G05",
+      "input": "D16",
+      "classification": "PRESENT_REQUIRES_AMENDMENT",
+      "version": "Pipeline typestate v1.0",
+      "clauses": [
+        "3-17 implemented phase meanings",
+        "29-42 evidence-free transition"
+      ],
+      "disposition": "ADAPT_PROPOSED_NOT_YET_ACCEPTED",
+      "successor": "DERIVED_CONTRACT_AMENDMENTS.md#dc-02--evidence-erased-pipeline-owner",
+      "scope": "Independent no-evidence plus retained exact use authority validation; no phase reorder.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/pipeline-typestate-v1.0.md",
+      "sha256": "5c1c1c003f7faf719ec43c3f8dad0773ae868694a4e3052d501780cd379a8c74",
+      "affected_consumers": [
+        "S18",
+        "S22",
+        "S17"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G06",
+      "input": "S18",
+      "classification": "PRESENT_IMPLEMENTATION_EVIDENCE",
+      "version": "HEAD+dirty-source bound",
+      "clauses": [
+        "461-490 validator",
+        "493-578 rewrite",
+        "561-565 retained model/evidence/operation_ordinal"
+      ],
+      "disposition": "NO_SOURCE_CHANGE_REVALIDATION_REQUIRED",
+      "successor": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md#la-10--semantic-transfer-and-erasure",
+      "scope": "Current metadata not new domain/context/discharge proof.",
+      "path": "C:/Users/gregg/Loom-release-repair/src/compiler/evidence.rs",
+      "sha256": "842a7b4d3a1560b188ffe317d12d3982cf0e87a55eae9200f6a7c436c2c6462a",
+      "affected_consumers": [
+        "S17",
+        "S22",
+        "S23"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G07",
+      "input": "D17",
+      "classification": "PRESENT_PREDECESSOR_CONFORMANCE",
+      "version": "Semantic conformance v1 exact bytes",
+      "clauses": [
+        "198-206 evidence erasure"
+      ],
+      "disposition": "RETAIN_OLD_SCOPE_NO_TRANSFER",
+      "successor": "REFERENCE_EVIDENCE_MAP.md",
+      "scope": "No new successor PASS from old conformance.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/compiler/semantic-conformance-v1.md",
+      "sha256": "69bf289c200d50e2e1a71583fefea57521497ed1b544641aa213750e29f1d44d",
+      "affected_consumers": [
+        "S18",
+        "S22"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G08",
+      "input": "D18",
+      "classification": "PRESENT_ADOPTED_PREDECESSOR_TARGET",
+      "version": "0.4.0-draft.5",
+      "clauses": [
+        "TARGET-SEM-006",
+        "TARGET-GEN-001 through TARGET-GEN-008",
+        "TARGET-PIPE-004",
+        "TARGET-PIPE-005"
+      ],
+      "disposition": "KEEP_ADOPTED_UNTIL_EXPLICIT_SUCCESSOR_ADOPTION",
+      "successor": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md",
+      "scope": "D09 adopted-by-reference, not superseded by selection.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.4.0-draft.5.md",
+      "sha256": "8edcf5785f056e4a737f7304f11d809e04a130d9194738047f769259265af47b",
+      "affected_consumers": [
+        "D06",
+        "D07"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G09",
+      "input": null,
+      "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md",
+      "sha256": null,
+      "version": null,
+      "classification": "ABSENT_WITHIN_INSPECTED_DOC_SCOPE",
+      "clauses": [],
+      "disposition": "CREATE_SELECTED_M28B_PROPOSAL",
+      "successor": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md",
+      "scope": "New complete bounded execution owner; roadmap not predecessor content.",
+      "affected_consumers": [
+        "S17",
+        "S18",
+        "S19",
+        "S20",
+        "S22"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    },
+    {
+      "id": "G10",
+      "input": "D19",
+      "classification": "PRESENT_ADOPTED_ROUTING_EVIDENCE",
+      "version": "0.3-draft.3",
+      "clauses": [
+        "R1-CLOSE",
+        "W1-CM-V5",
+        "UsageLinearity stop"
+      ],
+      "disposition": "RETAIN_UNCHANGED_NO_NEW_COMPLETION",
+      "successor": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md#u-04--predecessor-lane-and-gate-completion-identity",
+      "scope": "Private I2-P-A R1 named stop; V4 until atomic cutover; UsageLinearity unavailable.",
+      "path": "C:/Users/gregg/Loom-release-repair/docs/roadmaps/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.3-draft.3.md",
+      "sha256": "1946a380fffb065179146578d7f5d0857647539cf4e720346d72bb041f9af3c1",
+      "affected_consumers": [
+        "S21",
+        "S22"
+      ],
+      "consumer_status": "PROPOSED_SUCCESSOR_IMPACT_NOT_IMPLEMENTED_CONSUMPTION"
+    }
+  ],
+  "current_source_evidence": {
+    "S17": "Current semantic-signature consumer of evidence-free artifact; no local-algebra selection",
+    "S18": "Current evidence rewrite/validation and retained model/evidence/ordinal metadata; not exact new domain transfer",
+    "S19": "Current monomorphic source-origin producer only",
+    "S20": "Current linking/source authority validation; generic source specialization unavailable",
+    "S21": "Private V5 shadow consumer of I2A origin identity; not published V5",
+    "S22": "Current evidence-free pipeline boundary; no new local-algebra production path",
+    "S23": "Current retained evidence metadata consumer in associative scheduling"
+  }
+}

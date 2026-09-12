@@ -209,6 +209,11 @@ impl Monomorphizer {
                 MonoCatNode::CatCase { left: l, right: r }
             }
 
+            CatNode::ResolvedPrimitive { primitive, arity } => MonoCatNode::CatPrimitive {
+                primitive: *primitive,
+                arity: *arity,
+            },
+
             CatNode::Primitive { name, arity } => MonoCatNode::CatPrimitive {
                 primitive: PrimitiveId::from_source_name(name)
                     .ok_or_else(|| anyhow!("unknown primitive '{name}'"))?,
@@ -309,6 +314,84 @@ mod tests {
 
     fn add(graph: &mut CatGraph, node: CatNode) -> CatId {
         graph.add_node(node, SourceAnchor::default())
+    }
+
+    #[test]
+    fn typed_primitive_arity_is_preserved_for_downstream_rejection() {
+        use crate::compiler::effect_audit::{EffectAudit, LocalOperationalFactError};
+
+        for arity in [0, 1, 2, 3] {
+            let mut graph = CatGraph::new();
+            let root = add(
+                &mut graph,
+                CatNode::ResolvedPrimitive {
+                    primitive: PrimitiveId::I64AddChecked,
+                    arity,
+                },
+            );
+            graph.mark_as_root(root);
+            let program = Monomorphizer::new()
+                .monomorphize(&graph, StructureGraph::new())
+                .expect("monomorphization must not normalize or reject supplied arity");
+            let module = program.module();
+            let actual = &module.graph.nodes[module.graph.roots[0]];
+            assert_eq!(
+                actual,
+                &MonoCatNode::CatPrimitive {
+                    primitive: PrimitiveId::I64AddChecked,
+                    arity,
+                }
+            );
+            if arity == 2 {
+                assert!(EffectAudit::local_facts(actual).is_ok());
+            } else {
+                assert_eq!(
+                    EffectAudit::local_facts(actual),
+                    Err(LocalOperationalFactError::PrimitiveArityMismatch {
+                        primitive: PrimitiveId::I64AddChecked,
+                        expected: 2,
+                        actual: arity,
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_unknown_primitive_is_rejected_only_when_reachable() {
+        let mut graph = CatGraph::new();
+        let known = add(
+            &mut graph,
+            CatNode::Primitive {
+                name: "add".into(),
+                arity: 1,
+            },
+        );
+        let unknown = add(
+            &mut graph,
+            CatNode::Primitive {
+                name: "legacy_unknown".into(),
+                arity: 3,
+            },
+        );
+        graph.mark_as_root(known);
+        let program = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
+            .unwrap();
+        let module = program.module();
+        assert_eq!(
+            module.graph.get_node(module.graph.roots[0]),
+            Some(&MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::I64AddChecked,
+                arity: 1,
+            })
+        );
+        graph.mark_as_root(unknown);
+        let error = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
+            .err()
+            .expect("reachable unknown legacy primitive must fail");
+        assert_eq!(error.to_string(), "unknown primitive 'legacy_unknown'");
     }
 
     #[test]

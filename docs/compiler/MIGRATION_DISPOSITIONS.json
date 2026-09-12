@@ -1,0 +1,1147 @@
+{
+  "rows": [
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A01",
+        "affected_consumers": "W2-ID",
+        "component_id": "M01",
+        "old_input": "S01",
+        "old_sha256": "049fcae5093f15790f63239df9f441545d3f7f9e8d3eb522b0f75ea720a08005",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Declaration/content separation and typed domains",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Old-byte compatibility and collision tests",
+        "scope": "Typed identity old domains",
+        "stop_condition": "New meaning requires successor domain",
+        "successor_change": "No old-domain change"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-01",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-02",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-01",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-02",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A06",
+        "affected_consumers": "W2-ID/storage",
+        "component_id": "M02",
+        "old_input": "S02",
+        "old_sha256": "08d43d64c8553c2dd5dd93e232a14227c193adda4f61fe285c5f47e061fd6dea",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Tags lengths collection semantics and exact bytes",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Full-byte comparison and round-trip",
+        "scope": "Canonical writer mechanisms",
+        "stop_condition": "Reject hash-only equality",
+        "successor_change": "Versioned additions only"
+      },
+      "successor_clauses": [
+        {
+          "clause": "ST-01",
+          "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "ST-02",
+          "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-05",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A01",
+        "affected_consumers": "W2-ID/W2-ALG",
+        "component_id": "M03",
+        "old_input": "S03",
+        "old_sha256": "28487794ff244a7bb534cb3f9778c398dd14f3a971f6a805a68871b2e11c2420",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Arity sort result and source convention",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "A01/A03 formation and substitution tests",
+        "scope": "Theory operation records successor",
+        "stop_condition": "No reinterpretation of old Equal",
+        "successor_change": "Add profile/domain/context refs in new schema"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-01",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-02",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-01",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-02",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A03",
+        "affected_consumers": "W2-ALG",
+        "component_id": "M04",
+        "old_input": "S04",
+        "old_sha256": "1474bbb43b601af5f7f9e860d287776ea67bcebd20df4761a908630a941774c2",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Pre-interpretation sort/context validation",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "16-rule and empty/Unit binding regressions",
+        "scope": "Sorted formation successor",
+        "stop_condition": "Unsupported syntax rejects; cyclic constraints remain representable but unsupported automatic inference rejects",
+        "successor_change": "Admit selected partial-Horn profile"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-04",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-05",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A04",
+        "affected_consumers": "MG3/MG4",
+        "component_id": "M05",
+        "old_input": "S05",
+        "old_sha256": "d1759b7d6b5186f1b9d744616245154905fe956e83bf89cbca888e9dea0a419c",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Total Pure Executable controlled authority",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Existing source-bound MG conformance",
+        "scope": "Existing Bool total model profile",
+        "stop_condition": "No claim old profile supports partial graphs",
+        "successor_change": "None in old profile"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-06",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A02",
+        "affected_consumers": "W2-ALG",
+        "component_id": "M06",
+        "old_input": "S05",
+        "old_sha256": "d1759b7d6b5186f1b9d744616245154905fe956e83bf89cbca888e9dea0a419c",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Exact named interpretations",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Complete mapping and realization-separation tests",
+        "scope": "Successor interpretation envelope",
+        "stop_condition": "Missing mapping is not undefined row",
+        "successor_change": "Semantic-only core with partial graphs relations empty carriers"
+      },
+      "successor_clauses": [
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-04",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A03",
+        "affected_consumers": "W2-ALG",
+        "component_id": "M07",
+        "old_input": "S06",
+        "old_sha256": "8d7b038100d1f50a0cce8e154b729b241740a2a2b7a03fa3b139910f70f2648a",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Missing duplicate extra mappings reject",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Independent inventory reconstruction",
+        "scope": "Model completeness validator successor",
+        "stop_condition": "No incomplete authorization publication",
+        "successor_change": "Include relations and generated domains"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-04",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-05",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A04",
+        "affected_consumers": "MG evidence consumers",
+        "component_id": "M08",
+        "old_input": "S07",
+        "old_sha256": "17a0850af8d64ae24540017731fa012b40820521e38f90f5c397b10f33435e8a",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Exact statement model checker assumptions binding",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Byte/domain and policy compatibility",
+        "scope": "Old evidence/checker domains",
+        "stop_condition": "Old certificate proves only old claim",
+        "successor_change": "No receipt relabeling"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-06",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A04",
+        "affected_consumers": "W2-ALG",
+        "component_id": "M09",
+        "old_input": "S07",
+        "old_sha256": "17a0850af8d64ae24540017731fa012b40820521e38f90f5c397b10f33435e8a",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Core independent of proof artifacts",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Noncircular identity and wrong-binding tests",
+        "scope": "Successor certification envelope",
+        "stop_condition": "No environment in mathematical core",
+        "successor_change": "Layer claims authorization validation/execution receipts"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-06",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A04",
+        "affected_consumers": "MG3",
+        "component_id": "M10",
+        "old_input": "S08",
+        "old_sha256": "8c620ae74685cc9eabed590f4f8c7f29277d848984c8be4a6a4c40897fdd80ec",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Named checker four truth rows eight assoc rows",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Existing controlled certificate conformance",
+        "scope": "Existing controlled associativity checker",
+        "stop_condition": "No global certificate-engine replacement",
+        "successor_change": "None in old checker"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-06",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A04",
+        "affected_consumers": "W2-ALG",
+        "component_id": "M11",
+        "old_input": "S08",
+        "old_sha256": "8c620ae74685cc9eabed590f4f8c7f29277d848984c8be4a6a4c40897fdd80ec",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Complete rows exact claims independent replay",
+        "prior_evidence": "FRESH_CERTIFICATION",
+        "proposed_disposition": "ADD_VERSIONED_SUCCESSOR",
+        "required_evidence": "A02/A03/A04/T14 and named coverage",
+        "scope": "FiniteExactModelEvidenceV1 checker/profile",
+        "stop_condition": "Sampling cannot mint finite certificate",
+        "successor_change": "New generic finite-obligation checker under selected trust"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-06",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "MG4 predecessor consumers",
+        "component_id": "M12a",
+        "old_input": "S09",
+        "old_sha256": "77f0a3dbe852645a8d7fb2a6cc1976b1e463d4a6b513e3c91c66941f03c507ff",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Parent origins inclusion direction authoritative extension graph and derived views",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Existing source-bound MG4 evidence retained in exact old scope",
+        "scope": "Existing MG4 extension records exact predecessor version/profile",
+        "stop_condition": "W2-local shape restriction cannot revoke old MG4 authority",
+        "successor_change": "No old records decoding rules tests or evidence changed"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "W2-ID/W2-ALG",
+        "component_id": "M12b",
+        "old_input": "S09",
+        "old_sha256": "77f0a3dbe852645a8d7fb2a6cc1976b1e463d4a6b513e3c91c66941f03c507ff",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Parent origin and inclusion direction",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Reconstructed parent graph exact mappings",
+        "scope": "W2-local BoundedTheoryInclusionV1 extension record successor",
+        "stop_condition": "Multiple-parent and diamond rejection applies only to W2-local profile; richer successor use needs migration",
+        "successor_change": "Profile/domain preservation metadata"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "MG4 predecessor consumers",
+        "component_id": "M13a",
+        "old_input": "S10",
+        "old_sha256": "94f5698a58eec75b1fc20d73fb301a44fe1dd1fef04353f8730ef9e2def03345",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Exact composed maps coherent diamonds incomplete-path rejection and stable target identities",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Existing source-bound MG4 coherence evidence retained; not rerun here",
+        "scope": "Existing MG4 extension and diamond-coherence validator exact predecessor version/profile",
+        "stop_condition": "Do not reinterpret or erase old coherent-diamond authority",
+        "successor_change": "No old validation decoding tests or evidence changed"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "W2-ALG",
+        "component_id": "M13b",
+        "old_input": "S10",
+        "old_sha256": "94f5698a58eec75b1fc20d73fb301a44fe1dd1fef04353f8730ef9e2def03345",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Total signature/law-compatible maps",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Tamper rejection and inclusion result",
+        "scope": "W2-local BoundedTheoryInclusionV1 validation successor",
+        "stop_condition": "Flattened copies not authoritative; no automatic transfer of richer MG4 validation authority",
+        "successor_change": "Nonempty relation and exact-domain preservation in selected single-parent profile"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "MG4 predecessor consumers",
+        "component_id": "M14a",
+        "old_input": "S11",
+        "old_sha256": "03b1dbbffe359d12390db9a1b64a5fe25cb1aa1d3068cc449c9e13bda8d2c364",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Exact projection evidence compatibility full bytes and existing-model resolution without synthetic declaration",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Existing source-bound MG4 reduct evidence retained in exact old scope",
+        "scope": "Existing MG4 reduct authority exact predecessor version/profile",
+        "stop_condition": "Fresh successor recertification is not revocation of old reduct evidence",
+        "successor_change": "No old reduct records validation tests or evidence changed"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "W2-ALG selection",
+        "component_id": "M14b",
+        "old_input": "S11",
+        "old_sha256": "03b1dbbffe359d12390db9a1b64a5fe25cb1aa1d3068cc449c9e13bda8d2c364",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Projection no synthetic model digest+bytes discipline",
+        "prior_evidence": "FRESH_CERTIFICATION",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "T02/T07 and no child leaks",
+        "scope": "W2-local bounded reduct policy authority successor",
+        "stop_condition": "Equal core does not merge declarations; no automatic implicit registration",
+        "successor_change": "Fresh parent recertification and explicit-path eligibility only"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A01",
+        "affected_consumers": "Historical/design comparison",
+        "component_id": "M15",
+        "old_input": "S12",
+        "old_sha256": "fb0f85d60b2c7e1d4782a7216412cc12176e8e3cb55b5a26b672527445af4091",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Historical source provenance",
+        "prior_evidence": "HISTORICAL_ONLY",
+        "proposed_disposition": "DEFER",
+        "required_evidence": "New exact source review if reuse proposed",
+        "scope": "Recovered MasterGraph facade",
+        "stop_condition": "Strings/proof labels confer no kernel authority",
+        "successor_change": "No production restoration"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-01",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-02",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-01",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-02",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A01",
+        "affected_consumers": "Historical/design comparison",
+        "component_id": "M16",
+        "old_input": "S13",
+        "old_sha256": "ee9217fc78205e7e644d6305ddc7d2e799f3ee3c15317c84bb45ee804b49c82e",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Historical missing dependency acknowledged",
+        "prior_evidence": "HISTORICAL_ONLY",
+        "proposed_disposition": "DEFER",
+        "required_evidence": "Source-bound dependency recovery",
+        "scope": "Recovered facade dependency boundary",
+        "stop_condition": "Missing source not proof never existed",
+        "successor_change": "No fabricated lost implementation"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-01",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-02",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-01",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-02",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A07",
+        "affected_consumers": "Research only",
+        "component_id": "M17",
+        "old_input": "S14",
+        "old_sha256": "351fd950506ac30c0fd368bfb5d06ecc6e7f76255f987f35258a5a1506f889f2",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Deprecated historical role",
+        "prior_evidence": "HISTORICAL_ONLY",
+        "proposed_disposition": "DEFER",
+        "required_evidence": "Separate current need and review",
+        "scope": "Historical pattern detector",
+        "stop_condition": "Do not reintroduce optimizer architecture",
+        "successor_change": "No sort-kernel restoration"
+      },
+      "successor_clauses": [
+        {
+          "clause": "LA-09",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A04",
+        "affected_consumers": "Reference/adaptor comparison",
+        "component_id": "M18",
+        "old_input": "P02",
+        "old_sha256": "4ac0fd64adcd91253444c19ca908ce6e0b713d3c1ca444056004b21165993fdb",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Accepted bounded math and exact original bytes",
+        "prior_evidence": "REFERENCE_ONLY",
+        "proposed_disposition": "REFERENCE_ONLY",
+        "required_evidence": "Preserved 42-test review and limitations",
+        "scope": "Python checker/evaluator",
+        "stop_condition": "No production decoder/capacity claim",
+        "successor_change": "No production runtime selection"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-06",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A01",
+        "affected_consumers": "Future frontend",
+        "component_id": "M19",
+        "old_input": "P04",
+        "old_sha256": "820dbe16a2e8089eadd85fd1018ad168e7e512d46aefba9687be6f1011be35da",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Alternative design evidence retained",
+        "prior_evidence": "REFERENCE_ONLY",
+        "proposed_disposition": "DEFER",
+        "required_evidence": "Separate elaboration/transport proof if proposed",
+        "scope": "Restricted dependent frontend comparison",
+        "stop_condition": "No general equivalence claim",
+        "successor_change": "No frontend implementation"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-01",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-02",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-01",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-02",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A05",
+        "affected_consumers": "Extended successor profiles",
+        "component_id": "M20",
+        "old_input": "P02",
+        "old_sha256": "4ac0fd64adcd91253444c19ca908ce6e0b713d3c1ca444056004b21165993fdb",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Not relied upon by selected minimum; old MG4 scope retained separately",
+        "prior_evidence": "NOT_ADMITTED",
+        "proposed_disposition": "DEFER",
+        "required_evidence": "Separate evidence/map soundness contract",
+        "scope": "General evidence DAG/maps and W2-local diamonds",
+        "stop_condition": "Reject unsupported successor dependency/profile without revoking old MG4 authority",
+        "successor_change": "No implicit inclusion in finite policy"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-07",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A07",
+        "affected_consumers": "W2-ALG realization",
+        "component_id": "M21",
+        "old_input": "S15",
+        "old_sha256": "d0aca06e4767b0904b20af4a7a639eba68bc58108253513429bcc9fe4bab8f65",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Stable primitive identity no name lookup",
+        "prior_evidence": "NO_BRIDGE_YET",
+        "proposed_disposition": "ADD_VERSIONED_SUCCESSOR",
+        "required_evidence": "Exact owner/version wrong-op tests",
+        "scope": "Bool primitive identity adapter",
+        "stop_condition": "No BoolAnd-to-BoolOr relabeling",
+        "successor_change": "Bind selected semantic morphism and PrimitiveId"
+      },
+      "successor_clauses": [
+        {
+          "clause": "LA-09",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A07",
+        "affected_consumers": "W2-ALG/W2-PREVIEW",
+        "component_id": "M22",
+        "old_input": "S16",
+        "old_sha256": "7aba1ee60411f8a9d10eb1f2781ecf110ec76a26c197ba7742ce2a3e4e36694a",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Exact evaluator results and failure distinctions",
+        "prior_evidence": "NO_BRIDGE_YET",
+        "proposed_disposition": "ADD_VERSIONED_SUCCESSOR",
+        "required_evidence": "All admitted rows and operational contracts",
+        "scope": "Closed Bool evaluator correspondence",
+        "stop_condition": "Receipt alone does not enable execution",
+        "successor_change": "Independent finite table correspondence under context"
+      },
+      "successor_clauses": [
+        {
+          "clause": "LA-09",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N01",
+        "affected_consumers": "Foundational authority",
+        "component_id": "M23",
+        "old_input": "D01",
+        "old_sha256": "287043543c25a17d6017620224fde83babb9b67c3193c76a0e0438511fe1a4c8",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Complete interpretation and evidence quality",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Coordinated exact successor review",
+        "scope": "Charter model successor clause",
+        "stop_condition": "Owner decision and new package required",
+        "successor_change": "N01 total-mapping versus partial-operation separation"
+      },
+      "successor_clauses": [
+        {
+          "clause": "CH-02",
+          "path": "semantic-charter-v1.3-local-algebra-proposal.1.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N02",
+        "affected_consumers": "Foundational/W2 contracts",
+        "component_id": "M24",
+        "old_input": "D02",
+        "old_sha256": "ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Sorts binder convention and broader ontology",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Accepted math plus exact versioned adapter text",
+        "scope": "Kernel partial logic/context successor",
+        "stop_condition": "No old equality reinterpretation",
+        "successor_change": "N02 selected strict partial profile"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-01",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-02",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-03",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-04",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N03",
+        "affected_consumers": "Storage/W2-ID",
+        "component_id": "M25",
+        "old_input": "D03",
+        "old_sha256": "60a8672e1556653b85a6437eeba5cff9d8e19cf0f303e5bbde8e5f5bdb9a5ad9",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Typed versioned domains and core/evidence split",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Exact schema fields tags and decoder contract",
+        "scope": "Schema successor representation",
+        "stop_condition": "Binary schema details must be selected before coding",
+        "successor_change": "N03 profile/domain/claim and checker additions"
+      },
+      "successor_clauses": [
+        {
+          "clause": "S-02",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "S-05",
+          "path": "mastergraph-schema-v1.3-local-algebra-proposal.1.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N04",
+        "affected_consumers": "Storage/W2-ALG",
+        "component_id": "M26",
+        "old_input": "D04",
+        "old_sha256": "16e7d8197e21e2b19188f88e7a28cab2e4dd7dcde7e453837317f7845f3e4c66",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Immutable atomic snapshots full reconstruction",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Staged abort independent reload and accounting",
+        "scope": "Storage successor validator",
+        "stop_condition": "No persisted input before decoder proof",
+        "successor_change": "N04 exact-domain/evidence/ref lifecycle checks"
+      },
+      "successor_clauses": [
+        {
+          "clause": "ST-01",
+          "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "ST-02",
+          "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "ST-03",
+          "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N05",
+        "affected_consumers": "Selection/admission",
+        "component_id": "M27",
+        "old_input": "D02",
+        "old_sha256": "ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Quality and uniqueness policy",
+        "prior_evidence": "RECHECK_SUCCESSOR",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "T01/T02/T05/T14",
+        "scope": "Evidence/resolution successor",
+        "stop_condition": "Multiple eligible authorities reject",
+        "successor_change": "N05 witnesses/query subjects/reduct eligibility"
+      },
+      "successor_clauses": [
+        {
+          "clause": "K-05",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-06",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "K-07",
+          "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N06",
+        "affected_consumers": "W2-ALG/W2-GEN/W2-PREVIEW routing",
+        "component_id": "M28a",
+        "old_input": "D07",
+        "old_sha256": "73e5fc0bd9bc28a9381a9f8a0ad1130e55c78274205d9e4a5454fe537fa68704",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Existing W1/W2 dependency and phase boundaries",
+        "prior_evidence": "REVALIDATION_REQUIRED",
+        "proposed_disposition": "ADAPT",
+        "required_evidence": "Coordinated routing review; source vertical only after owning gates",
+        "scope": "Roadmap W2 algebra/generic/erasure routing",
+        "stop_condition": "Roadmap digest cannot stand for execution-contract content",
+        "successor_change": "Route N06 contract creation and later exact owning-contract migration"
+      },
+      "successor_clauses": [
+        {
+          "clause": "LA-10",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        },
+        {
+          "clause": "G-01",
+          "path": "GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md"
+        },
+        {
+          "clause": "DC-01",
+          "path": "DERIVED_CONTRACT_AMENDMENTS.md"
+        },
+        {
+          "clause": "DC-02",
+          "path": "DERIVED_CONTRACT_AMENDMENTS.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N06",
+        "affected_consumers": "W2-ALG and later W2-GEN execution contracts",
+        "component_id": "M28b",
+        "old_input": "NONE",
+        "old_sha256": "NONE",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "No predecessor execution-contract identity claimed",
+        "prior_evidence": "NOT_ADMITTED",
+        "proposed_disposition": "ADD_VERSIONED_SUCCESSOR",
+        "required_evidence": "Exact complete successor text/hash and independent contract review; generic/erasure ADAPT rows require actual owning inputs",
+        "scope": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md creation",
+        "stop_condition": "No invented old/new digest or generic/erasure migration approval",
+        "successor_change": "Create complete versioned local-algebra contract from N06 after owner selection"
+      },
+      "successor_clauses": [
+        {
+          "clause": "LA-10",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        },
+        {
+          "clause": "G-01",
+          "path": "GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md"
+        },
+        {
+          "clause": "DC-01",
+          "path": "DERIVED_CONTRACT_AMENDMENTS.md"
+        },
+        {
+          "clause": "DC-02",
+          "path": "DERIVED_CONTRACT_AMENDMENTS.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "N07",
+        "affected_consumers": "Owner/routing/conformance",
+        "component_id": "M29",
+        "old_input": "D09",
+        "old_sha256": "94b1e55763df79b11ffc4ddfce87d5001dcd7a954bc40fa6d77f73f57b564d38",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Draft.5 remains adopted predecessor",
+        "prior_evidence": "KEEP_OLD_SCOPE",
+        "proposed_disposition": "RETAIN",
+        "required_evidence": "Same payload bound by A0-PACKAGE/IMPACT/ADOPT",
+        "scope": "Adoption and prior-evidence transfer",
+        "stop_condition": "No same-name gate transfer",
+        "successor_change": "N07 successor migration must be explicit"
+      },
+      "successor_clauses": [
+        {
+          "clause": "U-04",
+          "path": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md"
+        },
+        {
+          "clause": "U-05",
+          "path": "UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md"
+        },
+        {
+          "clause": "E-03",
+          "path": "REFERENCE_EVIDENCE_MAP.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    },
+    {
+      "approval_does_not_transfer_prior_evidence": true,
+      "implementation_status": "NOT_CHANGED_BY_THIS_TASK",
+      "owner_selection": "APPROVED_EXACT_R1_SCOPE",
+      "selected_row": {
+        "adapter": "A09",
+        "affected_consumers": "A0-CAPACITY/W2-ID/W2-ALG",
+        "component_id": "M30",
+        "old_input": "P02",
+        "old_sha256": "4ac0fd64adcd91253444c19ca908ce6e0b713d3c1ca444056004b21165993fdb",
+        "owner_decision": "PENDING",
+        "preserved_invariant": "Exact experimental bindings remain unchanged",
+        "prior_evidence": "REFERENCE_ONLY",
+        "proposed_disposition": "DEFER",
+        "required_evidence": "Named query support plus full lifetime/collision/accounting",
+        "scope": "Prototype repeated JSON/hex encoding",
+        "stop_condition": "Known admitted query InputLimit remains recorded",
+        "successor_change": "Consider typed content refs not cap increase"
+      },
+      "successor_clauses": [
+        {
+          "clause": "ST-04",
+          "path": "mastergraph-storage-v1.3-local-algebra-proposal.1.md"
+        },
+        {
+          "clause": "LA-11",
+          "path": "LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md"
+        }
+      ],
+      "successor_evidence_status": "REVALIDATION_REQUIRED"
+    }
+  ],
+  "schema": "loom.foundation.migrations.v1"
+}

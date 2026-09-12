@@ -1,0 +1,338 @@
+{
+  "adoption": {
+    "exact_record_base64": "ewogICJib2R5IjogewogICAgImF1dGhvcml0eV9iaW5kaW5nIjogewogICAgICAiYnl0ZXMiOiA2NTY3LAogICAgICAicGF0aCI6ICJBVVRIT1JJVFlfQklORElOR1MuanNvbiIsCiAgICAgICJzaGEyNTYiOiAiODFlMzM0Y2M2NzE0NWI1Yjk1MDVhMDA3N2YxMjZmZGMyYWQ5NmIxN2VjMmVlMWU1MmIyNmZmYjIxODk3NmYxZSIKICAgIH0sCiAgICAiYmFzaXMiOiAiRVhQTElDSVRfT1dORVJfQVVUSE9SSVpBVElPTiIsCiAgICAiZGlzYWJsZWRfY2FwYWJpbGl0aWVzIjogWwogICAgICAiTzAzIHBlcnNpc3RlZCB3aXJlL2RlY29kZXIvbGlmZXRpbWUvcmVzb2x2ZXIgY29udHJhY3QiLAogICAgICAiTzA0IEJvb2wvVW5pdCBmaW5pdGUtY2FycmllciBjb3JyZXNwb25kZW5jZSBpbXBsZW1lbnRhdGlvbiIsCiAgICAgICJPMDUgcHJvZHVjdGlvbiBmaW5pdGUgY2hlY2tlciBvciBzZXBhcmF0ZWx5IGFkbWl0dGVkIGRpcmVjdCB2YWxpZGF0b3IiLAogICAgICAiTzA2IHNvdXJjZS9jb2RlL3RhYmxlIHJlYWxpemF0aW9uIGFuZCBvcGVyYXRpb25hbCBvYmxpZ2F0aW9ucyIsCiAgICAgICJPMDcgZnVsbCBnZW5lcmljL3JlY3Vyc2l2ZSBzcGVjaWFsaXphdGlvbiBpbXBsZW1lbnRhdGlvbiIsCiAgICAgICJPMDggZXhlY3V0YWJsZSBlcmFzdXJlL3VzZS1hdXRob3JpdHkgdHJhbnNmZXIgaW1wbGVtZW50YXRpb24iLAogICAgICAiTzA5IHByb2R1Y3Rpb24gY2FwYWNpdHkgbGltaXRzIGFuZCBxdWVyeSByZXByZXNlbnRhdGlvbiIsCiAgICAgICJPMTAgb3B0aW9uYWwgb2xkLXRvdGFsLXRvLXN1Y2Nlc3NvciBhZGFwdGVyIgogICAgXSwKICAgICJnYXRlX2lkIjogIkEwLUFET1BUIiwKICAgICJoM19pbnRlcnByZXRhdGlvbiI6ICJUaGUgY29tcGxldGUgZXZpZGVuY2UvYWNjZXB0YW5jZSBlbnZlbG9wZSByZWNvcmRzIHRoZSByZWxldmFudCB2YWxpZGF0aW9uIGVudmlyb25tZW50IHRocm91Z2ggaXRzIGxpbmtlZCBWYWxpZGF0aW9uUmVjZWlwdDsgYWN0dWFsIGhvc3QvcHJvY2Vzcy9ydW4gZW52aXJvbm1lbnQgaXMgbm90IHBhcnQgb2YgTW9kZWxDb3JlIG9yIG1hdGhlbWF0aWNhbCB3aXRuZXNzIGlkZW50aXR5LiIsCiAgICAiaGlzdG9yaWNhbF9wZW5kaW5nX3RlbXBsYXRlcyI6ICJVTkNIQU5HRURfSU5fSU1NVVRBQkxFX1JFVklFV0VEX1BBWUxPQUQiLAogICAgImltcGxlbWVudGF0aW9uX2F1dGhvcml6ZWQiOiBmYWxzZSwKICAgICJpbnB1dF9ldmlkZW5jZV9wb2xpY3kiOiB7CiAgICAgICJieXRlcyI6IDI4MzUsCiAgICAgICJwYXRoIjogIkFDQ0VQVEFOQ0VfUE9MSUNZLmpzb24iLAogICAgICAic2hhMjU2IjogImJjZTBlODY1ODM3ZDVhZGMwNTYwNzA4OWRhMzU4ZWQyMzY4MjNlZGNjODRmNmNmZGMzNmQ5MDU5MDQ2OWQwN2MiCiAgICB9LAogICAgIm9sZF9ldmlkZW5jZV90cmFuc2ZlcnJlZCI6IGZhbHNlLAogICAgIm93bmVyX2RlY2lzaW9uIjogewogICAgICAiYnl0ZXMiOiAxMjAyLAogICAgICAicGF0aCI6ICJPV05FUl9ERUNJU0lPTi5qc29uIiwKICAgICAgInNoYTI1NiI6ICI4NzFjYTE3MDdhZjNkZjY4MGU1NzVkNDc3N2IzMzA3MDQwMjIxY2JlYzcxZjNiMTlmZTdhOGNlODgzYmYxYWViIgogICAgfSwKICAgICJwYXlsb2FkX3NoYTI1NiI6ICJiNDBiY2FjNjBkMjIwNzcxMWEzMTRmNGY1YzA0MDM1NzViYzUwOTQwYTEyZWYyZDBjMmQxZGJkNzI3ZTAwNmIyIiwKICAgICJwcmVkZWNlc3Nvcl9sYW5lIjogIkRyYWZ0LjUgUjEvVzEgcmV0YWlucyBpdHMgZXhhY3QgcHJlZGVjZXNzb3IgYXV0aG9yaXR5IHVudGlsIHRoZSBuYW1lZCBSMS1DTE9TRSBzdG9wIG9yIHNlcGFyYXRlbHkgYXBwcm92ZWQgZXhwbGljaXQgbWlncmF0aW9uLiBQcm9kdWN0aW9uIHJlbWFpbnMgVjQgdW50aWwgYXRvbWljIFcxLUNNLVY1IG1pZ3JhdGlvbjsgbm8gVXNhZ2VMaW5lYXJpdHkgYnlwYXNzLiIsCiAgICAicHJlcmVxdWlzaXRlcyI6IFsKICAgICAgewogICAgICAgICJieXRlcyI6IDExMTk2LAogICAgICAgICJwYXRoIjogIkEwX1BBQ0tBR0VfQUNDRVBUQU5DRS5qc29uIiwKICAgICAgICAic2hhMjU2IjogIjI5NTliNDNiM2IxZjU1NGJhMTE3NTFlNGU2YTBiMjAxMGE1ZjJkYWRkNmY2YWZjZTdkNTExNjg4NDg1ZDdiMjMiCiAgICAgIH0sCiAgICAgIHsKICAgICAgICAiYnl0ZXMiOiAxMTYzNSwKICAgICAgICAicGF0aCI6ICJBMF9JTVBBQ1RfQUNDRVBUQU5DRS5qc29uIiwKICAgICAgICAic2hhMjU2IjogIjYwMDg0NzNiYzI4NDM5NjYxMWM3ZDhkMmUyZjY0ZWJjY2I4N2E2MTQ4YmY4MjBmYzI2ZTY1MTg3YjgzYTZkZDAiCiAgICAgIH0KICAgIF0sCiAgICAicHJvZmlsZV9jbGFpbV9zY29wZSI6IHsKICAgICAgImNsYWltIjogIk9XTkVSX0FET1BUSU9OX0VYQUNUX1NVQ0NFU1NPUl9BVVRIT1JJVFlfT05MWSIsCiAgICAgICJmaW5pdGVfcHJvZmlsZSI6ICJGMDEtRjA1X09OTFkiLAogICAgICAibWlncmF0aW9uX3Jvd3MiOiAzNCwKICAgICAgIm9sZF9ldmlkZW5jZV90cmFuc2ZlcnJlZCI6IGZhbHNlCiAgICB9LAogICAgInJlY29yZGVkX2F0X3V0YyI6ICIyMDI2LTA5LTA4VDA2OjUzOjU1WiIsCiAgICAicmVnaXN0ZXJlZF9nYXRlIjogewogICAgICAiZXhpdF9jb250cmFjdCI6ICJBZG9wdCBvbmUgZXhhY3QgcmVnZW5lcmF0ZWQgdGFyZ2V0L3JvYWRtYXAvcHJvZmlsZS9kaWdlc3QgcGx1cyBjb29yZGluYXRlZCBDaGFydGVyL0tlcm5lbC9zY2hlbWEvZGVyaXZlZC1jb250cmFjdCBhbmQgZXZpZGVuY2UtbWlncmF0aW9uIHBheWxvYWQgbWF0Y2hpbmcgYWNjZXB0ZWQgZm91bmRhdGlvbmFsIHZhbGlkYXRpb24gcmVzdWx0czsgYmluZCB1bnJlc29sdmVkIGNvbmRpdGlvbmFsIGNhcGFiaWxpdGllcyBhbmQgZGVmZXJyZWQgaW1wbGVtZW50YXRpb24gY2hvaWNlcy4gRGVzaWduLWRpcmVjdGlvbiBhcHByb3ZhbCBpcyBub3Qgc2VtYW50aWMgYWRvcHRpb24uIFByZXNlcnZlIG93bmVyLXBheWxvYWQvY29udGFpbmluZy1jb21taXQgYXR0ZXN0YXRpb24gc2VwYXJhdGlvbjsgbm8gYmxhbmtldCBpbXBsZW1lbnRhdGlvbiBwZXJtaXNzaW9uLiIsCiAgICAgICJnYXRlX2lkIjogIkEwLUFET1BUIiwKICAgICAgImtpbmQiOiAiT1dORVJfREVDSVNJT04iLAogICAgICAicHJlcmVxdWlzaXRlcyI6ICJBMC1QQUNLQUdFO0EwLUlNUEFDVCIKICAgIH0sCiAgICAicmV2aWV3X2V2aWRlbmNlIjogWwogICAgICB7CiAgICAgICAgImJ5dGVzIjogMTUzOCwKICAgICAgICAicGF0aCI6ICJldmlkZW5jZS9BQ0NFUFRBTkNFX0VWSURFTkNFLmpzb24iLAogICAgICAgICJzaGEyNTYiOiAiNmU5N2RiNWIyMDQ3OTU3YzNmNDg0NDhkOGJiNTVjM2ZlZmRiMzM2OTE4M2E1MDY1M2M2N2EwZWE3NGNhZWJjYyIKICAgICAgfSwKICAgICAgewogICAgICAgICJieXRlcyI6IDc1NzYsCiAgICAgICAgInBhdGgiOiAiZXZpZGVuY2UvUkVWSUVXLm1kIiwKICAgICAgICAic2hhMjU2IjogIjFkZTU3ZjY0NDQ1YWVhZjA5NDQ5MzIzYjcxYzJjYWIyNTE0NzAyZWIxMTZjMmYxYTYxMTQyNTYxY2JkMjQzYmUiCiAgICAgIH0sCiAgICAgIHsKICAgICAgICAiYnl0ZXMiOiA2OTYwLAogICAgICAgICJwYXRoIjogImV2aWRlbmNlL1NVUFBMSUVEX1BBU1NfUkVWSUVXLnR4dCIsCiAgICAgICAgInNoYTI1NiI6ICIxYmQzMDFkMTg3Mzk5MzJlNzRiMWUzNDEzOThiZGI1NmM0MjZmNDc4MTYzNTE3NTg5NzI0OTk3YzljMjI3ZTFmIgogICAgICB9CiAgICBdLAogICAgInJvdXRpbmdfYXV0aG9yaXplZCI6IGZhbHNlLAogICAgInNhbWVfc3BlbGxlZF9nYXRlX3RyYW5zZmVyIjogIkZPUkJJRERFTl9XSVRIT1VUX0VYUExJQ0lUX1ZFUlNJT05fU0NPUEVEX01JR1JBVElPTiIsCiAgICAic2NoZW1hIjogImxvb20uZG9jdW1lbnRhcnkuYTAtZGVjaXNpb24udjEiLAogICAgInN0YXR1cyI6ICJBRE9QVEVEIiwKICAgICJ0YXJnZXRfYWRvcHRpb25fc3ViamVjdCI6IHsKICAgICAgImF1dGhvcml0eV9pbnB1dHMiOiB7CiAgICAgICAgIkQwMSI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJzZWxlY3Rpb24vaW5wdXRzL0QwMS9zZW1hbnRpYy1jaGFydGVyLXYxLm1kIiwKICAgICAgICAgICJieXRlcyI6IDEwNjY2LAogICAgICAgICAgInNoYTI1NiI6ICIyODcwNDM1NDNjMjVhMTdkNjAxNzYyMDIyNGZkZTgzYmFiYjliNjdjMzE5M2M3NmEwZTA0Mzg1MTFmZTFhNGM4IgogICAgICAgIH0sCiAgICAgICAgIkQwMiI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJzZWxlY3Rpb24vaW5wdXRzL0QwMi9zZW1hbnRpYy1zcGVjaWZpY2F0aW9uLXYxLm1kIiwKICAgICAgICAgICJieXRlcyI6IDUxMTgyLAogICAgICAgICAgInNoYTI1NiI6ICJhYzM0YTQ4OTZiNzk5M2ZjNTA3N2ZjMTE2YjQyMWZiZDYwMGQ1YzBjYWRjZjkxMTk4ODA3ZDlmNjM2M2Y0ZWYwIgogICAgICAgIH0sCiAgICAgICAgIkQwMyI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJzZWxlY3Rpb24vaW5wdXRzL0QwMy9tYXN0ZXJncmFwaC1zY2hlbWEtdjEubWQiLAogICAgICAgICAgImJ5dGVzIjogMzUyNDIsCiAgICAgICAgICAic2hhMjU2IjogIjYwYTg2NzJlMTU1NjY1M2I4NWE2NDM3ZWViYTVjZmY5ZDhlMTljZjBmMzAzZTViYmRlOGU1ZjViZGI5YTVhZDkiCiAgICAgICAgfSwKICAgICAgICAiRDA0IjogewogICAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogInNlbGVjdGlvbi9pbnB1dHMvRDA0L21hc3RlcmdyYXBoLXN0b3JhZ2UtdjEubWQiLAogICAgICAgICAgImJ5dGVzIjogMTA3MjAsCiAgICAgICAgICAic2hhMjU2IjogIjE2ZTdkODE5N2UyMWUyYjE5MTg4Zjg4ZTdhMjhjYWIyZTRkZDdkY2RlN2U0NTM4MzczMTdmNzg0NWYzZTRjNjYiCiAgICAgICAgfSwKICAgICAgICAiRDA1IjogewogICAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogInNlbGVjdGlvbi9pbnB1dHMvRDA1L0xPT01fU09SVFNfQU5EX1BBUlRJQUxfVEhFT1JJRVNfdjAuMS4xLXJldmlldy4xLm1kIiwKICAgICAgICAgICJieXRlcyI6IDk4OTQwLAogICAgICAgICAgInNoYTI1NiI6ICI2YTQ1OGU0MmZlYTlkY2QwNjYyZTU0NDhiMGIwZDk3MDRjMmRjNDk2OTQzOTE3NjIzNzAyMmZhM2NlOTAyNTBkIgogICAgICAgIH0sCiAgICAgICAgIkQwNiI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJzZWxlY3Rpb24vaW5wdXRzL0QwNi9MT09NX0xBTkdVQUdFX0NPTVBJTEVSX1RBUkdFVF9TUEVDX3YwLjUuMC1yZXZpZXcuMi5tZCIsCiAgICAgICAgICAiYnl0ZXMiOiAyNDg2NDcsCiAgICAgICAgICAic2hhMjU2IjogImJjZmYxNGRlYWVjNmZlODFjZDYzOTFlMGQyMzY5YTI1NzZjMWI2NWI5ODg3ODdiZGNmMWU5MDliZTRmYmM2NmIiCiAgICAgICAgfSwKICAgICAgICAiRDA3IjogewogICAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogInNlbGVjdGlvbi9pbnB1dHMvRDA3L0xPT01fTEFOR1VBR0VfQ09NUElMRVJfREVWRUxPUE1FTlRfUk9BRE1BUF92MC40LXJldmlldy4yLm1kIiwKICAgICAgICAgICJieXRlcyI6IDQyNTUyLAogICAgICAgICAgInNoYTI1NiI6ICI3M2U1ZmMwYmQ5YmMyOGE5MzgxYTlmOGEwYWQxMTMwZTU1Yzc4Mjc0MjA1ZDllNGE1NDU0ZmU1MzdmYTY4NzA0IgogICAgICAgIH0sCiAgICAgICAgIkQwOCI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJzZWxlY3Rpb24vaW5wdXRzL0QwOC9MT09NX0RFVkVMT1BNRU5UX0dBVEVfUkVHSVNUUllfdjAuNC1yZXZpZXcuMi50c3YiLAogICAgICAgICAgImJ5dGVzIjogMTMxMDksCiAgICAgICAgICAic2hhMjU2IjogImM4MzE4MzQ0MDllMjk1OGYxMmZjZmFkOTdiNjNmMDRlNmQwYjI0OWJjMmFhNmU1MjQ5ODQ5ZjBiYzNhODMyODQiCiAgICAgICAgfSwKICAgICAgICAiRDA5IjogewogICAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogInNlbGVjdGlvbi9pbnB1dHMvRDA5L0xPT01fT1dORVJfQURPUFRJT05fREVDSVNJT05fdjAuNC4wLWRyYWZ0LjUubWQiLAogICAgICAgICAgImJ5dGVzIjogNzYzMSwKICAgICAgICAgICJzaGEyNTYiOiAiOTRiMWU1NTc2M2RmNzliMTFmZmM0ZGRmY2U4N2Q1MDAxZGNkN2E5NTRiYzQwZmE2ZDc3ZjczZjU3YjU2NGQzOCIKICAgICAgICB9LAogICAgICAgICJEMTAiOiB7CiAgICAgICAgICAiYXJjaGl2ZV9tZW1iZXIiOiAiaW5wdXRzL0QxMC9MT09NX1RBUkdFVF9SRVFVSVJFTUVOVF9QUk9GSUxFX01BUF92MC40LXJldmlldy4yLnRzdiIsCiAgICAgICAgICAiYnl0ZXMiOiA0Nzc4NiwKICAgICAgICAgICJzaGEyNTYiOiAiODZlNmIwZDNlYTEzOWFlYTMyMWM5NDM1NmNiMDgyNGRmYjQyZDZlMzIzODAxNTQzYjg4MjY0NDJhODg4NDQ3NSIKICAgICAgICB9LAogICAgICAgICJEMTEiOiB7CiAgICAgICAgICAiYXJjaGl2ZV9tZW1iZXIiOiAiaW5wdXRzL0QxMS9MT09NX1RBUkdFVF9SRVFVSVJFTUVOVF9ESUdFU1RTX3YwLjUuMC1yZXZpZXcuMi50c3YiLAogICAgICAgICAgImJ5dGVzIjogNTc4NzAsCiAgICAgICAgICAic2hhMjU2IjogIjBjNDJiMWQwYTBjOGZjZGExYzM4OGI5ZjJmMDk1MWNmNjIwNGFmYjRkNTE3MjcwZjdjODVmMGMyNGJkZDRhZWQiCiAgICAgICAgfSwKICAgICAgICAiRDEyIjogewogICAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogImlucHV0cy9EMTIvTE9PTV9TT1JUU19SRVFVSVJFTUVOVF9ERUxUQV92MC41LjAtcmV2aWV3LjIudHN2IiwKICAgICAgICAgICJieXRlcyI6IDY3MDYxLAogICAgICAgICAgInNoYTI1NiI6ICIyYjg2ZWZhNmZhYjYwM2Q4Njc1NGRkNGY1ODQzZWFkYjA2YjE2ZWZmNGNiMmExMTIzZWVlMDY0MjBiY2E0ODQ4IgogICAgICAgIH0sCiAgICAgICAgIkQxOCI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJpbnB1dHMvRDE4L0xPT01fTEFOR1VBR0VfQ09NUElMRVJfVEFSR0VUX1NQRUNfdjAuNC4wLWRyYWZ0LjUubWQiLAogICAgICAgICAgImJ5dGVzIjogMjM0OTY4LAogICAgICAgICAgInNoYTI1NiI6ICI4ZWRjZjU3ODVmMDU2ZTRhNzM3ZjczMDRmMTFkODA5ZTA0YTEzMGQ5MTk0NzM4MDQ3Zjc2OTI1OTI2NWFmNDdiIgogICAgICAgIH0sCiAgICAgICAgIkQxOSI6IHsKICAgICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJpbnB1dHMvRDE5L0xPT01fTEFOR1VBR0VfQ09NUElMRVJfREVWRUxPUE1FTlRfUk9BRE1BUF92MC4zLWRyYWZ0LjMubWQiLAogICAgICAgICAgImJ5dGVzIjogMzE4MTEsCiAgICAgICAgICAic2hhMjU2IjogIjE5NDZhMzgwZmZmYjA2NTE3OTE0NjU3OGQ3ZjVkMDg1NzY0NzUzOWNmNGU3MjAzNDZkNzJiYjA0MWY5YWYzYzEiCiAgICAgICAgfQogICAgICB9LAogICAgICAiY29vcmRpbmF0ZWRfaW52ZW50b3J5IjogewogICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJDT09SRElOQVRFRF9BVVRIT1JJVFlfSU5WRU5UT1JZLmpzb24iLAogICAgICAgICJieXRlcyI6IDU3MjIsCiAgICAgICAgInNoYTI1NiI6ICIxYThjZTIzZDM1ZjM4NmUzODFlNTliN2MyY2Q4MWQwZmJmZmEyNWM4OGU0MWExNmY1ZTIyZWUzODVkYmU4Yzc3IgogICAgICB9LAogICAgICAiZmluaXRlX3Byb2ZpbGUiOiB7CiAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogIkxPQ0FMX1NUQVRJQ19BTEdFQlJBX1BST0ZJTEVfdjEtcHJvcG9zYWwuMS5qc29uIiwKICAgICAgICAiYnl0ZXMiOiA0ODM1LAogICAgICAgICJzaGEyNTYiOiAiNGJjZGIyYTBlN2U5ZTdkYmRiZTJmYTVmZjRmYWY1OTExMDU4YWIxNTlmMmM3OTU4M2RjNGUxZjE0NTBkMTM1NSIKICAgICAgfSwKICAgICAgImdhdGVfcm93cyI6IHsKICAgICAgICAiQTAtQURPUFQiOiB7CiAgICAgICAgICAiZXhpdF9jb250cmFjdCI6ICJBZG9wdCBvbmUgZXhhY3QgcmVnZW5lcmF0ZWQgdGFyZ2V0L3JvYWRtYXAvcHJvZmlsZS9kaWdlc3QgcGx1cyBjb29yZGluYXRlZCBDaGFydGVyL0tlcm5lbC9zY2hlbWEvZGVyaXZlZC1jb250cmFjdCBhbmQgZXZpZGVuY2UtbWlncmF0aW9uIHBheWxvYWQgbWF0Y2hpbmcgYWNjZXB0ZWQgZm91bmRhdGlvbmFsIHZhbGlkYXRpb24gcmVzdWx0czsgYmluZCB1bnJlc29sdmVkIGNvbmRpdGlvbmFsIGNhcGFiaWxpdGllcyBhbmQgZGVmZXJyZWQgaW1wbGVtZW50YXRpb24gY2hvaWNlcy4gRGVzaWduLWRpcmVjdGlvbiBhcHByb3ZhbCBpcyBub3Qgc2VtYW50aWMgYWRvcHRpb24uIFByZXNlcnZlIG93bmVyLXBheWxvYWQvY29udGFpbmluZy1jb21taXQgYXR0ZXN0YXRpb24gc2VwYXJhdGlvbjsgbm8gYmxhbmtldCBpbXBsZW1lbnRhdGlvbiBwZXJtaXNzaW9uLiIsCiAgICAgICAgICAiZ2F0ZV9pZCI6ICJBMC1BRE9QVCIsCiAgICAgICAgICAia2luZCI6ICJPV05FUl9ERUNJU0lPTiIsCiAgICAgICAgICAicHJlcmVxdWlzaXRlcyI6ICJBMC1QQUNLQUdFO0EwLUlNUEFDVCIKICAgICAgICB9LAogICAgICAgICJBMC1JTVBBQ1QiOiB7CiAgICAgICAgICAiZXhpdF9jb250cmFjdCI6ICJGb3IgdGhpcyBmb3VuZGF0aW9uYWwgc3VjY2Vzc29yLCBhY2NlcHQgYXBwbGljYWJsZSBmb3JtYWwvcmVmZXJlbmNlIHNlbWFudGljLXZhbGlkYXRpb24gcmVzdWx0cywgZml4IHNlbGVjdGVkIHJ1bGVzIGFuZCBzZW1hbnRpYyBjb21wb25lbnQgZGlzcG9zaXRpb25zLCByZWNvbmNpbGUgZXhhY3QgQ2hhcnRlci9LZXJuZWwvc2NoZW1hL3N0b3JhZ2UgYW5kIGRlcml2ZWQtY29udHJhY3Qgc3VjY2Vzc29ycywgYW5kIGNvbXBsZXRlIHByaW9yLWV2aWRlbmNlIG1pZ3JhdGlvbiBkaXNwb3NpdGlvbnM7IGEgcGxhbiBhbG9uZSBjYW5ub3QgY2xvc2UgdGhpcyBnYXRlLiBQaW4gbWVhc3VyZW1lbnQgb2JsaWdhdGlvbnMgd2l0aG91dCByZXF1aXJpbmcgY29tcGxldGlvbiBvZiBkb3duc3RyZWFtIEEwLUNBUEFDSVRZOyBjYXBhY2l0eS1kZXBlbmRlbnQgaW1wbGVtZW50YXRpb24gY2hvaWNlcyBtYXkgcmVtYWluIERFRkVSLiIsCiAgICAgICAgICAiZ2F0ZV9pZCI6ICJBMC1JTVBBQ1QiLAogICAgICAgICAgImtpbmQiOiAiRE9DVU1FTlQiLAogICAgICAgICAgInByZXJlcXVpc2l0ZXMiOiAiQTAtUEFDS0FHRSIKICAgICAgICB9LAogICAgICAgICJBMC1QQUNLQUdFIjogewogICAgICAgICAgImV4aXRfY29udHJhY3QiOiAiUmVwcm9kdWNlIGV4YWN0IHN1Y2Nlc3NvciB0YXJnZXQsIGZvY3VzZWQgU29ydHMgY2FuZGlkYXRlLCByb2FkbWFwL3JlZ2lzdHJ5L3Byb2ZpbGUvZGlnZXN0cyBhbmQgY2hhbmdlL2ludGVycHJldGF0aW9uIGludmVudG9yeTsgcHJlc2VydmUgcHJpb3IgcGFja2FnZXM7IGRvY3VtZW50YXJ5IHZlcmlmaWNhdGlvbiBncmFudHMgbm8gcHJvdG90eXBlIG9yIGltcGxlbWVudGF0aW9uIGF1dGhvcml0eS4iLAogICAgICAgICAgImdhdGVfaWQiOiAiQTAtUEFDS0FHRSIsCiAgICAgICAgICAia2luZCI6ICJET0NVTUVOVCIsCiAgICAgICAgICAicHJlcmVxdWlzaXRlcyI6ICJub25lIgogICAgICAgIH0KICAgICAgfSwKICAgICAgIm1pZ3JhdGlvbl9kaXNwb3NpdGlvbnMiOiB7CiAgICAgICAgImFyY2hpdmVfbWVtYmVyIjogIk1JR1JBVElPTl9ESVNQT1NJVElPTlMuanNvbiIsCiAgICAgICAgImJ5dGVzIjogNDYwNjQsCiAgICAgICAgInNoYTI1NiI6ICI5ZDJjNDVkZjg2YzBmYzY2MjZhZTMwM2FhMTYyMjZmYzNjNjUzM2I0YWM1NTE1MmQzMTQ1YjA2YzZiOGRhNTY3IgogICAgICB9LAogICAgICAib3duZXJfc2VsZWN0aW9uIjogewogICAgICAgICJhcmNoaXZlX21lbWJlciI6ICJPV05FUl9TRUxFQ1RJT05fUkVDT1JELmpzb24iLAogICAgICAgICJieXRlcyI6IDE5MjQsCiAgICAgICAgInNoYTI1NiI6ICIxMTA0YzMyNmRmMTZiZmVjYjE4M2YzOGZjYTIzNDRkNzI3MmVjNGFlYjY1NzJhYjdlOTNkMTMzYTZhNGY3MTlmIgogICAgICB9LAogICAgICAicGF5bG9hZF9zaGEyNTYiOiAiYjQwYmNhYzYwZDIyMDc3MTFhMzE0ZjRmNWMwNDAzNTc1YmM1MDk0MGExMmVmMmQwYzJkMWRiZDcyN2UwMDZiMiIsCiAgICAgICJzY2hlbWEiOiAibG9vbS5kb2N1bWVudGFyeS5hMC1iaW5kaW5ncy52MSIsCiAgICAgICJzY29wZSI6ICJFeGFjdCBjb29yZGluYXRlZCBwYXlsb2FkIHBsdXMgaXRzIHBpbm5lZCBiYXNlcy9hZGRlbmRhOyBubyBhZG9wdGlvbiBieSBmaWxlbmFtZSBhbG9uZSIsCiAgICAgICJzZWxlY3RlZF9maXh0dXJlcyI6IFsKICAgICAgICAiRjAxIiwKICAgICAgICAiRjAyIiwKICAgICAgICAiRjAzIiwKICAgICAgICAiRjA0IiwKICAgICAgICAiRjA1IgogICAgICBdLAogICAgICAic2VsZWN0ZWRfbWF0cml4X3Jvd3MiOiBbCiAgICAgICAgIk0wMSIsCiAgICAgICAgIk0wMiIsCiAgICAgICAgIk0wMyIsCiAgICAgICAgIk0wNCIsCiAgICAgICAgIk0wNSIsCiAgICAgICAgIk0wNiIsCiAgICAgICAgIk0wNyIsCiAgICAgICAgIk0wOCIsCiAgICAgICAgIk0wOSIsCiAgICAgICAgIk0xMCIsCiAgICAgICAgIk0xMSIsCiAgICAgICAgIk0xMmEiLAogICAgICAgICJNMTJiIiwKICAgICAgICAiTTEzYSIsCiAgICAgICAgIk0xM2IiLAogICAgICAgICJNMTRhIiwKICAgICAgICAiTTE0YiIsCiAgICAgICAgIk0xNSIsCiAgICAgICAgIk0xNiIsCiAgICAgICAgIk0xNyIsCiAgICAgICAgIk0xOCIsCiAgICAgICAgIk0xOSIsCiAgICAgICAgIk0yMCIsCiAgICAgICAgIk0yMSIsCiAgICAgICAgIk0yMiIsCiAgICAgICAgIk0yMyIsCiAgICAgICAgIk0yNCIsCiAgICAgICAgIk0yNSIsCiAgICAgICAgIk0yNiIsCiAgICAgICAgIk0yNyIsCiAgICAgICAgIk0yOGEiLAogICAgICAgICJNMjhiIiwKICAgICAgICAiTTI5IiwKICAgICAgICAiTTMwIgogICAgICBdLAogICAgICAic2VsZWN0ZWRfemlwX3NoYTI1NiI6ICI0YTQ0Mjk5MjkwYTYxODRiNDM0MTdkMGI3MWYwNjk4YjgyZmFlNjI4MDM2NWU5ZjcyYTcwNDNjOThiYjFhMzQ2IiwKICAgICAgInZlcnNpb25fdHVwbGUiOiB7CiAgICAgICAgImRpZ2VzdCI6ICIwLjUuMC1yZXZpZXcuMiIsCiAgICAgICAgImZvY3VzZWRfc29ydHMiOiAiMC4xLjEtcmV2aWV3LjEiLAogICAgICAgICJmb3VuZGF0aW9uIjogInByb3Bvc2FsLjEvRm91bmRhdGlvbi0xLVIxIiwKICAgICAgICAicHJvZmlsZSI6ICIwLjQtcmV2aWV3LjIiLAogICAgICAgICJyZWdpc3RyeSI6ICIwLjQtcmV2aWV3LjIiLAogICAgICAgICJyb2FkbWFwIjogIjAuNC1yZXZpZXcuMiIsCiAgICAgICAgInRhcmdldCI6ICIwLjUuMC1yZXZpZXcuMiIKICAgICAgfSwKICAgICAgInppcF9zaGEyNTYiOiAiZjA2ZjFmYjg4YmE5N2QyN2ZjOGU2ODUxOTUwZjliMjM5NTc3YWRhZDUzMzM1NTFlOGExNTAxZjY5ZDI5ZDBhMyIKICAgIH0sCiAgICAidmFsaWRhdGlvbl9yZWNlaXB0IjogewogICAgICAiYnl0ZXMiOiAyNDc3LAogICAgICAicGF0aCI6ICJWQUxJREFUSU9OX1JFQ0VJUFQuanNvbiIsCiAgICAgICJzaGEyNTYiOiAiZTA2YWExMGNjODU0NjYxM2EzYjZkOTRmNjJjMTMwY2Q5Y2FjMTEyMjI1NmYyOTdlMGJlY2RlNDc3NGI4Y2QxZCIKICAgIH0sCiAgICAidmVyYmF0aW1fb3duZXJfYXV0aG9yaXphdGlvbiI6ICJJIGF1dGhvcml6ZSBBRE9QVCIsCiAgICAiemlwX3NoYTI1NiI6ICJmMDZmMWZiODhiYTk3ZDI3ZmM4ZTY4NTE5NTBmOWIyMzk1NzdhZGFkNTMzMzU1MWU4YTE1MDFmNjlkMjlkMGEzIgogIH0sCiAgInJlY29yZF9pZGVudGl0eSI6IHsKICAgICJkb21haW4iOiAibG9vbS5kb2N1bWVudGFyeS5hMC1yZWNvcmQudjEiLAogICAgInNoYTI1NiI6ICJjYzQ2NjYyOTQ2N2FlMTk3NzViNzk2YzJhNjY3MzNhNGQyM2ZjODU1YTc2ZmIwZTgyZDEzOTk2MzY5MDZmNDQ1IgogIH0KfQo=",
+    "file_sha256": "901013ae30072f55c9774a9ffc618da3b04bbbc97a0cb109efc2e708d0b02c2b",
+    "record_identity": "cc466629467ae19775b796c2a66733a4d23fc855a76fb0e82d1399636906f445"
+  },
+  "authority_scope": "DOCUMENTARY_SUCCESSOR_AUTHORITY_ONLY",
+  "conformance_claim": "NONE",
+  "disabled_capabilities": [
+    "O03 persisted wire/decoder/lifetime/resolver contract",
+    "O04 Bool/Unit finite-carrier correspondence implementation",
+    "O05 production finite checker or separately admitted direct validator",
+    "O06 source/code/table realization and operational obligations",
+    "O07 full generic/recursive specialization implementation",
+    "O08 executable erasure/use-authority transfer implementation",
+    "O09 production capacity limits and query representation",
+    "O10 optional old-total-to-successor adapter"
+  ],
+  "external_evidence_interpretation": "Archive-relative references remain bound to the adopted external payload; not arbitrary worktree paths",
+  "filename_authority": "NONE_IDENTITY_AND_ADOPTION_BINDING_ONLY",
+  "foundation_zip_sha256": "f06f1fb88ba97d27fc8e6851950f9b239577adad5333551e8a1501f69d29d0a3",
+  "gate_completion_claims": [],
+  "h3_interpretation": "The complete evidence/acceptance envelope records the relevant validation environment through its linked ValidationReceipt; actual host/process/run environment is not part of ModelCore or mathematical witness identity.",
+  "implementation_authorized": false,
+  "installation_permission": "SEPARATE_OWNER_APPROVED_W0_B_TRANSACTION_REQUIRED",
+  "old_evidence_transferred": false,
+  "payload_sha256": "b40bcac60d2207711a314f4f5c0403575bc50940a12ef2d0c2d1dbd727e006b2",
+  "predecessor_compatibility": {
+    "status": "RETAINED_COMPATIBILITY_NOT_SUCCESSOR_CONFORMANCE",
+    "verifier": "tools/verify_loom_authority_package.py",
+    "version": "0.3.2"
+  },
+  "predecessor_lane": "Draft.5 R1/W1 retains its exact predecessor authority until the named R1-CLOSE stop or separately approved explicit migration. Production remains V4 until atomic W1-CM-V5 migration; no UsageLinearity bypass.",
+  "records": [
+    {
+      "bytes": 10666,
+      "path": "docs/compiler/semantic-charter-v1.md",
+      "role": "input:D01",
+      "sha256": "287043543c25a17d6017620224fde83babb9b67c3193c76a0e0438511fe1a4c8"
+    },
+    {
+      "bytes": 51182,
+      "path": "docs/compiler/semantic-specification-v1.md",
+      "role": "input:D02",
+      "sha256": "ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0"
+    },
+    {
+      "bytes": 35242,
+      "path": "docs/compiler/mastergraph-schema-v1.md",
+      "role": "input:D03",
+      "sha256": "60a8672e1556653b85a6437eeba5cff9d8e19cf0f303e5bbde8e5f5bdb9a5ad9"
+    },
+    {
+      "bytes": 10720,
+      "path": "docs/compiler/mastergraph-storage-v1.md",
+      "role": "input:D04",
+      "sha256": "16e7d8197e21e2b19188f88e7a28cab2e4dd7dcde7e453837317f7845f3e4c66"
+    },
+    {
+      "bytes": 98940,
+      "path": "docs/compiler/LOOM_SORTS_AND_PARTIAL_THEORIES_v0.1.1-review.1.md",
+      "role": "input:D05",
+      "sha256": "6a458e42fea9dcd0662e5448b0b0d9704c2dc4969439176237022fa3ce90250d"
+    },
+    {
+      "bytes": 248647,
+      "path": "docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.5.0-review.2.md",
+      "role": "input:D06",
+      "sha256": "bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b"
+    },
+    {
+      "bytes": 42552,
+      "path": "docs/roadmaps/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.4-review.2.md",
+      "role": "input:D07",
+      "sha256": "73e5fc0bd9bc28a9381a9f8a0ad1130e55c78274205d9e4a5454fe537fa68704"
+    },
+    {
+      "bytes": 13109,
+      "path": "docs/roadmaps/LOOM_DEVELOPMENT_GATE_REGISTRY_v0.4-review.2.tsv",
+      "role": "input:D08",
+      "sha256": "c831834409e2958f12fcfad97b63f04e6d0b249bc2aa6e5249849f0bc3a83284"
+    },
+    {
+      "bytes": 7631,
+      "path": "docs/audits/LOOM_OWNER_ADOPTION_DECISION_v0.4.0-draft.5.md",
+      "role": "input:D09",
+      "sha256": "94b1e55763df79b11ffc4ddfce87d5001dcd7a954bc40fa6d77f73f57b564d38"
+    },
+    {
+      "bytes": 47786,
+      "path": "docs/spec/LOOM_TARGET_REQUIREMENT_PROFILE_MAP_v0.4-review.2.tsv",
+      "role": "input:D10",
+      "sha256": "86e6b0d3ea139aea321c94356cb0824dfb42d6e323801543b8826442a8884475"
+    },
+    {
+      "bytes": 57870,
+      "path": "docs/spec/LOOM_TARGET_REQUIREMENT_DIGESTS_v0.5.0-review.2.tsv",
+      "role": "input:D11",
+      "sha256": "0c42b1d0a0c8fcda1c388b9f2f0951cf6204afb4d517270f7c85f0c24bdd4aed"
+    },
+    {
+      "bytes": 67061,
+      "path": "docs/audits/LOOM_SORTS_REQUIREMENT_DELTA_v0.5.0-review.2.tsv",
+      "role": "input:D12",
+      "sha256": "2b86efa6fab603d86754dd4f5843eadb06b16eff4cb2a1123eee06420bca4848"
+    },
+    {
+      "bytes": 234968,
+      "path": "docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.4.0-draft.5.md",
+      "role": "input:D18",
+      "sha256": "8edcf5785f056e4a737f7304f11d809e04a130d9194738047f769259265af47b"
+    },
+    {
+      "bytes": 31811,
+      "path": "docs/roadmaps/LOOM_LANGUAGE_COMPILER_DEVELOPMENT_ROADMAP_v0.3-draft.3.md",
+      "role": "input:D19",
+      "sha256": "1946a380fffb065179146578d7f5d0857647539cf4e720346d72bb041f9af3c1"
+    },
+    {
+      "bytes": 5822,
+      "path": "docs/compiler/semantic-charter-v1.3-local-algebra-proposal.1.md",
+      "role": "foundation:semantic-charter-v1.3-local-algebra-proposal.1.md",
+      "sha256": "8ee8d3ed4ae7c39295759da8bb2039f2525c5ef26064eb574cbcb52e1aa47034"
+    },
+    {
+      "bytes": 15239,
+      "path": "docs/compiler/semantic-kernel-v1.3-local-algebra-proposal.1.md",
+      "role": "foundation:semantic-kernel-v1.3-local-algebra-proposal.1.md",
+      "sha256": "d92409ca61c4e61460298bf9104778a3d18cc15e44748d8f5bea908f3dfe6bea"
+    },
+    {
+      "bytes": 11243,
+      "path": "docs/compiler/mastergraph-schema-v1.3-local-algebra-proposal.1.md",
+      "role": "foundation:mastergraph-schema-v1.3-local-algebra-proposal.1.md",
+      "sha256": "1ca063cb2b33146953418265f04d5cf57d1a6db67bdf8b75e3e81bded1b755ca"
+    },
+    {
+      "bytes": 6818,
+      "path": "docs/compiler/mastergraph-storage-v1.3-local-algebra-proposal.1.md",
+      "role": "foundation:mastergraph-storage-v1.3-local-algebra-proposal.1.md",
+      "sha256": "ba2368ebff1c16f5d0ce8b75cb10bf0bc04f56f3cff77241de8be9ff7c6da38d"
+    },
+    {
+      "bytes": 17953,
+      "path": "docs/compiler/LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md",
+      "role": "foundation:LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md",
+      "sha256": "33e809537aca9376ad02854e79ec313152f465f52548d47c620c3eb468b28928"
+    },
+    {
+      "bytes": 6768,
+      "path": "docs/compiler/GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md",
+      "role": "foundation:GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md",
+      "sha256": "9bdc9772199cba908ad5299aaa4e8ea07f04633e8e8b5b89ae3ed20e10ded92b"
+    },
+    {
+      "bytes": 4785,
+      "path": "docs/compiler/DERIVED_CONTRACT_AMENDMENTS.md",
+      "role": "foundation:DERIVED_CONTRACT_AMENDMENTS.md",
+      "sha256": "3d923345552ed9cda4439ca54074a568cb4e1150a489a79b90f078517aa3e321"
+    },
+    {
+      "bytes": 6153,
+      "path": "docs/compiler/UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md",
+      "role": "foundation:UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md",
+      "sha256": "ef4b4dc7b10c95406df606e040c93be9f18890f653ab37b0fb55181945534cd0"
+    },
+    {
+      "bytes": 4835,
+      "path": "docs/compiler/LOCAL_STATIC_ALGEBRA_PROFILE_v1-proposal.1.json",
+      "role": "foundation:LOCAL_STATIC_ALGEBRA_PROFILE_v1-proposal.1.json",
+      "sha256": "4bcdb2a0e7e9e7dbdbe2fa5ff4faf5911058ab159f2c79583dc4e1f1450d1355"
+    },
+    {
+      "bytes": 9465,
+      "path": "docs/compiler/GENERIC_ERASURE_OWNER_INVENTORY.json",
+      "role": "foundation:GENERIC_ERASURE_OWNER_INVENTORY.json",
+      "sha256": "4981bfd94ed594e081b8f967afbc0ae2ba4190d3c215c64388f689757d4f2e4a"
+    },
+    {
+      "bytes": 46064,
+      "path": "docs/compiler/MIGRATION_DISPOSITIONS.json",
+      "role": "foundation:MIGRATION_DISPOSITIONS.json",
+      "sha256": "9d2c45df86c0fc6626ae303aa16226fc3c6533b4ac55152d3145b06c6b8da567"
+    },
+    {
+      "bytes": 6306,
+      "path": "docs/compiler/REFERENCE_EVIDENCE_MAP.md",
+      "role": "foundation:REFERENCE_EVIDENCE_MAP.md",
+      "sha256": "3a3fea1065f85623e06f9e2d44119aed31e3125cc7b20336ef228bc24727f87d"
+    },
+    {
+      "bytes": 12253,
+      "path": "docs/compiler/REFERENCE_CLAIM_DISPOSITIONS.json",
+      "role": "foundation:REFERENCE_CLAIM_DISPOSITIONS.json",
+      "sha256": "85cc24b467873034bde50afce120861cd199828f7b1b4a335e8014391976edc1"
+    },
+    {
+      "bytes": 4849,
+      "path": "docs/compiler/ADAPTER_CLAUSE_COVERAGE.json",
+      "role": "foundation:ADAPTER_CLAUSE_COVERAGE.json",
+      "sha256": "e1e4e5e01d118ef5dafd91fafd7894566c172f2878e55946fd5505fef13cf8fa"
+    },
+    {
+      "bytes": 3920,
+      "path": "docs/compiler/OPEN_DECISIONS_AND_NEXT_BOUNDARY.md",
+      "role": "foundation:OPEN_DECISIONS_AND_NEXT_BOUNDARY.md",
+      "sha256": "f8b04565c13be91956648c125c8f6ddf7373485d7e0aa349886d4558781eccea"
+    },
+    {
+      "bytes": 5722,
+      "path": "docs/compiler/COORDINATED_AUTHORITY_INVENTORY.json",
+      "role": "foundation:COORDINATED_AUTHORITY_INVENTORY.json",
+      "sha256": "1a8ce23d35f386e381e59b7c2cd81d0fbffa25c88e41a16f5e22ee385dbe8c77"
+    },
+    {
+      "bytes": 1924,
+      "path": "docs/compiler/OWNER_SELECTION_RECORD.json",
+      "role": "foundation:OWNER_SELECTION_RECORD.json",
+      "sha256": "1104c326df16bfecb183f38fca2344d7272ec4aeb6572ab7e93d133a6a4f719f"
+    },
+    {
+      "bytes": 9372,
+      "path": "tools/verify_loom_authority_package.py",
+      "role": "preserved:legacy-verifier",
+      "sha256": "013ecacb31de5f144589029dca268a96c661df20c76c6e1d7b86f1be8727edcd"
+    },
+    {
+      "bytes": 88641,
+      "path": "docs/audits/LANGUAGE_COMPILER_CONFORMANCE_MATRIX.tsv",
+      "role": "preserved:legacy-matrix",
+      "sha256": "446b3d8d97652e53d7d78896de231e7fdb239b0418e60006d3b0da9a774e4090"
+    },
+    {
+      "bytes": 14835,
+      "path": "tools/generate_loom_conformance_matrix.py",
+      "role": "preserved:legacy-generator",
+      "sha256": "7d943c908504df5b100bd617c1ecfa99e2abb40c7bd65cb5a5a744f25ba6d4bd"
+    },
+    {
+      "bytes": 128551,
+      "path": "docs/requirements.toml",
+      "role": "preserved:compatibility-requirements",
+      "sha256": "3d0407ae62cf6a71a3eb2f9f3b9d2d0e6460b1ff7fc63bebc4c91b13013244db"
+    },
+    {
+      "bytes": 11293,
+      "path": "docs/roadmaps/LOOM_DEVELOPMENT_GATE_REGISTRY_v0.3-draft.3.tsv",
+      "role": "preserved:draft5-registry",
+      "sha256": "bdfafcd38075f45f58aca7c222dfbd927a78a4e854d876db2e3956841bde8906"
+    },
+    {
+      "bytes": 44094,
+      "path": "docs/spec/LOOM_TARGET_REQUIREMENT_PROFILE_MAP_v0.3-draft.3.tsv",
+      "role": "preserved:draft5-profile",
+      "sha256": "4476159b4681171cfdfdcb382fc24abfc85a4ee57fabebdbbf5ad28e9062a1fb"
+    },
+    {
+      "bytes": 57678,
+      "path": "docs/spec/LOOM_TARGET_REQUIREMENT_DIGESTS_v0.4.0-draft.5.tsv",
+      "role": "preserved:draft5-digests",
+      "sha256": "683b201f5a2149bede82615bcc5099006b24fe1ec8de3a00d6860f0e8e884d2f"
+    },
+    {
+      "bytes": 40414,
+      "path": "docs/compiler/USAGE_LINEARITY_CM_I2_P_A_PRODUCTION_SHAPED_V5_AUTHORITY.md",
+      "role": "preserved:r1-contract",
+      "sha256": "a75405e0f24be026b9ff4b80ec79ee86cf5fb1a41f4888c4074c990c20e4e2a8"
+    },
+    {
+      "bytes": 1927,
+      "path": "docs/audits/USAGE_LINEARITY_CM_I2_P_A_C1_FREEZE.md",
+      "role": "preserved:r1-contract-freeze",
+      "sha256": "ea9a4e5ab54395e5dda7eb386d50ae31eb365254c3d4315eaab5a29501fe58dc"
+    },
+    {
+      "bytes": 47662,
+      "path": "docs/compiler/USAGE_LINEARITY_CM_I2B_D_PROSPECTIVE_TOPOLOGY_V5.md",
+      "role": "preserved:r1-predecessor",
+      "sha256": "9dee984937f9c9e848afa2575b9cbf0765f0b03ab6ee87084779b154f44dbe57"
+    }
+  ],
+  "route_version": "0.5.0-foundation.1",
+  "same_spelled_gate_transfer": "FORBIDDEN_WITHOUT_EXPLICIT_VERSION_SCOPED_MIGRATION",
+  "schema": "loom.authority-routing.v0.5-foundation.1",
+  "selected_fixtures": [
+    "F01",
+    "F02",
+    "F03",
+    "F04",
+    "F05"
+  ],
+  "selected_migration_rows": [
+    "M01",
+    "M02",
+    "M03",
+    "M04",
+    "M05",
+    "M06",
+    "M07",
+    "M08",
+    "M09",
+    "M10",
+    "M11",
+    "M12a",
+    "M12b",
+    "M13a",
+    "M13b",
+    "M14a",
+    "M14b",
+    "M15",
+    "M16",
+    "M17",
+    "M18",
+    "M19",
+    "M20",
+    "M21",
+    "M22",
+    "M23",
+    "M24",
+    "M25",
+    "M26",
+    "M27",
+    "M28a",
+    "M28b",
+    "M29",
+    "M30"
+  ],
+  "verifier": "tools/verify_loom_foundation_authority_v0_5.py",
+  "version_tuple": {
+    "digest": "0.5.0-review.2",
+    "focused_sorts": "0.1.1-review.1",
+    "foundation": "proposal.1/Foundation-1-R1",
+    "profile": "0.4-review.2",
+    "registry": "0.4-review.2",
+    "roadmap": "0.4-review.2",
+    "target": "0.5.0-review.2"
+  }
+}

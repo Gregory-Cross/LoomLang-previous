@@ -1,0 +1,157 @@
+{
+  "schema": "loom.local-static-algebra.profile.v1-proposal.1",
+  "status": "PROPOSED_NOT_ADOPTED",
+  "selected_scope_authority": "OWNER_SELECTION_RECORD.json",
+  "logic": "LoomPartialHornV1",
+  "automatic_domain_profile": "AcyclicDomainDependenciesV1",
+  "satisfaction_semantics": [
+    "FiniteExactModelEvidenceV1"
+  ],
+  "external_assumptions": [],
+  "witness_policy": "ONE_EFFECTIVE_DISPOSITION_MULTIPLE_INDEPENDENTLY_COMPLETE_WITNESSES_NO_FRAGMENT_UNION",
+  "inclusion_profile": "BoundedTheoryInclusionV1",
+  "extension_shape": "SINGLE_PARENT_EXACT_INJECTIVE",
+  "carrier_scope": {
+    "concrete_source": [
+      "Loom.Bool"
+    ],
+    "structural": [
+      "SEALED_UNIT_SINGLETON"
+    ],
+    "abstract_empty": "PERMITTED_MATHEMATICALLY_NOT_GENERAL_SOURCE_ADMISSION",
+    "future_finite_avs": "CONDITIONAL_NOT_ADMITTED"
+  },
+  "fixtures": [
+    {
+      "id": "F01",
+      "label": "BoolAndSemigroup",
+      "obligations": 3,
+      "valuation_rows": 16
+    },
+    {
+      "id": "F02",
+      "label": "BoolAndMonoid",
+      "obligations": 7,
+      "valuation_rows": 22
+    },
+    {
+      "id": "F03",
+      "label": "BoolOrSemigroup",
+      "obligations": 3,
+      "valuation_rows": 16
+    },
+    {
+      "id": "F04",
+      "label": "BoolOrMonoid",
+      "obligations": 7,
+      "valuation_rows": 22
+    },
+    {
+      "id": "F05",
+      "label": "PartialBoolOperation",
+      "obligations": 2,
+      "valuation_rows": 4
+    }
+  ],
+  "fixture_bytes_authority": "selection/FIXTURE_INVENTORY.json",
+  "reducts": [
+    {
+      "child": "F02",
+      "parent": "F01",
+      "policy": "FRESH_PARENT_RECERTIFICATION_EXPLICIT_PATH_ONLY"
+    },
+    {
+      "child": "F04",
+      "parent": "F03",
+      "policy": "FRESH_PARENT_RECERTIFICATION_EXPLICIT_PATH_ONLY"
+    }
+  ],
+  "default_implicit_reduct_registration": false,
+  "production_methods": {
+    "row_replay": "IMPLEMENTATION_AND_ADMISSION_PENDING",
+    "direct_complete_validation": "PROPOSED_ALTERNATIVE_NEW_METHOD_CONTRACT_REQUIRED"
+  },
+  "reference_admitted_query": "CAPACITY_BLOCKED_UNCHANGED",
+  "excluded": [
+    "general guarded maps",
+    "successor diamonds",
+    "external evidence DAG",
+    "fragment union",
+    "dependent frontend",
+    "arbitrary cyclic admission",
+    "global MasterGraph lookup",
+    "dynamic dictionaries"
+  ],
+  "implementation_status": "NOT_IMPLEMENTED_BY_THIS_TASK",
+  "package_revision": "Foundation-1-R1",
+  "model_core_identity": {
+    "enumerator_implementation": "EXCLUDED",
+    "traversal_procedure": "EXCLUDED",
+    "completeness_witness": "EXCLUDED",
+    "mechanism_owner": "FiniteCarrierCorrespondence",
+    "same_core_condition": "SAME_EXACT_SEMANTIC_CARRIER_COMPLETE_INTERPRETATION_STABLE_ELEMENT_IDENTITIES",
+    "arbitrary_relabeling_quotient": "NOT_ADMITTED"
+  },
+  "signature_scope": {
+    "theory_sort_declarations": "ADMITTED",
+    "TheoryParameter": "NOT_ADMITTED",
+    "universe_parameters": "NOT_ADMITTED",
+    "operation_arguments": [
+      "TheorySortRef"
+    ],
+    "operation_result": [
+      "TheorySortRef"
+    ],
+    "relation_arguments": [
+      "TheorySortRef"
+    ],
+    "excluded_variants": [
+      "Concrete(ValueSpaceId)",
+      "Parameter",
+      "Apply",
+      "Product",
+      "Coproduct",
+      "Unit"
+    ],
+    "sealed_unit": "LOGIC_BUILTIN_ONLY",
+    "generic_value_space_parameters": "SEPARATE_W2_GEN_HANDOFF_NOT_THEORY_PARAMETERS"
+  },
+  "reduct_recertification": {
+    "child_certification": "EXTENSION_CONSISTENCY_AND_EFFECTIVE_CHILD_OBLIGATIONS",
+    "fresh_parent_trigger": "EXPLICIT_REDUCT_AUTHORIZATION_REQUEST",
+    "eager_parent_reducts_required": false
+  },
+  "realization": {
+    "SemanticOnly": "NOT_REQUIRED",
+    "Executable": "REQUIRED_WITH_EFFECT_FAILURE_RESOURCE_USAGE_CALL_DOMAIN_AUTHORITY",
+    "candidate_interpretation_query": "NO_CERTIFICATION_CLAIM"
+  },
+  "trust_environment": {
+    "actual_host_process_run": "VALIDATION_RECEIPT_ONLY",
+    "semantic_dependencies": "EXPLICIT_ADMITTED_TRUST_CONTRACT_ONLY",
+    "new_assumptions_by_naming": "NOT_ADMITTED",
+    "external_assumptions": []
+  },
+  "admitted_query": {
+    "authority": "VALIDATED_CURRENT_CERTIFIED_LOCAL_MODEL_AUTHORITY",
+    "binding": [
+      "exact_subject",
+      "context",
+      "formula",
+      "valuation",
+      "result",
+      "policy",
+      "lifetime"
+    ],
+    "full_recertification": "METHOD_CHOICE_NOT_UNIVERSAL_SEMANTICS",
+    "reuse": "ONLY_UNDER_ADMITTED_IMMUTABLE_CONTENT_RESOLUTION_LIFETIME_CONTRACT"
+  },
+  "specialization_identity": {
+    "transient_branch_state": "USE_AUTHORIZATION_ONLY",
+    "ordinary_call_arguments": "USE_AUTHORIZATION_ONLY",
+    "domain_discharge_proof": "USE_AUTHORIZATION_ONLY",
+    "witness_checker_run": "USE_AUTHORIZATION_ONLY",
+    "meaning_changing_named_assumptions": "SEMANTIC_IDENTITY",
+    "actual_semantic_specialization_parameters": "SEMANTIC_IDENTITY"
+  }
+}

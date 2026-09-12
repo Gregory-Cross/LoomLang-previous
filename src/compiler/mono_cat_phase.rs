@@ -166,6 +166,7 @@ impl SemanticallyTypedMonoCatProgram {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn publish_validated(
         module: MonoCatModule,
         structures: StructureGraph,

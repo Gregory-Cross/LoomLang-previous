@@ -1,0 +1,2900 @@
+# Loom Language and Compiler Target Specification
+
+**Version:** 0.4.0-draft.1
+
+**Status:** FIRST DRAFT — successor proposal; NOT adopted development authority
+
+**Date:** 2026-09-07
+
+**Scope:** Loom language, semantic/compiler integration, standard library boundary, runtime, compiler pipeline, validation, JIT, and AOT
+
+**Explicitly excluded:** MAE, SRE, LoomLab, and their discovery/promotion contracts
+
+---
+
+## 0. Document status and intended use
+
+**This is a standalone proposed successor, not an amendment installed over v0.3.2.** The original `docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.3.2.md`, roadmap v0.2.2, frozen compiler contracts, requirement manifests, and current source remain unchanged. This draft authorizes no implementation, production cutover, freeze, or acceptance claim. Until an explicit owner-approved adoption, installed authority continues to govern.
+
+The version jump denotes substantive proposed architecture, not achieved compiler maturity. Every MUST below is a proposed conformance obligation within its named profile, not permission to alter an already-frozen predecessor during R1.
+
+This document defines the **target state** of the Loom language and compiler. It is not a claim that every requirement is already implemented.
+
+Current implementation conformance MUST be tracked in a separate, commit-pinned conformance matrix. Historical source and specifications are evidence for intended behavior and prior implementation, but do not override this target contract or the newer semantic authority.
+
+Normative terms use the following meanings:
+
+- **MUST / MUST NOT**: required for conformance.
+- **SHOULD / SHOULD NOT**: expected unless a documented architectural reason justifies deviation.
+- **MAY**: permitted but optional.
+- **Deferred**: intentionally outside the first conforming implementation profile.
+
+This specification incorporates the Loom Semantic Charter v1.2 and Semantic Kernel Specification v1.2 as controlling semantic authority. Where this document adds a surface-language, compiler-pass, runtime, or delivery requirement, it extends those semantic documents without weakening them.
+
+### 0.1 Target profiles
+
+The complete target is divided into delivery profiles without fragmenting semantic authority:
+
+1. **Core Compiler Profile** — the hardened categorical-to-native compiler foundation, primitive-semantics reconciliation, canonical LIR interpreter, and the real semantic audit chain.
+2. **Public Language Profile** — rank-1 generic value spaces, bounded finite AVSs, constructor matching, source-visible usage semantics, borrowed Vector fold, and a small Loom stdlib.
+3. **Recursive AVS Profile A** — single-recursive-tail AVSs, structural usage capabilities, stack-safe iterative destruction, and `List`.
+4. **Recursive AVS Profile B** — branching recursive AVSs only after a no-fail destruction-worklist or equivalent traversal contract exists.
+5. **Semantic Integration Profile** — shared canonical semantic identity, global MasterGraph/compiler resolution, and controlled Lean imports.
+6. **Core Library and Runtime Profile** — managed UTF-8 String, exact Rational, and the versioned microkernel/FFI surface.
+7. **Portable Native Profile** — certified AOT emission from backend-legal LIR.
+8. **Extended Semantic and Numeric Profile** — fixed-arity constructor parameters, `Functor1`/`Foldable1`, continued-fraction Real, optional BigInt-based arithmetic, broader persistent collections, and optional physical optimizations.
+
+A profile may ship only when its own end-to-end conformance gates pass. Later profiles MUST NOT weaken earlier invariants.
+
+### 0.2 Draft decisions and limits
+
+This draft retains all 165 existing `TARGET-*` requirement identifiers and the language/runtime coverage of v0.3.2. It revises affected clauses in place within this new file and adds explicitly profiled requirements. Stable ID spelling does not preserve conformance when the text or specification version changes.
+
+The main proposed changes are:
+
+- separate normative language goals from observed implementation support and historical evidence;
+- retain generic, AVS, stdlib, MasterGraph/Lean, JIT, and explicit AOT goals rather than treating current restrictions as permanent language design;
+- separate callable declaration protocols, construction-local captures, occurrence requirements, and later usage validation;
+- make semantic promotion an authority-checked operation, not a synonym for physical retain;
+- separate exact source binding, finite-schema result identity, witness identity, evidence authorization, and execution accounting;
+- require transformation correspondence in addition to fresh audits;
+- distinguish runtime resource observability, deterministic compiler admission, and operational interruption;
+- offer shared immutable compiler storage, bounded construction APIs, certified analysis, incremental reuse, and local precision refinement as separately gated mechanisms;
+- require capacity attribution before selecting any representation/checker redesign.
+
+There is no mandate for a universal certificate language, graph database, proof assistant dependency, hash-only equality, general inference engine, or restoration of mutable progressive-PCG authority.
+
+### 0.3 Proposed implementation-mechanism profiles
+
+The eight language/delivery profiles in §0.1 remain. The following mechanisms are optional and independently enabled:
+
+| Mechanism profile | Purpose | Required for initial public preview? |
+|---|---|---|
+| Shared Immutable Compiler Storage | Reduce duplicate retention without merging declarations or phase proofs | No |
+| Compact Canonical Encoding | Bound intrinsic transitive expansion under a new encoding version | No |
+| Budgeted Authority Construction | Centralize checked costly operations and accounting semantics | No specific API mandated; bounded work remains required |
+| Certified Analysis | Accept analysis-specific evidence through small checked boundaries | No wholesale replacement; existing rewrite certification remains required |
+| Incremental Validated Reuse | Reuse exact validated dependency projections | No |
+| Occurrence-Local Precision Refinement | Resolve selected false conflicts with checked extra precision | No |
+
+A mechanism's requirements become mandatory only when that mechanism is claimed or used to establish a phase invariant. Calling it optional never authorizes unbounded work, unchecked reuse, weakened exactness, or publication without the existing phase proof.
+
+### 0.4 Current-source checkpoint — descriptive, not conformance certification
+
+Inspection date: 2026-09-07. Integration worktree: `C:\Users\gregg\Loom-release-repair`.
+Observed HEAD: `4fcd3e18819a3b45e1ab92ce9bf943cbee7d1d16`.
+The worktree contains pre-existing dirty R1 and developer-tooling work. HEAD alone does not identify those postimages. Appendix B pins decisive input files.
+
+The inspected `src/compiler/pipeline.rs` publishes `EffectAuditedCompilation`; its ordinary `lower_to_lir` returns `UsageLinearityAuditUnavailable`. A `cfg(test)` backend-regression route is not current production reachability. The frozen private I2-P-A contract retains production V4 and explicitly excludes V5 publication, EffectAudit migration, UsageLinearity, generic source/monomorphization, and target/backend work.
+
+Therefore this draft does not claim current source-to-native completion, production V5, UsageLinearity, or generic-language support. Lower-level managed-vector/JIT evidence and private future-safe identity grammars remain valuable but do not prove those verticals. Existing conservative producer profiles are implementation restrictions, not the permanent expressiveness ceiling proposed here.
+
+No compiler test matrix was executed to create this document. Recorded source observations are not fresh test results, freeze approval, or completion of the outstanding R1 review.
+
+---
+
+## 1. Scope and exclusions
+
+### 1.1 Included
+
+This specification governs:
+
+- source modules, declarations, imports, names, and lexical binding;
+- value spaces, parameterized value-space constructors, products, coproducts, exponentials, and recursive declarations;
+- morphisms, relations, computable predicates, decision procedures, effects, totality, and failure;
+- algebraic theories, models, laws, propositions, evidence, and static or dynamic model selection;
+- generic value-space parameters and monomorphization;
+- user-defined Algebraic Value Spaces, constructors, and exhaustive pattern matching;
+- source-visible consume, borrow, duplication, discard, and promotion semantics;
+- the Pure-Loom standard library boundary;
+- the compiler pipeline from source through native artifacts;
+- callable materialization, effect auditing, usage/linearity auditing, representation classification, ownership planning, SSA LIR, validation, cleanup legalization, and code generation;
+- the MasterGraph/compiler integration boundary and controlled Lean import path;
+- the native runtime and FFI contract;
+- the current bounded, certified categorical optimizer;
+- JIT and AOT execution profiles;
+- diagnostics, reproducibility, and conformance testing.
+
+### 1.2 Excluded
+
+The following are outside this document:
+
+- MAE transformation authority;
+- SRE structural-analysis contracts;
+- LoomLab experimentation, discovery, and promotion;
+- autonomous algorithm discovery claims;
+- self-hosting as a near-term conformance requirement;
+- general dependent types or dependent pattern matching;
+- executable quotient types;
+- full Mathlib import;
+- proof reflection as ordinary runtime data;
+- restoration of Pathfinder, the mutable-PCG optimizer, or dedicated surface recursion-scheme primitives;
+- IEEE-754 floating-point as a Loom language foundation.
+
+These exclusions do not reject future work. They prevent unrelated research programs from destabilizing the language/compiler target.
+
+---
+
+## 2. Authority and change control
+
+### TARGET-AUTH-001 — Normative authority and descriptive evidence
+
+Required semantics are governed by:
+1. Loom Semantic Charter and Semantic Kernel normative requirements;
+2. the explicitly adopted target specification;
+3. approved executable sub-specifications that refine that target;
+4. versioned decisions resolving any conflict through owner review.
+
+Implementation and tests establish what works now, not what ought to be required. They may demonstrate a contract defect and trigger a bounded decision; they MUST NOT silently override a newer normative rule. Historical code/specifications are evidence of earlier implementation and design intent, not proof of current support and not automatically fictional when absent today.
+
+A draft is not adopted authority merely because it has a larger version number. A frozen implementation does not become the semantic oracle for a demonstrated defect. Adopting this draft requires explicit reconciliation of affected frozen sub-specifications; until then they remain governing their existing lanes.
+
+### TARGET-AUTH-002 — Target versus current status
+
+A target requirement MUST NOT be labeled implemented without an exact commit, complete effective-source identity including dirty/untracked inputs when present, toolchain, target/features/configuration, positive and negative tests, enforcing source locations, and an end-to-end vertical for user-visible claims.
+
+Reports MUST distinguish at least current conforming support, lower-level-only support, private/shadow derivation, spec drift, historical implementation now absent, planned target, optional experiment, and research-only intent. A historical implementation can require redesign instead of restoration.
+
+Execution receipts MUST bind tests to actual source inputs, selected/required tests, outcomes including skipped or zero-selection failures, and relevant policy. Unchanged HEAD with changed source invalidates a receipt's applicability. This is separate from semantic identity, which excludes irrelevant physical paths/timestamps.
+
+### TARGET-AUTH-003 — Versioned semantic decisions
+
+Changes affecting semantic identity, canonical encoding, equality, effect observability, failure order, ownership meaning, or phase authority require:
+
+- a versioned decision record;
+- a specification revision;
+- migration or rejection rules;
+- updated conformance tests.
+
+Implementation convenience, source punctuation, or an external proof assistant's ontology is insufficient reason to weaken a semantic boundary.
+
+### TARGET-AUTH-004 — Historical recovery policy
+
+Recovered source MAY supply:
+
+- algorithms;
+- tests and fixtures;
+- intended behavior;
+- diagnostics;
+- edge cases;
+- implementation lessons.
+
+Recovered source MUST NOT silently reintroduce obsolete semantic identity, mutable phase mixing, unchecked representation decisions, weak ownership, raw FFI assumptions, or stale backend authority.
+
+---
+
+### TARGET-AUTH-005 — Requirement content identity and conformance invalidation
+
+A normative requirement is identified for conformance by the tuple:
+
+```text
+(specification_version, requirement_id, normative_text_digest)
+```
+
+The `requirement_id` remains stable across compatible refinements, but stable spelling alone does not preserve prior implementation evidence. The normative text digest is SHA-256 over the complete requirement section, including its `### TARGET-*` heading, encoded as UTF-8 after:
+
+1. normalizing line endings to LF;
+2. removing trailing horizontal whitespace from every line;
+3. preserving all other text and blank-line structure exactly;
+4. ending the section with exactly one LF.
+
+Every target release MUST publish:
+
+- a complete requirement digest manifest;
+- a requirement-to-profile/roadmap-gate map;
+- a change manifest against the prior target release.
+
+When a requirement digest changes, every prior conformance row for that requirement becomes `REVALIDATION_REQUIRED` until its source and tests are reviewed against the new text. Unchanged profile assignment does not waive revalidation. Newly added or removed requirements receive explicit `ADDED` or `REMOVED` dispositions.
+
+## 3. Core design axioms
+
+### TARGET-SEM-001 — Meaning is not representation
+
+A Loom value space, morphism, theory, model, proposition, or evidence record is target-independent semantic content. Machine layout, ABI, ownership atoms, field offsets, stack slots, retain/release actions, and backend entities are later compiler artifacts.
+
+Equal physical layout never establishes semantic equality. One semantic value space may admit multiple explicit representations.
+
+### TARGET-SEM-002 — No universal Loom `TypeId`
+
+Loom has distinct semantic categories with category-specific identities. Compiler-local Rust types and arena IDs are implementation mechanisms, not a universal Loom ontology.
+
+### TARGET-SEM-003 — Constructors are not functors
+
+A parameterized constructor such as `Vector<A>` maps value-space arguments to value spaces. It supplies no implicit `map`, variance, identity law, or composition law. Functorial action requires a separate morphism schema, model, and accepted evidence.
+
+### TARGET-SEM-004 — Propositions are not Booleans
+
+A proposition is static semantic content. A Boolean is an executable value. Runtime branching over a proposition requires an explicit decision procedure and correctness evidence. A proof term is never silently cast to `Bool`.
+
+### TARGET-SEM-005 — Laws are quantified propositions
+
+A law retains its binders, terms, proposition identity, dependencies, and model interpretation. Tests, finite enumeration, certificates, trusted builtins, Lean kernel checking, and independent checking are distinct evidence methods; none changes the law's semantic form.
+
+### TARGET-SEM-006 — Static evidence is erased
+
+Static theories, models, laws, and proof evidence may authorize specialization and rewrites but MUST contribute no runtime parameter, closure capture, representation component, ownership atom, stack slot, ABI field, or LIR value.
+
+Explicit dynamic model dispatch is a separate materialization of an ordinary runtime dictionary containing operations and distinguished values, not proof objects.
+
+### TARGET-SEM-007 — Structural association is exact
+
+Products, coproducts, conjunctions, operation argument trees, and other ordered structural forms preserve their declared binary association. Isomorphism may authorize transport; it does not collapse stable identity.
+
+### TARGET-SEM-008 — Strict ordered evaluation
+
+Loom is strict:
+
+- arguments are evaluated before application;
+- let-bound values are evaluated before their body;
+- composition evaluates the inner morphism before the outer morphism;
+- a conditional evaluates its condition and exactly one branch;
+- a match evaluates its scrutinee once and exactly one arm;
+- observable effect and failure order is preserved through every compiler phase.
+
+### TARGET-SEM-009 — Failure is explicit
+
+Operations state totality and failure behavior. Unsupported semantics, compilation-resource exhaustion, recoverable runtime failure, and fatal internal invariant violation are distinct categories.
+
+There is no undefined language behavior. Unsupported or ambiguous states fail closed at the boundary requiring the missing invariant.
+
+### TARGET-SEM-010 — Compiler phases are transactional
+
+Every phase consumes or borrows one valid predecessor and either publishes one complete validated successor or publishes no successor. Failure MUST NOT mutate shared or previously published authority, leak a partially constructed successor, or make a failed candidate observable.
+
+A consuming Rust implementation is not required to return the predecessor on failure. Returning or retaining the predecessor is an implementation convenience; the normative rule is atomic publication and isolation of shared authority.
+
+### TARGET-SEM-011 — Algebraic Value Space terminology
+
+An **Algebraic Value Space (AVS)** is a semantic value space constructed from explicit mathematical forms such as unit, finite products, finite coproducts, exponentials, and inductive fixed points. The term replaces legacy algebraic-data terminology in Loom because semantic identity is not a host-language type or a prescribed data layout.
+
+Not every Loom value space is necessarily an AVS. Opaque capabilities, imported semantic-only domains, analytic spaces, geometric spaces, and other explicitly modeled domains may be valid value spaces without being introduced through the AVS declaration mechanism.
+
+---
+
+## 4. Program and module model
+
+### TARGET-MOD-001 — Module identity
+
+A source module has:
+
+- a structured package/module name;
+- source provenance;
+- a content fingerprint;
+- an ordered declaration sequence;
+- an explicit import set;
+- an explicit export/visibility surface.
+
+Local filesystem paths and timestamps are diagnostic provenance, not semantic identity.
+
+### TARGET-MOD-002 — Module kinds
+
+Loom supports:
+
+- **library modules**, which need no entry point;
+- **executable modules**, which designate one entry definition;
+- **semantic-only modules**, which may contribute theories, propositions, or evidence without executable values.
+
+An empty or operationally useless but semantically valid library module MUST NOT be rejected merely because it performs no useful work.
+
+### TARGET-MOD-003 — Import classes
+
+Code imports and semantic-knowledge imports are distinct:
+
+- a **code import** makes source definitions available to binding and linking;
+- a **semantic import** makes MasterGraph declarations available to semantic resolution;
+- importing semantic knowledge does not grant executable support;
+- importing executable code does not automatically grant theorem or model authority.
+
+### TARGET-MOD-004 — Deterministic linking
+
+The linker MUST:
+
+- resolve the complete module dependency plan before publication;
+- preserve source provenance;
+- remap copied graph IDs exhaustively and atomically;
+- reject missing, ambiguous, cyclic, or duplicate bindings according to explicit diagnostics;
+- produce the same linked graph independent of hash-map iteration or filesystem enumeration order.
+
+The first public profile MAY require an acyclic module import graph. Mutual recursion is supported inside an explicit declaration group; cross-module recursive cycles are deferred unless separately specified.
+
+### TARGET-MOD-005 — Compilation session and phase-scoped policy
+
+A compilation session fixes its semantic schema/capability version, exact source/dependency boundary, semantic snapshot, evidence and rule-availability policy, and semantic resource-observation policy before any phase that consumes them.
+
+The session may select a target/runtime ABI early, but target-independent artifacts MUST NOT accidentally encode target layout or ABI as semantic authority. Target signing later binds the exact selected target, runtime ABI/threading/reentrancy profile, and physical policies to the already-audited result.
+
+Compiler admission policy and operational run limits are distinct from runtime resource-failure semantics. They have explicit identities and applicability under §28. A policy that changes the interpretation or availability of a semantic rule belongs in the relevant statement. Choosing between equivalent implementations of that rule ordinarily belongs in validation/execution provenance.
+
+Values fixed for a result cannot be substituted after the proof depending on them. Policy changes require a new applicable successor or revalidation; late attachment cannot repair an audit performed under a different policy.
+
+## 5. Parser and source-surface boundary
+
+The parser architecture is not a redevelopment focus. Loom retains a small structural, prefix-oriented parser and extends it only where new declarations and patterns require additional syntax.
+
+### TARGET-PARSE-001 — Parser responsibility
+
+The parser MUST:
+
+- preserve every source element in order;
+- preserve source spans and module provenance;
+- preserve literal spelling needed for diagnostics and canonical elaboration;
+- preserve delimiter/container distinctions used by the selected surface grammar;
+- produce a complete `SurfaceGraph`;
+- avoid binding, model resolution, representation choice, ownership planning, or semantic guessing.
+
+### TARGET-PARSE-002 — Body completeness
+
+Every function, lambda, block, or declaration body containing multiple elements MUST preserve the full ordered body sequence. The final expression may be separately identified, but no preceding declaration or expression may disappear.
+
+This is the permanent regression invariant behind the historical “Russian Doll” bug.
+
+### TARGET-PARSE-003 — Structural syntax
+
+The language remains structurally parsed and prefix-oriented. It MUST NOT require an infix-precedence parser for core semantics.
+
+Exact punctuation is versioned surface syntax. The semantic abstract forms defined below are authoritative even if delimiters are refined.
+
+### TARGET-PARSE-004 — Parser evolution
+
+Parser changes MUST be limited to:
+
+- representing a newly ratified abstract form;
+- preserving additional provenance;
+- improving diagnostics;
+- eliminating a demonstrated ambiguity or fidelity defect.
+
+A parser rewrite is not authorized merely because a different syntax is aesthetically attractive.
+
+### 5.1 Required abstract source forms
+
+The public language profile must be able to express:
+
+- module/import/export declarations;
+- value-space and constructor declarations;
+- morphism/function declarations;
+- local binding;
+- application;
+- conditionals;
+- pattern matching;
+- theory declarations;
+- model/implementation declarations;
+- law/proposition references and evidence declarations;
+- explicit value-space parameters;
+- explicit dynamic model requests;
+- source-visible usage operations where required.
+
+Illustrative syntax may continue to use forms such as `fn{}`, `let{}`, `match{}`, `struc{}`, and `impl{}`, but punctuation is not the semantic authority of this document.
+
+---
+
+## 6. Semantic entities
+
+### TARGET-ENTITY-001 — Value-space expressions
+
+The target semantic expression language includes:
+
+```text
+ConcreteValueSpace
+ValueSpaceParameter
+ConstructorApplication
+Product(left, right)
+Coproduct(left, right)
+Exponential(domain, codomain)
+Unit
+```
+
+Every expression preserves ordered structure and exact semantic identity.
+
+### TARGET-ENTITY-002 — Value-space constructors
+
+A value-space constructor declares:
+
+- a stable declaration identity;
+- ordered value-space parameters;
+- fixed parameter arity;
+- universe metadata where required;
+- a result value-space family;
+- reifiability and compiler-support overlays.
+
+Application is exact substitution. Arity mismatch or unresolved executable substitution is a compile-time error.
+
+### TARGET-ENTITY-003 — Morphisms and schemas
+
+A concrete morphism has:
+
+- one exact domain;
+- one exact codomain;
+- totality contract;
+- effect signature;
+- failure signature where partial;
+- computability disposition;
+- provenance.
+
+A morphism schema may bind ordered universe parameters, value-space parameters, constructor parameters, and evidence requirements. Executable monomorphization supplies a total substitution for every requirement.
+
+### TARGET-ENTITY-004 — Relations, predicates, and decisions
+
+The semantic system distinguishes:
+
+- **mathematical relation** — proposition-valued and not necessarily decidable;
+- **computable predicate** — executable morphism producing `Bool`;
+- **decision procedure** — predicate plus evidence connecting its result to a proposition family.
+
+No phase may infer decidability from the existence of a relation name.
+
+### TARGET-ENTITY-005 — Algebraic theories
+
+A theory is a static many-sorted specification containing ordered:
+
+- universe parameters;
+- theory parameters;
+- theory sorts;
+- operation symbols;
+- relation symbols;
+- laws;
+- explicit parent extensions/inclusions.
+
+A theory is never a runtime object and never defines one machine layout for its models.
+
+### TARGET-ENTITY-006 — Models
+
+A model is a complete interpretation of exactly one theory. It MUST:
+
+- interpret each required sort exactly once;
+- interpret each operation exactly once;
+- interpret each relation exactly once where present;
+- supply accepted evidence for every required law exactly once;
+- contain no missing, duplicate, extra, or incompatible mapping.
+
+Partial models require a distinct future entity and MUST NOT inhabit the complete model type.
+
+### TARGET-ENTITY-007 — Evidence
+
+Evidence records:
+
+- exact proposition identity;
+- exact model identity where applicable;
+- verification method;
+- checker identity and version where applicable;
+- environment fingerprint;
+- checked artifact or certificate identity;
+- explicit assumptions;
+- provenance;
+- runtime disposition.
+
+Evidence methods are not collapsed into a single confidence number.
+
+### TARGET-ENTITY-008 — Equality strata
+
+Loom distinguishes:
+
+1. identical declaration;
+2. definitional equality under a named, versioned normalization contract;
+3. propositionally evidenced equality;
+4. explicit isomorphism with inverse evidence;
+5. physical representation compatibility, which is outside semantic equality.
+
+Equal content fingerprints do not automatically merge declarations.
+
+---
+
+## 7. Generic value spaces and specialization
+
+### TARGET-GEN-001 — Parameter classes remain distinct
+
+The compiler MUST distinguish:
+
+- universe parameters;
+- value-space parameters;
+- fixed-arity value-space-constructor parameters;
+- theory sorts;
+- theory parameters;
+- evidence/model parameters.
+
+A shared source spelling does not permit substitution across these categories.
+
+### TARGET-GEN-002 — Supported generic scope
+
+The first complete public generic profile supports:
+
+- ordered rank-1 value-space parameters such as `A`, `B`, and `E`;
+- generic AVS declarations such as `Option<A>` and `Result<A,E>`;
+- generic morphism schemas such as `map<A,B>` and `fold_left<A,S>`;
+- constraints expressed as explicit first-order theory/model requirements;
+- deterministic specialization of every executable use.
+
+The first public profile does **not** require a parameter ranging over value-space constructors. `Option.map`, `Vector.map`, and `Vector.fold_left` may be explicitly named generic morphism schemas without first implementing `Functor1<F>` or `Foldable1<F>`.
+
+A later fixed-constructor profile may add declared parameters such as unary `F<_>`. Such a parameter is a meta-level value-space-constructor parameter, not a runtime value and not a general higher-kinded unification variable. It has a declared arity, may appear only in saturated applications, and must be substituted before executable physical planning.
+
+Neither profile requires:
+
+- arbitrary dependent types;
+- arbitrary higher-rank polymorphism;
+- inferred kinds beyond declared constructor arity;
+- partial constructor application;
+- polymorphic recursion;
+- runtime-erased unknown-layout generics;
+- arbitrary higher-order constructor unification.
+
+### TARGET-GEN-003 — Exact substitution
+
+Substitution records are ordered, category-specific, and complete. Executable specialization fails on:
+
+- unresolved parameters;
+- wrong arity;
+- unsaturated constructor application;
+- universe mismatch;
+- missing or ambiguous model evidence;
+- unsupported recursive representation;
+- unclassifiable concrete value space.
+
+The compiler MUST NOT repair a failed substitution by silently boxing, widening, erasing a parameter, selecting an arbitrary model, or introducing an implicit runtime descriptor.
+
+Recursive generic declaration groups use a **transactional knot-tying protocol**. Before expanding any specialized recursive field, specialization MUST:
+
+1. compute the specialization identity of the complete ordered declaration group from the generic group identity plus exact substitutions and selected semantic authorities;
+2. reserve transaction-local identities for every group member by stable member ordinal;
+3. expand constructor and field expressions using those reservations for recursive references rather than recursively re-entering specialization;
+4. validate that every reservation is completed, every recursive reference remains in the declared group, and no unresolved specialization survives;
+5. publish the complete group atomically or publish nothing.
+
+The specialization engine distinguishes:
+
+- **same-key recursion** — a recursive reference to the currently reserved group/member and therefore resolved through the reservation;
+- **polymorphic recursion** — a recursive reference requiring a different specialization key, rejected in the current rank-1 profile unless a later versioned contract enables it;
+- **concurrent or re-entrant same-key requests** — coordinated through one reservation owner and a deterministic wait/join or fail-closed protocol; they MUST NOT observe incomplete members, start duplicate publication, or deadlock silently.
+
+Incomplete reservations MUST NOT escape into a shared specialization cache. Failure MUST leave no partially published specialized declaration.
+
+### TARGET-GEN-004 — Specialization, authorization, and artifact identity
+
+Loom separates three identities:
+
+```text
+SemanticSpecializationKey
+    generic declaration identity
+    + concrete universe/value-space substitutions
+    + exact selected model and operation identities
+    + semantic effect/failure specialization where behavior changes
+
+CompilationAuthorizationFingerprint
+    exact evidence records
+    + evidence policy
+    + checker/normalization environment
+    + accepted assumptions and trust roots
+
+ArtifactFingerprint
+    semantic specialization key
+    + authorization fingerprint where it affects admitted compilation
+    + compiler/capability version
+    + target/runtime ABI
+    + optimization and resource-failure policy
+```
+
+Two accepted proofs of the same proposition do not automatically create two semantic specializations. Evidence may change which rewrites or compilation paths are authorized and therefore change the authorization or artifact fingerprint without redefining the program's semantic specialization.
+
+A support/evidence-policy change that leaves the selected model and concrete operation identities unchanged does not change the MasterGraph declaration/content identity and need not change the semantic specialization key. If the policy selects a different model, operation, decision procedure, or semantically distinct failure/effect specialization, the `SemanticSpecializationKey` MUST change.
+
+Two semantic specializations with equal native ABI remain distinct when their declarations, substitutions, selected models, or selected operations differ.
+
+### TARGET-GEN-005 — Static versus dynamic models
+
+Static model resolution is the default. It selects one exact model, specializes operations, and erases evidence.
+
+Dynamic model selection occurs only through an explicit source request. It materializes a runtime dictionary after its semantic schema is fixed. A dynamic dictionary does not make value-space layout generic.
+
+### TARGET-GEN-006 — Extended constructor-parameter saturation
+
+When the post-preview fixed-constructor profile is enabled, every executable constructor parameter has one concrete declared constructor substitution by the validated `ResolvedMonoCatModule` boundary.
+
+Every application such as `F<A>` must be saturated and resolve to one concrete applied value-space expression such as `Vector<A>`. No constructor variable, kind placeholder, or unsaturated application may survive into evidence-erased executable semantics or physical planning.
+
+An unresolved constructor parameter may remain only in semantic-only knowledge that cannot cross the executable boundary. This requirement is not part of the first public-preview gate.
+
+### TARGET-GEN-007 — Semantic specialization precedes physical sharing
+
+Semantic specializations remain distinct through MonoCat, evidence resolution, diagnostics, and conformance even when later physical plans are equivalent. Optional native-body sharing may occur only after complete representation, ownership, status, and backend-legal equivalence has been established. Equal ABI or equal layout alone is insufficient.
+
+### TARGET-GEN-008 — Shared canonical semantic identity substrate
+
+Program-local value spaces, AVSs, constructors, recursive declaration groups, and generic specializations use the same versioned canonical encoding and stable declaration/content identity substrate as MasterGraph.
+
+This shared substrate does not imply global MasterGraph publication or lookup. During the public-language profile it supplies canonical identities to the compiler-local semantic overlay. Global snapshots, resolution policy, evidence lookup, and Lean import remain separate later integrations.
+
+## 8. Algebraic Value Spaces, constructors, and patterns
+
+### TARGET-AVS-001 — Named Algebraic Value Spaces
+
+The source language supports named finite AVSs built from:
+
+- unit constructors;
+- product constructors;
+- coproduct alternatives;
+- named or positional fields;
+- generic value-space parameters;
+- mutually recursive declaration groups.
+
+Semantic identity is derived from the declaration, constructor family, ordered fields, and exact structural association—not from tag numbers, pointer shape, or memory layout.
+
+### TARGET-AVS-002 — Constructor identity
+
+Every constructor has:
+
+- owner AVS declaration;
+- stable ordinal within that declaration or declaration group;
+- ordered field value-space expressions;
+- source name and provenance;
+- exact result value-space application;
+- an exact semantic injection path into the owner’s binary coproduct structure.
+
+Constructor names resolve lexically and module-wise before categorical elaboration. Physical tag values are later representation decisions.
+
+### TARGET-AVS-003 — Product and coproduct elaboration
+
+Nonrecursive product and coproduct declarations elaborate to the existing binary categorical product/coproduct core. N-ary source declarations use one explicit canonical binary association for semantic identity. The initial default is right association unless a versioned declaration contract states otherwise.
+
+A physical representation may flatten a closed constructor family only through an explicit validated representation map. Such flattening does not reassociate or merge the semantic AVS.
+
+### TARGET-AVS-004 — Pattern forms
+
+The first complete pattern system supports:
+
+- wildcard patterns;
+- binder patterns;
+- literal patterns for supported scalar literals;
+- constructor patterns;
+- product/field patterns;
+- nested combinations of the above.
+
+Guards, or-patterns, view patterns, dependent patterns, and arbitrary active patterns are deferred unless separately specified.
+
+### TARGET-AVS-005 — Match semantics
+
+A match:
+
+- evaluates the scrutinee exactly once;
+- selects exactly one arm;
+- binds pattern variables only within that arm;
+- preserves source arm order where overlap is legal;
+- rejects non-exhaustive matches by default for closed finite constructor families;
+- diagnoses unreachable or redundant arms;
+- lowers constructor choice to categorical `Case` and semantic projections, not source-visible tag arithmetic.
+
+### TARGET-AVS-006 — Borrowing and consuming elimination
+
+Pattern elimination has an explicit semantic mode:
+
+- **borrowing elimination** exposes dominated borrows of active constructor fields and leaves the parent ownership obligation intact;
+- **consuming elimination** consumes the parent obligation and atomically transfers the complete set of active child obligations.
+
+A consuming `Case` MUST perform this transfer as an **arm-entry semantic ownership transaction**. The dispatcher selects and validates the active alternative while the parent obligation remains live. The selected arm then performs one infallible commit that kills the parent obligation and publishes exactly the owned obligations of that active variant. No recoverable failure is permitted halfway through this ownership hand-off. Failure before commit leaves the parent live; after commit the parent is dead and the complete active child set is live.
+
+Borrowing elimination never performs this transfer. Every nested projected borrow carries an exact semantic component path while retaining the **ultimate lifetime-owning borrow root** of the outer managed/stack/static region; an immediate unboxed structural parent is not sufficient lifetime authority.
+
+Partial destructive extraction is rejected unless a separately specified representation and usage contract proves it sound. A shared managed reference does not by itself authorize consuming elimination.
+
+### TARGET-AVS-007 — Recursive declaration identity
+
+Mutually recursive declarations are normalized and identified as one ordered declaration group. Internal references use member ordinals; external references use stable declaration keys. The compiler MUST NOT hash or publish recursive members independently and then repair circular identities afterward.
+
+### TARGET-AVS-008 — Recursive representation policy
+
+Recursive semantic identity is independent of physical indirection.
+
+The initial supported physical policy is:
+
+- every representation cycle contains an explicit compiler-selected indirection edge under a named, versioned `RecursiveIndirectionPolicy`;
+- immutable recursive nodes use descriptor-backed managed heap storage;
+- constructor publication occurs only after every owned field is initialized;
+- recursive drop glue is tag-sensitive, descriptor-driven, and stack-safe;
+- semantic sharing is legal only when usage capabilities authorize it;
+- physical RC aliasing never creates semantic `Duplicable` authority;
+- consuming extraction requires a proven unique semantic owner and a representation capability supporting total transfer;
+- a borrow may escape only through authorized semantic promotion with a proved physical realization;
+- no arbitrary boxing is introduced to repair an unresolved semantic parameter.
+
+This policy allows `List<A>` without making `Box` part of its semantic meaning. Alternative unique, arena, compact, or region representations may be added later as explicit profiles.
+
+### TARGET-AVS-009 — Constructor-family representation map
+
+Every materialized closed constructor family has a validated map containing at least:
+
+```text
+ConstructorIdentity
+    <-> SemanticInjectionPath
+    <-> PhysicalDiscriminant
+    <-> ActivePayloadRegion
+    <-> VariantOwnershipProfile
+```
+
+`PhysicalDiscriminant` is a tagged physical-planning category:
+
+```text
+StoredTag
+Niche
+Sentinel
+ExternalSelector
+```
+
+The first conforming representation profile permits only `StoredTag`. Later discriminants require separate validation and lowering contracts. Discriminants, payload offsets, and dispatch strategy never participate in AVS semantic identity.
+
+### TARGET-AVS-010 — Cyclic runtime values
+
+The first recursive AVS profile guarantees finite constructed values and shared DAGs. General cyclic data values require a separately specified construction, publication, tracing/collection, equality, and destruction contract and are deferred.
+
+## 9. Functions, closures, and recursion
+
+### TARGET-FN-001 — Functions are morphisms
+
+A function declaration denotes a morphism or morphism schema with one exact semantic domain and codomain. Multiple source parameters are represented by an explicit source application convention and a derived product tree or curried structure.
+
+### TARGET-FN-002 — First-class callables and layered usage authority
+
+The language target supports static references, captured and nested closures, curry/uncurry, dynamic evaluation, recursive closures, and explicit dynamic dictionary methods. Domain/codomain and physical pointer shape alone do not establish callable usage authority.
+
+Keep distinct:
+- exact source declaration and semantic specialization identity;
+- stable protocol-declaration reference, including its declaration role;
+- declared/derived invocation, parameter-usage, result-mode, and escape requirements;
+- construction-local capture modes, semantic paths, correlated roots, and lifetime facts;
+- recursive-current authority and its construction/lifetime scope;
+- occurrence-local candidate origins, use requirements, and checked compatibility;
+- UsageLinearity's proof that actual uses and captures satisfy the requirements.
+
+CallableMaterialization derives topology and requirements from sealed predecessor authority. It MUST NOT assume a future usage audit succeeded in order to create that audit's input. UsageLinearity later checks fulfillment; physical planning realizes the accepted obligations.
+
+A closed candidate set uses the specified exact meet of every candidate contribution, without dropping an inconvenient candidate. Exact declaration identity is not replaced by an equal payload or helper name. Lifetime compatibility is a relation between construction facts and interface requirements, not a guessed total order of `Static`, `NoCaptures`, and `Captured`. Borrowed result alternatives retain source/branch correlation.
+
+An open-indirect protocol declares an exact conservative admission contract and the authority ensuring every runtime candidate conforms. Missing proof is not an empty closed set. Supported finite producer rules may start conservatively, but `Multiple/Borrowed/MayEscape` with no duplicate/discard guarantee is not mandated for every callable forever.
+
+More expressive producer rules or local refinement require separately approved soundness/completeness contracts (§29); general inference is not a prerequisite for the initial callable profile.
+
+### TARGET-FN-003 — Closure semantics
+
+A closure semantically consists of a callable code identity plus an ordered capture mapping. Physical representation normally contains:
+
+```text
+FunctionRef
+EnvironmentRef
+```
+
+but this pair is a representation, not the exponential value-space identity.
+
+Nested closures retain separate environment ownership boundaries. Physical layout may reorder fields inside one environment but MUST NOT recursively flatten independently owned environments.
+
+### TARGET-FN-004 — Recursion
+
+The language supports:
+
+- static self recursion;
+- mutual recursion through an explicit declaration group;
+- captured recursion via `CurrentClosure` semantics;
+- general fixed-point recursion;
+- tail iteration through `Iterate` or an equivalent categorical loop form.
+
+General recursion has `GeneralRecursive` or unknown totality unless separately proved. Well-formed recursion does not imply termination.
+
+### TARGET-FN-005 — Tail lowering
+
+A semantically tail-recursive call MAY lower to an internal loop only if status, effect, cleanup, ownership transfer, and entry-prologue behavior are preserved. The loop MUST NOT re-enter the native function prologue.
+
+### TARGET-FN-006 — No mandatory surface recursion schemes
+
+`cata`, `ana`, `hylo`, `para`, and related recursion-scheme names may exist as library abstractions or recognized internal patterns. They are not required surface-language primitives.
+
+### TARGET-FN-007 — Loop-backedge usage and ownership transaction
+
+Every tail-call-to-loop lowering over managed, affine, relevant, or linear values has two explicit plans:
+
+1. `UsageLinearityAudit` produces a target-independent `LoopBackedgeUsagePlan` describing current obligations, next-iteration obligations, borrows, promotions, and required consumptions.
+2. After target signing and representation selection, `OwnershipElaborator` derives a physical `LoopBackedgeOwnershipPlan` describing moves, retains, releases, cleanup, and loop-header ownership modes.
+
+At each backedge the lowerer MUST:
+
+1. evaluate next-iteration arguments while current obligations remain valid;
+2. identify moves, borrows, promotions, and unchanged loop-carried obligations;
+3. establish the complete next semantic and physical state;
+4. atomically commit the parallel transfer;
+5. discharge every current obligation not transferred;
+6. bind the new obligations to loop-header parameters;
+7. jump without re-running ABI entry setup.
+
+A failure while preparing next arguments cleans the current iteration frame exactly once and publishes no partial next-iteration state. Validation rejects double-live owners, abandoned linear/relevant obligations, borrow-root loss, and backedges lacking either complete plan.
+
+## 10. Effects, failure, resource observation, usage, and linearity
+
+### TARGET-EFFECT-001 — Semantic effect signatures
+
+Every executable morphism has an ordered `SemanticEffectSignature` covering behavior made semantically observable by the active language profile, including as applicable:
+
+- input/output;
+- user-visible mutation;
+- explicit process interaction;
+- user-defined algebraic effects.
+
+Allocation, reference-count traffic, cleanup scheduling, and ordinary ownership bookkeeping are not semantic effects merely because the runtime performs them. Recoverable status production belongs to failure/totality. Observable allocation failure, resource lifetime, and finalizer behavior belong to the separate resource-observation summary.
+
+Equal domain and codomain do not make morphisms interchangeable when semantic effects differ.
+
+### TARGET-EFFECT-002 — Failure and totality signatures
+
+Each morphism has one explicit `FailureAndTotalitySignature` whose totality disposition is one of:
+
+- `ProvenTotal`;
+- `TotalUnderPrecondition(proposition)`;
+- `StatusPartial(failure_signature)`;
+- `GeneralRecursive`;
+- `Unknown`.
+
+The signature records ordered recoverable failure cases and their conditions where known. A context requiring totality rejects `Unknown` and incompatible partiality. Fatal internal representation violations are not recoverable failure cases of the mathematical morphism.
+
+### TARGET-EFFECT-003 — Resource observation summary
+
+Every executable morphism has a target-independent resource-observation summary sufficient for the semantic policy selected before EffectAudit. It records relevant acquisition/allocation events, ordered observable failure, resource lifetime/finalizer observations, publication/rollback, and destruction-order constraints.
+
+Physical allocation, RC traffic, or descriptor scheduling is not automatically a semantic effect. Later physical planning MUST establish a correspondence between concrete actions and audited semantic resource obligations, including any newly exposed observable failure. It cannot retrospectively declare an unaudited event unobservable.
+
+Compiler fuel, analysis byte budgets, cache memory, and wall-clock cancellation are compiler admission/execution matters (§28), not runtime failure cases of the mathematical morphism. Runtime observability policies and compiler-budget policies MUST remain separate.
+
+### TARGET-EFFECT-004 — Semantic usage capabilities
+
+Source-level usage is defined by two independent semantic capabilities:
+
+- **Duplicable** — the value may be duplicated semantically;
+- **Discardable** — the value may be discarded semantically.
+
+Their combinations produce:
+
+| Duplicable | Discardable | Usage class | Per reachable path |
+|---|---|---|---|
+| yes | yes | unrestricted | zero or more authorized uses |
+| no | yes | affine | zero or one consumption |
+| yes | no | relevant | one or more authorized uses |
+| no | no | linear | exactly one authorized consumption |
+
+The compiler may derive these capabilities from builtins or selected models. It MUST NOT infer them from pointer size, RC representation, host-language traits, or accidental copyability of a machine word.
+
+### TARGET-EFFECT-005 — Consume, borrow, promote, duplicate, and discard
+
+Source semantics include:
+- **consume**: transfer one semantic use obligation under an exact protocol;
+- **borrow**: establish scoped observation under a live ultimate root;
+- **promote**: establish an independently owned result only under a named semantic permission proof binding the source authority, escape site, result capability, and remaining source obligations;
+- **duplicate**: create additional independently exercisable authority only when authorized;
+- **discard**: discharge an unused obligation only when authorized.
+
+Physical retain is a later realization, not the definition or proof of semantic promotion. Extending storage lifetime does not create permission to duplicate a linear capability. One nonduplicable authority MUST NOT become two independently exercisable authorities, even if both outputs are labeled linear. Pointer count, lineage count, or changed capability labels alone do not establish conservation.
+
+Promotion is narrowly the semantic operation above. Transfer, resource-specific splitting, and physical lifetime extension are separate named rules. A permitted split MUST state the resulting compatible authorities and outstanding obligations; a raw handle alias is not evidence.
+
+Every borrow retains its ultimate lifetime-owning semantic root expression and exact projection path. Semantic lifetime authority is distinct from later LIR `BorrowRoot`/ownership-atom IDs. Joins may retain:
+
+```text
+Concrete(root)
+Static(stable declaration)
+Phi(ordered predecessor -> root expression)
+```
+
+Every execution has its actual supplying root. Branch/root/value correlations MUST remain intact. A join may retain correlated alternatives, use an authorized promotion, remain in a tagged branch, or fail at the unsupported-profile boundary; it MUST NOT choose one predecessor arbitrarily.
+
+A promotion may fail before its semantic commit only under its declared failure contract, leaving source obligations intact. Successful promotion establishes exactly the stated successor obligations; later retain/copy/move planning must prove that realization.
+
+### TARGET-EFFECT-006 — Branch and loop usage
+
+The usage audit MUST validate:
+
+- all branch-specific obligations;
+- ownership/usage-compatible join values;
+- loop-carried obligations and complete `LoopBackedgeUsagePlan`s;
+- borrow-root scope and lifetime;
+- exact consumption on every normal and recoverable reachable path;
+- no duplication without authority;
+- no implicit discard without authority;
+- no use after consume;
+- no borrow escape without authorized semantic lifetime/escape evidence or promotion.
+
+### TARGET-EFFECT-007 — Language `Result` versus runtime status
+
+`Result<A,E>` is an ordinary Loom coproduct value. `LoomStatus` is the native runtime/host recoverable-failure ABI. They are distinct.
+
+A compiler/runtime bridge MAY translate a declared failure signature into a `Result`-returning library wrapper. It MUST NOT silently reinterpret arbitrary status codes as user values or allow host exceptions to cross the FFI boundary.
+
+### TARGET-EFFECT-008 — Structural capability derivation
+
+For a finite nonrecursive AVS whose constructors and fields are closed and known, usage capabilities are derived structurally unless an explicit evidenced model states a different lawful operation:
+
+- a product is duplicable iff every component is duplicable;
+- a product is discardable iff every component is discardable;
+- a closed coproduct is duplicable iff every possible active alternative is duplicable;
+- a closed coproduct is discardable iff every possible active alternative is discardable.
+
+An exponential/callable field is an explicit capability boundary rather than an ordinary structural leaf. Its static capability is the `CallableUsageContract` attached to the field's callable protocol. Domain/codomain value spaces alone do not determine whether a callable may be duplicated or discarded. Concrete capture plans must conform to, and may only restrict, the protocol contract.
+
+The Recursive AVS Profile A extends this derivation to guarded recursive declarations. Each recursive capability is the **greatest fixed point** of a monotone equation over the finite Boolean capability lattice. The recursive sub-spec MUST define monotonicity, allowed positive/guarded recursive occurrences, variance, callable/opaque/negative occurrences, same-group references, and rejection outside the supported fragment.
+
+For the canonical list profile:
+
+```text
+Duplicable(List<A>)  iff Duplicable(A)
+Discardable(List<A>) iff Discardable(A)
+```
+
+Physical shareability is separate. Copying an RC handle is not a semantic duplication operation unless the AVS has `Duplicable` authority.
+
+### TARGET-EFFECT-009 — Usage obligations survive lowering
+
+The semantic audit emits explicit, stable usage obligations for affine, relevant, and linear values. Later phases may refine an obligation into physical ownership actions, but MUST NOT erase or fabricate its discharge.
+
+A relevant or linear obligation is discharged only by an authorized semantic consumer such as transfer to a callee, return to a caller, protocol completion, constructor transfer, or another operation named by the obligation contract. A compiler-inserted no-op “sink” does not count as a semantic use.
+
+### TARGET-EFFECT-010 — Audit dimensions remain distinct
+
+`EffectAudit` validates and publishes three separately addressable records:
+
+```text
+SemanticEffectSignature
+FailureAndTotalitySignature
+ResourceObservationSummary
+```
+
+A pass or optimizer may compare them jointly, but MUST NOT collapse them into one vague purity flag or one numeric score.
+
+## 11. Core value spaces and numeric foundation
+
+### TARGET-CORE-001 — Required scalar and structural values
+
+The first public profile includes:
+
+- `Unit`;
+- `Bool`;
+- `Int`;
+- `Ordering`;
+- binary product and coproduct;
+- callable/exponential values;
+- named library carriers defined below.
+
+Later enabled profiles add `Never`, `Char`, `String`, `Rational`, and `Real` under their own conformance requirements.
+
+### TARGET-CORE-002 — Integer standard and primitive identities
+
+`Int` is signed 64-bit two's-complement integer (`i64`) in the target core.
+
+The primitive registry distinguishes at least:
+
+```text
+Int.add_checked       Int.add_wrapping       Int.add_saturating
+Int.sub_checked       Int.sub_wrapping       Int.sub_saturating
+Int.mul_checked       Int.mul_wrapping       Int.mul_saturating
+Int.neg_checked       Int.neg_wrapping       Int.neg_saturating
+```
+
+The default source arithmetic profile selects the checked identities:
+
+- addition, subtraction, multiplication, and negation return explicit overflow status;
+- division returns division-by-zero or signed-overflow status;
+- remainder follows the exact documented signed convention;
+- shifts validate shift count;
+- no primitive invokes undefined host behavior.
+
+Checked arithmetic is `StatusPartial`. It is not associative under ordered-observable overflow and MUST NOT inherit wrapping-integer reassociation evidence. Only explicitly wrapping same-width operations may use the current finite-word ring/monoid laws. Saturating operations have distinct laws and optimizer identities.
+
+The current wrapping implementation is migration evidence, not authority for the checked source default. A mandatory primitive-semantics reconciliation package must align the evaluator, e-graph, LIR interpreter, JIT, diagnostics, and tests before EffectAudit or algebraic optimization depends on these primitives.
+
+`Int` is not silently arbitrary precision. A future `BigInt` is a separate library value space.
+
+### TARGET-CORE-003 — No floating-point foundation
+
+`f32` and `f64` are not Loom core value spaces and MUST NOT be introduced as accidental public primitives, universal numeric carriers, or semantic optimizer assumptions.
+
+Compiler telemetry or external FFI may use host floating point only outside Loom semantic authority and under explicit boundary contracts.
+
+### TARGET-CORE-004 — Exact bounded Rational
+
+`Rational` in this profile is a normalized pair of `Int` values: signed i64 numerator and strictly positive i64 denominator. Canonical form is reduced by greatest common divisor, with zero exactly `0/1` and sign in the numerator.
+
+For construction and each enabled arithmetic operation, success is determined by representability of the exact normalized result, not overflow in an unnecessarily narrow intermediate. Zero denominator/divisor and a normalized result outside this carrier return the specified distinct failure. No rounding or silent promotion to another numeric carrier occurs.
+
+The initial operation contract SHOULD cover construction, comparison, negation, addition, subtraction, multiplication, and division. Wider checked intermediates/cross-cancellation are implementation options; signed i128 is sufficient for the ordinary exact binary formulas over valid inputs in this bounded profile. Any proposed algorithm still requires executable boundary tests, including minimum i64 numerator, normalization that restores representability, and denominator/sign edge cases.
+
+Arbitrary-precision Rational over BigInt remains a different optional carrier. This requirement does not expand the current implementation checkpoint.
+
+### TARGET-CORE-005 — Continued-fraction Real
+
+The intended approximate-real value space uses lazy continued fractions and Gosper-style homographic/bi-homographic transforms. It is not implemented by IEEE binary floating point.
+
+A conforming `Real` profile MUST specify:
+
+- canonical stream or normalized finite representation rules;
+- productive arithmetic and comparison behavior;
+- approximation requests and termination conditions;
+- explicit interval/error evidence;
+- behavior for undecidable equality or order at finite precision;
+- resource limits and status behavior.
+
+`Real` is deferred from the first public language profile but remains an explicit language target rather than research-only prose.
+
+### TARGET-CORE-006 — Character and String
+
+`Char` is a Unicode scalar value.
+
+`String` is an immutable, managed sequence of valid UTF-8 bytes with:
+
+- length-aware representation;
+- no implicit NUL termination;
+- no implicit Unicode normalization;
+- byte equality as the default structural equality model;
+- separately named normalization-aware equality where required;
+- distinct `byte_length`, `scalar_count`, and later grapheme operations;
+- validated construction from external bytes;
+- explicit ownership across FFI.
+
+FFI strings use pointer-plus-length or an equivalent versioned descriptor. Raw `const char*` alone is not a normative String ABI.
+
+### TARGET-CORE-007 — Raw pointers
+
+Raw pointers are not ordinary public Loom values. FFI capabilities may expose opaque handles with explicit ownership, lifetime, effect, and failure contracts. Pointer arithmetic is outside the core language.
+
+---
+
+### TARGET-CORE-008 — Never is the uninhabited value space
+
+`Never` is the categorical initial object for executable value-space semantics:
+
+- it has no constructors and no runtime values;
+- a morphism from `Never` to any value space is elimination from an impossible input;
+- it is not represented as `Unit`, a zero-sized inhabited value, or an arbitrary bit pattern;
+- reachable production of `Never` is impossible; a path ending in process termination or a proven impossible branch has no returned `Never` value;
+- LIR may use an `Unreachable` terminator only after validation proves the path has no dynamic execution.
+
+`Never` is not required by the first public preview unless its complete semantic and CFG contract is implemented.
+
+## 12. Theories, models, and source-facing algebra
+
+### TARGET-ALG-001 — Surface theory declarations
+
+The public language profile must provide a stable abstract form for declaring:
+
+- theory sorts and parameters;
+- operations and relations;
+- quantified laws;
+- explicit theory extensions;
+- source application convention.
+
+Exact punctuation may remain provisional until its semantic lowering is proven.
+
+### TARGET-ALG-002 — Surface model declarations
+
+A model/implementation declaration binds a concrete value space or constructor and concrete morphisms to a theory. Compilation verifies total interpretation and evidence before the model becomes eligible.
+
+### TARGET-ALG-003 — Model resolution
+
+Resolution order is deterministic and policy-bound:
+
+1. explicit named model selection;
+2. local/module-scoped eligible model overlay;
+3. imported MasterGraph resolution policy.
+
+Implicit resolution succeeds only with exactly one eligible model. Zero candidates and multiple candidates are compile-time errors.
+
+### TARGET-ALG-004 — Static and dynamic dispatch
+
+Static resolution specializes and erases evidence. Dynamic model dispatch requires an explicit source request and produces a represented dictionary after semantic resolution.
+
+No runtime dictionary is created merely because a theory or model exists.
+
+### TARGET-ALG-005 — Initial first-order theory library
+
+The first source-facing theory set SHOULD include:
+
+- `Equality` / `Eq`;
+- `Ordering` / `Ord`;
+- `Show`;
+- `Parse`;
+- `Semigroup`;
+- `Monoid`.
+
+These fit the initial first-order many-sorted semantic profile and do not require a general constructor parameter over value-space families.
+
+### TARGET-ALG-006 — Tests are evidence, not laws
+
+Property tests and finite enumeration may produce `Tested` evidence. They do not create, replace, or strengthen the underlying proposition or law.
+
+### TARGET-ALG-007 — Fixed-constructor theory profile
+
+`Functor1`, `Foldable1`, and similar theories over a declared unary constructor parameter belong to the post-preview extended semantic profile. They become executable only after:
+
+- fixed-arity constructor parameters have stable identities and exact saturation rules;
+- their interaction with MasterGraph's first-order boundary is explicitly versioned;
+- concrete constructor substitutions are resolved before evidence erasure;
+- model/evidence selection is deterministic;
+- the operational behavior of each mapped implementation is separately audited.
+
+The first public profile may expose explicitly named `Option.map`, `Vector.map`, and `Vector.fold_left` without claiming a general `Functor1` or `Foldable1` theory.
+
+## 13. Standard library target
+
+### TARGET-STDLIB-001 — Pure-Loom preference
+
+Library behavior expressible safely and efficiently in Loom SHOULD be implemented in Loom source so that it remains visible to the compiler's semantic and optimization machinery.
+
+The native runtime remains a microkernel for operations that fundamentally cross the host boundary or require low-level allocation/ABI support.
+
+### TARGET-STDLIB-002 — Initial carrier library
+
+The public language profile includes:
+
+- `Pair<A,B>` as a thin named view over the chosen binary product association;
+- `Triple<A,B,C>` with an explicit association;
+- `Option<A>`;
+- `Result<A,E>`;
+- `Either<A,B>`;
+- `Vector<A>` for supported concrete element representations;
+- `String` when the String profile is enabled.
+
+Recursive AVS Profile A adds:
+
+- `List<A>`;
+- linear-tail recursive examples sufficient to validate recursive identity, borrowing/consuming elimination, capability derivation, and stack-safe iterative destruction.
+
+Recursive AVS Profile B adds branching tree examples only after a no-fail branching-destruction traversal contract is approved and implemented.
+
+### TARGET-STDLIB-003 — Required operations
+
+The initial source library SHOULD provide at least:
+
+**Option**
+- `map`, `bind`, `unwrap_or`, `is_some`, `is_none`.
+
+**Result**
+- `map`, `map_error`, `bind`, `unwrap_or`.
+
+**Vector**
+- construction from a bounded source sequence;
+- `length`;
+- borrowed `get`;
+- explicit promoted/owned retrieval where supported;
+- consuming `map`;
+- the initial canonical fold.
+
+The canonical fold has a semantic result `S` and an explicit status-partial failure signature; `StatusResult<S>` is not a Loom source value space and is not normative notation:
+
+```text
+folder<A,S> :
+    (Consume<S>, Borrow<A>) -> S
+    with FailureAndTotalitySignature =
+        StatusPartial(FolderFailure)
+
+fold_left_borrowed<A,S> :
+    (Borrow<Vector<A>>, Consume<S>, folder<A,S>) -> S
+    with FailureAndTotalitySignature =
+        StatusPartial(FoldFailure)
+```
+
+Its native ABI is the ordinary Loom calling convention: a result area published only on success plus a `LoomStatus`. A library wrapper MAY expose the same operation as `Result<S,FoldError>`, but that wrapper is a separate Loom coproduct operation and does not redefine the underlying failure signature.
+
+Accumulator ownership crosses the call boundary through an exact **call-entry ownership commit**:
+
+1. before the commit, the fold driver owns the current `S`;
+2. call-target/protocol/ABI guards complete while the driver still owns `S`;
+3. successful entry atomically transfers the `S` obligation to the folder;
+4. folder success consumes the old `S` and publishes exactly one replacement `S`;
+5. folder recoverable failure performs an infallible authorized discharge of the old `S` and publishes no replacement;
+6. the driver treats the prior `S` as dead after a non-success return and cleans only driver-owned loop context.
+
+If a relevant or linear accumulator has no infallible failure/cancellation/protocol discharge, that folder is not admissible for this status-partial fold. A possibly failing cleanup cannot be left implicit; it requires a different explicit recovery-state result contract.
+
+The vector remains owned by the caller, elements are borrowed, order is strict left-to-right, and consuming-vector fold is a later operation.
+
+**Pair/Triple**
+- construction and projections.
+
+**Basic I/O**
+- bounded preview-only integer, Boolean, and static UTF-8 literal output until managed String is available.
+
+### TARGET-STDLIB-004 — Vector semantics
+
+`Vector<A>` is a semantic constructor independent of uniqueness or storage.
+
+For a concrete `Vector<A>` representation, the classifier must know:
+
+- element size, alignment, and stride;
+- complete physical component paths;
+- element ownership and drop profile;
+- vector descriptor identity;
+- construction, failure cleanup, borrow, promotion, map, and fold contracts.
+
+Construction is transactional:
+
+```text
+Raw -> Initializing(initialized_prefix) -> Published
+```
+
+Failure destroys exactly the initialized prefix and never reads uninitialized storage.
+
+### TARGET-STDLIB-005 — Map and Set
+
+Generic `Map<K,V>` and `Set<A>` are deferred until:
+
+- `Ord`/hash/equality model selection is stable;
+- recursive or persistent node representation is conforming;
+- key equality and hash congruence are explicit;
+- iterator and ownership behavior is specified.
+
+### TARGET-STDLIB-006 — No opaque stdlib shortcuts
+
+An FFI implementation MAY back a stdlib operation only when its semantic signature, effects, failure, ownership, and operational equivalence are explicit. The compiler MUST NOT treat an opaque host helper as pure or total merely because it is named like a standard operation.
+
+---
+
+## 14. Normative compiler pipeline
+
+The target pipeline consists of distinct consuming representations and mandatory validation boundaries.
+
+```text
+Source modules
+    -> Parse
+SurfaceGraphSet
+    -> Deterministic import/link planning
+LinkedSurfaceGraph
+    -> Binding
+BoundGraph
+    -> Categorical elaboration
+CatGraph
+    Target-Independent Categorical Program Semantics
+    -> Specialization / monomorphization / static model resolution
+ResolvedMonoCatModule
+    Concrete Semantic Specialization
+    -> Static evidence erasure
+EvidenceErasedMonoCatModule
+    -> Semantic signature derivation and validation
+SemanticallyTypedMonoCatModule
+    -> CallableMaterialization
+CallableMaterializedMonoCatModule
+    -> EffectAudit
+EffectAuditedMonoCatModule
+    -> UsageLinearityAudit
+UsageAuditedMonoCatModule
+    Final Target-Independent Operational Admissibility
+    -> Target signing
+TargetSignedMonoCatModule
+    -> Main bounded certified optimization
+CertifiedOptimizedMonoCatModule
+    -> RepresentationClassifier
+RepresentationClassifiedMonoCatModule
+    Target-Bound Physical Realization
+    -> OwnershipElaborator
+LowerableMonoCatModule
+    -> SSA lowering with private feedback transaction
+LirModule
+    Represented SSA Execution
+    -> Structural / SSA validation
+ValidatedLirModule
+    -> Ownership and usage-obligation validation
+OwnershipValidatedLirModule
+    -> Storage legalization + backend preflight
+BackendLegalLirModule
+    -> LIR interpreter / JIT / AOT
+Execution artifact
+```
+
+`RepresentationClassifier` is core compiler infrastructure. It is not SRE, does not discover alternative mathematical structures, and does not carry research-system authority.
+
+A tiny pre-audit canonicalizer MAY run before callable materialization only for a closed set of intrinsic structural rewrites whose signature, evaluation, effect, failure, resource, and usage admissibility is inherent and independently checked. It is not the main optimizer and may not use algebraic models, target cost, or heuristic search.
+
+### TARGET-PIPE-001 — SurfaceGraph
+
+`SurfaceGraph` contains source-oriented constructs, unresolved names, patterns, declarations, imports, and provenance. It contains no target layout or ownership plan.
+
+### TARGET-PIPE-002 — BoundGraph
+
+`BoundGraph` resolves every executable source name to a stable bound identity under lexical scope, module imports, and shadowing. Later phases MUST NOT rediscover identity through string lookup.
+
+### TARGET-PIPE-003 — CatGraph
+
+`CatGraph` is target-independent, structural, point-free, and pre-monomorphic. The target permits explicitly represented value-space parameters/schemas and target-independent declarations/regions under their own contracts. Merely being open to later specialization does not mean the current graph stores parameterization.
+
+It contains no fabricated concrete signature, sentinel StructureId, target layout, ownership atom, ABI, backend entity, or raw CFG identity. Concrete executable signature authority is established at the MonoCat semantic-signature boundary. Parameterization supported later must be represented explicitly, never reconstructed from display strings.
+
+CatGraph is not MasterGraph and is not a universal mathematical knowledge store.
+
+### TARGET-PIPE-004 — MonoCat specialization
+
+The Cat-to-Mono boundary resolves:
+
+- concrete executable value-space identities;
+- complete enabled-profile substitutions;
+- morphism-schema substitutions;
+- static model and operation selection;
+- semantic specialization identity;
+- deterministic authorization inputs.
+
+Unresolved executable parameters fail before representation planning.
+
+### TARGET-PIPE-005 — Evidence erasure
+
+Static evidence is replaced by the selected concrete operation or retained only as unobservable compiler metadata. A validator rejects every residual static evidence value before callable materialization.
+
+### TARGET-PIPE-006 — Semantic signature derivation
+
+Semantic signature derivation consumes evidence-erased concrete MonoCat and validates all definition-reachable executable topology, including helper references and callable associations, against exact concrete semantic identities.
+
+Every position requiring an ordinary value/morphism signature has one. Internal environment-bearing positions may instead use an explicitly specified semantic environment schema where that is the downstream contract; they MUST NOT receive fabricated scalar/unit signatures to fill a table. Coverage is defined by the role of each reachable position, not blindly by every allocated arena entry.
+
+Missing/contradictory signatures, foreign semantic IDs, inconsistent callable mappings, unresolved helpers, and sentinel defaults fail closed. The boundary exposes no raw typed constructor that assumes validation.
+
+### TARGET-PIPE-007 — CallableMaterialization is a real topology pass
+
+CallableMaterialization is mandatory, independently validated, and not a pass-through marker. Existing correct helper generation may remain upstream; materialization is responsible for complete callable authority, not redundant recreation.
+
+It binds exact owner/declaration and specialization identity, declaration-role protocol references, construction-local capture contracts, recursive-current lifetime authority, structural callable-flow occurrence identities, occurrence-local candidate origins and requirements, exact closed-candidate meets, cross-field well-formedness, traversal-kind-aware call edges, and recursion/SCC completeness.
+
+Direct calls, recursive-current calls, closed indirect candidates, and localized open indirect dependencies remain distinct. A shared helper/DefId, display name, equal interface payload, or arena-local numeric ID cannot substitute for missing occurrence/origin authority. Calls executed inside iteration bodies participate in executable reachability; nested callable construction is not itself execution of that callable's body.
+
+The finite abstract candidate relation MUST soundly include all concrete runtime possibilities within the enabled fragment. Exact reconstruction of that abstract relation does not imply perfect concrete reachability precision. Unsupported/open states retain explicit meaning; they cannot be erased to make a topology eligible.
+
+Materialization MUST NOT choose layouts, storage placement, pointer widths, ABI registers, or infer usage permission from physical representation. New production topology versions and their consuming EffectAudit migration must cut over atomically or production remains on the old accepted pair.
+
+### TARGET-PIPE-008 — EffectAudit is a real operational audit
+
+EffectAudit independently validates definition-reachable operational authority and publishes separately addressable effect, failure/totality, and resource-observation dimensions.
+
+Finite ordered operational equations/graphs are authoritative for sequencing, branch/iteration scope, invocation, nonreturning behavior, recoverable failure, and resource/hidden-environment observation. Aggregate may-failure sets and other summaries are derived query views; they MUST NOT replace ordered operational meaning or erase localized unknown/open dependencies.
+
+Exact-source binding, local operational slices, whole-program relationships, endpoint witnesses, and aggregate identities retain their distinct applicability. A local behavior slice need not inherit unrelated source changes; reuse must check its complete boundary (§29). No arbitrary program-equivalence canonicalization is required.
+
+Each finite analysis declares whether it promises an exact fixed point or a conservative result and validates the complete authoritative equation/input universe. Missing, contradictory, reordered, self-supported, or illegally weakened authority fails closed. A resource-limited attempt is not a semantic answer.
+
+EffectAudit does not prove UsageLinearity, approve optimization, or permit target/backend bypass.
+
+### TARGET-PIPE-009 — UsageLinearityAudit is a real pass
+
+`UsageLinearityAudit` consumes the effect-audited module and validates:
+
+- duplication and discard authority;
+- consume paths;
+- borrow scopes and roots;
+- promotion requirements;
+- branch joins;
+- loop-carried usage and target-independent `LoopBackedgeUsagePlan`s;
+- callable captures;
+- dictionary method escape;
+- recursive-value projections;
+- structural AVS capability derivation;
+- explicit relevant/linear usage obligations.
+
+LIR ownership validation cannot substitute for this semantic audit. The output is the final target-independent semantic artifact eligible for target binding.
+
+### TARGET-PIPE-010 — Target signing
+
+Target signing binds the exact selected target, runtime ABI, primitive realization version, and relevant physical policy versions after both semantic audits and before target-bound optimization.
+
+Semantic primitive identity, evidence/rule policy, and semantic resource-observation policy were already fixed before their consuming audits. Signing verifies and binds those identities; it MUST NOT introduce them for the first time or substitute them.
+
+Equal layouts do not permit target substitution. Reusable target-independent answers remain separate from their exact target-bound artifact authorization.
+
+### TARGET-PIPE-011 — Certified optimization follows audits and target signing
+
+The main bounded optimizer consumes only target-signed, callable-materialized, effect-audited, usage-audited semantics.
+
+Selection requires two independent obligations:
+1. the candidate itself has valid current callable/effect/failure/resource/usage reports, established by checked preservation or affected re-audits;
+2. an independently checked transformation relation establishes the required source-to-candidate semantic and operational equivalence/refinement.
+
+Fresh audits alone prove candidate admissibility, not preservation of the original program. Correspondence covers scopes, dynamic occurrence instances, causal prefixes before failure, resource observations, and normal/fatal/divergent behavior as required by the selected profile (§27).
+
+Physical comparison may privately invoke downstream planners. Only a complete certified successor with exact target binding is published; candidate costing cannot mint fake intermediate phase proofs.
+
+### TARGET-PIPE-012 — Representation classification
+
+The classifier consumes concrete, certified, target-signed, usage-audited semantics and produces immutable:
+
+- representation identities;
+- physical component trees;
+- size/alignment/stride;
+- direct/indirect/zero-sized passing mode;
+- callable entry ABI schemas;
+- product/coproduct layouts and constructor-family maps;
+- vector/recursive/dictionary descriptors;
+- closure environment layout candidates;
+- layout fingerprints.
+
+It fails closed when no supported representation exists. It never changes semantic identity, invents semantic structure, or acts as an SRE analysis service.
+
+### TARGET-PIPE-013 — Ownership elaboration
+
+Ownership elaboration derives physical obligations from semantic usage and representation:
+
+- ownership atoms;
+- borrow roots;
+- move/copy/retain/release actions;
+- cleanup sets;
+- publication capabilities;
+- drop glue;
+- parameter/result ownership modes;
+- storage-specific transfer legality;
+- physical `LoopBackedgeOwnershipPlan`s derived from audited usage plans.
+
+Pointer equality never merges ownership atoms.
+
+### TARGET-PIPE-014 — SSA lowering
+
+SSA lowering interprets MonoCat wiring in a function/control-flow context. It may use a private move-based feedback transaction for provisional storage promotion, but MUST NOT mutate the published classified input.
+
+The lowering builder enforces atomic construction of instructions, values, blocks, and terminators. Finite constructor-family dispatch may lower to a switch, balanced tree, or linear chain according to target policy while preserving the constructor-family representation map.
+
+### TARGET-PIPE-015 — LIR validation
+
+Raw LIR cannot reach a backend. Validation covers:
+
+- instruction ownership by exactly one block;
+- reachability;
+- terminator completeness;
+- valid CFG targets and block arguments;
+- single assignment;
+- same-block ordering;
+- dominance;
+- call signatures;
+- sum control flow;
+- status behavior;
+- loop-backedge ownership-plan consistency;
+- semantic usage-obligation preservation;
+- no malformed IDs or panic-prone references.
+
+### TARGET-PIPE-016 — Ownership and usage-obligation validation
+
+Validation covers:
+
+- call/return parameter and result ownership;
+- consumed/borrowed alias conflicts;
+- exact-once transfer;
+- relevant/linear authorized use;
+- borrow-root dominance;
+- static/immortal values;
+- phi/join compatibility;
+- cleanup on every normal and recoverable-failure edge;
+- dictionary, closure, vector, coproduct, and recursive descriptor behavior;
+- explicit separation of recoverable exits, proven unreachable edges, and process-fatal terminals.
+
+### TARGET-PIPE-017 — Backend legalization
+
+Storage legalization and backend preflight produce the only backend-authorized artifact. `BackendLegalLirModule` retains the logical ownership report, semantic usage-obligation report, exact cleanup plan, fatal-terminal classification, and runtime ABI identity.
+
+### TARGET-PIPE-018 — Transactional phase reports
+
+Every phase produces a deterministic report containing:
+
+- predecessor and successor identity where available;
+- configuration identity;
+- diagnostics;
+- validation results;
+- fallback or rejection reason;
+- relevant certificate or plan fingerprints.
+
+Failure publishes no successor and mutates no shared or previously published authority.
+
+## 15. MasterGraph and compiler integration
+
+### TARGET-MG-001 — Immutable semantic authority
+
+The compiler consumes an immutable validated MasterGraph snapshot. MasterGraph contains semantic identity, theories, models, propositions, evidence, provenance, and typed semantic edges. It contains no physical compiler state.
+
+### TARGET-MG-002 — Compilation semantic context
+
+A compilation uses a `CompilationSemanticContext` containing:
+
+- one immutable MasterGraph snapshot;
+- compiler-support overlays;
+- model-resolution policy overlays;
+- a program-local immutable semantic overlay derived from source declarations;
+- mappings from stable semantic keys to compilation-local IDs.
+
+Compiler-local IDs MUST NOT be serialized back as MasterGraph truth.
+
+### TARGET-MG-003 — Program-local declarations
+
+Source theories, models, propositions, and evidence are normalized into a program-local semantic transaction. They are available to the current compilation after validation.
+
+They are not automatically promoted into the global MasterGraph. Global publication requires a separate explicit transaction and policy.
+
+### TARGET-MG-004 — Resolution bridge
+
+The bridge from MasterGraph to compiler semantics must:
+
+- resolve stable declarations deterministically;
+- preserve exact value-space, theory, model, proposition, and evidence identity;
+- distinguish executable, semantic-only, and unsupported declarations;
+- record every selected model/evidence identity in specialization;
+- fail closed on ambiguity or insufficient evidence;
+- erase static evidence before physical planning;
+- materialize dynamic dictionaries only on explicit request.
+
+### TARGET-MG-005 — Decision procedures
+
+A proposition may influence runtime control flow only through a supported decision procedure schema. Static selection specializes the decider and erases its correctness proof. Dynamic selection materializes only the callable and distinguished values needed for dispatch.
+
+### TARGET-MG-006 — Controlled first-order scope
+
+The initial integrated MasterGraph scope is first-order many-sorted algebra with:
+
+- value spaces and parameterized constructors;
+- morphism schemas;
+- theories, operations, relations, and closed propositions;
+- complete models;
+- evidence;
+- theory extensions and coherent reducts.
+
+General dependent families, quotient execution, and broad inductive extraction remain semantic-only or deferred.
+
+### TARGET-MG-007 — Shared semantic identity core precedes global resolution
+
+Reuse the integrated MG1–MG4 canonical declaration/content identity and encoding substrate where its accepted schemas provide the needed semantic authority. A shared identity substrate does not make every compiler record a MasterGraph entity.
+
+Program-local value-space, constructor, specialization, and recursive-group requirements need exact versioned support; completion of MG4 alone MUST NOT be cited as proof that every later generic/recursive compiler identity facility is implemented. Missing facilities require bounded schema-compatible development or explicit rejection, not ad hoc arena/string identities.
+
+The compiler-local immutable overlay may use the shared core before global snapshot resolution is enabled. It does not query or mutate global MasterGraph merely to compile local declarations. Later integration adds global resolution, support overlays, evidence policy, and imported knowledge under the existing boundaries.
+
+## 16. Lean import target
+
+The Lean importer is part of semantic/compiler integration, not a source-to-source code generator.
+
+### TARGET-LEAN-001 — Lossless normalized boundary
+
+The import pipeline is:
+
+```text
+Lean environment/export
+    -> parsed declaration records
+    -> LeanNormalizedDeclarationV1
+    -> field-total SemanticExtractionRecord
+    -> validated MasterGraphTransaction
+```
+
+The canonical tool boundary is an **offline semantic importer**, provisionally located at `tools/lean_semantic_import/`. Ordinary `loomc` MUST NOT depend on a live Lean environment, Mathlib checkout, Lean process, or Lean-local identifier space. The compiler consumes immutable validated MasterGraph authority through the compiler bridge; normalized Lean bundles remain importer/provenance artifacts rather than ordinary compilation input.
+
+Generating `.loom` source and reparsing it is not the normative path.
+
+### TARGET-LEAN-002 — Fidelity
+
+The normalized record preserves:
+
+- structured names with string/numeric segments;
+- source artifact identity;
+- declaration kind;
+- universe parameters and exact `max`/`imax` association;
+- binder mode and role;
+- declared type and body;
+- transparency;
+- safe/noncomputable/partial/unsafe/meta status;
+- instance priority, scope, and parameter roles;
+- declaration groups and recursive member ordinals;
+- quotient primitives;
+- direct dependencies;
+- canonical fingerprint.
+
+### TARGET-LEAN-003 — Field-total extraction
+
+Every semantically relevant normalized field receives exactly one disposition:
+
+- represented;
+- erased static;
+- semantic-only;
+- unsupported with a precise reason.
+
+Successful extraction cannot silently drop a law, binder, dependency, parent origin, execution qualifier, quotient primitive, or instance role.
+
+### TARGET-LEAN-004 — Pilot sequence
+
+The implementation order is:
+
+1. LI1 — normalized declaration IR and round-trip/fidelity tests;
+2. LI2 — controlled universe-polymorphic Semigroup fixture;
+3. LI3 — controlled Monoid fixture with extension/coherence;
+4. LI4 — real pinned Mathlib Semigroup reality check;
+5. LI5 — real pinned Mathlib Monoid reality check.
+
+Group, Functor, quotient-heavy declarations, general inductives, and broad Mathlib follow only after the narrower path succeeds.
+
+### TARGET-LEAN-005 — Pinned environment
+
+Every import manifest binds:
+
+- exact Lean version;
+- exact package/Mathlib revision;
+- exporter/importer protocol version;
+- normalization contract;
+- extraction-policy version;
+- transaction-validator version;
+- environment fingerprint;
+- source content hashes;
+- accepted evidence policy.
+
+Executable instantiation of an imported universe-polymorphic declaration supplies **exactly one closed universe substitution for every declared universe parameter in canonical binder order**. No binder may be omitted because it appears runtime-irrelevant, and no substitution may be inferred from physical representation.
+
+Runtime erasure of universe metadata MUST NOT be implemented by collapsing imported universe expressions to a synthetic `Level_0`; `Zero`, exact substitutions, `Max`, and `IMax` retain their versioned semantic meaning until the ordinary static-erasure boundary.
+
+## 17. Representation, ownership, and ABI
+
+### TARGET-REP-001 — Physical component paths
+
+Every represented aggregate is described by logical physical components containing at least:
+
+- component value type;
+- offset;
+- alignment;
+- semantic field/variant path;
+- ownership/drop classification.
+
+Padding has no semantic identity.
+
+### TARGET-REP-002 — Products
+
+A product representation contains all fields simultaneously. It may be direct or indirect according to an explicit target policy. Total destructive decomposition is legal only when storage and ownership establish exclusive transfer of the complete aggregate.
+
+### TARGET-REP-003 — Coproducts
+
+The first materialized binary coproduct profile contains a stored discriminant, aligned left region, aligned right region, and tail padding. Only the active alternative is initialized. Drop glue validates the discriminant and visits only active owned managed fields.
+
+Inactive variant storage and padding are **nonsemantic bytes**. Semantic equality, hashing, serialization, ordinary source operations, and unrestricted FFI MUST NOT observe them. Internal opaque representations MAY leave such bytes uninitialized.
+
+Any explicit raw-byte, serialization, hashing, JIT host-result, or FFI boundary that makes representation bytes observable MUST either omit nonsemantic bytes or initialize every transmitted nonsemantic byte under a versioned canonicalization/marshalling contract. Host extraction SHOULD be typed and field-wise. When a canonical result-area image is required, it is initialized before field publication; code MUST NOT read a wide uninitialized envelope and mask it afterward. Tests MUST NOT use raw-buffer equality as semantic equality.
+
+Canonicalizing bytes does not make inactive fields semantically readable.
+
+A corrupted discriminant in an already published internal value is a process-fatal invariant violation, not an ordinary semantic alternative or recoverable user status. External untrusted tags must be validated before publication and may fail recoverably at that boundary.
+
+Later niche, sentinel, or external-selector representations require their own exact discriminant and active-payload contracts.
+
+### TARGET-REP-004 — Callables
+
+A native callable is represented by a code reference and environment reference under an exact entry ABI. The representation identity carries the semantic callable signature. Two callables with equal pointer layout may not be interchanged without signature compatibility.
+
+### TARGET-REP-005 — Runtime dictionaries
+
+A runtime dictionary has distinct:
+
+- semantic dictionary interface;
+- physical schema;
+- site storage plan;
+- descriptor/drop profile.
+
+Method fields are complete callables. Proofs are absent. Projection initially borrows the method environment; escape requires explicit promotion.
+
+### TARGET-REP-006 — Recursive managed nodes
+
+Recursive nodes use the selected recursive descriptor and publication protocol. Drop must terminate for every valid finite value, release each owned managed field exactly once, and preserve authorized sharing.
+
+### TARGET-REP-007 — ABI
+
+Semantic signatures and target ABI signatures are distinct. The native callable convention conceptually includes:
+
+```text
+RuntimeContextRef
+HiddenEnvironmentRef
+flattened user arguments
+ResultAreaRef
+    -> NativeStatus
+```
+
+The exact register/stack classification is target-specific. No universal machine word represents integers, pointers, functions, and values interchangeably.
+
+A borrowed field MAY use an **addressable noescape interior-borrow fast path** when its representation provides stable addressable storage, correct alignment, an ultimate borrow root dominating the call, and a callable/FFI protocol proving that the callee cannot retain or promote the interior pointer independently. The logical argument may then be the target pointer to `base + component_offset`; the target ABI still decides register versus stack placement. This fast path is not the semantic representation of `Borrow<T>`, is not available for nonaddressable/register-only or multi-component fields, and MUST NOT be used across an FFI boundary lacking an explicit noescape/lifetime contract.
+
+### TARGET-REP-008 — Source usage to physical ownership
+
+Semantic `Duplicable`, `Discardable`, consume, borrow, promotion, relevant-use, and linear-consumption obligations are translated into representation-specific copy, retain, move, release, cleanup, and validation actions only after representation is fixed.
+
+### TARGET-REP-009 — Finite coproduct physical dispatch
+
+A closed binary semantic coproduct tree MAY be realized as one flattened physical constructor family when `TARGET-AVS-009` supplies an exact constructor-path/discriminant map.
+
+The physical planner selects among switch/jump-table, balanced decision tree, linear compare chain, select, or another target-supported dispatch form according to discriminant kind, density, target capability, and explicit cost policy. It MUST preserve:
+
+- exact constructor identity;
+- one scrutinee evaluation;
+- one selected arm;
+- active payload identity;
+- effect and status order;
+- branch-local refinements;
+- ownership and cleanup behavior.
+
+No program may observe or rely on a chosen stored tag or dispatch topology.
+
+### TARGET-REP-010 — Stack-safe recursive destruction
+
+Compiler-generated destruction MUST NOT consume native call-stack depth proportional to the dynamic depth of an ordinary valid recursive value.
+
+The first recursive representation profile supports single-recursive-tail AVSs such as `List<A>` and synthesizes an iterative LIR destruction loop. Destruction stops when a shared reference remains live, releases active nonrecursive fields exactly once, frees each exclusively owned node exactly once, and never reads inactive or uninitialized storage.
+
+For an exclusively destructible single-recursive-tail node, the loop uses **tail ownership rotation**: the recursive-tail ownership obligation is transferred into the loop-carried state before nonrecursive fields and raw node storage are destroyed. This transfer MUST NOT introduce a compensating retain/release pair, and the current node's drop path MUST NOT subsequently release or traverse the transferred tail. A physical write that nulls/severs the published tail field MAY be used by a debug/sanitizer implementation but is not required for semantic correctness and MUST NOT be the ownership proof.
+
+Branching recursive AVSs are a later profile. They may be enabled only after a separately reviewed no-fail destruction strategy exists, such as certified pointer reversal, pre-reserved scratch storage, a stated emergency allocation contract, or a bounded-depth profile. A worklist that may allocate during destruction is not conforming until its failure semantics are explicit.
+
+### TARGET-REP-011 — Optional physical code sharing
+
+Distinct semantic specializations MAY share one native body only after backend-legal equivalence proves equality of all body-observable behavior, including:
+
+- target ABI;
+- represented operations and layouts;
+- drop/descriptor behavior;
+- status and effect behavior;
+- ownership modes;
+- called helper identity or descriptor-parameter protocol;
+- static-data assumptions.
+
+Equal ABI, size, or pointer shape alone is insufficient. Shared code never merges semantic identities, diagnostics, evidence, or conformance records.
+
+## 18. LIR, interpreter, and native backends
+
+### TARGET-LIR-001 — LIR role
+
+LIR is an SSA control-flow representation containing explicit represented operations, control flow, statuses, calls, memory actions, ownership actions, and non-runtime validation metadata. It contains no unresolved source names or static proof values.
+
+### TARGET-LIR-002 — Closed instruction/terminator sets
+
+LIR uses closed enums for instructions and terminators. Every new operation requires:
+
+- validator support;
+- printer support;
+- interpreter support;
+- backend support or an explicit unsupported diagnostic;
+- ownership, usage-obligation, and status semantics;
+- negative tests.
+
+### TARGET-LIR-003 — Reference interpreter
+
+A dense-memory LIR interpreter is a required conformance oracle for every instruction and terminator reachable from the canonical `CompilationSession` pipeline. It must:
+
+- execute every canonical-pipeline LIR operation;
+- use the same primitive semantics and status model;
+- detect uninitialized values, invalid control flow, and recursion/step limits;
+- produce deterministic traces where requested;
+- support differential testing against JIT and AOT.
+
+Test-only native kernels, backend proof harnesses, and specialized emitters outside canonical LIR require their own oracle and are not forced into the LIR interpreter. The interpreter is not a substitute for validation; it consumes validated LIR.
+
+The interpreter consumes typed logical representation operations, including discriminant inspection, and MUST NOT require unsafe host integer-to-pointer casts or inspection of untyped host memory to model a valid LIR program. The first profile uses stored tags; any future niche/sentinel discriminant profile must provide symbolic interpreter semantics before becoming canonical-pipeline executable.
+
+### TARGET-LIR-004 — Native JIT
+
+The native JIT consumes only `BackendLegalLirModule` and produces an artifact that retains:
+
+- exact target identity;
+- runtime ABI identity;
+- validation/legalization reports;
+- code/static-data ownership;
+- host result-ownership contract;
+- cleanup responsibility.
+
+Raw backend entry points are not public compiler authority.
+
+### TARGET-LIR-005 — AOT
+
+AOT is redeveloped from `BackendLegalLirModule`, not restored from the historical backend.
+
+The first AOT profile SHOULD target the current primary host (`x86_64-pc-windows-msvc`) by emitting a deterministic COFF object and linking a standalone executable against the versioned Loom runtime. The architectural contract remains target-generic.
+
+AOT MUST preserve:
+
+- the same semantic and ABI signatures as JIT;
+- status return behavior;
+- cleanup and ownership;
+- static data and descriptor identity;
+- external symbol manifests;
+- deterministic object metadata where the toolchain permits;
+- no silent fallback to JIT.
+
+### TARGET-LIR-006 — Differential execution
+
+For every supported public-language vertical:
+
+```text
+Cat evaluator result
+= LIR interpreter result
+= JIT result
+= AOT result (when AOT profile enabled)
+```
+
+Statuses and normalized ownership/cleanup traces must also agree where observable.
+
+### TARGET-LIR-007 — Semantic usage-obligation preservation
+
+Every relevant or linear semantic obligation reaching LIR is represented by validation metadata tied to its concrete represented values and authorized consumer set. Validators prove on every reachable recoverable path:
+
+- relevant obligations have at least one authorized semantic use;
+- linear obligations have exactly one authorized consumption;
+- affine obligations have at most one consumption and may be explicitly discarded;
+- recoverable return, status, and loop-exit paths perform required discharge and cleanup;
+- a destructor discharges an obligation only when `Discardable` authority permits it;
+- DCE and other LIR rewrites retain the sole instruction or control-flow event discharging an obligation.
+
+A structurally CFG-reachable but semantically infeasible terminal requires a sealed `UnreachabilityWitness` produced only by an authorized exhaustiveness, decision, semantic contradiction, or CFG checker. A process-fatal terminal carries a sealed invariant authority produced only by the registered compiler/runtime fatal-boundary machinery. Callers and ordinary optimization metadata cannot construct either capability.
+
+An optimizer or DCE pass MUST NOT introduce `Unreachable` or a fatal terminal without independently replaying the corresponding sealed witness. A reachable ordinary path holding live relevant or linear obligations MUST NOT end in bare `Unreachable`.
+
+A proven semantically infeasible edge has no dynamic discharge obligation. A process-fatal terminal does not semantically consume live obligations; it exits the recoverable continuation contract and therefore carries no recoverable cleanup promise.
+
+### TARGET-LIR-008 — Loop-header ownership state
+
+Loop-header block parameters carry a complete ownership and usage state. Every backedge supplies one validated semantic usage transition and its derived physical ownership transition matching `TARGET-FN-007`. The validator rejects temporary double ownership, dropped borrow roots, mismatched join capabilities, and old obligations that remain live after new loop-carried obligations are installed.
+
+## 19. Runtime and FFI
+
+### TARGET-RT-001 — Microkernel boundary
+
+The native runtime contains only operations that cannot reasonably be expressed in Pure Loom or must cross the host boundary, including:
+
+- allocation and deallocation/RC primitives;
+- descriptor-driven drop support;
+- status and panic/process control;
+- console/file/environment I/O;
+- length-aware UTF-8 boundary helpers;
+- native entry/exit and host artifact support;
+- low-level vector and recursive-node allocation primitives;
+- explicitly reviewed hardware operations.
+
+Collection algorithms, algebraic operations, parsing logic, and general utilities SHOULD live in Loom source.
+
+### TARGET-RT-002 — No universal runtime value
+
+The runtime MUST NOT reintroduce one universal tagged `LoomValue` as the ordinary ABI for all Loom values. Values cross boundaries through exact classified signatures and descriptors.
+
+### TARGET-RT-003 — Recoverable status ABI
+
+Recoverable failures use a versioned `LoomStatus` ABI. At minimum, the status space distinguishes:
+
+- success;
+- checked integer division by zero;
+- checked integer overflow;
+- invalid bounds/index;
+- invalid UTF-8 or conversion failure where applicable;
+- allocation failure;
+- recursion/step limit;
+- I/O failure;
+- validated external-input or FFI decoding failure.
+
+The host result area remains untouched unless publication of the result succeeds. Corruption of an already published internal representation is excluded from this recoverable status space.
+
+### TARGET-RT-004 — Cleanup
+
+Every **recoverable** failure edge executes exact cleanup once. Cleanup order is deterministic and derived from semantic acquisition plus physical representation. Process-fatal invariant terminals have no recoverable cleanup promise and are governed by `TARGET-RT-008`. No host exception, Rust panic, or hardware arithmetic trap crosses the C ABI as an uncaught exception.
+
+### TARGET-RT-005 — FFI declarations
+
+Every FFI declaration states:
+
+- exact semantic domain/codomain;
+- target ABI mapping;
+- ownership of each parameter/result;
+- borrow lifetime;
+- effects;
+- totality/failure signature;
+- thread/reentrancy constraints where relevant;
+- String/byte encoding;
+- external symbol and library identity.
+
+The compiler rejects an incomplete FFI contract.
+
+### TARGET-RT-006 — Opaque handles
+
+External resources are represented as opaque affine or linear handles with explicit close/drop behavior. They are not raw public pointers and cannot be duplicated unless an explicit duplication model exists.
+
+### TARGET-RT-007 — Deferred ephemeral construction regions
+
+A nursery or ephemeral construction region is an optional later optimization, not the baseline correctness mechanism. It may be used only under a separately validated contract that accounts for:
+
+- finalizers and owned external resources;
+- exact rollback of initialized managed fields;
+- pointer stability and adoption/promotion;
+- escape prohibition before publication;
+- allocation-failure observability;
+- descriptor and ownership identity.
+
+Bulk memory reclamation alone does not discharge semantic or physical resource obligations. The baseline remains explicit raw/initializing/published construction with exact prefix or field cleanup.
+
+### TARGET-RT-008 — Fatal representation invariant boundary
+
+The following are process-fatal compiler/runtime invariant violations after publication:
+
+- corrupted internal coproduct discriminant;
+- impossible or mismatched descriptor identity;
+- backend authority or sealed-artifact violation;
+- impossible ownership metadata reached in emitted code.
+
+They do not return an ordinary `LoomStatus`, do not promise recoverable cleanup, and must be represented by an explicit witnessed exceptional terminal contract carrying the invariant identity and origin authority. The compiler should prevent them through validation; reaching one indicates corruption or a compiler defect. Ordinary `Unreachable` is not interchangeable with this fatal terminal.
+
+### TARGET-RT-009 — Preview-only console surface
+
+Before managed `String` is implemented, the public-preview runtime MAY expose only:
+
+```text
+print_int
+print_bool
+print_static_utf8_literal
+```
+
+This is an explicitly versioned preview surface, not the final String or general FFI contract. It accepts no arbitrary borrowed C string and creates no claim that managed UTF-8 String is complete.
+
+------
+
+### TARGET-RT-010 — Baseline runtime ABI authority
+
+Before any target-signed artifact, managed callable/vector/AVS vertical, or JIT host-result publication is conforming, the Core Compiler Profile freezes a versioned `RuntimeAbiIdentity` covering at least:
+
+- native entry and return convention;
+- runtime-context, hidden-environment, flattened argument, result-area, and `LoomStatus` conventions;
+- success-only result publication and host result ownership;
+- allocation, raw free, retain, release, and reference-count semantics;
+- descriptor lookup and drop entry points;
+- recoverable status encoding;
+- witnessed process-fatal terminal entry;
+- artifact lifetime and host cleanup;
+- an explicit `ThreadingProfile` and callback/reentrancy policy.
+
+The baseline MUST select and name one exact threading profile, such as thread-confined/non-atomic RC or atomically shared RC. Cross-thread sharing is rejected unless the selected profile and every affected representation/runtime operation explicitly support it. The runtime ABI identity participates in target signing and the final artifact fingerprint.
+
+Later String, file/environment I/O, external encodings, and expanded FFI surfaces extend this baseline through versioned additive or breaking revisions; they do not retroactively define the ABI used by Waves 1–2.
+
+## 20. Compiler optimization excluding MAE/SRE
+
+### TARGET-OPT-001 — Scope and phase placement
+
+The main optimizer runs only after semantic signature derivation, callable topology materialization, EffectAudit, UsageLinearityAudit, and target signing.
+
+Any pre-audit normalization is a deterministic structural normalizer, not a general pre-audit e-graph. A candidate rewrite is admitted only when an independently computed `OperationalSkeletonFingerprint` is identical before and after normalization. The fingerprint covers at least:
+
+- ordered executable events and composition order;
+- branch/decision topology and selected evaluation scope;
+- binding and capture scopes;
+- recoverable failure points and their order;
+- cleanup and publication boundaries;
+- usage-obligation creation, transfer, and discharge boundaries;
+- intermediate-value lifetime regions relevant to semantic/resource observation;
+- divergence/termination boundaries visible to the active contract.
+
+The pre-audit normalizer MUST NOT drop, duplicate, evaluate, or reorder executable subterms; change branch reachability; move work across cleanup/publication/failure boundaries; alter peak-live resource obligations where the active resource contract observes them; or fabricate/discharge an obligation. Projection/fanout elimination, case/injection elimination, dead-branch removal, constant evaluation/folding, and any rewrite requiring purity, discardability, totality, model, or target-cost evidence are post-audit optimizer operations.
+
+### TARGET-OPT-002 — Eligibility
+
+An optimizable region must have complete:
+
+- semantic signature;
+- effect signature;
+- totality/failure semantics;
+- usage/ownership summary;
+- concrete model/evidence authorization where algebraic laws are used.
+
+Unsupported constructs delimit regions rather than weakening invariants.
+
+### TARGET-OPT-003 — Rewrite authority
+
+A rewrite is authorized only by:
+
+- an intrinsic structural categorical law with an independently checked instance; or
+- an exact algebraic model/law/evidence tuple; and
+- any additional operational evidence required for allocation, failure, evaluation order, or ownership changes.
+
+Extensional equality alone does not authorize operational reassociation or fusion.
+
+### TARGET-OPT-004 — Bounded transactional candidates
+
+Optimization uses explicit deterministic limits for logical problem size and the versioned logical/work cost categories promised by its profile. Candidate construction is isolated and publishes no partial authority.
+
+Wall-clock timeout, cancellation, or host memory exhaustion are operational execution outcomes, not deterministic semantic budgets. If an optional optimizer falls back to its original valid input, the receipt records the interruption/fallback and makes no claim of deterministic optimized bytes for that interrupted run.
+
+Completed exact-policy runs agree on the specified result; alternate valid witnesses or expressly permitted approximations obey their separately declared reproducibility contract. A rejected, interrupted, invalid, or non-improving candidate does not mutate the original program.
+
+### TARGET-OPT-005 — Independent certificates
+
+Every applied rewrite or schedule carries a replayable certificate binding:
+
+- source and target semantic fingerprints;
+- rule/law identity;
+- model/evidence identity;
+- substitutions;
+- effect/totality/ownership side conditions;
+- resource-failure policy;
+- target/profile identity where physical selection is involved.
+
+The checker is independent of search and extraction.
+
+### TARGET-OPT-006 — Physical selection
+
+Certified semantic alternatives are evaluated through the real downstream representation, ownership, SSA, legalization, and backend planning pipeline. Physical cost policy is explicit compiler policy, not mathematical truth.
+
+### TARGET-OPT-007 — Initial rewrite set
+
+The initial conforming optimizer may include:
+
+- identity elimination;
+- product projection/fanout laws;
+- coproduct case/injection laws;
+- constant evaluation through shared primitive semantics;
+- exact monoid unit rewrites under selected model evidence;
+- currently certified Option or consumed-Vector traversal transformations.
+
+General functor fusion, reassociation, allocation-changing fusion, and heuristic transformations remain disabled unless their operational evidence contracts are satisfied.
+
+### TARGET-OPT-008 — Scoped refinements and path conditions
+
+Branch selection may introduce target-independent facts valid only within a target-independent structural region such as `CaseRegion(parent, arm)` or `DecisionRegion(parent, outcome)`:
+
+- structural constructor refinements produced intrinsically by coproduct elimination;
+- proposition facts produced by an executable decision procedure only when accepted correctness evidence connects each Boolean outcome to the proposition or its negation;
+- value equalities, inequalities, and other side conditions with explicit evidence identity.
+
+A `ScopedRefinementContext` records the structural region identity, originating decision, immutable semantic value identities, structural facts, proposition facts, evidence identities, and the effect invalidation set. SSA lowering later maps those values to exact SSA identities and proves that corresponding CFG blocks are dominated by the originating decision; raw `BlockId` values never enter target-independent refinement authority.
+
+Facts about a value remain valid only while every mutation, I/O alias, dynamic call, or other effect that may change or invalidate the fact is excluded by the audited effect/resource contract. A refinement affected by such an event MUST be killed or re-established explicitly.
+
+These facts:
+
+- never become global MasterGraph declarations;
+- never become runtime proof values;
+- cannot escape their control-flow scope;
+- may authorize only rewrites whose evaluation, effect, failure, resource, and ownership side conditions remain valid.
+
+A Boolean-returning function without a decision-procedure correctness contract creates no proposition evidence.
+
+Scoped assumptions MUST NOT be inserted into an equality-saturation structure in a way that makes them visible outside their structural region. An implementation may use independent region-local e-graphs, region-keyed e-classes, scoped congruence closure, or side-condition checking, but an equality/refinement derived in one `CaseRegion` or `DecisionRegion` MUST NOT union into a parent or sibling region. Transformation certificates bind the exact region identity, immutable value identities, and refinement-context fingerprint used by each assumption-dependent rewrite.
+
+### TARGET-OPT-009 — Audit preservation and transformation correspondence
+
+Each candidate declares the callable, effect, failure, resource, usage, scope, and refinement authority it may change. Independent checking must establish both valid candidate reports and the transformation relation required by TARGET-PIPE-011.
+
+That relation may be many-to-many over finite static event schemas with explicit dynamic occurrence selectors. It preserves the required observable causal prefixes before failure, branch and iteration scope, nontermination distinctions, and authorized obligation discharge. A bare ID map or equal final successful value is insufficient.
+
+Split, fused, eliminated, infeasible, or newly introduced events have explicit checked dispositions. Failure may not move across an earlier observable effect unless the semantic policy explicitly admits that relation. Producer-declared correspondence is evidence to check, not truth.
+
+Untouched reports are reusable only under a validated dependency boundary. Source re-audit, operational correspondence, and exact source binding remain different obligations.
+
+## 21. Diagnostics and developer contracts
+
+### TARGET-DIAG-001 — Structured diagnostics
+
+Every error records where applicable:
+
+- phase and requirement identity;
+- source span and module provenance;
+- semantic declaration keys;
+- expected and observed value spaces/signatures;
+- selected target and policy identities;
+- model/evidence ambiguity details;
+- ownership/usage path;
+- status or failure class;
+- actionable remediation.
+
+### TARGET-DIAG-002 — No panic as user diagnostic
+
+Malformed user source, unsupported semantics, ambiguous evidence, unclassifiable representation, and invalid FFI contracts return structured diagnostics. Internal panics indicate compiler defects and are not normal fallback control flow.
+
+### TARGET-DIAG-003 — Qualified determinism
+
+For the same complete statement/schema/profile, completed exact analyses produce the same canonical answer. Serialization is canonical within its named finite schema, not across arbitrary extensionally equivalent programs.
+
+Linked order, semantic/specialization identities, deterministic diagnostic ordering, and canonical LIR obey their applicable exact-input contract. Evidence bytes are deterministic only when the enabled certificate profile requires one witness-selection policy. Alternative accepted witnesses may establish the same statement/result with distinct evidence identities.
+
+A profile permitting sound conservative approximations may admit different valid answers; each is precision-labeled and canonically identified, never presented as the unique exact answer. Admission limits, operational interruption, and nondeterministic timing remain distinguishable. Timestamps and observed run costs are provenance, not semantic identity.
+
+### TARGET-DIAG-004 — Publication claims
+
+Every public status claim and test count names an exact commit, toolchain, target, features, and evidence manifest. “Implemented” cannot mean “historically existed” or “represented in lower-level IR only.”
+
+---
+
+## 22. Conformance strategy
+
+### TARGET-CONF-001 — Vertical conformance
+
+A user-visible feature is conforming only after a source-to-execution vertical passes through every mandatory phase. Lower-level IR support alone is insufficient.
+
+### TARGET-CONF-002 — Test classes
+
+Each feature requires as applicable:
+
+- parser fidelity tests;
+- binding and shadowing tests;
+- semantic normalization and stable identity tests;
+- positive and compile-fail tests;
+- Cat evaluator tests;
+- golden LIR tests;
+- LIR interpreter tests;
+- JIT differential tests;
+- AOT differential tests when enabled;
+- usage-obligation, ownership, and cleanup trace tests;
+- forced allocation/status failure tests;
+- determinism and tamper tests;
+- architecture guards preventing bypass of typestates.
+
+### TARGET-CONF-003 — Required vertical programs
+
+The target suite includes at least:
+
+1. **Generic Option AVS** — declare `Option<A>`, construct both alternatives, nested constructor match, borrowing and consuming elimination, and explicitly named `Option.map`.
+2. **Generic Result AVS** — success/error branches, `map`, and explicit failure bridge.
+3. **Finite constructor family** — at least sixteen variants proving exact semantic injection paths, exhaustive matching, dense/sparse physical dispatch selection, and identical branch-local behavior.
+4. **Direct structured Vector** — construct and fold `Vector<Pair<Int,Bool>>`, proving generic direct layout and ordered substitution.
+5. **Managed-element Vector** — construct and traverse `Vector<Callable<Int,Int>>` or `Vector<Pair<Int,Callable<Int,Int>>>`, proving managed element ownership, borrow, promotion, map/fold, and cleanup.
+6. **Closures** — captured, nested, curried, dynamically invoked, and recursive closure cases.
+7. **Tail loop with managed values** — execute a long-running tail recurrence whose semantic backedges and derived physical backedges transfer, release, borrow, and fail correctly.
+8. **Static algebraic model** — resolve a Monoid model, specialize its operations, erase evidence, and execute without a dictionary.
+9. **Dynamic algebraic model** — explicitly request a dictionary, project a method, invoke it borrowed, promote it, and destroy the dictionary safely.
+10. **Recursive List AVS** — define `List<A>`, map/fold it, validate guarded greatest-fixed-point capability derivation, share only authorized tails, consume-match a unique spine, and drop one million elements without native stack growth.
+11. **Branch-scoped evidence** — use a certified decision procedure to establish a structural-region proposition, authorize a local rewrite, and prove the fact cannot escape its region.
+12. **Modules** — deterministic multi-module import/linking with duplicate local IDs and provenance preservation.
+13. **Runtime failure** — checked arithmetic, allocation failure, bounds failure, fatal invariant separation, and cleanup/status agreement.
+14. **Lean pilot** — normalize and import controlled Semigroup/Monoid fixtures into MasterGraph, then resolve one model in a compilation session.
+
+### TARGET-CONF-004 — Public preview gate
+
+The first compelling public preview requires all of:
+
+- honest versioned surface/module syntax;
+- primitive semantic reconciliation with distinct checked/wrapping/saturating identities;
+- real semantic signature derivation, CallableMaterialization, EffectAudit, and UsageLinearityAudit passes;
+- target-bound certified optimization that replays or reruns affected audits;
+- shared canonical identity for program-local value spaces and AVSs;
+- rank-1 generic value-space plumbing;
+- named `Option` and `Result` AVS declarations;
+- exhaustive constructor patterns lowered to categorical `Case`;
+- source-visible consume/borrow/promote behavior;
+- the canonical borrowed left Vector fold alongside current construction/map;
+- direct and managed-element Vector conformance crucibles;
+- a small Pure-Loom stdlib;
+- one source-to-native demo using modules, closures, case, Vector map/fold, cleanup, status, and preview-only console output;
+- accurate status documentation tied to exact commits and manifests.
+
+Fixed-constructor parameters, `Functor1`/`Foldable1`, recursive `List`, String, Rational, global Lean import beyond controlled fixtures, AOT, continued-fraction Real, branching recursive AVSs, backend body sharing, nursery construction, MAE, SRE, and LoomLab are not required for that first preview.
+
+## 23. Strategically sequenced implementation program
+
+This section defines dependency order. The separate roadmap document supplies task packages, entry/exit gates, and Codex review points.
+
+### Milestone 0 — Integration authority, identity core, primitive semantics, and baseline
+
+- select one main integration worktree based on the strongest executable compiler line;
+- import or port the current Semantic Charter/Kernel and MG1–MG4 crate/tests into the same workspace while keeping the crate uncoupled from compilation;
+- extract/reuse the canonical semantic identity substrate for later program-local declarations;
+- reconcile checked, wrapping, and saturating primitive identities across evaluator, optimizer, interpreter, JIT, and diagnostics;
+- make one `CompilationSession` path canonical;
+- freeze the baseline runtime ABI identity, threading/reentrancy profile, status/result-area convention, memory/RC/drop entry points, fatal boundary, and host result ownership;
+- complete canonical-pipeline LIR interpreter coverage;
+- freeze this target specification, requirement profile map, and current conformance matrix;
+- correct stale public status claims;
+- preserve recovery worktrees read-only.
+
+### Milestone 1 — Semantic audits, target binding, and optimizer migration
+
+- implement semantic signature derivation as a sealed artifact;
+- implement real callable topology materialization while initially retaining correct existing helper generation;
+- implement separate semantic-effect, failure/totality, and resource-observation auditing;
+- implement real usage/linearity auditing and `LoopBackedgeUsagePlan`;
+- carry relevant/linear obligations into LIR validation;
+- target-sign the audited artifact;
+- move the main certified optimizer after the audits and target signing;
+- require certificate replay or re-audit of changed candidates;
+- derive physical `LoopBackedgeOwnershipPlan`s only after representation classification;
+- ensure every current closure, dictionary, vector, recursion, and failure path passes the new chain.
+
+### Milestone 2 — Shared identity, rank-1 generics, Vector fold, and finite AVSs
+
+- use the MG-derived canonical identity substrate for program-local value spaces, constructors, and specialization keys;
+- replace stringly generic placeholders with typed rank-1 value-space parameters;
+- implement exact substitution and semantic specialization/authorization/artifact keys;
+- expose supported `Vector<A>` operations at source level;
+- implement `fold_left_borrowed` with exact accumulator effects and usage;
+- complete direct and managed-element Vector source-to-JIT verticals;
+- implement named product/coproduct AVS declarations, constructors, exhaustive borrowing/consuming patterns, and categorical `Case` lowering;
+- implement stored-tag constructor-family mapping and target-selected dispatch;
+- implement `Option`, `Result`, `Either`, `Pair`, and `Triple` source libraries;
+- complete the first public-preview demo.
+
+### Milestone 3 — Linear-tail recursive AVSs and core recursive stdlib
+
+- implement recursive declaration-group identity;
+- implement guarded greatest-fixed-point capability derivation whose interface/rejection policy was frozen in Wave 1;
+- implement single-recursive-tail indirection and descriptor policy;
+- synthesize stack-safe iterative list drop glue;
+- implement `List<A>` and its recursive borrow/consume behavior;
+- port recovered high-value stdlib contracts, implementations, tests, and examples selectively;
+- defer arbitrary branching recursive AVSs until a no-fail destruction traversal is specified.
+
+### Milestone 4 — Global MasterGraph compiler bridge and controlled Lean import
+
+- integrate immutable MasterGraph snapshot and compiler-local semantic overlay;
+- implement stable mapping from semantic keys to compilation-session identities;
+- implement static/dynamic model bridge;
+- implement LI1–LI5 in order;
+- use controlled Semigroup/Monoid imports in real compilation;
+- preserve semantic-only unsupported declarations without executable approximation.
+
+### Milestone 5 — String, Char, and Rational
+
+- implement managed UTF-8 String and length-aware FFI;
+- implement Char and explicit Unicode operations;
+- implement canonical checked Rational;
+- add Show/Parse models and I/O wrappers;
+- retire preview-only console helpers where the full String surface supersedes them;
+- keep floats excluded.
+
+### Milestone 6 — AOT and portable native artifacts
+
+- implement deterministic object emission from backend-legal LIR;
+- link the versioned runtime;
+- match JIT/interpreter semantics, status, ownership, and cleanup;
+- publish AOT only after differential conformance.
+
+### Milestone 7 — Extended semantics, numerics, recursive forms, and physical optimizations
+
+- fixed-arity constructor parameters and `Functor1`/`Foldable1`;
+- branching recursive AVSs after a no-fail traversal contract;
+- continued-fraction Real with explicit approximation evidence;
+- `BigInt` and arbitrary-precision Rational as separate library value spaces if desired;
+- Map/Set and broader persistent collections;
+- broader theory/model and Lean import only after controlled reality checks;
+- optional backend-legal physical body sharing;
+- optional ephemeral construction regions under exact resource contracts;
+- full `Never` implementation if not completed earlier.
+
+## 24. Required derived sub-specifications
+
+After explicit adoption, this umbrella document governs its named profiles through bounded executable sub-specifications. This first draft is not currently authoritative.
+
+### Wave 0 — Reconciliation and shared substrate
+
+1. `PRIMITIVE_SEMANTICS_AND_STATUS_SPEC.md`
+2. `SEMANTIC_IDENTITY_SUBSTRATE_SPEC.md`
+3. `LIR_REFERENCE_INTERPRETER_CONTRACT.md`
+4. `RUNTIME_FFI_SPEC.md` — baseline runtime ABI slice, extended rather than replaced in Wave 5
+
+### Wave 1 — Semantic audit and target-bound optimization chain
+
+5. `CALLABLE_MATERIALIZATION_CONTRACT.md`
+6. `EFFECT_AUDIT_CONTRACT.md`
+7. `USAGE_LINEARITY_AUDIT_CONTRACT.md`
+8. `CERTIFIED_OPTIMIZER_PHASE_CONTRACT.md`
+
+### Wave 2 — Finite value spaces and the public vertical
+
+9. `GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md`
+10. `VECTOR_FOLD_AND_SOURCE_OWNERSHIP_SPEC.md`
+11. `ALGEBRAIC_VALUE_SPACE_AND_PATTERN_SPEC.md`
+12. `PUBLIC_PREVIEW_RUNTIME_SURFACE_SPEC.md`
+
+### Wave 3 — Recursive AVSs and core stdlib
+
+13. `RECURSIVE_VALUE_REPRESENTATION_SPEC.md`
+14. `PURE_LOOM_STDLIB_SPEC.md`
+
+### Wave 4 — Semantic integration and conformance
+
+15. `MASTERGRAPH_COMPILER_BRIDGE_SPEC.md`
+16. `LEAN_IMPORT_IMPLEMENTATION_SPEC.md`
+17. `LANGUAGE_COMPILER_CONFORMANCE_PLAN.md`
+
+### Wave 5 — Core library and runtime surface
+
+18. `STRING_UNICODE_FFI_SPEC.md`
+19. `RATIONAL_NUMERIC_SPEC.md`
+
+Wave 5 extends the already authoritative `RUNTIME_FFI_SPEC.md` baseline with String, external encodings, file/environment services, and the expanded FFI surface.
+
+### Later profiles
+
+20. `AOT_BACKEND_CONTRACT.md`
+21. `FIXED_CONSTRUCTOR_PARAMETER_SPEC.md`
+22. `BRANCHING_RECURSIVE_DESTRUCTION_SPEC.md`
+23. `CONTINUED_FRACTION_REAL_SPEC.md`
+24. `BACKEND_LEGAL_CODE_SHARING_SPEC.md`
+25. `EPHEMERAL_CONSTRUCTION_REGION_SPEC.md`
+26. `NEVER_VALUE_SPACE_AND_CFG_SPEC.md`
+
+Each sub-spec MUST cite the target requirements it refines, state its exact input/output typestates, enumerate negative cases, distinguish semantic obligations from physical implementation, and MUST NOT introduce a conflicting semantic rule.
+
+The installed v0.3.2 digest/profile artifacts remain bound to that version only. Before adoption of a successor, generate a version-matched complete requirement digest manifest, profile/gate map, and added/changed/retained/removed inventory, then revalidate applicable conformance evidence. This draft's new mechanism profiles do not edit roadmap v0.2.2 or its wave sequence. Existing version-pinned verification must remain strict; do not widen an old 165-requirement check merely to accept a new file.
+
+## 25. Explicit deferred decisions
+
+The following remain deliberately open until their dependent verticals exist:
+
+- final punctuation and surface spelling for theories, models, generic parameters, and usage operations;
+- whether source ownership operations are always explicit or partly inferred under deterministic rules;
+- alternative recursive representations beyond the initial managed indirection policy;
+- general effect handlers;
+- fixed-arity constructor parameters and any broader higher-constructor abstraction before the post-preview profile;
+- branching recursive destruction without a no-fail traversal contract;
+- cyclic runtime data;
+- quotient execution;
+- dependent/indexed value spaces;
+- proof reflection;
+- full Mathlib import;
+- non-Windows first-class AOT packaging;
+- backend-legal native body sharing;
+- ephemeral/nursery construction regions;
+- self-hosting.
+
+These are not permission to leave semantics implicit. A deferred feature remains rejected at the first boundary requiring it until a versioned sub-spec exists.
+
+## 26. Final target statement
+
+A conforming Loom language/compiler is not merely a parser feeding a categorical backend. It is a system in which:
+
+- source names become stable bound identities;
+- parameterized value spaces and user-declared AVSs become exact categorical meaning;
+- CatGraph records target-independent categorical program semantics rather than “pure algebra,” “all mathematics,” or physical layout;
+- models and evidence authorize operations without becoming accidental runtime data;
+- callables, effects, usage, relevant/linear obligations, and loop-backedge transitions are explicit before physical planning;
+- target-bound representation and ownership are derived rather than guessed or delegated to SRE;
+- finite constructor families may use efficient physical dispatch without changing semantic coproduct identity;
+- recursive values are represented and destroyed with stack-safe, capability-aware protocols;
+- only validated, cleanup-complete SSA reaches a backend;
+- JIT and AOT agree with a reference interpreter within their enabled profiles;
+- the Pure-Loom standard library remains visible to semantic reasoning and certified optimization;
+- unsupported or ambiguous states fail closed;
+- every public claim is tied to executable evidence.
+
+That is the language/compiler substrate on which later MAE, SRE, and LoomLab systems may safely depend, but none of those research systems is required to define, represent, compile, or validate this target.
+
+---
+
+## 27. Statement-bound compiler acceptance and evidence
+
+This section defines proposed acceptance boundaries. It does not introduce runtime proof values, replace MasterGraph evidence, or require a universal proof language. The distinctions apply to all new proof-bearing mechanisms; certificate formats remain analysis-specific.
+
+### TARGET-CHECK-001 — Five distinct responsibilities
+
+A proof-bearing compiler operation separates these responsibilities, without requiring five heavyweight allocations:
+
+| Responsibility | Exact content/applicability |
+|---|---|
+| Statement/query | Subject, relation/query kind, semantic schema, authoritative input/dependency boundary, relevant interpretation/rule policies, requested precision |
+| Result | Canonical finite-schema answer, bound to that statement; equal answer payloads alone are not interchangeable |
+| Evidence | Particular witness, statement/result binding, checker contract, complete transitive assumptions/trust dependencies |
+| Validation receipt | Checker implementation/source/version, accepted evidence and statement/result, trust policy and outcome |
+| Execution receipt | Producer/checker run, effective input snapshot, admission policy, operational limits, measured costs, completion state and diagnostic provenance |
+
+Payload storage may be shared across statements. Acceptance authority may not. Relevant rule-registry membership and negative availability answers belong to the statement/dependency boundary; implementation selection belongs to receipts unless it changes specified semantics or authorized assumptions.
+
+An exact source snapshot may bind a deployment artifact while a reusable local statement binds only its complete relevant projection. A checked source-to-projection binding is required. A bare matching digest, statement label, or previous “accepted” flag establishes neither relationship.
+
+### TARGET-CHECK-002 — Result identity, evidence identity, and trust
+
+Canonical result identity is defined only under a named finite schema: exact declarations, ordered fields/members, equations, and versioned normalization. Loom does not require one normal form or identifier for arbitrary behaviorally equivalent programs.
+
+Two valid witnesses for the same statement/result ordinarily retain different evidence identities without changing result identity. If a contract chooses canonical witness selection, it states that separately; witness minimality is never inferred from validity.
+
+Assumption-free evidence and evidence under an external assumption are not automatically interchangeable for authorization. The same answer may be admitted under one policy and rejected under another. Validation binds all transitive assumptions and the applicable checker/rule authority.
+
+All identity comparison retains fail-closed collision handling. Same-domain digest equality is an index hint; unequal canonical content under one digest rejects. Declaration, occurrence, specialization, content, operational behavior, and evidence identities remain distinct.
+
+### TARGET-CHECK-003 — Complete input reconstruction and checker scope
+
+A producer may propose a result and certificate but cannot select an incomplete rule/vertex/member universe to make its claim true. The checker reconstructs or verifies complete input authority from a sealed predecessor, or from a constrained query interface whose completeness is established separately.
+
+Each checker specifies:
+- accepted syntax/schema and complete relevant source boundary;
+- claimed soundness, completeness/exactness, canonicality, and any minimality;
+- trusted primitives/libraries, rule availability, assumption policy, and checker version;
+- termination, malformed-input, resource, stack-safety, and cancellation behavior;
+- all authority minted on success and no successor on failure.
+
+Sharing a byte decoder is permitted only with explicit trust accounting; using the producer's proposed semantic answer as the checker's oracle is not independent validation. Independent known-answer fixtures, malformed inventories, mutation tests, and differential producer/checker tests address common-mode bugs.
+
+A small checker is not automatically formally verified. Reports MUST distinguish executable validation, theorem-backed checker correctness, trusted rules, and tested assumptions. No claim of whole-compiler proof follows merely from adding certificates.
+
+### TARGET-CHECK-004 — SCC certificates
+
+If the Certified Analysis profile uses SCC certificates, the authoritative directed graph and edge kinds are fixed by the statement. For a proposed partition, forward/reverse trees, and component ranks, validation requires:
+
+1. every authoritative vertex exactly once; no unknown, duplicated, or omitted members;
+2. every component nonempty, its root a member, all IDs in range;
+3. forward witness edges are actual in-component graph edges;
+4. reverse witness edges are reversals of actual in-component graph edges;
+5. each non-root has exactly one parent in each tree, the root none, and every parent chain terminates at that root through a validated acyclic/decreasing-depth structure;
+6. singleton components may use empty trees;
+7. every authoritative graph edge is checked; each cross-component edge strictly increases rank;
+8. checked rank/depth arithmetic and bounded validation/lookup work.
+
+The trees prove strong connectivity; strict quotient ordering proves components cannot be merged into a larger SCC. Canonical component/member/condensation order is a separate result-schema check. Ranks may coincide for incomparable components unless the canonical schema requires otherwise.
+
+Neither discovery nor checking has an assumed asymptotic advantage: both can be linear in vertices plus edges with suitable representations. Complete costs include discovery, witnesses, exact edge lookup, reverse adjacency, ordering, serialization, and checking. An implementation using repeated scans cannot claim linear behavior from the witness idea alone.
+
+### TARGET-CHECK-005 — Finite least-fixed-point evidence
+
+For an enabled finite fact universe U and a specified monotone transfer F, an exact least-fixed-point answer S requires both:
+- closure: F(S) is a subset of S;
+- grounded derivability: S is a subset of the least fixed point of F.
+
+One permitted proof architecture validates every fact's finite derivation from the specified base/rules with strictly smaller premise ranks, plus complete closure over all authoritative rules. This establishes equality, not merely an arbitrary fixed point. Another independently justified method is permitted.
+
+The checker must establish the universe, rule instances, monotonicity/admissible rule fragment, and complete base facts. It rejects unsupported negative recursion, omitted rules/base facts, forged premises, ungrounded cyclic support, stale ranks, and mismatched statements.
+
+This certificate scheme applies only where the rule representation supports it; it is not a generic proof of exactness for every abstract domain. An existing conservative analysis may remain conservative under its declared contract. Exactness-required consumers cannot accept a merely sound superset.
+
+### TARGET-CHECK-006 — Greatest fixed points and precision contracts
+
+A greatest-fixed-point claim has its own contract. S contained in F(S) establishes a post-fixed point below the greatest solution, not exact maximality.
+
+For finite powerset domains, one possible exactness strategy uses the dual operator G(X) = U minus F(U minus X) and proves the least fixed point of G for excluded facts. The universe, dualization, admissible rule system, monotonicity, and recursive guard/variance conditions MUST be checked. Reversing witness ranks is not a valid substitute.
+
+The future recursive AVS capability solver remains under its separately approved profile. This draft does not implement it or reinterpret current finite may-failure analysis.
+
+Each analysis declares independently whether it guarantees a conservative sound answer, an exact least/greatest fixed point, canonical encoding, or a minimal witness. Downstream acceptance requires the precise guarantee named by its contract. Greater precision or a smaller witness is not mandatory everywhere.
+
+### TARGET-CHECK-007 — Honest outcomes and diagnostics
+
+Compiler outcomes distinguish the following meanings, whether represented by one or multiple typed result enums:
+
+| Outcome | Established fact |
+|---|---|
+| Validated answer | This statement/result meets the declared checker/precision/trust contract |
+| Established incompatibility | The specified negative claim was established, including its abstract/profile scope |
+| Evidence rejected | This witness did not establish the claim; source invalidity does not follow |
+| Precision insufficient | Supported analysis cannot establish admission; semantic invalidity does not follow |
+| Admission limit exceeded | The selected deterministic compiler profile declines this problem/cost |
+| Execution interrupted | The run did not complete due to timeout, cancellation, or operational exhaustion |
+
+A malformed certificate, unavailable checker, and exhausted budget cannot masquerade as NoCommonProtocol, semantic Blocked, or a proven source error. An exact NoCommonProtocol in a coarse candidate abstraction need not prove the concrete program has no valid execution; diagnostics state the abstraction/precision boundary.
+
+Exact completed queries under one complete statement have one answer. Conservative profiles may accept multiple sound approximations, each identified and precision-labeled. No successful phase successor is published on an unestablished answer.
+
+### TARGET-CHECK-008 — Operational correspondence and publication
+
+Transformation checking establishes the policy-required equivalence or refinement between source and candidate, not merely candidate well-formedness. Its statement specifies the direction of refinement and observable behaviors.
+
+For finite, infinite, and failing executions as applicable, retain event-scope and dynamic-occurrence correspondence, causal prefixes, branch/path correlations, status and resource behavior, divergence distinctions, and relevant/linear obligations. A successful final value, summary set, or static event bijection alone is insufficient.
+
+Sealed publication binds exact source relationships, validated reports, evidence applicability, and successor identities. Storage membership, a checker cache hit, a signature on an archive, or possession of a digest is not blanket permission to publish a phase artifact.
+
+## 28. Immutable storage, canonical encoding, and bounded work
+
+### TARGET-STORE-001 — Shared immutable compiler storage
+
+If enabled, a compiler-local store may share immutable typed content across phase artifacts. Distinct declaration/occurrence/source identities may reference equal payload storage without being merged.
+
+Successor phases publish distinct sealed artifacts retaining validated references and complete applicability. A store is not a progressively enriched mutable PCG and exposes no universal “all records are trusted” capability. Private builders may be mutable; unpublished reservations and partial validation cannot escape.
+
+The store is not MasterGraph, an external database, or a new mathematical ontology. References bind their store/session/domain/generation where needed to reject foreign or stale handles. A same-handle fast path proves equality only within that verified domain. Different handles prove inequality only if unique interning of the relevant content is established.
+
+Ordinary handle copying does not perform deep authority duplication. Any expensive owned copy remains explicit under the selected accounting contract. Drop, failed construction, and eviction paths are bounded and stack-safe for admitted depths; cheap construction does not justify recursive teardown that can overflow the host stack.
+
+### TARGET-STORE-002 — Compact encoding and version-neutral comparison
+
+Storage, semantic identity, and external encoding are separate. Sharing or streaming that preserves a byte grammar MUST preserve its canonical bytes. A grammar that expands transitive dependencies may require a new version to improve intrinsic size.
+
+A compact successor can use bounded references to validated immutable records and finite recursive-group/member grammar. Allocation order, arena IDs, pointers, HashMap order, cache warmth, and witness layout MUST NOT enter semantic identity. Cyclic declarations require explicit finite group authority, not recursive content hashing.
+
+A compact representation MUST define:
+- framing, typed reference domains, complete closure and missing-record rejection;
+- collision behavior and canonical ordering independent of physical sharing;
+- recursion/cycle grammar and bounded decode/validation/destruction;
+- exact declaration/source preservation;
+- a version-neutral semantic comparison/migration relation against its predecessor.
+
+Compressed size cannot hide unbounded expansion work. Charge decoding and expansion before operations exceed their ceiling; do not trust declared lengths. Do not use digest-only references to weaken the current equal-digest/unequal-bytes rejection rule.
+
+### TARGET-COST-001 — Four ledgers and three decisions
+
+A resource policy names units and maintains four distinguishable ledgers:
+1. logical content admitted by the statement/schema;
+2. physical storage retained, temporary, and peak-live;
+3. executed work actually performed;
+4. charged budget units used by a versioned conservative policy.
+
+A full-length comparison precharge is an upper-bound charge, not necessarily bytes actually visited. Cumulative emitted bytes are not peak RAM. The logical size denominator is independently derived from authoritative input, not an inflated retained postimage.
+
+Separate semantic validity, deterministic admission, and operational execution limits. A cache may reduce executed work without changing the profile's logical admission rule. Operational timeout/host exhaustion remains interruption; it cannot establish semantic invalidity.
+
+This proposed policy does not change existing frozen R1 event meanings or ceilings. Any successor accounting semantics require a new explicit version, measurements, migration, and tests.
+
+### TARGET-COST-002 — Budget-aware authority operations
+
+The Budgeted Authority Construction profile routes expensive canonical creation, owned retention, encoding/export, comparison, lookup/traversal, interning, decoding, and validation through explicit checked interfaces or an equivalently audited mechanism.
+
+Checked reservation/charging precedes the bounded operation. Counter arithmetic and length/alignment/size arithmetic are checked. Each operation contributes exactly once to each applicable ledger/category and aggregate under a declared accounting rule. Failed attempts still record work performed without publishing partial authority.
+
+A future byte-owning type SHOULD avoid implicit unmetered deep Clone, comparison, hashing, or Debug formatting on acceptance paths. Cheap handles may copy cheaply; deep duplication is an explicit fallible operation. Bounded writers and storage operations can centralize obligations, but do not alone prove all library allocations or comparator work are covered.
+
+Frozen predecessors may be observed through neutral instrumentation while preserving semantic bytes, rules, result/error meaning, and existing resource policy. A new caller's exhausted budget is that caller's error, not a changed predecessor answer.
+
+### TARGET-COST-003 — End-to-end boundedness and capacity evidence
+
+A resource proof covers input loading/decoding, source reconstruction, producer derivation, candidate work, validation, evidence, comparison, encoding, retained storage, and failure/drop paths as applicable. Post-hoc counting of selected retained records does not bound work already performed.
+
+Capacity reports bind exact effective source, fixture generator, configuration, limits, and completion outcome. Measure at least input size, depth, width, shared-dependency fan-in, candidate multiplicity, SCC size/density, and canonical payload length separately before drawing scaling conclusions.
+
+Use representative corpus acceptance targets declared before selecting a favorable result. Compare complete costs, not only a small checker versus a large producer. A small synthetic owner-count threshold is a diagnostic signal, not a demonstrated language-wide function limit or asymptotic theorem.
+
+The diagnostic precedes selection of storage, encoding, reuse, or checker redesign. Fail-closed behavior is necessary but not sufficient evidence of usable capacity.
+
+## 29. Incremental validated reuse and local precision
+
+### TARGET-REUSE-001 — Complete dependency boundaries
+
+Reusable queries operate through constrained tracked access, or independently prove an equivalent complete dependency inventory. Relevant operations include exact lookup, candidate-class enumeration, absence lookup, guard read, and validated projection access.
+
+Track positive records, searched scope/index membership, negative lookups, rule/selection/interpretation policies, and guards controlling later reads. A producer's self-declared dependency list is not sufficient proof of completeness. Missing authority fails closed.
+
+Adding a matching declaration invalidates a cached absence result. Relevant deletion, role change, registry revision, policy change, or checker withdrawal invalidates affected authorization. Scope dependencies should be precise, but whole-scope invalidation is preferable to unsoundly tracking an empty match list.
+
+Conditional replay preserves guard/dependency order or proves an equivalent safe invalidation algorithm. Arbitrary file/global/registry reads outside the tracked interface make that computation non-reusable until their dependencies are established.
+
+### TARGET-REUSE-002 — Recursion, deletion, and invalidation
+
+Deleting a base fact from a recursive component cannot leave facts supported only by one another. Naive positive support counts are insufficient.
+
+The initial incremental strategy SHOULD recompute affected recursive components and then propagate changes through the newly validated condensation/dependency graph. Graph edits may merge or split SCCs; old SCC membership cannot be assumed valid during invalidation.
+
+Alternative truth-maintenance/deletion algorithms require an independently checked exactness argument. Reuse across recursion, negative queries, open dependencies, and conditional guards is admitted only under the corresponding contract.
+
+Required regressions include removal of the sole ground fact from a cycle, edge insertion merging SCCs, edge deletion splitting SCCs, candidate addition invalidating absence, and unrelated-scope edits preserving unaffected results.
+
+### TARGET-REUSE-003 — Interface-sensitive reuse and cold/warm behavior
+
+A consumer explicitly declares the validated projection it uses: signature, usage contract, failure/effect/resource summary, declaration availability, exact body, or another specified finite result.
+
+A body change that leaves that exact validated projection equal may permit reuse. A body-inspecting optimizer depends on the body; signature equality alone does not authorize reuse. Deployment/source receipts still bind exact current source through checked projection relationships.
+
+Reuse requires exact applicable content comparison with collision rejection, current trust policy/checker applicability, dependency completeness, and expected precision. Validation receipts are not timeless approval tokens. Untrusted persisted caches are decoded and checked before acceptance.
+
+The policy declares whether deterministic admission is cache-independent or explicitly session/work dependent; the default proposed baseline is cache-independent logical admission with separately measured cold/warm execution and cache storage limits. Cached results cannot omit required logical checks from the acceptance contract. Eviction or interruption never invalidates already published immutable answers.
+
+### TARGET-REFINE-001 — Checked occurrence-local precision refinement
+
+An optional refinement mechanism starts from a sound coarse relation and focuses additional work on a specific unresolved occurrence/dependency slice. It may refine branch/capture correlation or exclude an impossible candidate only with a checked relation to the original semantics.
+
+Removing a candidate because it prevents a common protocol is forbidden. Completeness of all remaining concrete possibilities, preservation of branch/root/value correlation, and dependency changes must be proved within the supported fragment.
+
+Refinement produces a new identified result/successor, not mutation of published topology. Affected downstream authority is revalidated. No retry silently weakens proof, trust, exactness, or budget policy.
+
+Resource-limited or unsupported refinement returns precision-insufficient/interrupted as appropriate. A known coarse NoCommonProtocol result remains that abstract result; it is not retroactively rewritten as a concrete semantic impossibility. The mechanism is optional and does not make a general solver a prerequisite for ordinary higher-order programs.
+
+## 30. Adoption, experiments, and conformance additions
+
+### TARGET-EVOL-001 — One measured mechanism at a time
+
+Before adopting a mechanism, record a bounded question, dominant measured cost or false-rejection case, exact baseline, acceptance targets, permitted changes, comparison relation, complete cost model, and stop condition.
+
+Candidate experiments are:
+
+| Mechanism | Primary question | First bounded carrier |
+|---|---|---|
+| Shared storage | Are duplicate copies/retention dominant? | One high-copy identity family |
+| Compact encoding | Is transitive byte expansion intrinsic? | One dependency/component grammar |
+| Budgeted construction | Can omissions/review burden be reduced? | One writer/retain/compare path |
+| Certified analysis | Is checking simpler, cheaper, or reusable? | One SCC or finite fact query |
+| Projection reuse | Can unrelated changes avoid recomputation safely? | One exact callee summary |
+| Local refinement | Can a useful false conflict be discharged? | One occurrence/candidate relation |
+
+Do not combine all mechanisms and attribute improvement to one. Storage-only experiments preserve canonical bytes; new encodings use the specified semantic comparison; different valid witnesses compare by established statement/result. The frozen baseline is a regression reference, not proof against a demonstrated bug.
+
+No new universal proof framework, external service, graph database, or research-system dependency is mandated. Compiler-admissibility checkers remain separate from the mathematical Semantic Kernel and MasterGraph ontology.
+
+### TARGET-EVOL-002 — Required adversarial tests
+
+Enabled mechanisms add tests for:
+- same answer under different statement/input/schema/registry or assumptions;
+- alternate valid witnesses preserving result but not evidence identity;
+- forged/omitted input rules, graph members/edges, and false negative lookup inventories;
+- SCC parent cycles, invalid reverse edges, omitted cross edges, ranks, and canonical order;
+- least-fixed-point missing facts and circular ungrounded facts;
+- greatest-fixed-point underclaim/overclaim and wrong dual universe where supported;
+- conservative answers mislabeled exact and evidence failure mislabeled source invalidity;
+- same HEAD/different source; same digest/unequal canonical content;
+- duplicate declaration roles sharing equal payloads without authority merging;
+- cache insertion/deletion, guard change, SCC merge/split, cold/warm applicability;
+- bounded decoding, deep/shared structures, counter overflow, one-under budgets, and interrupted teardown;
+- proof-directed candidate removal without reachability evidence;
+- no production successor, mutation, or typestate minting on any failed path.
+
+These augment rather than replace the existing language, ownership, interpreter/native, and requirement-profile matrices. Zero selected tests, skipped required gates, or a package containing stale documentation cannot support conformance.
+
+### TARGET-EVOL-003 — Ratification and migration boundary
+
+This first draft does not move I2-P-A R1 or I3. Finish the bounded repair under its existing instrumentation-only exception and review gates. A separate read-only capacity diagnosis may inform future proposals without changing frozen predecessor semantics.
+
+Adoption requires:
+1. owner review of changed requirements and unresolved decisions;
+2. version-matched complete requirement digests/profile map/change inventory;
+3. explicit reconciliation of affected derived contracts and conformance status;
+4. an independently bounded implementation directive for each approved mechanism;
+5. compatible publication/migration tests and a rollback or rejection policy.
+
+Production V5 topology publication and EffectAudit predecessor migration remain atomic or production stays on V4. UsageLinearity remains a real mandatory successor, not a certificate-shaped bypass. Target/backend work remains sealed until the required production chain is proved.
+
+No new mechanism is added to the initial public-preview gate merely by appearing here. Existing required semantic correctness, finite bounds, exact ownership, transformation certification, and honest public evidence are never optional.
+
+## Appendix A. Draft choices and unresolved decisions
+
+The draft selects responsibility boundaries, not all implementation mechanisms.
+
+| Topic | First-draft disposition | Still requiring evidence/decision |
+|---|---|---|
+| Source/statement/result/evidence/receipts | Separate exact applicability | Concrete storage/API layout |
+| Callable requirements | Source/role/construction/occurrence authority separate from later fulfillment | Additional sound producer rules and public syntax |
+| Promotion | Semantic permission, authority conservation; retain only realization | Resource-specific split protocols |
+| Resource semantics | Runtime policy before audit; physical correspondence later | Exact enabled observable events |
+| Admission | Default logical cold/warm independence; execution distinct | Stable unit schedule and measured thresholds |
+| Storage | Immutable sharing permitted, no blanket trust | Interning scope, retention/eviction strategy |
+| Encoding | New version only if intrinsic expansion warrants it | Exact compact grammar and migration proof |
+| Analysis | Analysis-specific guarantee and checker | Certificate versus recomputation cost |
+| Reuse | Checked negative/positive/conditional boundaries | Query granularity and persistence format |
+| Refinement | Optional checked local precision | Supported logic/producer fragment and practical wins |
+| Public goal | Preserve language/stdlib/generic vertical, not current limitations | Honest implementation sequence after current gates |
+
+Theoretical fixed-point results do not claim a verified Rust implementation. Proof-directed refinement, incremental stores, and compiler certificates do not imply dependent source types, Lean runtime dependencies, generic-language completion, or MAE/SRE/LoomLab readiness.
+
+## Appendix B. Evidence and provenance for this draft
+
+This is a source-informed design draft, not a full conformance audit. Existing files were read, not edited. No compiler matrix or native execution was run; no commit, push, tag, source repair, or production cutover is part of this task.
+
+Decisive current source:
+- `src/compiler/pipeline.rs`: ordinary EffectAudit stop versus cfg(test) backend path.
+- `src/compiler/callable_materialization/usage_linearity_handoff_v5.rs`: byte-owning canonical identities, cloning, collision checks, observer/accounting boundaries.
+- `docs/compiler/USAGE_LINEARITY_CM_HANDOFF_CONTRACT.md`: conservative current producer/meet profile.
+- `docs/compiler/USAGE_LINEARITY_AUDIT.md`: semantic promotion obligations and deferred recursive capability solver.
+- `docs/compiler/USAGE_LINEARITY_CM_I2_P_A_PRODUCTION_SHAPED_V5_AUTHORITY.md`: private V5 non-goals and production V4 boundary.
+
+The old 165-requirement umbrella, language profiles, and original roadmap are retained as the design baseline, not treated as complete implementation. Earlier revisions under `docs/history/` remain historical evidence. The source itself and passing source-bound tests must adjudicate any future conformance claim.
+
+The repository-local architecture and edit-plan skills were consulted. Their shared toolkit reported `AMBIGUOUS_REPOSITORY: not a Git worktree` in this execution environment despite direct Git identifying the repository. Its installed policy also has no spec-draft lane. No policy/tooling was changed to bypass that outcome. Direct Git discovery, file hashes, complete requirement inventory, and document checks were used for this docs-only task; no R1 execution receipt is claimed.
+
+### Input hashes (SHA-256)
+
+| Input | SHA-256 |
+|---|---|
+| Base target v0.3.2 | `849aa360e6381dc06a2306e6fee1501c531e509427c0889dc114c8deb91f763e` |
+| Roadmap v0.2.2 | `bfda13e265ded3ac34abd56374acb3d81da27c27f38ba818ebb728dd044013b5` |
+| Semantic Charter v1.2 | `287043543c25a17d6017620224fde83babb9b67c3193c76a0e0438511fe1a4c8` |
+| Semantic Kernel v1.2 | `ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0` |
+| src/compiler/pipeline.rs | `0e8b4d1add8429a270555e7973fb5397c38224d68cb3b06d4b2ea8c659e078e0` |
+| Frozen I2-P-A contract | `a75405e0f24be026b9ff4b80ec79ee86cf5fb1a41f4888c4074c990c20e4e2a8` |
+| UL handoff contract | `23af199bc5bf37652623d7a574f08f17303fd10e4efefe3f0f834eaf11aec2f6` |
+| UL audit contract | `75b37d13c027279a39138b7ecc93b8e71261e7f87426af64219e314c1c28a3ef` |
+| Current dirty usage_linearity_handoff_v5.rs | `20f328153aba33009a6308cd1f6685dc93f45865b9e9f5594122b58cd9e7b0f4` |
+| User review attachment 795ed38f-6a79-4fbd-a444-eff72e85225d/pasted-text.txt | `b56a108fa04c9be55cd70fd4105587f2baaa3192a0a90b65505dd60caa2940b5` |
+
+### External primary references — explanatory, not Loom authority
+
+The following informed the alternatives. They neither amend Loom semantics nor add external runtime/build dependencies:
+
+- [CompCert register-allocation validation](https://compcert.org/doc/html/compcert.backend.Allocation.html): concrete precedent for a producer/oracle followed by validation, not a claim that every analysis benefits.
+- [CompCert bounded iteration](https://compcert.org/doc/html/compcert.lib.Iteration.html): distinction between completed analysis and bounded failure.
+- [Rust incremental compilation](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html): dependency order and input-change versus result-change distinction. Loom retains its own collision/trust rules.
+- [Lean propositions](https://lean-lang.org/doc/reference/latest/The-Type-System/Propositions/): proof irrelevance as an analogy for separating proposition/result from witness, not adoption of Lean type theory.
+- [Lean proof validation](https://lean-lang.org/doc/reference/latest/ValidatingProofs/): checking a proof and checking that its statement means the intended thing are distinct.
+
+References consulted 2026-09-07. The finite fixed-point and SCC obligations above are proposed Loom contract mathematics with explicit assumptions; implementation correctness remains to be established.
+
+## Appendix C. Requirement and review disposition inventory
+
+All original requirement IDs are retained. Their meaning is not frozen by ID spelling; revised text requires new conformance evaluation on adoption. Unchanged requirements remain part of this complete standalone draft. Added mechanism requirements are conditional on their profiles except for adoption/provenance rules.
+
+Inventory: 185 unique requirements; 165 inherited (146 retained text, 19 revised text); 20 added; zero removed. This is a draft inventory, not the ratified release digest/profile manifest.
+
+| Requirement | Disposition versus v0.3.2 |
+|---|---|
+| `TARGET-AUTH-001` | REVISED_TEXT |
+| `TARGET-AUTH-002` | REVISED_TEXT |
+| `TARGET-AUTH-003` | RETAINED_TEXT |
+| `TARGET-AUTH-004` | RETAINED_TEXT |
+| `TARGET-AUTH-005` | RETAINED_TEXT |
+| `TARGET-SEM-001` | RETAINED_TEXT |
+| `TARGET-SEM-002` | RETAINED_TEXT |
+| `TARGET-SEM-003` | RETAINED_TEXT |
+| `TARGET-SEM-004` | RETAINED_TEXT |
+| `TARGET-SEM-005` | RETAINED_TEXT |
+| `TARGET-SEM-006` | RETAINED_TEXT |
+| `TARGET-SEM-007` | RETAINED_TEXT |
+| `TARGET-SEM-008` | RETAINED_TEXT |
+| `TARGET-SEM-009` | RETAINED_TEXT |
+| `TARGET-SEM-010` | RETAINED_TEXT |
+| `TARGET-SEM-011` | RETAINED_TEXT |
+| `TARGET-MOD-001` | RETAINED_TEXT |
+| `TARGET-MOD-002` | RETAINED_TEXT |
+| `TARGET-MOD-003` | RETAINED_TEXT |
+| `TARGET-MOD-004` | RETAINED_TEXT |
+| `TARGET-MOD-005` | REVISED_TEXT |
+| `TARGET-PARSE-001` | RETAINED_TEXT |
+| `TARGET-PARSE-002` | RETAINED_TEXT |
+| `TARGET-PARSE-003` | RETAINED_TEXT |
+| `TARGET-PARSE-004` | RETAINED_TEXT |
+| `TARGET-ENTITY-001` | RETAINED_TEXT |
+| `TARGET-ENTITY-002` | RETAINED_TEXT |
+| `TARGET-ENTITY-003` | RETAINED_TEXT |
+| `TARGET-ENTITY-004` | RETAINED_TEXT |
+| `TARGET-ENTITY-005` | RETAINED_TEXT |
+| `TARGET-ENTITY-006` | RETAINED_TEXT |
+| `TARGET-ENTITY-007` | RETAINED_TEXT |
+| `TARGET-ENTITY-008` | RETAINED_TEXT |
+| `TARGET-GEN-001` | RETAINED_TEXT |
+| `TARGET-GEN-002` | RETAINED_TEXT |
+| `TARGET-GEN-003` | RETAINED_TEXT |
+| `TARGET-GEN-004` | RETAINED_TEXT |
+| `TARGET-GEN-005` | RETAINED_TEXT |
+| `TARGET-GEN-006` | RETAINED_TEXT |
+| `TARGET-GEN-007` | RETAINED_TEXT |
+| `TARGET-GEN-008` | RETAINED_TEXT |
+| `TARGET-AVS-001` | RETAINED_TEXT |
+| `TARGET-AVS-002` | RETAINED_TEXT |
+| `TARGET-AVS-003` | RETAINED_TEXT |
+| `TARGET-AVS-004` | RETAINED_TEXT |
+| `TARGET-AVS-005` | RETAINED_TEXT |
+| `TARGET-AVS-006` | RETAINED_TEXT |
+| `TARGET-AVS-007` | RETAINED_TEXT |
+| `TARGET-AVS-008` | REVISED_TEXT |
+| `TARGET-AVS-009` | RETAINED_TEXT |
+| `TARGET-AVS-010` | RETAINED_TEXT |
+| `TARGET-FN-001` | RETAINED_TEXT |
+| `TARGET-FN-002` | REVISED_TEXT |
+| `TARGET-FN-003` | RETAINED_TEXT |
+| `TARGET-FN-004` | RETAINED_TEXT |
+| `TARGET-FN-005` | RETAINED_TEXT |
+| `TARGET-FN-006` | RETAINED_TEXT |
+| `TARGET-FN-007` | RETAINED_TEXT |
+| `TARGET-EFFECT-001` | RETAINED_TEXT |
+| `TARGET-EFFECT-002` | RETAINED_TEXT |
+| `TARGET-EFFECT-003` | REVISED_TEXT |
+| `TARGET-EFFECT-004` | RETAINED_TEXT |
+| `TARGET-EFFECT-005` | REVISED_TEXT |
+| `TARGET-EFFECT-006` | REVISED_TEXT |
+| `TARGET-EFFECT-007` | RETAINED_TEXT |
+| `TARGET-EFFECT-008` | RETAINED_TEXT |
+| `TARGET-EFFECT-009` | RETAINED_TEXT |
+| `TARGET-EFFECT-010` | RETAINED_TEXT |
+| `TARGET-CORE-001` | RETAINED_TEXT |
+| `TARGET-CORE-002` | RETAINED_TEXT |
+| `TARGET-CORE-003` | RETAINED_TEXT |
+| `TARGET-CORE-004` | REVISED_TEXT |
+| `TARGET-CORE-005` | RETAINED_TEXT |
+| `TARGET-CORE-006` | RETAINED_TEXT |
+| `TARGET-CORE-007` | RETAINED_TEXT |
+| `TARGET-CORE-008` | RETAINED_TEXT |
+| `TARGET-ALG-001` | RETAINED_TEXT |
+| `TARGET-ALG-002` | RETAINED_TEXT |
+| `TARGET-ALG-003` | RETAINED_TEXT |
+| `TARGET-ALG-004` | RETAINED_TEXT |
+| `TARGET-ALG-005` | RETAINED_TEXT |
+| `TARGET-ALG-006` | RETAINED_TEXT |
+| `TARGET-ALG-007` | RETAINED_TEXT |
+| `TARGET-STDLIB-001` | RETAINED_TEXT |
+| `TARGET-STDLIB-002` | RETAINED_TEXT |
+| `TARGET-STDLIB-003` | RETAINED_TEXT |
+| `TARGET-STDLIB-004` | RETAINED_TEXT |
+| `TARGET-STDLIB-005` | RETAINED_TEXT |
+| `TARGET-STDLIB-006` | RETAINED_TEXT |
+| `TARGET-PIPE-001` | RETAINED_TEXT |
+| `TARGET-PIPE-002` | RETAINED_TEXT |
+| `TARGET-PIPE-003` | REVISED_TEXT |
+| `TARGET-PIPE-004` | RETAINED_TEXT |
+| `TARGET-PIPE-005` | RETAINED_TEXT |
+| `TARGET-PIPE-006` | REVISED_TEXT |
+| `TARGET-PIPE-007` | REVISED_TEXT |
+| `TARGET-PIPE-008` | REVISED_TEXT |
+| `TARGET-PIPE-009` | RETAINED_TEXT |
+| `TARGET-PIPE-010` | REVISED_TEXT |
+| `TARGET-PIPE-011` | REVISED_TEXT |
+| `TARGET-PIPE-012` | RETAINED_TEXT |
+| `TARGET-PIPE-013` | RETAINED_TEXT |
+| `TARGET-PIPE-014` | RETAINED_TEXT |
+| `TARGET-PIPE-015` | RETAINED_TEXT |
+| `TARGET-PIPE-016` | RETAINED_TEXT |
+| `TARGET-PIPE-017` | RETAINED_TEXT |
+| `TARGET-PIPE-018` | RETAINED_TEXT |
+| `TARGET-MG-001` | RETAINED_TEXT |
+| `TARGET-MG-002` | RETAINED_TEXT |
+| `TARGET-MG-003` | RETAINED_TEXT |
+| `TARGET-MG-004` | RETAINED_TEXT |
+| `TARGET-MG-005` | RETAINED_TEXT |
+| `TARGET-MG-006` | RETAINED_TEXT |
+| `TARGET-MG-007` | REVISED_TEXT |
+| `TARGET-LEAN-001` | RETAINED_TEXT |
+| `TARGET-LEAN-002` | RETAINED_TEXT |
+| `TARGET-LEAN-003` | RETAINED_TEXT |
+| `TARGET-LEAN-004` | RETAINED_TEXT |
+| `TARGET-LEAN-005` | RETAINED_TEXT |
+| `TARGET-REP-001` | RETAINED_TEXT |
+| `TARGET-REP-002` | RETAINED_TEXT |
+| `TARGET-REP-003` | RETAINED_TEXT |
+| `TARGET-REP-004` | RETAINED_TEXT |
+| `TARGET-REP-005` | RETAINED_TEXT |
+| `TARGET-REP-006` | RETAINED_TEXT |
+| `TARGET-REP-007` | RETAINED_TEXT |
+| `TARGET-REP-008` | RETAINED_TEXT |
+| `TARGET-REP-009` | RETAINED_TEXT |
+| `TARGET-REP-010` | RETAINED_TEXT |
+| `TARGET-REP-011` | RETAINED_TEXT |
+| `TARGET-LIR-001` | RETAINED_TEXT |
+| `TARGET-LIR-002` | RETAINED_TEXT |
+| `TARGET-LIR-003` | RETAINED_TEXT |
+| `TARGET-LIR-004` | RETAINED_TEXT |
+| `TARGET-LIR-005` | RETAINED_TEXT |
+| `TARGET-LIR-006` | RETAINED_TEXT |
+| `TARGET-LIR-007` | RETAINED_TEXT |
+| `TARGET-LIR-008` | RETAINED_TEXT |
+| `TARGET-RT-001` | RETAINED_TEXT |
+| `TARGET-RT-002` | RETAINED_TEXT |
+| `TARGET-RT-003` | RETAINED_TEXT |
+| `TARGET-RT-004` | RETAINED_TEXT |
+| `TARGET-RT-005` | RETAINED_TEXT |
+| `TARGET-RT-006` | RETAINED_TEXT |
+| `TARGET-RT-007` | RETAINED_TEXT |
+| `TARGET-RT-008` | RETAINED_TEXT |
+| `TARGET-RT-009` | RETAINED_TEXT |
+| `TARGET-RT-010` | RETAINED_TEXT |
+| `TARGET-OPT-001` | RETAINED_TEXT |
+| `TARGET-OPT-002` | RETAINED_TEXT |
+| `TARGET-OPT-003` | RETAINED_TEXT |
+| `TARGET-OPT-004` | REVISED_TEXT |
+| `TARGET-OPT-005` | RETAINED_TEXT |
+| `TARGET-OPT-006` | RETAINED_TEXT |
+| `TARGET-OPT-007` | RETAINED_TEXT |
+| `TARGET-OPT-008` | RETAINED_TEXT |
+| `TARGET-OPT-009` | REVISED_TEXT |
+| `TARGET-DIAG-001` | RETAINED_TEXT |
+| `TARGET-DIAG-002` | RETAINED_TEXT |
+| `TARGET-DIAG-003` | REVISED_TEXT |
+| `TARGET-DIAG-004` | RETAINED_TEXT |
+| `TARGET-CONF-001` | RETAINED_TEXT |
+| `TARGET-CONF-002` | RETAINED_TEXT |
+| `TARGET-CONF-003` | RETAINED_TEXT |
+| `TARGET-CONF-004` | RETAINED_TEXT |
+| `TARGET-CHECK-001` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-002` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-003` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-004` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-005` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-006` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-007` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-CHECK-008` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-STORE-001` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-STORE-002` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-COST-001` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-COST-002` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-COST-003` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-REUSE-001` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-REUSE-002` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-REUSE-003` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-REFINE-001` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-EVOL-001` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-EVOL-002` | ADDED_CONDITIONAL_OR_ADOPTION |
+| `TARGET-EVOL-003` | ADDED_CONDITIONAL_OR_ADOPTION |
+
+### Review idea coverage
+
+| Review idea | Draft placement |
+|---|---|
+| Exact question, result, evidence, validation, execution | TARGET-CHECK-001, TARGET-CHECK-002 |
+| Assumptions and negative rule-registry authority | TARGET-CHECK-001/002, TARGET-REUSE-001 |
+| No canonical normal form for arbitrary program equivalence | TARGET-CHECK-002, TARGET-DIAG-003 |
+| Complete rules; closure plus grounded least-fixed-point proof | TARGET-CHECK-003, TARGET-CHECK-005 |
+| Greatest-fixed-point duality and distinct precision promises | TARGET-CHECK-006 |
+| Deletion self-support, SCC merge/split | TARGET-REUSE-002 |
+| Invalid evidence versus invalid program | TARGET-CHECK-007 |
+| Shared immutable store without progressive mutable authority | TARGET-STORE-001 |
+| Finite compact encoding versus physical sharing | TARGET-STORE-002 |
+| Budgeted construction and implicit expensive operations | TARGET-COST-001/002/003 |
+| Local proof-directed refinement | TARGET-REFINE-001 |
+| Interface-sensitive reuse and exact-source binding | TARGET-REUSE-003 |
+| Whole-cost experiments; baseline not infallible oracle | TARGET-EVOL-001 |
+| R1 exclusion and atomic later production cutover | TARGET-EVOL-003 |

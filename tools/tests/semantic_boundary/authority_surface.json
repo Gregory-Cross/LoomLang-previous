@@ -1,0 +1,93 @@
+{
+  "classification": [
+    "canonical derivation",
+    "test-only fixture validation",
+    "private original-source restoration",
+    "Clone of admitted source"
+  ],
+  "inventory": {
+    "phase_sha256": "2ec57f0370b0a0a2a7d83f3f69cccd0f1259e82f65420019f95aab4ec2c5fa44",
+    "capability_blocks": [
+      [
+        "src/compiler/callable_materialization.rs",
+        "PrivateI2paSourceReturnCertificate",
+        "4d3b87245ce3bee28dd0e7cfad0a41f6bdab26780abd736fce8032eeece3079e"
+      ],
+      [
+        "src/compiler/callable_materialization.rs",
+        "PrivateI2paSourceReturnCertificate",
+        "fe41f9629657013a533c7c835850a2805a63d24c91262e49c1242a1779795f14"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "SemanticDerivationCertificate",
+        "8a05da451f0ae3b8554f9a3cc0c94ad64f07924d0612dc76804e2d75b8d4876e"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "SemanticDerivationCertificate",
+        "a3c171e6f846695aef6b364681fa72344e1e1cb8dce0ccf3f6d78090445aa8ba"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "ExistingSemanticValidationCertificate",
+        "c9099db373e8a516f00b27ef93112a4c745956d2ef1decb6c542c80a174a594e"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "ExistingSemanticValidationCertificate",
+        "2b2a5ba9fc9408f8786c24aedbecb0753581e5d76304da062df3e0b4159bb147"
+      ]
+    ],
+    "capability_references": [
+      [
+        "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs",
+        "crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),"
+      ],
+      [
+        "src/compiler/callable_materialization.rs",
+        "pub(crate) struct PrivateI2paSourceReturnCertificate {"
+      ],
+      [
+        "src/compiler/callable_materialization.rs",
+        "impl PrivateI2paSourceReturnCertificate {"
+      ],
+      [
+        "src/compiler/mono_cat_phase.rs",
+        "_certificate: crate::compiler::semantic_signature::SemanticDerivationCertificate,"
+      ],
+      [
+        "src/compiler/mono_cat_phase.rs",
+        "_certificate: crate::compiler::semantic_signature::ExistingSemanticValidationCertificate,"
+      ],
+      [
+        "src/compiler/mono_cat_phase.rs",
+        "_certificate: crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate,"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "pub(crate) struct SemanticDerivationCertificate {"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "impl SemanticDerivationCertificate {"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "pub(crate) struct ExistingSemanticValidationCertificate {"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "impl ExistingSemanticValidationCertificate {"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "SemanticDerivationCertificate::new(),"
+      ],
+      [
+        "src/compiler/semantic_signature.rs",
+        "ExistingSemanticValidationCertificate::new(),"
+      ]
+    ]
+  }
+}

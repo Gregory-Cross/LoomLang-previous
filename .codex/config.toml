@@ -1,0 +1,6 @@
+[agents]
+enabled = true
+# No project concurrency override; host/default limits still apply.
+# Fallback only. The primary selects supported model/effort pairs per AGENTS.md.
+default_subagent_model = "gpt-5.6-sol"
+default_subagent_reasoning_effort = "high"

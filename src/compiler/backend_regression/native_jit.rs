@@ -2868,6 +2868,389 @@ fn native_integer_families_preserve_exact_overflow_semantics() {
     );
 }
 
+fn w0d_instruction(primitive: PrimitiveId, values: &[Loom::lir::ids::ValueId]) -> Instruction {
+    use PrimitiveId::*;
+    let lhs = values[0];
+    let rhs = values.get(1).copied().unwrap_or(lhs);
+    match primitive {
+        I64AddChecked => Instruction::IAddChecked { lhs, rhs },
+        I64AddWrapping => Instruction::IAddWrapping { lhs, rhs },
+        I64AddSaturating => Instruction::IAddSaturating { lhs, rhs },
+        I64SubChecked => Instruction::ISubChecked { lhs, rhs },
+        I64SubWrapping => Instruction::ISubWrapping { lhs, rhs },
+        I64SubSaturating => Instruction::ISubSaturating { lhs, rhs },
+        I64MulChecked => Instruction::IMulChecked { lhs, rhs },
+        I64MulWrapping => Instruction::IMulWrapping { lhs, rhs },
+        I64MulSaturating => Instruction::IMulSaturating { lhs, rhs },
+        I64NegChecked => Instruction::INegChecked { value: lhs },
+        I64NegWrapping => Instruction::INegWrapping { value: lhs },
+        I64NegSaturating => Instruction::INegSaturating { value: lhs },
+        I64DivChecked => Instruction::IDivChecked { lhs, rhs },
+        I64ModChecked => Instruction::IModChecked { lhs, rhs },
+        I64ShiftLeftChecked => Instruction::IShiftLeftChecked {
+            value: lhs,
+            count: rhs,
+        },
+        I64ShiftRightChecked => Instruction::IShiftRightChecked {
+            value: lhs,
+            count: rhs,
+        },
+        _ => panic!("not a W0-D integer primitive"),
+    }
+}
+
+fn w0d_integer_module(
+    primitive: PrimitiveId,
+    left_associated: Option<bool>,
+) -> (LirModule, Loom::lir::ids::LirFunctionId) {
+    let mut module = LirModule::new();
+    let representation = module.representations.builtins.machine_i64;
+    let provenance = SourceAnchor::default();
+    let parameter = AbiParameter {
+        ty: LirType::I64,
+        representation,
+        role: AbiParameterRole::User,
+        ownership: ParameterOwnership::Trivial,
+    };
+    let mut function = LirFunction::new_declared(
+        DefId::from_u32(0),
+        "w0d_matrix".into(),
+        ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        },
+        AbiSignature {
+            params: std::iter::repeat_n(parameter, primitive.semantic_arity()).collect(),
+            returns: smallvec::smallvec![AbiResult {
+                ty: LirType::I64,
+                representation,
+                ownership: ResultOwnership::Trivial
+            }],
+        },
+        provenance.clone(),
+    );
+    let mut builder = LirFunctionBuilder::new(&mut function);
+    let block = builder.create_block();
+    builder.set_entry_block(block).unwrap();
+    let parameters = (0..primitive.semantic_arity())
+        .map(|_| {
+            builder.append_block_parameter(block, representation, LirType::I64, provenance.clone())
+        })
+        .collect::<Vec<_>>();
+    let mut emit = |operation| {
+        builder.append_instruction(
+            block,
+            operation,
+            &[representation],
+            &[LirType::I64],
+            provenance.clone(),
+        )[0]
+    };
+    let result = if let Some(left) = left_associated {
+        assert_eq!(primitive, PrimitiveId::I64AddChecked);
+        let minus_one = emit(Instruction::IConst { value: -1 });
+        if left {
+            let inner = emit(Instruction::IAddChecked {
+                lhs: parameters[0],
+                rhs: parameters[1],
+            });
+            emit(Instruction::IAddChecked {
+                lhs: inner,
+                rhs: minus_one,
+            })
+        } else {
+            let inner = emit(Instruction::IAddChecked {
+                lhs: parameters[1],
+                rhs: minus_one,
+            });
+            emit(Instruction::IAddChecked {
+                lhs: parameters[0],
+                rhs: inner,
+            })
+        }
+    } else {
+        emit(w0d_instruction(primitive, &parameters))
+    };
+    builder
+        .terminate(
+            block,
+            Loom::lir::inst::Terminator::Return {
+                values: smallvec::smallvec![result],
+            },
+            provenance,
+        )
+        .unwrap();
+    builder.finish().unwrap();
+    let entry = module.functions.push(function);
+    (module, entry)
+}
+
+fn w0d_failure(
+    failure: Loom::compiler::primitive_semantics::PrimitiveFailure,
+    primitive: PrimitiveId,
+) -> (&'static str, NativeTrapCode) {
+    use Loom::compiler::primitive_semantics::PrimitiveFailure::*;
+    match failure {
+        IntegerOverflow => ("Integer overflow", NativeTrapCode::IntegerOverflow),
+        SignedDivisionOverflow => ("Signed division overflow", NativeTrapCode::IntegerOverflow),
+        IntegerDivisionByZero => (
+            if primitive == PrimitiveId::I64DivChecked {
+                "Division by zero"
+            } else {
+                "Modulo by zero"
+            },
+            NativeTrapCode::IntegerDivisionByZero,
+        ),
+        InvalidShiftCount => ("Invalid shift count", NativeTrapCode::InvalidBounds),
+    }
+}
+
+#[test]
+fn w0d_sixteen_identity_boundary_matrix_agrees_across_available_execution_tiers() {
+    use Loom::compiler::primitive_semantics::{
+        self as semantics, ConstantEvaluation, PrimitiveConstant, w0d_cases,
+    };
+    let mut visited = 0;
+    for primitive in w0d_cases::IDENTITIES {
+        let (module, entry) = w0d_integer_module(primitive, None);
+        let mut interpreter = Interpreter::validate(&module).unwrap();
+        let rows = w0d_cases::cases(primitive);
+        let interpreted_rows = rows
+            .iter()
+            .map(|row| {
+                interpreter.call(
+                    entry,
+                    &row.inputs
+                        .iter()
+                        .copied()
+                        .map(RuntimeValue::I64)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(interpreter.finish().unwrap().live_heap_objects, 0);
+        let target = module.selected_target.clone();
+        let legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let artifact = native_jit::compile(legal).unwrap();
+        let context = semantics::PrimitiveEvaluationContext {
+            target: target.compact_fingerprint(),
+            integer_semantics: semantics::IntegerSemantics::ExactI64,
+            float_semantics: semantics::FloatSemantics::Unsupported,
+        };
+        for (row, interpreted) in rows.into_iter().zip(interpreted_rows) {
+            visited += 1;
+            let operands = row
+                .inputs
+                .iter()
+                .map(|v| Some(PrimitiveConstant::I64(*v)))
+                .collect::<Vec<_>>();
+            let expected = match row.expected {
+                Ok(v) => ConstantEvaluation::Value(PrimitiveConstant::I64(v)),
+                Err(e) => ConstantEvaluation::KnownFailure(e),
+            };
+            assert_eq!(
+                semantics::evaluate_primitive_constant(primitive, &operands, &context),
+                expected,
+                "{primitive:?}: {row:?}"
+            );
+            let args = row
+                .inputs
+                .iter()
+                .copied()
+                .map(NativeScalar::I64)
+                .collect::<Vec<_>>();
+            let sentinel = NativeScalar::I64(0x5a5a_1234_4321_5a5a);
+            let mut output = [sentinel];
+            let native = artifact.invoke_into(entry, &args, &mut output).unwrap();
+            match row.expected {
+                Ok(value) => {
+                    assert_eq!(
+                        interpreted,
+                        Ok(smallvec::smallvec![RuntimeValue::I64(value)]),
+                        "{primitive:?}: {row:?}"
+                    );
+                    assert_eq!(
+                        native,
+                        ExecutionOutcome::Returned(vec![NativeScalar::I64(value)]),
+                        "{primitive:?}: {row:?}"
+                    );
+                    assert_eq!(output, [NativeScalar::I64(value)]);
+                }
+                Err(failure) => {
+                    let (message, trap) = w0d_failure(failure, primitive);
+                    assert_eq!(interpreted, Err(message.into()), "{primitive:?}: {row:?}");
+                    assert_eq!(
+                        native,
+                        ExecutionOutcome::Trapped(trap),
+                        "{primitive:?}: {row:?}"
+                    );
+                    assert_eq!(output, [sentinel], "failed primitive published output");
+                }
+            }
+        }
+    }
+    assert_eq!(visited, 340);
+}
+
+#[test]
+fn w0d_checked_add_ordered_failure_is_not_associative() {
+    use Loom::compiler::primitive_semantics::*;
+    let context = PrimitiveEvaluationContext {
+        target: Loom::compiler::target_layout::TargetLayoutFingerprint(0),
+        integer_semantics: IntegerSemantics::ExactI64,
+        float_semantics: FloatSemantics::Unsupported,
+    };
+    let add = |a, b| {
+        evaluate_primitive_constant(
+            PrimitiveId::I64AddChecked,
+            &[
+                Some(PrimitiveConstant::I64(a)),
+                Some(PrimitiveConstant::I64(b)),
+            ],
+            &context,
+        )
+    };
+    assert_eq!(
+        add(i64::MAX, 1),
+        ConstantEvaluation::KnownFailure(PrimitiveFailure::IntegerOverflow)
+    );
+    let ConstantEvaluation::Value(PrimitiveConstant::I64(inner)) = add(1, -1) else {
+        panic!("inner sum must be zero")
+    };
+    assert_eq!(
+        add(i64::MAX, inner),
+        ConstantEvaluation::Value(PrimitiveConstant::I64(i64::MAX))
+    );
+    for left in [true, false] {
+        let (module, entry) = w0d_integer_module(PrimitiveId::I64AddChecked, Some(left));
+        let result = Interpreter::validate(&module)
+            .unwrap()
+            .call(entry, &[RuntimeValue::I64(i64::MAX), RuntimeValue::I64(1)]);
+        assert_eq!(
+            result,
+            if left {
+                Err("Integer overflow".into())
+            } else {
+                Ok(smallvec::smallvec![RuntimeValue::I64(i64::MAX)])
+            }
+        );
+        let target = module.selected_target.clone();
+        let artifact = native_jit::compile(
+            legalize_storage(
+                OwnershipValidatedLirModule::validate(module).unwrap(),
+                &target,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let sentinel = NativeScalar::I64(123);
+        let mut output = [sentinel];
+        let outcome = artifact
+            .invoke_into(
+                entry,
+                &[NativeScalar::I64(i64::MAX), NativeScalar::I64(1)],
+                &mut output,
+            )
+            .unwrap();
+        assert_eq!(
+            outcome,
+            if left {
+                ExecutionOutcome::Trapped(NativeTrapCode::IntegerOverflow)
+            } else {
+                ExecutionOutcome::Returned(vec![NativeScalar::I64(i64::MAX)])
+            }
+        );
+        assert_eq!(
+            output,
+            [if left {
+                sentinel
+            } else {
+                NativeScalar::I64(i64::MAX)
+            }]
+        );
+    }
+}
+
+#[test]
+fn w0d_shift_failure_identity_crosses_all_boundaries() {
+    use Loom::compiler::effect_audit::{
+        EffectAudit, OrderedFailureExpr, RecoverableFailureIdentity,
+    };
+    use Loom::lir::status::BackendStatusIdentity;
+    for primitive in [
+        PrimitiveId::I64ShiftLeftChecked,
+        PrimitiveId::I64ShiftRightChecked,
+    ] {
+        let facts = EffectAudit::local_facts(&MonoCatNode::CatPrimitive {
+            primitive,
+            arity: 2,
+        })
+        .unwrap();
+        assert_eq!(
+            facts.intrinsic.failure.ordered_failures,
+            OrderedFailureExpr::PrioritizedCases(Box::new([
+                RecoverableFailureIdentity::InvalidBounds
+            ]))
+        );
+        let (module, entry) = w0d_integer_module(primitive, None);
+        let target = module.selected_target.clone();
+        let legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let report = legal.cleanup_validation_report().functions[entry]
+            .as_ref()
+            .unwrap();
+        assert_eq!(report.recoverable_instructions.len(), 1);
+        let binding = &report.recoverable_instructions[0];
+        assert_eq!(
+            binding.statuses.as_ref(),
+            [BackendStatusIdentity::InvalidBounds]
+        );
+        assert_eq!(binding.statuses[0].encode().unwrap(), 6);
+        assert!(binding.cleanup.is_none());
+        let site = binding.backend_site;
+        let artifact = native_jit::compile(legal).unwrap();
+        let emitted = artifact.cleanup_emission_report().functions[entry]
+            .as_ref()
+            .unwrap();
+        assert_eq!(emitted.failure_exits.len(), 1);
+        assert_eq!(emitted.failure_exits[0].backend_site, site);
+        assert_eq!(
+            emitted.failure_exits[0].status,
+            BackendStatusIdentity::InvalidBounds
+        );
+        assert_eq!(emitted.failure_exits[0].status.encode().unwrap(), 6);
+        assert_eq!(emitted.failure_exits[0].cleanup_actions, 0);
+        assert!(emitted.cleanup_pads.is_empty());
+        // The function's entry recursion guard has a separate failure status;
+        // failure_exits above is the exact instruction-origin shift binding.
+        assert_eq!(
+            emitted.failure_status_writes,
+            1 + u16::from(emitted.recursion_guarded)
+        );
+        for count in [-1, 64] {
+            let mut output = [NativeScalar::I64(99)];
+            assert_eq!(
+                artifact
+                    .invoke_into(
+                        entry,
+                        &[NativeScalar::I64(1), NativeScalar::I64(count)],
+                        &mut output
+                    )
+                    .unwrap(),
+                ExecutionOutcome::Trapped(NativeTrapCode::InvalidBounds)
+            );
+            assert_eq!(output, [NativeScalar::I64(99)]);
+        }
+    }
+}
+
 #[test]
 fn native_checked_shift_rejects_hardware_masking_counts() {
     let (artifact, entry) = compile_exact_integer_instruction(
@@ -2881,7 +3264,7 @@ fn native_checked_shift_rejects_hardware_masking_counts() {
     for count in [-1, 64] {
         assert_eq!(
             artifact.invoke(entry, &[NativeScalar::I64(count)]).unwrap(),
-            ExecutionOutcome::Trapped(NativeTrapCode::InvalidEncodingOrConversion)
+            ExecutionOutcome::Trapped(NativeTrapCode::InvalidBounds)
         );
     }
 

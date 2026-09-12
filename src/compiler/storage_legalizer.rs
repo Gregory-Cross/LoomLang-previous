@@ -452,9 +452,7 @@ fn backend_instruction_statuses(
         // value without publishing a recoverable overflow exit.
         BackendInstruction::IModChecked { .. } => &[BackendStatusIdentity::IntegerDivisionByZero],
         BackendInstruction::IShiftLeftChecked { .. }
-        | BackendInstruction::IShiftRightChecked { .. } => {
-            &[BackendStatusIdentity::InvalidEncodingOrConversion]
-        }
+        | BackendInstruction::IShiftRightChecked { .. } => &[BackendStatusIdentity::InvalidBounds],
         BackendInstruction::CallStatic { .. } | BackendInstruction::CallIndirect { .. } => {
             &[BackendStatusIdentity::CallReturnedStatus]
         }
@@ -3429,6 +3427,24 @@ mod p8a2a_status_tests {
 
     fn value(index: usize) -> BackendValueId {
         BackendValueId::new(index)
+    }
+
+    #[test]
+    fn checked_shifts_authorize_only_invalid_bounds_status_six() {
+        for operation in [
+            BackendInstruction::IShiftLeftChecked {
+                value: value(0),
+                count: value(1),
+            },
+            BackendInstruction::IShiftRightChecked {
+                value: value(0),
+                count: value(1),
+            },
+        ] {
+            let statuses = backend_instruction_statuses(&operation).unwrap();
+            assert_eq!(statuses.as_ref(), [BackendStatusIdentity::InvalidBounds]);
+            assert_eq!(statuses[0].encode().unwrap(), 6);
+        }
     }
 
     #[test]

@@ -519,6 +519,7 @@ pub fn verify_scheduling_certificate(
         .ok_or(AssociativeSchedulingError::EvidenceOrPolicyMismatch)?;
     if certificate.model != validated.model_fingerprint
         || certificate.operation != validated.evidence.operation_fingerprint
+        || certificate.associativity_law != validated.evidence.associativity_law
         || certificate.associativity_evidence != validated.evidence_fingerprint
         || certificate.operational_evidence != validated.fingerprint
         || certificate.floating_policy != validated.evidence.active_floating_policy
@@ -1036,6 +1037,53 @@ mod tests {
                 && !proof.expanded
                 && proof.use_summary.out_of_region_uses > 0
         }));
+    }
+
+    #[test]
+    fn scheduling_certificate_rejects_only_law_tampering_and_accepts_restoration() {
+        let fixture = fixture(PrimitiveId::I64MulWrapping, 4);
+        let plan = discover_associative_plans(
+            &fixture.module,
+            fixture.definition,
+            &fixture.registry,
+            &fixture.structures,
+        )
+        .remove(0);
+        let mut target = fixture.module.clone();
+        let root = materialize_schedule(&mut target, &plan, AssociativeSchedule::Balanced).unwrap();
+        let mut certificate = make_scheduling_certificate(
+            &fixture.module,
+            &target,
+            &plan,
+            root,
+            AssociativeSchedule::Balanced,
+            &fixture.registry,
+            &fixture.structures,
+            crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
+        )
+        .unwrap();
+        let verify = |certificate: &AssociativeSchedulingCertificate| {
+            verify_scheduling_certificate(
+                &fixture.module,
+                &target,
+                &plan,
+                root,
+                certificate,
+                &fixture.registry,
+                &fixture.structures,
+                crate::compiler::operational_semantics::ResourceFailureSemantics::EXACT,
+            )
+        };
+        assert_eq!(verify(&certificate), Ok(()));
+        let original_law = certificate.associativity_law;
+        assert_eq!(original_law, LawId::MonoidAssociativity);
+        certificate.associativity_law = LawId::MonoidLeftUnit;
+        assert_eq!(
+            verify(&certificate),
+            Err(AssociativeSchedulingError::EvidenceOrPolicyMismatch)
+        );
+        certificate.associativity_law = original_law;
+        assert_eq!(verify(&certificate), Ok(()));
     }
 
     #[test]

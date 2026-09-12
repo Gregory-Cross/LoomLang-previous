@@ -48,3 +48,14 @@ Budget exhaustion and dead ends are distinct typed outcomes. The wall-clock time
 B1 deliberately contains no deployable metric kernel, metric-expression grammar, edge-pruning fact system, incremental frontier, beam or best-first search, rollback state, named TSP heuristic, or geometry fitting.
 
 The next reviewed metric representations are, in order: the exact symmetric distance matrix, the exact partial-tour forest/component partition, and the minimum-spanning-tree relaxation.
+
+## CORE9 comparison boundary
+
+Boundary-conditioned summaries and dominance pruning are prospective algorithms,
+not changes to B1's single-trajectory/no-retained-alternatives contract. First
+construct complete reference answers and name the consumer: all solutions,
+optimum value or a chosen witness. Safe deletion for minimization does not
+preserve every completion, trace or resource observation. Incremental frontiers
+must agree with full admissibility recomputation under exact state/policy inputs.
+See the [companion](../recovery/recovery-to-target-design.md); this connection
+enables no pruning, branching, backtracking or budget-policy change.

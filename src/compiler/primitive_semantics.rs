@@ -1,6 +1,131 @@
 use crate::compiler::target_layout::TargetLayoutFingerprint;
 use crate::pcg::primitive::PrimitiveId;
 
+/// Test-only conformance inputs and an independent wide-integer oracle.
+/// This is not a second production semantics authority.
+#[cfg(test)]
+pub(crate) mod w0d_cases {
+    use super::{PrimitiveFailure, PrimitiveId};
+    use PrimitiveId::*;
+
+    pub const IDENTITIES: [PrimitiveId; 16] = [
+        I64AddChecked,
+        I64AddWrapping,
+        I64AddSaturating,
+        I64SubChecked,
+        I64SubWrapping,
+        I64SubSaturating,
+        I64MulChecked,
+        I64MulWrapping,
+        I64MulSaturating,
+        I64NegChecked,
+        I64NegWrapping,
+        I64NegSaturating,
+        I64DivChecked,
+        I64ModChecked,
+        I64ShiftLeftChecked,
+        I64ShiftRightChecked,
+    ];
+    pub const VALUES: [i64; 5] = [i64::MIN, -1, 0, 1, i64::MAX];
+
+    #[derive(Debug)]
+    pub struct Case {
+        pub inputs: Vec<i64>,
+        pub expected: Result<i64, PrimitiveFailure>,
+    }
+
+    pub fn cases(primitive: PrimitiveId) -> Vec<Case> {
+        let mut result = Vec::new();
+        for lhs in VALUES {
+            if primitive.semantic_arity() == 1 {
+                result.push(Case {
+                    inputs: vec![lhs],
+                    expected: oracle(primitive, lhs, 0),
+                });
+            } else {
+                let rhs_values: &[i64] =
+                    if matches!(primitive, I64ShiftLeftChecked | I64ShiftRightChecked) {
+                        &[-1, 0, 1, 63, 64]
+                    } else {
+                        &VALUES
+                    };
+                for &rhs in rhs_values {
+                    result.push(Case {
+                        inputs: vec![lhs, rhs],
+                        expected: oracle(primitive, lhs, rhs),
+                    });
+                }
+            }
+        }
+        result
+    }
+
+    fn oracle(primitive: PrimitiveId, lhs: i64, rhs: i64) -> Result<i64, PrimitiveFailure> {
+        let a = i128::from(lhs);
+        let b = i128::from(rhs);
+        let mathematical = match primitive {
+            I64AddChecked | I64AddWrapping | I64AddSaturating => a + b,
+            I64SubChecked | I64SubWrapping | I64SubSaturating => a - b,
+            I64MulChecked | I64MulWrapping | I64MulSaturating => a * b,
+            I64NegChecked | I64NegWrapping | I64NegSaturating => -a,
+            I64DivChecked | I64ModChecked => {
+                if b == 0 {
+                    return Err(PrimitiveFailure::IntegerDivisionByZero);
+                }
+                if primitive == I64DivChecked {
+                    if lhs == i64::MIN && rhs == -1 {
+                        return Err(PrimitiveFailure::SignedDivisionOverflow);
+                    }
+                    a / b
+                } else {
+                    a % b
+                }
+            }
+            I64ShiftLeftChecked | I64ShiftRightChecked => {
+                if !(0..64).contains(&rhs) {
+                    return Err(PrimitiveFailure::InvalidShiftCount);
+                }
+                return Ok(if primitive == I64ShiftLeftChecked {
+                    (a * (1_i128 << rhs)) as i64
+                } else {
+                    (a >> rhs) as i64
+                });
+            }
+            _ => panic!("not a W0-D integer identity"),
+        };
+        match primitive {
+            I64AddWrapping | I64SubWrapping | I64MulWrapping | I64NegWrapping => {
+                Ok(mathematical as i64)
+            }
+            I64AddSaturating | I64SubSaturating | I64MulSaturating | I64NegSaturating => {
+                Ok(mathematical.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+            }
+            _ => i64::try_from(mathematical).map_err(|_| PrimitiveFailure::IntegerOverflow),
+        }
+    }
+
+    #[test]
+    fn w0d_matrix_covers_sixteen_identities_and_required_boundaries() {
+        let unique = IDENTITIES.iter().collect::<std::collections::HashSet<_>>();
+        assert_eq!(unique.len(), 16);
+        assert_eq!(
+            IDENTITIES.iter().map(|p| cases(*p).len()).sum::<usize>(),
+            340
+        );
+        for primitive in IDENTITIES {
+            let rows = cases(primitive);
+            for value in VALUES {
+                assert!(rows.iter().any(|r| r.inputs[0] == value));
+            }
+            if matches!(primitive, I64ShiftLeftChecked | I64ShiftRightChecked) {
+                for count in [-1, 0, 63, 64] {
+                    assert!(rows.iter().any(|r| r.inputs[1] == count));
+                }
+            }
+        }
+    }
+}
+
 /// Versioned primitive meaning attached to target-signed artifacts.
 ///
 /// Checked public defaults and explicit fixed-width integer families are part

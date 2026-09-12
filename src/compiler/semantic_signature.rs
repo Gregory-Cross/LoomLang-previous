@@ -15,8 +15,9 @@ use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ExistingSemanticSignatureError {
+pub(crate) enum ExistingSemanticSignatureError {
     #[error("definition {0:?} lacks a concrete signature")]
     MissingDefinitionSignature(DefId),
     #[error("semantic fixture references missing structure {0:?}")]
@@ -98,6 +99,7 @@ pub enum ExistingSemanticSignatureError {
     },
 }
 
+#[cfg(test)]
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NodeSignatureDisposition {
@@ -129,16 +131,19 @@ impl SemanticDerivationCertificate {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct ExistingSemanticValidationCertificate {
     _private: (),
 }
 
+#[cfg(test)]
 impl ExistingSemanticValidationCertificate {
     fn new() -> Self {
         Self { _private: () }
     }
 }
 
+#[cfg(test)]
 fn node_signature_disposition(node: &MonoCatNode) -> NodeSignatureDisposition {
     use NodeSignatureDisposition::{
         ConcreteOrSemantic, ForbiddenInSemanticallyTypedFixture, NoNodeSignatureRequired,
@@ -473,7 +478,8 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
 /// representation and lowering fixtures whose purpose is to exercise a later
 /// malformed physical contract. It checks the exact tables consumed by those
 /// downstream passes and remains a consuming typestate transition.
-pub fn validate_existing(
+#[cfg(test)]
+pub(crate) fn validate_existing(
     program: EvidenceErasedMonoCatProgram,
 ) -> Result<SemanticallyTypedMonoCatProgram, ExistingSemanticSignatureError> {
     use crate::pcg::callable_signature::CallableSignatureState;
@@ -843,6 +849,7 @@ pub fn validate_existing(
     ))
 }
 
+#[cfg(test)]
 fn callable_semantic(
     table: &CallableSignatureTable,
     definition: DefId,
@@ -862,6 +869,7 @@ fn callable_semantic(
     }
 }
 
+#[cfg(test)]
 fn structure_matches_semantic_object(
     structures: &StructureGraph,
     table: &CallableSignatureTable,
@@ -1192,14 +1200,10 @@ impl<'a> Derivation<'a> {
             MonoCatNode::CatConstant(value) => {
                 if value.parse::<i64>().is_ok() {
                     SemanticType::I64
-                } else if let Some(definition) = self
-                    .module
-                    .static_definition_targets
-                    .get(node_id)
-                    .and_then(|target| *target)
+                } else if let Some((definition, kind)) =
+                    checked_static_definition(self.module, node_id)?
                 {
-                    if self.module.definitions[definition].kind == DefinitionKind::GlobalInitializer
-                    {
+                    if kind == DefinitionKind::GlobalInitializer {
                         self.infer_definition(definition)?
                     } else {
                         self.callable_type(definition)?
@@ -1366,7 +1370,7 @@ impl<'a> Derivation<'a> {
             .map(|argument| self.infer_node(*argument, input.clone(), stack))
             .collect::<Result<Vec<_>>>()?;
 
-        if let Some(callable) = resolve_callable_definition(self.module, closure)
+        if let Some(callable) = resolve_callable_definition(self.module, closure)?
             && self.module.definitions[callable].kind == DefinitionKind::Function
         {
             self.solver
@@ -1467,20 +1471,49 @@ fn callable_return_target(module: &MonoCatModule, definition: DefId) -> Option<D
     }
 }
 
-fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> Option<DefId> {
-    match module.graph.get_node(morphism)? {
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("node {node:?} references missing static definition {definition:?}")]
+struct MissingStaticDefinitionTarget {
+    node: MonoCatId,
+    definition: DefId,
+}
+
+fn checked_static_definition(
+    module: &MonoCatModule,
+    node: MonoCatId,
+) -> Result<Option<(DefId, DefinitionKind)>> {
+    let Some(definition) = module
+        .static_definition_targets
+        .get(node)
+        .and_then(|id| *id)
+    else {
+        return Ok(None);
+    };
+    let data = module
+        .definitions
+        .get(definition)
+        .ok_or(MissingStaticDefinitionTarget { node, definition })?;
+    Ok(Some((definition, data.kind)))
+}
+
+fn resolve_callable_definition(
+    module: &MonoCatModule,
+    morphism: MonoCatId,
+) -> Result<Option<DefId>> {
+    let Some(node) = module.graph.get_node(morphism) else {
+        return Ok(None);
+    };
+    Ok(match node {
         MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
-        MonoCatNode::CatConstant(_) => module
-            .static_definition_targets
-            .get(morphism)
-            .and_then(|target| *target)
-            .and_then(|definition| match module.definitions[definition].kind {
+        MonoCatNode::CatConstant(_) => {
+            checked_static_definition(module, morphism)?.and_then(|(definition, kind)| match kind {
                 DefinitionKind::GlobalInitializer => callable_return_target(module, definition),
                 DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
-            }),
-        MonoCatNode::CatCompose { outer, .. } => resolve_callable_definition(module, *outer),
+            })
+        }
+        MonoCatNode::CatCompose { outer, .. } => resolve_callable_definition(module, *outer)?,
         MonoCatNode::CatEval { closure, arguments } => {
-            let mut callable = resolve_callable_definition(module, *closure);
+            let mut callable = resolve_callable_definition(module, *closure)?;
             for _ in arguments {
                 callable =
                     callable.and_then(|definition| callable_return_target(module, definition));
@@ -1488,7 +1521,7 @@ fn resolve_callable_definition(module: &MonoCatModule, morphism: MonoCatId) -> O
             callable
         }
         _ => None,
-    }
+    })
 }
 
 fn build_callable_signatures(
@@ -1680,6 +1713,260 @@ fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType
         existing
     } else {
         structures.nodes.push(structure)
+    }
+}
+
+#[cfg(test)]
+mod static_reference_tests {
+    use super::{MissingStaticDefinitionTarget, derive, resolve_callable_definition};
+    use crate::compiler::mono_cat_phase::{
+        EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram, SemanticallyTypedMonoCatProgram,
+    };
+    use crate::compiler::pipeline::{EffectAuditPipeline, EffectAuditPipelineStage};
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::callable_signature::SemanticObject;
+    use crate::pcg::ids::{DefId, MonoCatId};
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+    use crate::pcg::mono_cat_node::MonoCatNode;
+    use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn definition(root: MonoCatId, kind: DefinitionKind, parameters: u16) -> MonoCatDefinition {
+        MonoCatDefinition {
+            // Deliberately not a lookup key: all references use exact table associations.
+            name: "same_display_name".into(),
+            kind,
+            user_parameter_count: parameters,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        }
+    }
+
+    fn erased(module: MonoCatModule) -> EvidenceErasedMonoCatProgram {
+        EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_parts(
+            module,
+            StructureGraph::new(),
+        ))
+        .unwrap()
+    }
+
+    fn dangling(index: u32, evaluation: bool, composed: bool) -> (MonoCatModule, MonoCatId) {
+        let mut graph = MonoCatGraph::new();
+        let reference = graph.add_node(
+            MonoCatNode::CatConstant(if evaluation { "42" } else { "missing" }.into()),
+            SourceAnchor::Synthetic,
+        );
+        let root = if evaluation {
+            let closure = if composed {
+                let inner = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+                graph.add_node(
+                    MonoCatNode::CatCompose {
+                        outer: reference,
+                        inner,
+                    },
+                    SourceAnchor::Synthetic,
+                )
+            } else {
+                reference
+            };
+            let argument = graph.add_node(
+                MonoCatNode::CatConstant("7".into()),
+                SourceAnchor::Synthetic,
+            );
+            graph.add_node(
+                MonoCatNode::CatEval {
+                    closure,
+                    arguments: vec![argument].into(),
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            reference
+        };
+        let mut module = MonoCatModule::new(graph);
+        module
+            .definitions
+            .push(definition(root, DefinitionKind::GlobalInitializer, 0));
+        module.static_definition_targets[reference] = Some(DefId::from_u32(index));
+        (module, reference)
+    }
+
+    fn assert_dangling(index: u32, evaluation: bool, composed: bool) {
+        let (module, node) = dangling(index, evaluation, composed);
+        let result = catch_unwind(AssertUnwindSafe(|| derive(erased(module))));
+        let error = result
+            .expect("malformed static reference must not unwind")
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MissingStaticDefinitionTarget>(),
+            Some(&MissingStaticDefinitionTarget {
+                node,
+                definition: DefId::from_u32(index)
+            }),
+        );
+        let diagnostic = format!("{error:#}");
+        assert!(diagnostic.contains(&format!("{node:?}")));
+        assert!(diagnostic.contains(&format!("{:?}", DefId::from_u32(index))));
+    }
+
+    #[test]
+    fn derive_rejects_dangling_static_constant_without_unwind() {
+        for index in [1, 9999] {
+            assert_dangling(index, false, false);
+        }
+    }
+
+    #[test]
+    fn derive_rejects_dangling_numeric_eval_target_without_unwind() {
+        for index in [1, 9999] {
+            assert_dangling(index, true, false);
+        }
+    }
+
+    #[test]
+    fn derive_propagates_dangling_target_through_composed_callable() {
+        for index in [1, 9999] {
+            assert_dangling(index, true, true);
+        }
+    }
+
+    #[test]
+    fn effect_pipeline_reports_static_target_error_at_semantic_stage() {
+        for index in [1, 9999] {
+            for evaluation in [false, true] {
+                let (module, _) = dangling(index, evaluation, false);
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    EffectAuditPipeline::run(MonomorphizedMonoCatProgram::from_parts(
+                        module,
+                        StructureGraph::new(),
+                    ))
+                }));
+                let error = result.expect("pipeline must not unwind").unwrap_err();
+                assert_eq!(
+                    error.stage(),
+                    EffectAuditPipelineStage::SemanticSignatureDerivation
+                );
+            }
+        }
+    }
+
+    fn assert_unit_i64(typed: &SemanticallyTypedMonoCatProgram, id: DefId) {
+        let signature = typed.module().definitions[id].signature.as_ref().unwrap();
+        assert_eq!(
+            typed.structures().nodes[signature.source],
+            ConcreteStructure::Unit
+        );
+        assert_eq!(
+            typed.structures().nodes[signature.target],
+            ConcreteStructure::Scalar(ScalarStructure::I64)
+        );
+    }
+
+    #[test]
+    fn derive_preserves_exact_static_global_initializer_reference() {
+        let mut graph = MonoCatGraph::new();
+        let reference = graph.add_node(
+            MonoCatNode::CatConstant("not_a_name_lookup".into()),
+            SourceAnchor::Synthetic,
+        );
+        let literal = graph.add_node(
+            MonoCatNode::CatConstant("7".into()),
+            SourceAnchor::Synthetic,
+        );
+        let decoy = graph.add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let main =
+            module
+                .definitions
+                .push(definition(reference, DefinitionKind::GlobalInitializer, 0));
+        let target =
+            module
+                .definitions
+                .push(definition(literal, DefinitionKind::GlobalInitializer, 0));
+        module
+            .definitions
+            .push(definition(decoy, DefinitionKind::GlobalInitializer, 0));
+        module.static_definition_targets[reference] = Some(target);
+        let typed = derive(erased(module)).unwrap();
+        assert_unit_i64(&typed, main);
+        assert_unit_i64(&typed, target);
+        assert_eq!(
+            typed.module().static_definition_targets[reference],
+            Some(target)
+        );
+    }
+
+    fn applied_function(indirect: bool) -> (MonoCatModule, DefId, DefId, MonoCatId) {
+        let mut graph = MonoCatGraph::new();
+        let reference = graph.add_node(
+            MonoCatNode::CatConstant("not_a_name_lookup".into()),
+            SourceAnchor::Synthetic,
+        );
+        let closure = if indirect {
+            let identity = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            graph.add_node(
+                MonoCatNode::CatCompose {
+                    inner: reference,
+                    outer: identity,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            reference
+        };
+        let argument = graph.add_node(
+            MonoCatNode::CatConstant("7".into()),
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatEval {
+                closure,
+                arguments: vec![argument].into(),
+            },
+            SourceAnchor::Synthetic,
+        );
+        let body = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let mut module = MonoCatModule::new(graph);
+        let main = module
+            .definitions
+            .push(definition(root, DefinitionKind::GlobalInitializer, 0));
+        let function = module
+            .definitions
+            .push(definition(body, DefinitionKind::Function, 1));
+        module.static_definition_targets[reference] = Some(function);
+        (module, main, function, closure)
+    }
+
+    fn assert_function_application(indirect: bool) {
+        let (module, main, function, closure) = applied_function(indirect);
+        assert_eq!(
+            resolve_callable_definition(&module, closure).unwrap(),
+            if indirect { None } else { Some(function) }
+        );
+        let typed = derive(erased(module)).unwrap();
+        assert_unit_i64(&typed, main);
+        let table = &typed.module().callable_signatures;
+        let protocol = table
+            .semantic(table.by_definition[function].unwrap())
+            .unwrap();
+        assert_eq!(table.objects[protocol.domain], SemanticObject::I64);
+        assert_eq!(table.objects[protocol.codomain], SemanticObject::I64);
+        let node = typed.module().node_semantic_signatures[closure].unwrap();
+        assert!(matches!(
+            table.objects[node.target],
+            SemanticObject::Callable(_)
+        ));
+    }
+
+    #[test]
+    fn derive_preserves_static_function_reference_and_application() {
+        assert_function_application(false);
+    }
+
+    #[test]
+    fn derive_preserves_genuine_indirect_callable_without_static_resolution() {
+        assert_function_application(true);
     }
 }
 

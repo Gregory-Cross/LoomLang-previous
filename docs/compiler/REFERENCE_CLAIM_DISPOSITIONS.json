@@ -1,0 +1,305 @@
+{
+  "claims": [
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-01",
+      "new_production_authority": false,
+      "prior_claim": "Ordered contexts, atomic sorts, Unit; FORMAL 1–2 and binding tests",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED; persistent typed decoder/adapter LATER",
+      "successor_route": {
+        "clause": "K-02",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-02",
+      "new_production_authority": false,
+      "prior_claim": "Strict partial equality/relations; 936 second-evaluator comparisons",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED",
+      "successor_route": {
+        "clause": "K-03",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-03",
+      "new_production_authority": false,
+      "prior_claim": "All substitution images denote, including unused variables",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED",
+      "successor_route": {
+        "clause": "K-02",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-04",
+      "new_production_authority": false,
+      "prior_claim": "Empty carriers, weakening but no bare strengthening",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED",
+      "successor_route": {
+        "clause": "K-02",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-05",
+      "new_production_authority": false,
+      "prior_claim": "Definedness-guarded Unit uniqueness",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED",
+      "successor_route": {
+        "clause": "K-03",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-06",
+      "new_production_authority": false,
+      "prior_claim": "All 16 rule tags, earlier references, exact context/theory",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED; no machine-checked implementation theorem",
+      "successor_route": {
+        "clause": "K-03",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-07",
+      "new_production_authority": false,
+      "prior_claim": "Necessary AND sufficient exact-domain obligations; 36 unary candidates",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED",
+      "successor_route": {
+        "clause": "K-04",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-08",
+      "new_production_authority": false,
+      "prior_claim": "Automatic domain-cycle rejection",
+      "prior_disposition_verbatim": "ACCEPTED selected policy; formation-only bypass is not cyclic certification",
+      "successor_route": {
+        "clause": "K-04",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-09",
+      "new_production_authority": false,
+      "prior_claim": "Single-parent exact inclusion of sorts/operations/relations/laws/domains",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED mathematical inclusion; persistent extension reconstruction LATER",
+      "successor_route": {
+        "clause": "K-07",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-10",
+      "new_production_authority": false,
+      "prior_claim": "Reduct satisfaction plus fresh parent-policy certification",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED finite policy",
+      "successor_route": {
+        "clause": "K-07",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-11",
+      "new_production_authority": false,
+      "prior_claim": "Complete rows, model/obligation/checker binding, no axiom self-certification",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED; R1 malformed-row repair TESTED",
+      "successor_route": {
+        "clause": "K-05",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-12",
+      "new_production_authority": false,
+      "prior_claim": "Policy-scoped disposition and independently complete witnesses",
+      "prior_disposition_verbatim": "ACCEPTED BOUNDED finite policy",
+      "successor_route": {
+        "clause": "K-05",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-13",
+      "new_production_authority": false,
+      "prior_claim": "General external evidence DAG/leaf composition",
+      "prior_disposition_verbatim": "CONDITIONAL DEFERRED; unsupported by initial policy, not minimum blocker",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-14",
+      "new_production_authority": false,
+      "prior_claim": "Finite preorder category composition and exact partial domain",
+      "prior_disposition_verbatim": "TESTED supporting example, not arbitrary-category theorem",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-15",
+      "new_production_authority": false,
+      "prior_claim": "Four-vertex cycle feasibility and same-input sum consistency",
+      "prior_disposition_verbatim": "TESTED optional probe only; separable weights give degree-one covers cost 34; no cost-corruption/correspondence claim",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-16",
+      "new_production_authority": false,
+      "prior_claim": "NotEstablished versus exact subject-bound negative evaluation",
+      "prior_disposition_verbatim": "ACCEPTED design; R1 separates candidate interpretation and admitted model",
+      "successor_route": {
+        "clause": "K-06",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-17",
+      "new_production_authority": false,
+      "prior_claim": "Scoped completion-key record separation",
+      "prior_disposition_verbatim": "ACCEPTED experimental separation; no real completion record minted",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-18",
+      "new_production_authority": false,
+      "prior_claim": "End-to-end work/storage/decoding capacity",
+      "prior_disposition_verbatim": "OPEN production capacity; experimental meters only, not semantic minimum blocker",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Exact R1 selection approved separately; successor admission still pending",
+      "fresh_test_execution": false,
+      "id": "DV-19",
+      "new_production_authority": false,
+      "prior_claim": "Source-bound component comparison",
+      "prior_disposition_verbatim": "READY FOR OWNER DECISION; recommendations not auto-approved",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-20",
+      "new_production_authority": false,
+      "prior_claim": "General guarded maps",
+      "prior_disposition_verbatim": "CONDITIONAL DEFERRED, not internally required",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-21",
+      "new_production_authority": false,
+      "prior_claim": "Multiple parents/diamonds/arbitrary cyclic domains",
+      "prior_disposition_verbatim": "CONDITIONAL DEFERRED",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-22",
+      "new_production_authority": false,
+      "prior_claim": "Compiler realization/erasure/source vertical",
+      "prior_disposition_verbatim": "LATER W2; no executable authority",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-23",
+      "new_production_authority": false,
+      "prior_claim": "Coordinated foundational migration and adoption",
+      "prior_disposition_verbatim": "OPEN A0-IMPACT/A0-ADOPT",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    },
+    {
+      "current_scope_note": "Preserve exact bounded prior scope; no automatic transfer",
+      "fresh_test_execution": false,
+      "id": "DV-24",
+      "new_production_authority": false,
+      "prior_claim": "Exact negative-query subject and admission authority",
+      "prior_disposition_verbatim": "R1 TESTED: invalid candidate cannot acquire model label; exact evidence/policy rechecked",
+      "successor_route": {
+        "clause": "K-06",
+        "path": "semantic-kernel-v1.3-local-algebra-proposal.1.md"
+      }
+    },
+    {
+      "current_scope_note": "Exact R1 selection approved separately; successor admission still pending",
+      "fresh_test_execution": false,
+      "id": "DV-25",
+      "new_production_authority": false,
+      "prior_claim": "Initial local-static evidence envelope",
+      "prior_disposition_verbatim": "PROPOSED finite-only named fixtures; OWNER DECISION REQUIRED",
+      "successor_route": {
+        "clause": "E-04",
+        "path": "REFERENCE_EVIDENCE_MAP.md"
+      }
+    }
+  ],
+  "schema": "loom.foundation.reference-claims.v1"
+}
