@@ -1,4 +1,144 @@
-# CORE11-R1: exact subjects and conditional representations
+# Draft13 follow-through: checked structural dispatch, boundaries and numerical refinement
+
+The exact predecessor archive SHA-256
+`a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b`
+received bounded third-round acceptance: EI18 as the delivered regression
+increment and Draft13 as informative documentary integration. This pass applies
+only the two reviews' documentary corrections. The acceptance is evidence about
+that exact archive, not these postimages, suite adoption, a new Foundation gate,
+or compiler implementation status.
+
+The owner selected a bounded September 13 continuation after primary review of
+the four recovery uploads and four accompanying messages. The installed Draft10
+ledger body is preserved in the cumulative Draft13 apart from revision metadata;
+sections 74–88 match the three supplied additions-only accounts. Exact raw
+uploads are retained, including earlier claims later qualified by Draft13 §87.
+No missing source conversation or reviewer reference ZIP is represented as read
+or executed by this integration.
+
+A Sol/ultra documentation worker was assigned three informative chapter
+continuations, a [research companion](../../../research/recovery/structural-dispatch-boundaries-and-refinable-reals.md),
+and the live roadmap's longer-term research section. Primary refinements separate
+solver applicability from representation/conversion cost, witness existence from
+complete case coverage, and numerical refinement from structural or evidential
+refinement. Gosper/Collins remains the target direction; alternate realizations
+remain proposals. Correct policies need not produce identical intervals or
+search traces. Exact requests, approximate guarantees, tie handling, domain
+failure and interruption retain different meanings.
+
+This is explanatory drafting, not a new semantic edition, rule, profile,
+compiler representation or implementation authorization. The 44 rule blocks,
+two definition blocks, baseline payload, profiles, examples, vectors, migration
+maps and retained authority bindings remain the preservation subject. Normative
+corpus and review-assembly hashes change because explanatory source bytes change;
+the transition comparison identity follows that new corpus, not a new adoption.
+The versioned roadmap/gate registry remain exact adopted documentary inputs;
+the existing live roadmap owns this research scheduling update.
+
+Verification is documentary and scoped. The pre-edit portable checker passes;
+the pre-edit checkout-wide `--repo` check exits 1 because its historical pins
+precede changes to one R1 review-input document and five compiler files. Those
+six existing mismatches are not repaired by rebasing this historical baseline.
+Final receipts distinguish portable assembly checks, current new-input and
+preservation checks, checker regressions and that unchanged checkout limitation.
+No compiler test, Lean theorem, Gosper engine, LP/SNF solver or supplied recovery
+control is claimed executed here. Raw reports' finite-experiment counts remain
+producer-reported. This follow-through prose is pending external review, not accepted by a hash
+check or by the worker's delivery.
+
+## Historical Draft10: selected correspondence and constructive interfaces
+
+This September 12 successor starts from the parent's checked, amended Draft9
+documentary subject. It preserves its prose and appends dated reassessments from
+the exact Draft10/synthesis additions and two genuinely new reviews. The repeated
+earlier review is a byte-identical input, not a third new review. No new full
+mining pass, raw-record amendment or compiler audit is claimed.
+
+RC-503 starts with an explicit polynomial certificate transform under a fixed
+domain, ordered constraints and checker policy, retaining the best accepted
+evidence. A full syzygy basis remains optional later work; a compositional route
+is available only under an admitted policy. RC-504 specifies recursive versus
+element holes, ordered fold-summary actions and partial A/B traversal ownership.
+RC-505 earns an exact quotient only for a complete closed finite machine.
+RC-506 retains exact-claim alternative supports without making truth mutable.
+
+The chapter additions connect those constructions to actual consumers. Imported
+correspondence needs a justified interpretation, paired contexts and substitution
+soundness, preserving the model's correlated unit/operation selections. Actual
+implementation behaviors and progress need more than one matching successful
+path. The first authentic Lean closure/two-model/one-law experiment remains
+future work, now with two ordinary consumers and explicit assumption policy.
+
+The companion reassessments separate sound inconsistency from algorithmic
+completeness; exact join-tree gluing from weak marginals; barrier paths from
+complete cut exclusions; fixed-graph gauge invariance from branch changes; and
+filtered Morse transport from terminal homology. Invariant kernels need not mix;
+state-dependent kernel choice can lose their invariant measure. Disposable cache
+state differs from the sole unpublished copy of a result. Resource inequalities
+and obstruction certificates remain conditional, source/request-specific claims.
+
+The raw Draft10 and synthesis remain exact research inputs. Their reported
+14 Python groups refer to an unsupplied controls ZIP; this integration neither
+inspected those executable artifacts nor reran them. External papers supply
+narrow precedents, not Loom execution evidence. Existing generic/native target
+convergence remains a cross-reference, not newly implemented capability.
+
+All 44 marked rules, two definitions, implementation-baseline identity, profiles,
+maps, vectors, retained authorities and adoption/conformance records remain
+unchanged by this worker-authored delta. No exposition anchors are added to the
+suite's reserved rule/definition anchor namespace. Parent metadata rebinding and
+documentary verification identify the new subject separately from any acceptance.
+CM/EA/V5 status and ordinary Foundation/W2 dependencies are unchanged.
+
+## Historical Draft9: selected import, realization and constructive cross-connections
+
+This bounded September 12 documentary continuation incorporates the supplied
+Draft9 RC-455–502 and its Lean/MM companion, retaining the exact raw inputs and
+earlier Draft8/Regina records. It adds actual informative chapter explanations
+and a [focused companion](../../../research/recovery/lean-import-and-memory-contracts.md),
+not another mining ledger or an implementation design gate.
+
+The model pair now follows retained mathematical terms through a selected
+interpretation: two Boolean model receivers preserve different units and
+operations, and an AND-to-OR translation fails an independent finite oracle.
+The proposed correspondence derivation is syntax-directed for a selected grammar,
+not a universal proof IR or new finite-evidence policy. Dependency-closed import
+can precede executable translation; unsupported material remains recoverable.
+Sequence indices and quotient observations receive concrete preservation and
+respectfulness conditions rather than phantom-name authority.
+
+The compiler continuation separates semantic move/borrow/permitted duplication
+from physical storage and foreign ABI. Unique/shared aliases, transitive escape,
+partial construction, finalization/reset and destruction bounds remain different
+obligations. One existential successful-step simulation does not establish all
+concrete executions. The sole MG/SSG/PSG draft clarifies archive, working and
+runtime memory without installing another authority graph.
+
+The Regina companion adds same-subject evidence rechecking, syzygy normal-form
+versus cost distinctions, exact finite-undirected minimax/MST reasoning with
+diagonal/disconnected/tied cases, datatype one-hole contexts, abstract result
+strengths and exploration-sampler versus action-policy separation. Morse
+transport and dependency indexes are not folded into same-checker evidence.
+Existing exact symmetric TSP ambitions and ordinary-library examples remain.
+
+RC-461/500 and RC-501 are explicitly current **target convergence**, not freshly
+implemented generics or backend support. The live roadmap points to the first
+authentic pinned Lean closure with two models, one law and an independent bridge
+checker, as separately selected future work. It adds no W2-PREVIEW prerequisite
+and changes no CM status in response to concurrent unfinished verification.
+
+All 44 marked rule blocks and two definition blocks, implementation-baseline
+identity, profiles, vectors, migration dispositions, retained authority inputs
+and adoption/conformance records are preserved. The unadopted graph proposal's
+informative source digest is refreshed in its authority-disposition row; the
+row's role and disposition, and all other migration-map bytes, are unchanged.
+Metadata rebinding identifies the
+new informative assembly; it cannot transfer acceptance. Primary-source links
+support only the named narrow precedents. No Lean export, Rust recursion sketch,
+Loom example, MM benchmark or supplied recovery control is executed by this
+editorial increment. Review and documentary verification remain separate work.
+
+## Historical CORE11-R1: exact subjects and conditional representations
 
 This final bounded documentary correction applies the three supplied follow-up
 reviews. Relation modes refer to a common fiber; recipes retain execution-local

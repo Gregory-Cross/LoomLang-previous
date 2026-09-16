@@ -185,3 +185,74 @@ needs a source-bound reconstruction contract, not only an equal numeric field.
 The [research account](../../../../research/recovery/consumer-relative-abstractions-and-plans.md)
 develops these alternatives and typed algorithm plans. The compiler lesson
 explains when such proposed results could be consumed.
+
+## 7. Pick the boundary certificate that answers the question
+
+A guarded finite-control block extends the compositional pattern without
+pretending every program is finite-state. For a declared finite state set Q and
+summary monoid M, store `S: Q -> Q x M`. To compose A before B, select A's row
+for the entering state, use its exiting state to select B's row, and combine the
+two M summaries in order. A small grammar can compare this table with explicit
+expansion before using it at larger depth. A branch on an unbounded accumulator
+is outside the table unless a checked guard, finite abstraction or exact fallback
+covers it.
+
+Different boundary certificates preserve different observations. A Schur/Kron
+certificate preserves selected quadratic response and needs loads, constants
+and reconstruction when a full solution is requested. A stochastic lumping
+certificate preserves class behavior and needs class mass, admitted observations
+and policy scope; an approximate version names its horizon and marginal-error
+contract. A finite combinatorial table preserves only the feasibility, cost,
+witness, multiplicity and tie information it explicitly carries. Fewer states
+can still mean dense fill-in or a larger certificate.
+
+For a finite class set and finite horizon, the stochastic marginal contract can
+be translated into a consumer-facing reward bound. If the true pushed-forward
+class distribution and quotient distribution at time `t` are within `delta_t`
+in total variation, the same class-observable reward
+`r_t:C->[m_t,M_t]` differs in expectation by at most
+`(M_t-m_t) delta_t`. Add these spans across an additive horizon. A separate
+uniform pointwise reward approximation `eta_t` contributes a separate
+`sum eta_t`; it is not transition error. The initial pushforward, relevant
+action kernels and selected policy must share the class observation. This does
+not cover hidden-state policies or path-dependent rewards without a stronger
+checked correspondence.
+
+Likewise, a finite nonempty and completely covered feasible candidate domain can
+turn approximate costs into an exact discrete answer. Under a uniform bound
+`|F(b)-F_hat(b)|<=epsilon`, a surrogate minimizer `b_hat` is the exact unique
+minimizer when every competitor has
+`F_hat(b)-F_hat(b_hat)>2 epsilon`. Complete certified intervals give the same
+conclusion when `u_b_hat<l_b` for every competitor. A singleton domain is unique
+trivially. The margin is strict: at `epsilon=1`, surrogate costs `(0,2)` and
+true costs `(1,1)` meet the uniform error bound with margin exactly `2 epsilon`,
+but the true result is tied. Interval overlap likewise proves neither equality
+nor a tie; all-optima consumers need separate equality evidence and complete
+coverage.
+
+When a consumer rejects a summary, retain the useful evidence and identify the
+missing distinction: numeric separation, structural coverage, a witness, or a
+domain/authority premise. Numerical refinement cannot restore an omitted
+boundary state. An undetermined check does not become false, and interruption
+does not erase a valid resumable observation. The
+[Draft13 companion](../../../../research/recovery/structural-dispatch-boundaries-and-refinable-reals.md)
+develops these refinement routes without adding a mandatory controller or
+compiler service.
+
+## 8. Ask a Real for an observation, not an arbitrary number of digits
+
+Continued-fraction `Real` remains an explicit deferred language target under
+`TARGET-CORE-005`. The proposed refinement interface gives one exact denotation
+several consumer-shaped observations: an enclosure within a requested absolute
+error, a sign, a comparison, or a separately justified equality. Productive
+approximation does not make every equality, floor or exact-digit question
+decidable. An unresolved comparison is not equality; an exhausted allowance is
+not mathematical undefinedness.
+
+For example, interval-enriched Gosper arithmetic can keep refining the value
+of `sqrt(2)*sqrt(2)` even when ordinary digit commitment stalls. Different
+sound policies may establish the requested accuracy using different intervals.
+A shared producer can avoid repeated work, but cold recomputation may exhaust
+a budget that a warm cache meets. The subject remains unchanged; bounded-run
+outcomes need their own resource contract. These are proposed interface details,
+not current compiler support or a floating-point replacement for the target.

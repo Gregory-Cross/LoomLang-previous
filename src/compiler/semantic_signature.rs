@@ -6,7 +6,7 @@ use crate::pcg::callable_signature::{
     CallableEntrySignature, CallableSignatureTable, OwnershipConvention, SemanticMorphismSignature,
     SemanticObject,
 };
-use crate::pcg::ids::{DefId, MonoCatId, StructureId};
+use crate::pcg::ids::{DefId, MonoCatId, SemanticObjectId, StructureId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
@@ -14,6 +14,11 @@ use anyhow::{Result, anyhow, bail};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
+
+#[cfg(test)]
+#[path = "semantic_entry_review_probes.rs"]
+mod entry_review_probes;
 
 #[cfg(test)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -97,6 +102,8 @@ pub(crate) enum ExistingSemanticSignatureError {
         definition: DefId,
         position: &'static str,
     },
+    #[error("initializer {0:?} lacks a consistent Unit-to-result semantic entry")]
+    InvalidInitializerEntry(DefId),
 }
 
 #[cfg(test)]
@@ -141,6 +148,317 @@ impl ExistingSemanticValidationCertificate {
     fn new() -> Self {
         Self { _private: () }
     }
+}
+
+/// A local semantic relationship borrowed from one sealed source program.
+///
+/// This is neither a callable protocol nor permission to execute the initializer.
+/// Stable owner/declaration binding belongs to a later, separately checked pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ValidatedInitializerEntry<'a> {
+    source: &'a SemanticallyTypedMonoCatProgram,
+    definition: DefId,
+    root: MonoCatId,
+    input: SemanticObjectId,
+    output: SemanticObjectId,
+    source_arity: u16,
+}
+
+/// Nonsemantic work classes exposed by the observed local-entry checker.
+///
+/// The semantic layer deliberately does not depend on the I1 observer. A later
+/// private caller maps these events into its own transaction-local accounting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InitializerEntryObservationWorkV1 {
+    RecordVisit,
+    Comparison,
+    WorkspaceMutation,
+    WorkspaceReservation,
+}
+
+/// Checked local coordinates borrowed from one exact opened module.
+///
+/// These facts are not a semantic certificate or stable entry identity. The
+/// later consumer must still bind them to its independently derived owner.
+#[derive(Clone, Copy)]
+pub(crate) struct CheckedInitializerEntryFacts<'a> {
+    module: &'a MonoCatModule,
+    definition: DefId,
+    root: MonoCatId,
+    input: SemanticObjectId,
+    output: SemanticObjectId,
+    source_arity: u16,
+}
+
+impl<'a> CheckedInitializerEntryFacts<'a> {
+    pub(crate) fn module(&self) -> &'a MonoCatModule {
+        self.module
+    }
+
+    pub(crate) fn definition(&self) -> DefId {
+        self.definition
+    }
+
+    pub(crate) fn root(&self) -> MonoCatId {
+        self.root
+    }
+
+    pub(crate) fn input(&self) -> SemanticObjectId {
+        self.input
+    }
+
+    pub(crate) fn output(&self) -> SemanticObjectId {
+        self.output
+    }
+
+    pub(crate) fn source_arity(&self) -> u16 {
+        self.source_arity
+    }
+}
+
+impl<'a> ValidatedInitializerEntry<'a> {
+    pub(crate) fn source(&self) -> &'a SemanticallyTypedMonoCatProgram {
+        self.source
+    }
+
+    pub(crate) fn definition(&self) -> DefId {
+        self.definition
+    }
+
+    pub(crate) fn root(&self) -> MonoCatId {
+        self.root
+    }
+
+    pub(crate) fn input(&self) -> SemanticObjectId {
+        self.input
+    }
+
+    pub(crate) fn output(&self) -> SemanticObjectId {
+        self.output
+    }
+
+    pub(crate) fn source_arity(&self) -> u16 {
+        self.source_arity
+    }
+
+    pub(crate) fn logical_argument_count(&self) -> usize {
+        0
+    }
+}
+
+pub(crate) fn validated_initializer_entry(
+    source: &SemanticallyTypedMonoCatProgram,
+    definition: DefId,
+) -> Option<ValidatedInitializerEntry<'_>> {
+    let (root, input, output, source_arity) = initializer_entry_parts(source.module(), definition)?;
+    Some(ValidatedInitializerEntry {
+        source,
+        definition,
+        root,
+        input,
+        output,
+        source_arity,
+    })
+}
+
+// This raw-module checker returns local facts, never a validated view. Both
+// sealing paths use it before issuing their private semantic certificate.
+fn initializer_entry_parts(
+    module: &MonoCatModule,
+    definition: DefId,
+) -> Option<(MonoCatId, SemanticObjectId, SemanticObjectId, u16)> {
+    match checked_initializer_entry_facts_observed(module, definition, |_, _| {
+        Ok::<(), Infallible>(())
+    }) {
+        Ok(Some(facts)) => Some((
+            facts.root(),
+            facts.input(),
+            facts.output(),
+            facts.source_arity(),
+        )),
+        Ok(None) => None,
+        Err(never) => match never {},
+    }
+}
+
+/// Check one initializer entry against the exact opened module while allowing
+/// a private caller to interrupt before any newly observed read or workspace
+/// mutation. Invalid local authority remains `Ok(None)`; observer interruption
+/// remains `Err(E)` and therefore cannot be mistaken for an absent entry.
+pub(crate) fn checked_initializer_entry_facts_observed<'a, E>(
+    module: &'a MonoCatModule,
+    definition: DefId,
+    mut observe: impl FnMut(InitializerEntryObservationWorkV1, usize) -> Result<(), E>,
+) -> Result<Option<CheckedInitializerEntryFacts<'a>>, E> {
+    use InitializerEntryObservationWorkV1::{Comparison, RecordVisit};
+
+    observe(RecordVisit, 1)?;
+    let Some(data) = module.definitions.get(definition) else {
+        return Ok(None);
+    };
+    observe(Comparison, 1)?;
+    match data.kind {
+        DefinitionKind::Function | DefinitionKind::Closure => return Ok(None),
+        DefinitionKind::GlobalInitializer => {}
+    }
+
+    observe(RecordVisit, 1)?;
+    if module.graph.nodes.get(data.root).is_none() {
+        return Ok(None);
+    }
+    observe(RecordVisit, 1)?;
+    let Some(signature) = module
+        .node_semantic_signatures
+        .get(data.root)
+        .and_then(Option::as_ref)
+        .copied()
+    else {
+        return Ok(None);
+    };
+    let table = &module.callable_signatures;
+    observe(RecordVisit, 1)?;
+    let Some(input) = table.objects.get(signature.source) else {
+        return Ok(None);
+    };
+    observe(Comparison, 1)?;
+    if !matches!(input, SemanticObject::Unit) {
+        return Ok(None);
+    }
+    observe(RecordVisit, 1)?;
+    let Some(output) = table
+        .outputs_by_definition
+        .get(definition)
+        .and_then(|output| *output)
+    else {
+        return Ok(None);
+    };
+    if !semantic_objects_match_observed(table, signature.target, output, &mut observe)? {
+        return Ok(None);
+    }
+    Ok(Some(CheckedInitializerEntryFacts {
+        module,
+        definition,
+        root: data.root,
+        input: signature.source,
+        output,
+        source_arity: data.user_parameter_count,
+    }))
+}
+
+/// Compare complete semantic content, resolving every reference even when two
+/// local IDs coincide. The producer emits finite objects; a fixture cycle is
+/// not evidence of equality. The explicit stack avoids recursive traversal.
+fn semantic_objects_match(
+    table: &CallableSignatureTable,
+    left: SemanticObjectId,
+    right: SemanticObjectId,
+) -> bool {
+    match semantic_objects_match_observed(table, left, right, |_, _| Ok::<(), Infallible>(())) {
+        Ok(equal) => equal,
+        Err(never) => match never {},
+    }
+}
+
+fn semantic_objects_match_observed<E>(
+    table: &CallableSignatureTable,
+    left: SemanticObjectId,
+    right: SemanticObjectId,
+    mut observe: impl FnMut(InitializerEntryObservationWorkV1, usize) -> Result<(), E>,
+) -> Result<bool, E> {
+    use InitializerEntryObservationWorkV1::{
+        Comparison, RecordVisit, WorkspaceMutation, WorkspaceReservation,
+    };
+
+    observe(WorkspaceReservation, 1)?;
+    observe(WorkspaceMutation, 1)?;
+    let mut pending = vec![(left, right, false)];
+    let mut active = HashSet::new();
+    let mut complete = HashSet::new();
+    loop {
+        observe(Comparison, 1)?;
+        if pending.is_empty() {
+            break;
+        }
+        observe(WorkspaceMutation, 1)?;
+        let (left, right, exiting) = pending.pop().expect("checked nonempty");
+        observe(Comparison, 1)?;
+        if exiting {
+            observe(WorkspaceMutation, 1)?;
+            active.remove(&(left, right));
+            observe(WorkspaceReservation, 1)?;
+            observe(WorkspaceMutation, 1)?;
+            complete.insert((left, right));
+            continue;
+        }
+        observe(Comparison, 1)?;
+        if complete.contains(&(left, right)) {
+            continue;
+        }
+        observe(Comparison, 1)?;
+        if active.contains(&(left, right)) {
+            return Ok(false);
+        }
+        observe(WorkspaceReservation, 1)?;
+        observe(WorkspaceMutation, 1)?;
+        active.insert((left, right));
+        observe(RecordVisit, 2)?;
+        let (Some(left_object), Some(right_object)) =
+            (table.objects.get(left), table.objects.get(right))
+        else {
+            return Ok(false);
+        };
+        observe(WorkspaceReservation, 1)?;
+        observe(WorkspaceMutation, 1)?;
+        pending.push((left, right, true));
+        observe(Comparison, 1)?;
+        match (left_object, right_object) {
+            (SemanticObject::Unit, SemanticObject::Unit)
+            | (SemanticObject::I64, SemanticObject::I64)
+            | (SemanticObject::Bool, SemanticObject::Bool) => {}
+            (SemanticObject::Product(left), SemanticObject::Product(right))
+            | (SemanticObject::Sum(left), SemanticObject::Sum(right)) => {
+                observe(Comparison, 1)?;
+                if left.len() != right.len() {
+                    return Ok(false);
+                }
+                if !left.is_empty() {
+                    observe(RecordVisit, left.len())?;
+                    observe(RecordVisit, right.len())?;
+                    observe(WorkspaceReservation, left.len())?;
+                    observe(WorkspaceMutation, left.len())?;
+                    pending.extend(left.iter().zip(right).map(|(l, r)| (*l, *r, false)));
+                }
+            }
+            (SemanticObject::Callable(left), SemanticObject::Callable(right)) => {
+                observe(RecordVisit, 2)?;
+                let (Ok(left), Ok(right)) = (table.semantic(*left), table.semantic(*right)) else {
+                    return Ok(false);
+                };
+                observe(RecordVisit, 2)?;
+                let (Some(left_effect), Some(right_effect)) = (
+                    table.effects.get(left.effects),
+                    table.effects.get(right.effects),
+                ) else {
+                    return Ok(false);
+                };
+                // The two ownership fields and effect content are three
+                // distinct comparisons even though V1 currently has one effect.
+                observe(Comparison, 3)?;
+                if left.parameter_ownership != right.parameter_ownership
+                    || left.result_ownership != right.result_ownership
+                    || left_effect != right_effect
+                {
+                    return Ok(false);
+                }
+                observe(WorkspaceReservation, 2)?;
+                observe(WorkspaceMutation, 2)?;
+                pending.push((left.domain, right.domain, false));
+                pending.push((left.codomain, right.codomain, false));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -247,20 +565,28 @@ fn validate_derived_postconditions(
     }
 
     for (definition, data) in module.definitions.iter() {
-        if matches!(
-            data.kind,
-            DefinitionKind::Function | DefinitionKind::Closure
-        ) {
-            let callable = module
-                .callable_signatures
-                .by_definition
-                .get(definition)
-                .and_then(|entry| *entry)
-                .ok_or_else(|| anyhow!("callable definition {definition:?} lacks a protocol"))?;
-            if module.callable_signatures.entries.get(callable).is_none() {
-                bail!(
-                    "callable definition {definition:?} references missing protocol {callable:?}"
-                );
+        match data.kind {
+            DefinitionKind::GlobalInitializer => {
+                if initializer_entry_parts(module, definition).is_none() {
+                    bail!(
+                        "initializer {definition:?} lacks a consistent Unit-to-result semantic entry"
+                    );
+                }
+            }
+            DefinitionKind::Function | DefinitionKind::Closure => {
+                let callable = module
+                    .callable_signatures
+                    .by_definition
+                    .get(definition)
+                    .and_then(|entry| *entry)
+                    .ok_or_else(|| {
+                        anyhow!("callable definition {definition:?} lacks a protocol")
+                    })?;
+                if module.callable_signatures.entries.get(callable).is_none() {
+                    bail!(
+                        "callable definition {definition:?} references missing protocol {callable:?}"
+                    );
+                }
             }
         }
     }
@@ -842,6 +1168,38 @@ pub(crate) fn validate_existing(
         }
     }
 
+    // Unlike callable output validation above, this cannot skip an initializer
+    // merely because it deliberately has no by_definition invocation entry.
+    for (definition, data) in module.definitions.iter() {
+        match data.kind {
+            DefinitionKind::Function | DefinitionKind::Closure => continue,
+            DefinitionKind::GlobalInitializer => {}
+        }
+        let (_, input, output, _) = initializer_entry_parts(&module, definition).ok_or(
+            ExistingSemanticSignatureError::InvalidInitializerEntry(definition),
+        )?;
+        let concrete = data.signature.as_ref().expect("checked above");
+        for (position, structure, object) in [
+            ("input", concrete.source, input),
+            ("output", concrete.target, output),
+        ] {
+            if !structure_matches_semantic_object(
+                &structures,
+                &module.callable_signatures,
+                structure,
+                object,
+                &mut HashSet::new(),
+            )? {
+                return Err(
+                    ExistingSemanticSignatureError::DefinitionConcreteSemanticMismatch {
+                        definition,
+                        position,
+                    },
+                );
+            }
+        }
+    }
+
     Ok(SemanticallyTypedMonoCatProgram::publish_validated(
         module,
         structures,
@@ -1282,30 +1640,20 @@ impl<'a> Derivation<'a> {
 
     fn closure_capture_type(&self, definition: DefId) -> Result<SemanticType> {
         let input = self.definition_types(definition)?.input;
-        match flatten_product(input).into_iter().next() {
-            Some(SemanticType::Environment(captures)) => Ok(*captures),
-            other => bail!(
-                "closure definition {:?} has no hidden environment in {:?}",
-                definition,
-                other
-            ),
-        }
+        let (captures, _) = closure_body_parameters(
+            input,
+            usize::from(self.module.definitions[definition].user_parameter_count),
+        )?;
+        Ok(*captures)
     }
 
     fn callable_type(&self, definition: DefId) -> Result<SemanticType> {
         let data = &self.module.definitions[definition];
         let types = self.definition_types(definition)?;
         let domain = if data.kind == DefinitionKind::Closure {
-            let mut components = flatten_product(types.input);
-            match components.first() {
-                Some(SemanticType::Environment(_)) => {
-                    components.remove(0);
-                    parameter_tuple(components)
-                }
-                other => bail!(
-                    "closure definition {definition:?} has no hidden environment in {other:?}"
-                ),
-            }
+            let (_, parameters) =
+                closure_body_parameters(types.input, usize::from(data.user_parameter_count))?;
+            parameter_tuple(parameters)
         } else {
             types.input
         };
@@ -1411,10 +1759,8 @@ impl<'a> Derivation<'a> {
             DefinitionKind::GlobalInitializer => SemanticType::Unit,
             DefinitionKind::Function => parameter_tuple(arguments),
             DefinitionKind::Closure => {
-                let environment = flatten_product(expected.clone())
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| anyhow!("closure '{}' has an empty input", data.name))?;
+                let (captures, _) = closure_body_parameters(expected.clone(), expected_count)?;
+                let environment = SemanticType::Environment(captures);
                 parameter_tuple(std::iter::once(environment).chain(arguments).collect())
             }
         };
@@ -1441,6 +1787,31 @@ fn parameter_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
             SemanticType::Product(vec![parameter_tuple(parameters), last])
         }
     }
+}
+
+/// Invert only the declaration's left-associated parameter-packing spine.
+/// A product inside one logical parameter is an opaque semantic value here.
+fn closure_body_parameters(
+    input: SemanticType,
+    user_parameter_count: usize,
+) -> Result<(Box<SemanticType>, Vec<SemanticType>)> {
+    let mut head = input;
+    let mut parameters = Vec::new();
+    for _ in 0..user_parameter_count {
+        let SemanticType::Product(mut fields) = head else {
+            bail!("closure input lacks its declared parameter-packing spine");
+        };
+        if fields.len() != 2 {
+            bail!("closure parameter-packing spine must contain binary products");
+        }
+        parameters.push(fields.pop().unwrap());
+        head = fields.pop().unwrap();
+    }
+    let SemanticType::Environment(captures) = head else {
+        bail!("closure input has a non-environment hidden parameter");
+    };
+    parameters.reverse();
+    Ok((captures, parameters))
 }
 
 fn right_associated_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
@@ -1549,15 +1920,11 @@ fn build_callable_signatures(
             continue;
         }
         let domain_type = if kind == DefinitionKind::Closure {
-            let mut components = flatten_product(input.clone());
-            let hidden = components
-                .first()
-                .ok_or_else(|| anyhow!("closure {definition:?} has no hidden environment"))?;
-            if !matches!(hidden, SemanticType::Environment(_)) {
-                bail!("closure {definition:?} has a non-environment hidden parameter");
-            }
-            components.remove(0);
-            parameter_tuple(components)
+            let (_, parameters) = closure_body_parameters(
+                input.clone(),
+                usize::from(module.definitions[*definition].user_parameter_count),
+            )?;
+            parameter_tuple(parameters)
         } else {
             input.clone()
         };

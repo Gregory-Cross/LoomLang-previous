@@ -68,3 +68,12 @@ The executable W0-RT0 review also corrected two over-broad W0-B claims:
   remaining resource/physical policies.
 
 These are ledger corrections, not umbrella-specification changes.
+
+## September 12 Foundation applicability follow-through
+
+The [consumer-readiness account](LOOM_FOUNDATION_CONSUMER_READINESS_2026-09-12.md)
+recovers this existing baseline and its exact identity source, distinguishes
+historical conformance from successor reuse/acceptance, and maps four selected
+UL obligations to current physical validators. It does not replace this record
+with a new ABI or claim completed source-to-native reachability. New native
+result-publication tests retain their own exact execution receipts.

@@ -81,10 +81,9 @@ Repository-local skills:
 
 ## Bounded subagent delegation
 
-Delegate useful independent work routinely, including small finishing tasks,
-while the primary continues useful work. Check for a split at task start and
-meaningful checkpoints; use tools for trivial mechanical work. Do not manufacture
-subtasks or duplicate work. This supersedes the historical serial delegation pilot.
+Delegate independent work when its expected benefit justifies context and
+integration overhead. Keep tiny finishing tasks local; batch related questions
+into one bounded assignment. Do not manufacture subtasks or duplicate work.
 
 Use `.agents/skills/loom-delegate/SKILL.md` to plan, dispatch and integrate work.
 Roles in `.codex/agents/` define responsibilities; skills define reusable methods;
@@ -93,11 +92,12 @@ Workers use `.agents/skills/loom-worker/SKILL.md`. Read only selected skills and
 their relevant dependencies, not every role or procedure. See
 `docs/tooling/LOOM_SUBAGENT_ROLES.md` for composition and model/effort heuristics.
 
-Choose model/effort per task, separately from role: Sol/high for routine substantive
-work; Astra for ambiguity or costly correctness/rework; Terra for focused traces;
-Luna/xhigh for very easy bounded extraction. These are starting hypotheses, not
-rankings or a mandatory ladder. Record a short reason; higher effort does not fix
-missing evidence. Do not infer effective runtime settings from requested values.
+Choose model/effort separately from role: start with Sol/high for routine bounded
+work, xhigh for harder work, and Terra/Luna for easy, readily checked tasks.
+Use Sol/ultra only for a named additional reasoning burden.
+Use Astra/low through high when warranted; above high only for exceptionally
+difficult work with a specific recorded reason. See the role guide for task-fit
+heuristics, not a cross-model ranking. Requested settings do not prove runtime settings.
 
 The primary owns scheduling and may authorize a direct Astra subagent at medium
 or higher effort as `loom_coordinator`: one level of delegation; children are
@@ -111,13 +111,11 @@ Do not delegate Git mutation, installation, network/MCP use, global configuratio
 or escalation. Worker tests require exact parent-assigned commands; the primary
 verifies decisive evidence, preservation and applicable gates/owner decisions.
 
-Record all subagent attempts and assessed deliveries via
-`.agents/skills/loom-delegation-records/SKILL.md`; use its strict 1–7 rubric
-critically, preserving first-delivery faults and unknowns. No primary-performance
-records. BOLO: later bugs, omissions or unsupported claims trigger that skill's
-bounded attribution check; report confirmed escapes. Suspicion is not a penalty,
-and a fix alone does not close attribution. If shared logging is unavailable,
-preserve an external spool and report it; never escalate solely for logging.
+Subagent scoring and performance logging are paused by owner direction
+(2026-09-15): no new grades, attempt/telemetry records, scoring-only provenance
+audits or backlog backfills until explicitly resumed. Preserve existing logs.
+Continue ordinary delivery verification, bug reporting and task-relevant
+provenance checks; the pause changes no correctness or acceptance gate.
 
 ## Scoped context cache
 

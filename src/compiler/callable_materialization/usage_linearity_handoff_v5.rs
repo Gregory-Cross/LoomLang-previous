@@ -6,6 +6,171 @@ use crate::pcg::callable_signature::{CallableEntrySignature, EffectSignature};
 use crate::pcg::ids::SemanticObjectId;
 use std::collections::{BTreeMap, BTreeSet};
 
+// Test-only projection: exercise the real consumer without publishing authority.
+#[cfg(test)]
+pub(super) fn review_probe_logical_parameters(
+    module: &MonoCatModule,
+    definition: DefId,
+) -> Result<Vec<SemanticObjectId>, String> {
+    let entry = module.callable_signatures.by_definition[definition]
+        .ok_or_else(|| "MissingDefinitionProtocol".to_owned())?;
+    let protocol = module
+        .callable_signatures
+        .semantic(entry)
+        .map_err(|e| e.to_string())?;
+    logical_parameters(module, definition, protocol).map_err(|e| format!("{e:?}"))
+}
+
+// Called only by real semantic-producer fixtures. No P/D constructor is entered.
+#[cfg(test)]
+pub(super) fn review_probe_initializer_entry_predecessors(
+    source: &MonoCatModule,
+    initializer: DefId,
+    helper: Option<DefId>,
+) -> Result<(), String> {
+    let mut module = source.clone();
+    module.callable_topology = Some(build_topology(&module).map_err(|e| format!("{e:?}"))?);
+    let ordinals = module
+        .definitions
+        .iter()
+        .filter(|(_, data)| data.kind != DefinitionKind::Closure)
+        .enumerate()
+        .map(|(index, (definition, _))| (definition, u32::try_from(index + 1).unwrap()))
+        .collect();
+    let sources =
+        SourceOwnerAuthoritySetV1::fixture(&module, &ordinals).map_err(|e| e.to_string())?;
+    let observer = AuthorityObservationV1::disabled();
+    let mode = EntryDerivationModeV1::EntryV1;
+    let shadow = derive_shadow_with_order_selected_observed(
+        &module,
+        &sources,
+        I1Limits::default(),
+        TraversalOrder::Forward,
+        mode,
+        &observer,
+    )
+    .map_err(|e| e.to_string())?;
+    independently_reconstruct_selected_observed(&module, &sources, &shadow, mode, &observer)
+        .map_err(|e| e.to_string())?;
+    assert!(module.callable_signatures.by_definition[initializer].is_none());
+    let entries = shadow.initializer_entries.as_ref().unwrap();
+    assert_eq!(entries.entries.len(), 1);
+    let entry = &entries.entries[0];
+    assert_eq!(entry.definition, initializer);
+    assert_eq!(
+        entry.source_arity,
+        module.definitions[initializer].user_parameter_count
+    );
+    let usage = shadow
+        .definition_usage
+        .iter()
+        .find(|usage| usage.definition == initializer)
+        .unwrap();
+    assert!(usage.parameter_profile.logical_parameters.is_empty());
+    assert_eq!(entry.parameter_profile, usage.parameter_profile.identity);
+    assert_eq!(entry.result_mode, usage.result_identity);
+    assert!(
+        matches!(derive_shadow(&module, &sources), Err(I1Error::MissingDefinitionProtocol(value)) if value == initializer)
+    );
+    let traversal = i2b_candidate_origin::derive_origin_replay(&module, &shadow)
+        .map_err(|e| format!("{e:?}"))?;
+    let ordinary = i2b_candidate_origin::derive_ordinary_origin_replay(&module, &shadow)
+        .map_err(|e| format!("{e:?}"))?;
+    let subjects = i2b_subject_requirement::derive_subject_requirements_selected_observed(
+        &module, &shadow, &traversal, &ordinary, mode, &observer,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    i2b_subject_requirement::independently_reconstruct_subject_requirements_selected_observed(
+        &module, &shadow, &traversal, &ordinary, &subjects, mode, &observer,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(subjects.initializer_requirements.len(), 1);
+    let h = &subjects.initializer_requirements[0];
+    assert_eq!(h.declaration, entry.declaration);
+    assert_eq!(h.parameter_profile, usage.parameter_profile.identity);
+    assert_eq!(h.result_mode, usage.result_identity);
+    assert!(!subjects.requirements.iter().any(|r| matches!(&r.subject, i2b_subject_requirement::CallableRequirementSubjectV1::DirectDefinition { definition, .. } if definition == &entry.owner)));
+    if let Some(helper) = helper {
+        assert_eq!(entry.source_arity, 2);
+        assert_eq!(usage.result_mode, SemanticResultUsageMode::Produced);
+        let helper_usage = shadow
+            .definition_usage
+            .iter()
+            .find(|usage| usage.definition == helper)
+            .unwrap();
+        assert!(helper_usage.parameter_profile.logical_parameters.is_empty());
+        assert_eq!(helper_usage.result_mode, SemanticResultUsageMode::Trivial);
+        assert_ne!(entry.result_mode, helper_usage.result_identity);
+        assert!(
+            shadow
+                .relations
+                .constructions
+                .iter()
+                .any(|r| r.owner == initializer && r.helper == helper)
+        );
+        assert!(subjects.requirements.iter().any(|r| matches!(
+            r.subject,
+            i2b_subject_requirement::CallableRequirementSubjectV1::Construction { .. }
+        )));
+        let mut wrong_h = subjects.clone();
+        wrong_h.initializer_requirements[0].result_mode = helper_usage.result_identity.clone();
+        assert!(i2b_subject_requirement::independently_reconstruct_subject_requirements_selected_observed(&module, &shadow, &traversal, &ordinary, &wrong_h, mode, &observer).is_err());
+    } else {
+        assert_eq!(usage.result_mode, SemanticResultUsageMode::Trivial);
+        assert!(shadow.relations.constructions.is_empty());
+        assert!(traversal.invocations.is_empty() && ordinary.invocations.is_empty());
+    }
+    let meets = i2b_candidate_protocol_meet::derive_candidate_protocol_meets_selected_observed(
+        &module, &shadow, &traversal, &ordinary, &subjects, mode, &observer,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_selected_observed(&module, &shadow, &traversal, &ordinary, &subjects, &meets, mode, &observer).map_err(|e| format!("{e:?}"))?;
+    assert!(
+        i2b_subject_requirement::derive_subject_requirements(
+            &module, &shadow, &traversal, &ordinary
+        )
+        .is_err()
+    );
+    assert!(
+        i2b_candidate_protocol_meet::derive_candidate_protocol_meets(
+            &module, &shadow, &traversal, &ordinary, &subjects
+        )
+        .is_err()
+    );
+    for mutation in 0..4 {
+        let mut wrong = shadow.clone();
+        let entry = &mut wrong.initializer_entries.as_mut().unwrap().entries[0];
+        match mutation {
+            0 => entry.definition = DefId::from_u32(9999),
+            1 => entry.root = MonoCatId::from_u32(9999),
+            2 => entry.output = entry.input,
+            _ => {
+                entry.owner = StableCallableOwnerDefinitionIdentityV5::mint(
+                    &mut I1Session::new(I1Limits::default()),
+                    vec![99],
+                )
+                .unwrap()
+            }
+        }
+        assert!(
+            independently_reconstruct_selected_observed(&module, &sources, &wrong, mode, &observer)
+                .is_err()
+        );
+        assert!(validate_initializer_entries_observed(&module, &wrong, mode, &observer).is_err());
+    }
+    let reject = AuthorityObservationV1::new(|_, _| {
+        Err(AuthorityObservationFailureV1::Limit {
+            resource: "entry check",
+            limit: 0,
+        })
+    });
+    assert!(matches!(
+        checked_entry_observed(&module, initializer, &reject),
+        Err(I1Error::ObservationInterrupted)
+    ));
+    Ok(())
+}
+
 mod authority_observation;
 use authority_observation::{
     AuthorityObservationFailureV1, AuthorityObservationV1, AuthorityWorkV1,
@@ -299,6 +464,8 @@ stable_identity_type!(
 mod i2b_candidate_origin;
 mod i2b_candidate_protocol_meet;
 mod i2b_subject_requirement;
+mod initializer_entry;
+use initializer_entry::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct I1Limits {
@@ -441,6 +608,20 @@ impl I1Session {
         domain: &'static [u8],
         payload: Vec<u8>,
     ) -> Result<StableCanonicalIdentityV1, I1Error> {
+        self.mint_with_meter(domain, payload, |_, _| Ok::<(), I1Error>(()))
+    }
+
+    /// A scoped caller meter can observe the actual mint path without a
+    /// 'static callback, a duplicated identity implementation or a source clone.
+    /// Ordinary callers retain the original observer and event order through
+    /// the no-op callback above. Every external event precedes its effect.
+    fn mint_with_meter<E: From<I1Error>>(
+        &mut self,
+        domain: &'static [u8],
+        payload: Vec<u8>,
+        mut meter: impl FnMut(AuthorityWorkV1, usize) -> Result<(), E>,
+    ) -> Result<StableCanonicalIdentityV1, E> {
+        meter(AuthorityWorkV1::Operation, 1)?;
         self.charge(ResourceKind::CanonicalIdentity, 1)?;
         let total = domain
             .len()
@@ -455,14 +636,20 @@ impl I1Session {
             return Err(I1Error::ResourceLimitExceeded {
                 resource: "canonical bytes",
                 limit: self.limits.canonical_bytes,
-            });
+            }
+            .into());
         }
+        meter(AuthorityWorkV1::CanonicalByteWrite, total)?;
         self.observation
             .charge(AuthorityWorkV1::CanonicalByteWrite, total)?;
         let mut bytes = Vec::with_capacity(total);
         bytes.extend_from_slice(domain);
         bytes.extend_from_slice(&payload);
         let bytes = bytes.into_boxed_slice();
+        meter(
+            AuthorityWorkV1::CanonicalByteRead,
+            self.observation.add(domain.len(), bytes.len())?,
+        )?;
         self.observation.charge(
             AuthorityWorkV1::CanonicalByteRead,
             self.observation.add(domain.len(), bytes.len())?,
@@ -473,15 +660,43 @@ impl I1Session {
             .unwrap_or_else(|| stable_digest(domain, &bytes));
         #[cfg(not(test))]
         let digest = stable_digest(domain, &bytes);
+        meter(AuthorityWorkV1::Operation, 1)?;
         self.observation.charge(AuthorityWorkV1::Operation, 1)?;
         if let Some(previous) = self.collision_index.get(&digest) {
-            if !self.observation.compare_bytes(previous, &bytes)? {
-                return Err(I1Error::StableDigestCollision);
+            if previous.len() == bytes.len() {
+                meter(AuthorityWorkV1::CanonicalByteRead, bytes.len())?;
+            }
+            let equal = self.observation.compare_bytes(previous, &bytes)?;
+            #[cfg(test)]
+            if domain == b"LOOM\0CALLABLE_TOPOLOGY_RECONSTRUCTION_WITNESS\0V1" {
+                self.observation.diagnostic(
+                    authority_observation::AuthorityDiagnosticEventV1::WitnessMint {
+                        domain_bytes: domain.len(),
+                        identity_bytes: bytes.len(),
+                        previous_bytes: Some(previous.len()),
+                        equal,
+                    },
+                );
+            }
+            if !equal {
+                return Err(I1Error::StableDigestCollision.into());
             }
         } else {
+            meter(AuthorityWorkV1::CanonicalByteWrite, bytes.len())?;
             self.observation
                 .charge(AuthorityWorkV1::CanonicalByteWrite, bytes.len())?;
             self.collision_index.insert(digest, bytes.clone());
+            #[cfg(test)]
+            if domain == b"LOOM\0CALLABLE_TOPOLOGY_RECONSTRUCTION_WITNESS\0V1" {
+                self.observation.diagnostic(
+                    authority_observation::AuthorityDiagnosticEventV1::WitnessMint {
+                        domain_bytes: domain.len(),
+                        identity_bytes: bytes.len(),
+                        previous_bytes: None,
+                        equal: true,
+                    },
+                );
+            }
         }
         Ok(StableCanonicalIdentityV1 { bytes, digest })
     }
@@ -528,6 +743,10 @@ enum I1Error {
     DuplicateConstructionCoordinate,
     #[error("definition {0:?} has no callable protocol")]
     MissingDefinitionProtocol(DefId),
+    #[error("initializer {0:?} has invalid exact-source entry authority")]
+    InvalidInitializerEntry(DefId),
+    #[error("private predecessor entry derivation mode mismatch")]
+    EntryDerivationModeMismatch,
     #[error("construction site has no structural occurrence authority")]
     MissingConstructionOccurrence,
     #[error("source application domain does not match its logical parameter count")]
@@ -1309,11 +1528,39 @@ fn derive_protocol_relations_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<ProtocolRelationsV1, I1Error> {
+    derive_protocol_relations_selected_observed(
+        module,
+        topology,
+        semantics,
+        owners,
+        session,
+        order,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn derive_protocol_relations_selected_observed(
+    module: &MonoCatModule,
+    topology: &CallableTopology,
+    semantics: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<ProtocolRelationsV1, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut references = Vec::new();
     let mut constructions = Vec::new();
     for definition in ordered(module.definitions.keys().collect(), order) {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        if mode == EntryDerivationModeV1::EntryV1 {
+            match module.definitions[definition].kind {
+                DefinitionKind::GlobalInitializer => continue,
+                DefinitionKind::Function | DefinitionKind::Closure => {}
+            }
+        }
         let local = module
             .callable_signatures
             .by_definition
@@ -1650,21 +1897,12 @@ fn logical_parameters_observed(
         DefinitionKind::GlobalInitializer => {
             split_parameter_tuple_observed(module, protocol.domain, 0, authority_observer)
         }
-        DefinitionKind::Function => split_parameter_tuple_observed(
+        DefinitionKind::Function | DefinitionKind::Closure => split_parameter_tuple_observed(
             module,
             protocol.domain,
             usize::from(data.user_parameter_count),
             authority_observer,
         ),
-        DefinitionKind::Closure => Ok(split_parameter_tuple_observed(
-            module,
-            protocol.domain,
-            usize::from(data.user_parameter_count) + 1,
-            authority_observer,
-        )?
-        .into_iter()
-        .skip(1)
-        .collect()),
     }
 }
 fn derive_definition_usage(
@@ -1693,23 +1931,58 @@ fn derive_definition_usage_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Box<[DefinitionUsageV1]>, I1Error> {
+    derive_definition_usage_selected_observed(
+        module,
+        semantics,
+        owners,
+        session,
+        order,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn derive_definition_usage_selected_observed(
+    module: &MonoCatModule,
+    semantics: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Box<[DefinitionUsageV1]>, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut records = Vec::new();
     for definition in ordered(module.definitions.keys().collect(), order) {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let data = &module.definitions[definition];
-        let local = module
-            .callable_signatures
-            .by_definition
-            .get(definition)
-            .and_then(|entry| *entry)
-            .ok_or(I1Error::MissingDefinitionProtocol(definition))?;
-        let protocol = module
-            .callable_signatures
-            .semantic(local)
-            .map_err(|_| I1Error::MissingSemanticProtocol(local))?;
-        let parameters =
-            logical_parameters_observed(module, definition, protocol, authority_observer)?;
+        let (input, output, parameters) = match (mode, data.kind) {
+            (EntryDerivationModeV1::EntryV1, DefinitionKind::GlobalInitializer) => {
+                let facts = checked_entry_observed(module, definition, authority_observer)?;
+                (facts.input(), facts.output(), Vec::new())
+            }
+            (EntryDerivationModeV1::Baseline, _)
+            | (
+                EntryDerivationModeV1::EntryV1,
+                DefinitionKind::Function | DefinitionKind::Closure,
+            ) => {
+                let local = module
+                    .callable_signatures
+                    .by_definition
+                    .get(definition)
+                    .and_then(|entry| *entry)
+                    .ok_or(I1Error::MissingDefinitionProtocol(definition))?;
+                let protocol = module
+                    .callable_signatures
+                    .semantic(local)
+                    .map_err(|_| I1Error::MissingSemanticProtocol(local))?;
+                (
+                    protocol.domain,
+                    protocol.codomain,
+                    logical_parameters_observed(module, definition, protocol, authority_observer)?,
+                )
+            }
+        };
         let mut convention_payload = Vec::new();
         authority_observation::emit_canonical_bytes(
             &mut convention_payload,
@@ -1728,7 +2001,11 @@ fn derive_definition_usage_observed(
         )?;
         write_bytes_observed(
             &mut convention_payload,
-            semantics.objects[&protocol.domain].canonical_bytes(),
+            semantics
+                .objects
+                .get(&input)
+                .ok_or(I1Error::MissingSemanticObject(input))?
+                .canonical_bytes(),
             authority_observer,
         )?;
         write_len_observed(
@@ -1801,20 +2078,21 @@ fn derive_definition_usage_observed(
             logical_parameters: logical.into_boxed_slice(),
             identity,
         };
-        let result_mode = if is_trivial_semantic_object_observed(
-            module,
-            protocol.codomain,
-            authority_observer,
-        )? {
-            SemanticResultUsageMode::Trivial
-        } else {
-            SemanticResultUsageMode::Produced
-        };
+        let result_mode =
+            if is_trivial_semantic_object_observed(module, output, authority_observer)? {
+                SemanticResultUsageMode::Trivial
+            } else {
+                SemanticResultUsageMode::Produced
+            };
         let mut result_payload = Vec::new();
         result_mode.encode_observed(&mut result_payload, authority_observer)?;
         write_bytes_observed(
             &mut result_payload,
-            semantics.objects[&protocol.codomain].canonical_bytes(),
+            semantics
+                .objects
+                .get(&output)
+                .ok_or(I1Error::MissingSemanticObject(output))?
+                .canonical_bytes(),
             authority_observer,
         )?;
         authority_observation::emit_canonical_bytes(
@@ -2162,7 +2440,8 @@ struct ShadowCallableUsageAuthorityV1 {
     capture_contracts: Box<[CallableConstructionCaptureContractV1]>,
     recursive_current: Box<[RecursiveCurrentAuthorityV1]>,
     ordinary_rule: OrdinaryGeneratedCallableRuleV1,
-    root: StableShadowAuthorityIdentityV1,
+    initializer_entries: Option<InitializerEntryAuthorityV1>,
+    root: ShadowAuthorityRootV1,
     readiness: I1Counters,
 }
 
@@ -2193,6 +2472,28 @@ fn canonical_shadow_payload_observed(
     capture_contracts: &[CallableConstructionCaptureContractV1],
     recursive_current: &[RecursiveCurrentAuthorityV1],
 
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<u8>, I1Error> {
+    canonical_shadow_payload_selected_observed(
+        semantic,
+        owners,
+        relations,
+        definition_usage,
+        capture_contracts,
+        recursive_current,
+        None,
+        authority_observer,
+    )
+}
+
+fn canonical_shadow_payload_selected_observed(
+    semantic: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    relations: &ProtocolRelationsV1,
+    definition_usage: &[DefinitionUsageV1],
+    capture_contracts: &[CallableConstructionCaptureContractV1],
+    recursive_current: &[RecursiveCurrentAuthorityV1],
+    initializer_entries: Option<&InitializerEntryAuthorityV1>,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Vec<u8>, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
@@ -2270,7 +2571,11 @@ fn canonical_shadow_payload_observed(
         )?,
     ];
     let mut payload = Vec::new();
-    write_len_observed(&mut payload, sections.len(), authority_observer)?;
+    write_len_observed(
+        &mut payload,
+        sections.len() + usize::from(initializer_entries.is_some()),
+        authority_observer,
+    )?;
     for (ordinal, section) in sections.into_iter().enumerate() {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         authority_observation::emit_canonical_bytes(
@@ -2281,6 +2586,43 @@ fn canonical_shadow_payload_observed(
         write_len_observed(&mut payload, section.len(), authority_observer)?;
         for record in section {
             authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            write_bytes_observed(&mut payload, &record, authority_observer)?;
+        }
+    }
+    if let Some(initializers) = initializer_entries {
+        authority_observation::emit_canonical_bytes(&mut payload, &[8], authority_observer)?;
+        write_bytes_observed(
+            &mut payload,
+            initializers.derivation.canonical_bytes(),
+            authority_observer,
+        )?;
+        authority_observer.charge(AuthorityWorkV1::Ordering, initializers.entries.len())?;
+        authority_observer.charge(
+            AuthorityWorkV1::RecordReservation,
+            initializers
+                .entries
+                .len()
+                .checked_mul(2)
+                .ok_or(I1Error::CanonicalLengthOverflow)?,
+        )?;
+        let sort_bytes = initializer_authority_bytes(initializers)?
+            .checked_mul(initializers.entries.len())
+            .ok_or(I1Error::CanonicalLengthOverflow)?;
+        authority_observer.precharge_canonical_ordering_comparison(sort_bytes, sort_bytes)?;
+        let records = sorted_bytes(
+            initializers
+                .entries
+                .iter()
+                .map(|entry| entry.declaration.canonical_bytes()),
+            authority_observer,
+        )?;
+        for pair in records.windows(2) {
+            if authority_observer.compare_bytes(&pair[0], &pair[1])? {
+                return Err(I1Error::DuplicateProtocolDeclaration);
+            }
+        }
+        write_len_observed(&mut payload, records.len(), authority_observer)?;
+        for record in records {
             write_bytes_observed(&mut payload, &record, authority_observer)?;
         }
     }
@@ -2309,6 +2651,24 @@ fn derive_shadow_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
+    derive_shadow_with_order_selected_observed(
+        module,
+        sources,
+        limits,
+        order,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn derive_shadow_with_order_selected_observed(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    limits: I1Limits,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let topology = module
         .callable_topology
@@ -2325,23 +2685,46 @@ fn derive_shadow_with_order_observed(
         order,
         authority_observer,
     )?;
-    let relations = derive_protocol_relations_observed(
+    let declarations = match mode {
+        EntryDerivationModeV1::Baseline => None,
+        EntryDerivationModeV1::EntryV1 => Some(derive_initializer_declarations_observed(
+            module,
+            &semantic,
+            &owners,
+            &mut session,
+            order,
+            authority_observer,
+        )?),
+    };
+    let relations = derive_protocol_relations_selected_observed(
         module,
         topology,
         &semantic,
         &owners,
         &mut session,
         order,
+        mode,
         authority_observer,
     )?;
-    let definition_usage = derive_definition_usage_observed(
+    let definition_usage = derive_definition_usage_selected_observed(
         module,
         &semantic,
         &owners,
         &mut session,
         order,
+        mode,
         authority_observer,
     )?;
+    let initializer_entries = declarations
+        .map(|(derivation, declarations)| {
+            complete_initializer_entries_observed(
+                derivation,
+                declarations,
+                &definition_usage,
+                authority_observer,
+            )
+        })
+        .transpose()?;
     let (capture_contracts, recursive_current) = derive_capture_and_recursive_authority_observed(
         module,
         &relations,
@@ -2350,16 +2733,17 @@ fn derive_shadow_with_order_observed(
     )?;
     let ordinary_rule = OrdinaryGeneratedCallableRuleV1::frozen();
     let _ = ordinary_rule.identity_observed(&mut session, authority_observer)?;
-    let payload = canonical_shadow_payload_observed(
+    let payload = canonical_shadow_payload_selected_observed(
         &semantic,
         &owners,
         &relations,
         &definition_usage,
         &capture_contracts,
         &recursive_current,
+        initializer_entries.as_ref(),
         authority_observer,
     )?;
-    let root = StableShadowAuthorityIdentityV1::mint(&mut session, payload)?;
+    let root = ShadowAuthorityRootV1::mint_selected(&mut session, payload, mode)?;
     let readiness = session.counters;
     Ok(ShadowCallableUsageAuthorityV1 {
         semantic,
@@ -2369,6 +2753,7 @@ fn derive_shadow_with_order_observed(
         capture_contracts,
         recursive_current,
         ordinary_rule,
+        initializer_entries,
         root,
         readiness,
     })
@@ -2410,14 +2795,49 @@ fn independently_reconstruct_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I1Error> {
+    independently_reconstruct_selected_observed(
+        module,
+        sources,
+        stored,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn independently_reconstruct_selected_observed(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    stored: &ShadowCallableUsageAuthorityV1,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_shadow_with_order_observed(
+    if stored.root.mode() != mode {
+        return Err(I1Error::EntryDerivationModeMismatch);
+    }
+    let reconstructed = derive_shadow_with_order_selected_observed(
         module,
         sources,
         I1Limits::default(),
         TraversalOrder::Reverse,
+        mode,
         authority_observer,
     )?;
+    if let (Some(stored), Some(expected)) = (
+        &stored.initializer_entries,
+        &reconstructed.initializer_entries,
+    ) {
+        authority_observer.precharge_structural_equality(
+            initializer_authority_bytes(stored)?,
+            initializer_authority_bytes(expected)?,
+        )?;
+    }
+    if mode == EntryDerivationModeV1::EntryV1 {
+        authority_observer.precharge_structural_equality(
+            stored.root.canonical_bytes().len(),
+            reconstructed.root.canonical_bytes().len(),
+        )?;
+    }
     if stored.semantic != reconstructed.semantic
         || stored.owners != reconstructed.owners
         || stored.relations != reconstructed.relations
@@ -2425,34 +2845,47 @@ fn independently_reconstruct_observed(
         || stored.capture_contracts != reconstructed.capture_contracts
         || stored.recursive_current != reconstructed.recursive_current
         || stored.ordinary_rule != reconstructed.ordinary_rule
+        || stored.initializer_entries != reconstructed.initializer_entries
         || stored.root != reconstructed.root
     {
         return Err(I1Error::ReconstructionMismatch);
     }
-    let stored_payload = canonical_shadow_payload_observed(
+    let stored_payload = canonical_shadow_payload_selected_observed(
         &stored.semantic,
         &stored.owners,
         &stored.relations,
         &stored.definition_usage,
         &stored.capture_contracts,
         &stored.recursive_current,
+        stored.initializer_entries.as_ref(),
         authority_observer,
     )?;
-    let reconstructed_payload = canonical_shadow_payload_observed(
+    let reconstructed_payload = canonical_shadow_payload_selected_observed(
         &reconstructed.semantic,
         &reconstructed.owners,
         &reconstructed.relations,
         &reconstructed.definition_usage,
         &reconstructed.capture_contracts,
         &reconstructed.recursive_current,
+        reconstructed.initializer_entries.as_ref(),
         authority_observer,
     )?;
+    if mode == EntryDerivationModeV1::EntryV1 {
+        authority_observer
+            .precharge_structural_equality(stored_payload.len(), reconstructed_payload.len())?;
+        // This final root-byte comparison is a second read, separate from the
+        // complete typed-root equality above.
+        authority_observer.precharge_structural_equality(
+            stored.root.canonical_bytes().len(),
+            reconstructed.root.canonical_bytes().len(),
+        )?;
+    }
     if stored_payload != reconstructed_payload
         || stored.root.canonical_bytes() != reconstructed.root.canonical_bytes()
     {
         return Err(I1Error::ReconstructionMismatch);
     }
-    stored.root.validate_observed(authority_observer)
+    stored.root.validate_for_observed(mode, authority_observer)
 }
 
 #[cfg(test)]
@@ -2636,6 +3069,130 @@ mod tests {
         }
         publish_v4(&mut module);
         (module, first, second)
+    }
+
+    #[test]
+    fn initializer_entry_predecessor_roots_are_unconditional_and_mode_strict() {
+        let (module, first, second) = shared_protocol_fixture(false);
+        let source = sources(&module, &[(first, 1), (second, 2)]);
+        let observer = AuthorityObservationV1::disabled();
+        let baseline = derive_shadow(&module, &source).unwrap();
+        let selected = derive_shadow_with_order_selected_observed(
+            &module,
+            &source,
+            I1Limits::default(),
+            TraversalOrder::Forward,
+            EntryDerivationModeV1::EntryV1,
+            &observer,
+        )
+        .unwrap();
+        assert!(baseline.initializer_entries.is_none());
+        assert!(
+            selected
+                .initializer_entries
+                .as_ref()
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+        assert_ne!(
+            baseline.root.canonical_bytes(),
+            selected.root.canonical_bytes()
+        );
+        assert_eq!(selected.root.mode(), EntryDerivationModeV1::EntryV1);
+        assert!(selected.root.validate_observed(&observer).is_err());
+        assert!(
+            baseline
+                .root
+                .validate_for_observed(EntryDerivationModeV1::EntryV1, &observer)
+                .is_err()
+        );
+        independently_reconstruct_selected_observed(
+            &module,
+            &source,
+            &selected,
+            EntryDerivationModeV1::EntryV1,
+            &observer,
+        )
+        .unwrap();
+        assert!(independently_reconstruct(&module, &source, &selected).is_err());
+        let old_payload = canonical_shadow_payload(
+            &baseline.semantic,
+            &baseline.owners,
+            &baseline.relations,
+            &baseline.definition_usage,
+            &baseline.capture_contracts,
+            &baseline.recursive_current,
+        )
+        .unwrap();
+        let old_root = StableShadowAuthorityIdentityV1::mint(
+            &mut I1Session::new(I1Limits::default()),
+            old_payload,
+        )
+        .unwrap();
+        assert_eq!(old_root.canonical_bytes(), baseline.root.canonical_bytes());
+        let traversal = i2b_candidate_origin::derive_origin_replay(&module, &selected).unwrap();
+        let ordinary =
+            i2b_candidate_origin::derive_ordinary_origin_replay(&module, &selected).unwrap();
+        let b = i2b_subject_requirement::derive_subject_requirements_selected_observed(
+            &module,
+            &selected,
+            &traversal,
+            &ordinary,
+            EntryDerivationModeV1::EntryV1,
+            &observer,
+        )
+        .unwrap();
+        assert!(b.initializer_requirements.is_empty());
+        assert_eq!(b.root.mode(), EntryDerivationModeV1::EntryV1);
+        let c = i2b_candidate_protocol_meet::derive_candidate_protocol_meets_selected_observed(
+            &module,
+            &selected,
+            &traversal,
+            &ordinary,
+            &b,
+            EntryDerivationModeV1::EntryV1,
+            &observer,
+        )
+        .unwrap();
+        i2b_candidate_protocol_meet::independently_reconstruct_native_candidate_protocol_meets_selected_observed(&module, &selected, &traversal, &ordinary, &b, &c, EntryDerivationModeV1::EntryV1, &observer).unwrap();
+        assert!(
+            i2b_candidate_protocol_meet::derive_candidate_protocol_meets(
+                &module, &selected, &traversal, &ordinary, &b
+            )
+            .is_err()
+        );
+        assert!(
+            i2b_subject_requirement::derive_subject_requirements_selected_observed(
+                &module,
+                &baseline,
+                &traversal,
+                &ordinary,
+                EntryDerivationModeV1::EntryV1,
+                &observer
+            )
+            .is_err()
+        );
+        let mut mixed = b.clone();
+        mixed.root = SubjectRequirementRootV1::Baseline(
+            StablePrivateSubjectRequirementDerivationIdentityV1::mint(
+                &mut I1Session::new(I1Limits::default()),
+                vec![],
+            )
+            .unwrap(),
+        );
+        assert!(
+            i2b_candidate_protocol_meet::derive_candidate_protocol_meets_selected_observed(
+                &module,
+                &selected,
+                &traversal,
+                &ordinary,
+                &mixed,
+                EntryDerivationModeV1::EntryV1,
+                &observer
+            )
+            .is_err()
+        );
     }
 
     pub(super) fn curry_fixture(recursive: bool, capture_count: usize) -> (MonoCatModule, DefId) {
@@ -3022,8 +3579,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn generated_owner_chain_is_grounded_without_v4_protocol_authority() {
+    pub(super) fn generated_owner_chain_fixture(repeated_owner_site: bool) -> MonoCatModule {
         let mut graph = MonoCatGraph::new();
         let leaf_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let inner_site = graph.add_node(
@@ -3040,13 +3596,24 @@ mod tests {
             },
             SourceAnchor::Synthetic,
         );
+        let owner_root = if repeated_owner_site {
+            graph.add_node(
+                MonoCatNode::CatFanout {
+                    left: outer_site,
+                    right: outer_site,
+                },
+                SourceAnchor::Synthetic,
+            )
+        } else {
+            outer_site
+        };
         let mut module = MonoCatModule::new(graph);
         let owner = add_definition(
             &mut module,
             "owner",
             DefinitionKind::Function,
             1,
-            outer_site,
+            owner_root,
         );
         let inner = add_definition(&mut module, "inner", DefinitionKind::Closure, 1, inner_site);
         let leaf = add_definition(&mut module, "leaf", DefinitionKind::Closure, 1, leaf_root);
@@ -3081,15 +3648,26 @@ mod tests {
             .callable_signatures
             .objects
             .push(SemanticObject::Callable(inner_protocol));
+        let owner_output = if repeated_owner_site {
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Product(smallvec![
+                    inner_callable,
+                    inner_callable
+                ]))
+        } else {
+            inner_callable
+        };
         let owner_protocol = module.callable_signatures.declare(CallableEntrySignature {
             domain: i64_object,
-            codomain: inner_callable,
+            codomain: owner_output,
             parameter_ownership: OwnershipConvention::Consumed,
             result_ownership: OwnershipConvention::Produced,
             effects: module.callable_signatures.pure_effects,
         });
         for (definition, protocol, output) in [
-            (owner, owner_protocol, inner_callable),
+            (owner, owner_protocol, owner_output),
             (inner, inner_protocol, leaf_callable),
             (leaf, leaf_protocol, i64_object),
         ] {
@@ -3104,7 +3682,20 @@ mod tests {
             source: i64_object,
             target: leaf_callable,
         });
+        module.node_semantic_signatures[owner_root] = Some(SemanticMorphismSignature {
+            source: i64_object,
+            target: owner_output,
+        });
         publish_v4(&mut module);
+        module
+    }
+
+    #[test]
+    fn generated_owner_chain_is_grounded_without_v4_protocol_authority() {
+        let module = generated_owner_chain_fixture(false);
+        let owner = DefId::new(0);
+        let leaf = DefId::new(2);
+        let leaf_protocol = module.callable_signatures.by_definition[leaf].unwrap();
         let shadow = derive_shadow(&module, &sources(&module, &[(owner, 1)])).unwrap();
         assert_eq!(shadow.owners.len(), 3);
         let leaf_owner = shadow.owners[&leaf].canonical_bytes();
@@ -3485,6 +4076,30 @@ mod tests {
     }
 
     #[test]
+    fn canonical_bytes_include_the_identity_domain_once_before_payload() {
+        let payload = vec![0, 1, 255];
+        let mut session = I1Session::new(I1Limits::default());
+        let object = StableSemanticObjectIdentityV1::mint(&mut session, payload.clone()).unwrap();
+        let protocol =
+            CallableSemanticProtocolIdentity::mint(&mut session, payload.clone()).unwrap();
+        assert_ne!(object.canonical_bytes(), protocol.canonical_bytes());
+        for (domain, identity) in [
+            (StableSemanticObjectIdentityV1::DOMAIN, &object.0),
+            (CallableSemanticProtocolIdentity::DOMAIN, &protocol.0),
+        ] {
+            let expected = [domain, payload.as_slice()].concat();
+            assert_eq!(identity.canonical_bytes(), expected.as_slice());
+            // Preserve the existing repeated domain participation in the digest.
+            assert_eq!(identity.digest, stable_digest(domain, &expected));
+            let mut framed = Vec::new();
+            write_bytes(&mut framed, identity.canonical_bytes()).unwrap();
+            assert_eq!(&framed[..8], &(expected.len() as u64).to_le_bytes());
+            assert_eq!(&framed[8..], expected.as_slice());
+        }
+        // Digest collision rejection remains a separate forced-collision control.
+    }
+
+    #[test]
     fn full_bytes_close_digest_collisions_and_tamper() {
         for domain in [
             StableSemanticObjectIdentityV1::DOMAIN,
@@ -3611,7 +4226,7 @@ mod tests {
                 let sources = sources(&module, &[(first, 1), (second, 2)]);
                 let mut shadow = derive_shadow(&module, &sources).unwrap();
                 independently_reconstruct(&module, &sources, &shadow).unwrap();
-                shadow.root.0.corrupt_first_byte_for_test();
+                shadow.root.corrupt_first_byte_for_test();
                 assert_eq!(
                     independently_reconstruct(&module, &sources, &shadow),
                     Err(I1Error::ReconstructionMismatch)
@@ -3880,7 +4495,7 @@ mod tests {
         (module, owner)
     }
 
-    fn static_reference_origin_fixture() -> (MonoCatModule, DefId, DefId) {
+    pub(super) fn static_reference_origin_fixture() -> (MonoCatModule, DefId, DefId) {
         let mut graph = MonoCatGraph::new();
         let helper_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let static_reference = graph.add_node(
@@ -5917,7 +6532,7 @@ mod tests {
         );
 
         let mut wrong_root = requirements.clone();
-        wrong_root.root.0.corrupt_first_byte_for_test();
+        wrong_root.root.corrupt_first_byte_for_test();
         assert_eq!(
             i2b_subject_requirement::independently_reconstruct_subject_requirements(
                 &module,
@@ -6129,7 +6744,7 @@ mod tests {
                     &requirements,
                 )
                 .unwrap();
-                requirements.root.0.corrupt_first_byte_for_test();
+                requirements.root.corrupt_first_byte_for_test();
                 assert_eq!(
                     i2b_subject_requirement::independently_reconstruct_subject_requirements(
                         &module,

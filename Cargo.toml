@@ -3,6 +3,10 @@ name = "Loom"
 version = "0.1.0"
 edition = "2024"
 
+# Recognize Kani's verification-only cfg without enabling it in native builds.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [features]
 default = []
 categorical-egraph-pilot = []

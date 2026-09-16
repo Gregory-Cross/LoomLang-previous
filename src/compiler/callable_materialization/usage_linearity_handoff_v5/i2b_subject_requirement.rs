@@ -263,13 +263,23 @@ pub(super) struct TraversalProtocolProjectionV1 {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct InitializerEntryRequirementV1 {
+    pub(super) definition: DefId,
+    pub(super) declaration: StableInitializerEntryDeclarationIdentityV1,
+    pub(super) parameter_profile: StableSemanticParameterUsageProfileIdentityV1,
+    pub(super) result_mode: StableSemanticResultUsageModeIdentityV1,
+    pub(super) identity: StableInitializerEntryRequirementIdentityV1,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PrivateSubjectRequirementDerivationV1 {
     pub(super) requirements: Box<[CandidateSubjectRequirementV1]>,
+    pub(super) initializer_requirements: Box<[InitializerEntryRequirementV1]>,
     pub(super) origin_bindings: Box<[OriginRequirementBindingV1]>,
     pub(super) projections: Box<[TraversalProtocolProjectionV1]>,
     pub(super) traversal_replay_root: StableCandidateOriginReplayIdentityV1,
     pub(super) ordinary_replay_root: StableOrdinaryOriginReplayIdentityV1,
-    pub(super) root: StablePrivateSubjectRequirementDerivationIdentityV1,
+    pub(super) root: SubjectRequirementRootV1,
     pub(super) readiness: I2bSubjectReadiness,
 }
 
@@ -854,10 +864,36 @@ fn derive_requirements_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Vec<CandidateSubjectRequirementV1>, I2bSubjectError> {
+    derive_requirements_selected_observed(
+        module,
+        shadow,
+        session,
+        budget,
+        order,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn derive_requirements_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bSubjectBudget,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<CandidateSubjectRequirementV1>, I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut requirements = Vec::new();
     for definition in ordered(module.definitions.keys().collect(), order) {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        if mode == EntryDerivationModeV1::EntryV1 {
+            match module.definitions[definition].kind {
+                DefinitionKind::GlobalInitializer => continue,
+                DefinitionKind::Function | DefinitionKind::Closure => {}
+            }
+        }
         let local = module
             .callable_signatures
             .by_definition
@@ -1527,6 +1563,105 @@ fn canonical_derivation_payload_observed(
     Ok(payload)
 }
 
+fn append_initializer_requirements_observed(
+    payload: &mut Vec<u8>,
+    requirements: &[InitializerEntryRequirementV1],
+    observer: &AuthorityObservationV1,
+) -> Result<(), I2bSubjectError> {
+    write_len_observed(payload, requirements.len(), observer)?;
+    for requirement in requirements {
+        observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        write_bytes_observed(payload, requirement.identity.canonical_bytes(), observer)?;
+    }
+    Ok(())
+}
+
+pub(super) fn initializer_requirement_bytes(
+    requirements: &[InitializerEntryRequirementV1],
+) -> Result<usize, I1Error> {
+    requirements
+        .iter()
+        .try_fold(0usize, |mut total, requirement| {
+            for bytes in [
+                requirement.declaration.canonical_bytes(),
+                requirement.parameter_profile.canonical_bytes(),
+                requirement.result_mode.canonical_bytes(),
+                requirement.identity.canonical_bytes(),
+            ] {
+                total = total
+                    .checked_add(bytes.len())
+                    .ok_or(I1Error::CanonicalLengthOverflow)?;
+            }
+            Ok(total)
+        })
+}
+
+fn derive_initializer_requirements_observed(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bSubjectBudget,
+    observer: &AuthorityObservationV1,
+) -> Result<Box<[InitializerEntryRequirementV1]>, I2bSubjectError> {
+    let authority = shadow
+        .initializer_entries
+        .as_ref()
+        .ok_or(I1Error::EntryDerivationModeMismatch)?;
+    observer.charge(AuthorityWorkV1::RecordReservation, authority.entries.len())?;
+    let mut requirements = Vec::with_capacity(authority.entries.len());
+    for entry in authority.entries.iter() {
+        observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        budget.requirement()?;
+        let mut payload = Vec::new();
+        write_bytes_observed(&mut payload, entry.declaration.canonical_bytes(), observer)?;
+        write_bytes_observed(
+            &mut payload,
+            entry.parameter_profile.canonical_bytes(),
+            observer,
+        )?;
+        write_bytes_observed(&mut payload, entry.result_mode.canonical_bytes(), observer)?;
+        budget.canonical_bytes(
+            StableInitializerEntryRequirementIdentityV1::DOMAIN
+                .len()
+                .checked_add(payload.len())
+                .ok_or(I2bSubjectError::CanonicalLengthOverflow)?,
+        )?;
+        let identity = StableInitializerEntryRequirementIdentityV1::mint(session, payload)?;
+        requirements.push(InitializerEntryRequirementV1 {
+            definition: entry.definition,
+            declaration: observer.clone_source_canonical(
+                &entry.declaration,
+                entry.declaration.canonical_bytes().len(),
+            )?,
+            parameter_profile: observer.clone_source_canonical(
+                &entry.parameter_profile,
+                entry.parameter_profile.canonical_bytes().len(),
+            )?,
+            result_mode: observer.clone_source_canonical(
+                &entry.result_mode,
+                entry.result_mode.canonical_bytes().len(),
+            )?,
+            identity,
+        });
+    }
+    observer.charge(AuthorityWorkV1::Ordering, requirements.len())?;
+    observer.charge(AuthorityWorkV1::RecordReservation, requirements.len())?;
+    let bytes = initializer_requirement_bytes(&requirements)?;
+    let bound = bytes
+        .checked_mul(requirements.len())
+        .ok_or(I1Error::CanonicalLengthOverflow)?;
+    observer.precharge_canonical_ordering_comparison(bound, bound)?;
+    requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+    for pair in requirements.windows(2) {
+        if observer.compare_bytes(
+            pair[0].identity.canonical_bytes(),
+            pair[1].identity.canonical_bytes(),
+        )? {
+            return Err(I2bSubjectError::DuplicateSubjectRequirement);
+        }
+    }
+    Ok(requirements.into_boxed_slice())
+}
+
 fn derive_with_order(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -1556,17 +1691,57 @@ fn derive_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
+    derive_with_order_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        limits,
+        order,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn derive_with_order_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    limits: I2bSubjectLimits,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    if shadow.root.mode() != mode
+        || shadow.initializer_entries.is_some() != (mode == EntryDerivationModeV1::EntryV1)
+    {
+        return Err(I1Error::EntryDerivationModeMismatch.into());
+    }
+    if mode == EntryDerivationModeV1::EntryV1 {
+        validate_initializer_entries_observed(module, shadow, mode, authority_observer)?;
+    }
     let mut session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bSubjectBudget::new(limits);
-    let requirements = derive_requirements_observed(
+    let requirements = derive_requirements_selected_observed(
         module,
         shadow,
         &mut session,
         &mut budget,
         order,
+        mode,
         authority_observer,
     )?;
+    let initializer_requirements = match mode {
+        EntryDerivationModeV1::Baseline => Box::new([]) as Box<[InitializerEntryRequirementV1]>,
+        EntryDerivationModeV1::EntryV1 => derive_initializer_requirements_observed(
+            shadow,
+            &mut session,
+            &mut budget,
+            authority_observer,
+        )?,
+    };
     let origin_bindings = derive_origin_bindings_observed(
         traversal,
         ordinary,
@@ -1581,7 +1756,7 @@ fn derive_with_order_observed(
         &mut budget,
         authority_observer,
     )?;
-    let payload = canonical_derivation_payload_observed(
+    let mut payload = canonical_derivation_payload_observed(
         &requirements,
         &origin_bindings,
         &projections,
@@ -1589,16 +1764,22 @@ fn derive_with_order_observed(
         &ordinary.root,
         authority_observer,
     )?;
-    budget.canonical_bytes(
-        StablePrivateSubjectRequirementDerivationIdentityV1::DOMAIN.len() + payload.len(),
-    )?;
-    let root = StablePrivateSubjectRequirementDerivationIdentityV1::mint(&mut session, payload)?;
+    if mode == EntryDerivationModeV1::EntryV1 {
+        append_initializer_requirements_observed(
+            &mut payload,
+            &initializer_requirements,
+            authority_observer,
+        )?;
+    }
+    budget.canonical_bytes(SubjectRequirementRootV1::domain(mode).len() + payload.len())?;
+    let root = SubjectRequirementRootV1::mint_selected(&mut session, payload, mode)?;
     let traversal_replay_root = authority_observer
         .clone_retained_canonical(&traversal.root, traversal.root.canonical_bytes().len())?;
     let ordinary_replay_root = authority_observer
         .clone_retained_canonical(&ordinary.root, ordinary.root.canonical_bytes().len())?;
     Ok(PrivateSubjectRequirementDerivationV1 {
         requirements: requirements.into_boxed_slice(),
+        initializer_requirements,
         origin_bindings: origin_bindings.into_boxed_slice(),
         projections: projections.into_boxed_slice(),
         traversal_replay_root,
@@ -1643,6 +1824,27 @@ pub(super) fn derive_subject_requirements_observed(
     )
 }
 
+pub(super) fn derive_subject_requirements_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    mode: EntryDerivationModeV1,
+    observer: &AuthorityObservationV1,
+) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
+    observer.charge(AuthorityWorkV1::Operation, 1)?;
+    derive_with_order_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        I2bSubjectLimits::default(),
+        TraversalOrder::Forward,
+        mode,
+        observer,
+    )
+}
+
 pub(super) fn independently_reconstruct_subject_requirements(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -1669,14 +1871,38 @@ pub(super) fn independently_reconstruct_subject_requirements_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bSubjectError> {
+    independently_reconstruct_subject_requirements_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        stored,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+pub(super) fn independently_reconstruct_subject_requirements_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    stored: &PrivateSubjectRequirementDerivationV1,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_with_order_observed(
+    if stored.root.mode() != mode {
+        return Err(I1Error::EntryDerivationModeMismatch.into());
+    }
+    let reconstructed = derive_with_order_selected_observed(
         module,
         shadow,
         traversal,
         ordinary,
         I2bSubjectLimits::default(),
         TraversalOrder::Reverse,
+        mode,
         authority_observer,
     )?;
     authority_observer.precharge_structural_equality(
@@ -1684,6 +1910,15 @@ pub(super) fn independently_reconstruct_subject_requirements_observed(
         reconstructed.readiness.canonical_bytes,
     )?;
     if stored.requirements != reconstructed.requirements {
+        return Err(I2bSubjectError::RequirementReconstructionMismatch);
+    }
+    if mode == EntryDerivationModeV1::EntryV1 {
+        authority_observer.precharge_structural_equality(
+            initializer_requirement_bytes(&stored.initializer_requirements)?,
+            initializer_requirement_bytes(&reconstructed.initializer_requirements)?,
+        )?;
+    }
+    if stored.initializer_requirements != reconstructed.initializer_requirements {
         return Err(I2bSubjectError::RequirementReconstructionMismatch);
     }
     if stored.origin_bindings != reconstructed.origin_bindings {
@@ -1701,24 +1936,55 @@ pub(super) fn independently_reconstruct_subject_requirements_observed(
     {
         return Err(I2bSubjectError::RootReconstructionMismatch);
     }
-    if canonical_derivation_payload_observed(
+    let mut stored_payload = canonical_derivation_payload_observed(
         &stored.requirements,
         &stored.origin_bindings,
         &stored.projections,
         &stored.traversal_replay_root,
         &stored.ordinary_replay_root,
         authority_observer,
-    )? != canonical_derivation_payload_observed(
+    )?;
+    let mut reconstructed_payload = canonical_derivation_payload_observed(
         &reconstructed.requirements,
         &reconstructed.origin_bindings,
         &reconstructed.projections,
         &reconstructed.traversal_replay_root,
         &reconstructed.ordinary_replay_root,
         authority_observer,
-    )? {
+    )?;
+    if mode == EntryDerivationModeV1::EntryV1 {
+        append_initializer_requirements_observed(
+            &mut stored_payload,
+            &stored.initializer_requirements,
+            authority_observer,
+        )?;
+        append_initializer_requirements_observed(
+            &mut reconstructed_payload,
+            &reconstructed.initializer_requirements,
+            authority_observer,
+        )?;
+        authority_observer
+            .precharge_structural_equality(stored_payload.len(), reconstructed_payload.len())?;
+    }
+    if stored_payload != reconstructed_payload {
         return Err(I2bSubjectError::ReconstructionMismatch);
     }
-    stored.root.validate_observed(authority_observer)?;
+    stored
+        .root
+        .validate_for_observed(mode, authority_observer)?;
+    for requirement in stored.initializer_requirements.iter() {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        requirement
+            .declaration
+            .validate_observed(authority_observer)?;
+        requirement
+            .parameter_profile
+            .validate_observed(authority_observer)?;
+        requirement
+            .result_mode
+            .validate_observed(authority_observer)?;
+        requirement.identity.validate_observed(authority_observer)?;
+    }
     for requirement in stored.requirements.iter() {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         requirement

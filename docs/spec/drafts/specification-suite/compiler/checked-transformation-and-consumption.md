@@ -163,3 +163,137 @@ refinement changes the query or uncovers missing premises, the changed claim
 remains open until its required justification is obtained. Interruption and a
 valid-but-insufficient result do not mean refutation. Keeping these outcomes
 separate permits useful acquisition rather than premature rejection or trust.
+
+## 8. Change storage without changing permitted use
+
+The proposed imported collection operation has a mathematical interpretation
+and a separately established executable resource contract. First classify a use
+as move, borrow or permitted duplication. Only then choose stack, region, unique
+heap or shared backing. Choosing RC does not grant another usable owner of a
+nonduplicable capture, and an escaping unique closure needs surviving storage
+without necessarily needing RC. These are realization questions under the
+existing usage/representation owners, not additional CM authority.
+
+For a uniqueness-guided candidate, compare unique input with a retained-alias
+case. Reuse may be valid for the first; the second must leave the alias's required
+observations unchanged. A candidate that happens to return the right new value
+while changing that alias fails correspondence. Likewise, reclaiming a region's
+bytes is not discharging a nested owned resource. A failed partial construction
+releases only obligations actually acquired; it publishes no incomplete value
+and cannot restore an already transferred owner by assertion.
+
+An illustrative relation `ρ(semantic state, physical state)` can organize such
+obligations. Existence of one matching implementation path is insufficient:
+the advertised execution guarantee covers every implementation behavior admitted
+by its policy, with the required observations, failure, divergence, lifetime and
+cleanup relation. Progress or eventual discharge requires its own premises.
+No single existential successful-step diagram proves all those properties.
+
+The September 12 Draft10 reassessment makes the quantifier failure concrete:
+if the source only returns 0 but the implementation can return either 0 or 1,
+a matching good path exists and the extra behavior still violates refinement.
+Under the owning environment/resource assumptions, the intended schema is
+`ObservedBehaviors(implementation) ⊆ AllowedBehaviors(specification)`.
+This is explanatory notation, not newly adopted operational semantics. Its
+observations include the required exits, effects, interference and cleanup.
+[CompCert's behavior development](https://compcert.org/doc/html/compcert.common.Behaviors.html)
+is a formal precedent, not permission to import C's undefined-behavior policy.
+A finite-step simulation also needs to exclude endless silent stuttering when
+termination is required, for example through a justified decreasing measure.
+Concurrent progress uses the contract's actual fairness assumptions, not ones
+invented to make a proof pass.
+
+A consuming traversal illustrates the intermediate-state obligation. After one
+A child has become a B child, the frame owns produced B and remaining A, not a
+whole object of either type. A later callback failure discharges the obligations
+actually retained or transferred under their separate contracts. Reconstructing
+a tree mathematically cannot restore consumed ownership or erase a failed exit.
+The structural lesson's fold-context law therefore does not itself authorize an
+in-place traversal, worklist allocation or reordered callback execution.
+
+An explicitly selected Lean FFI realization has its own ownership/ABI and module
+lifetime; it is not a fallback inferred from the mathematical function type.
+The [Lean/MM companion](../../../../research/recovery/lean-import-and-memory-contracts.md#memory-realization)
+keeps transitive escape, initialization failure, count bounds and stack-safe
+destruction as separate discriminators. None is claimed implemented here.
+
+The target already supplies a native convergence point: `TARGET-LIR-004–006`
+keeps JIT and AOT on validated backend-legal authority, sharing lowering where
+useful while retaining target/runtime, code lifetime, linking, status and cleanup
+differences. This preserves the historical shared-lowering insight without
+restoring direct PCG backend access, requiring identical emitted bytes, or
+bypassing the production stop in the implementation baseline.
+
+## 9. A blocked construction can have a precise mathematical reason
+
+Draft10 distinguishes invalid input, unsupported method, insufficient evidence
+or resources, and a proved obstruction to the exact requested construction.
+Only the last is negative mathematical evidence. For example, a requested metric
+completion preserving an edge of length 10 and a fixed alternate path of total
+length 2 cannot satisfy the triangle inequality. The obstruction belongs to
+those fixed relationships, not to every representation of the original problem.
+Removing a supporting edge invalidates that obstruction without proving that a
+completion now exists. An unsupported Lean constructor or exhausted normalization
+budget likewise does not prove that no sound interpretation is possible.
+Retain the exact request and support when reusing a negative result; this does
+not create a new public outcome variant or change the existing compiler gates.
+
+## 10. Refine the evidence needed by the actual decision
+
+A proposed exact-real consumer makes the existing path explicit: bind one exact
+subject and request, obtain a sound observation from an applicable producer,
+and use only the conclusion the receiving operation needs. A minimization prune
+may follow from separated lower/upper enclosures. If those enclosures overlap,
+that test is inconclusive; a separately established symbolic inequality,
+dominance relation or exact equality may still decide the branch. One-optimum
+search and all-optima enumeration keep different tie obligations. An exact
+request is never silently replaced by an epsilon result.
+
+The observation remains bound to the semantic subject across refinement.
+Continued-fraction digit commitment changes residual coordinates, so monotonicity
+is checked on the transported whole-real enclosure, including orientation,
+endpoints and poles—not by comparing raw tail intervals. Equality, floor at an
+integer boundary or a requested digit can remain undetermined even while
+approximation makes progress. Division-domain failure, unsupported evidence and
+resource interruption remain separate outcomes.
+
+A first exact reference kernel can remain deliberately smaller than a complete
+Gosper/Collins engine. For a nonempty closed rational interval `[l,u]` with
+`l<=u` and
+`M(t)=(a t+b)/(c t+d)`, require the two endpoint denominators to have the same
+nonzero sign. Evaluating and ordering the endpoints then encloses the whole value,
+and exact arithmetic checks
+
+    |M(u)-M(l)| = |a d-b c| (u-l) / |(c l+d)(c u+d)|.
+
+Thus `M(t)=1+1/t` maps `[5/3,5/2]` to `[7/5,8/5]` with width `1/5`, while
+`1/t` on `[-1,1]` is rejected rather than bounded by sorted endpoint values.
+This rule is intentionally incomplete for open endpoints. The valid domain
+`[0,1)` of `1/(1-t)` approaches a pole only at its excluded endpoint, so the
+closed-interval kernel reports not established, not undefined; an included pole
+is domain failure. A general observation must preserve endpoint inclusion,
+orientation and possible unbounded images. It also rejects empty topological
+domains: when `l=u`, only the interval including that point is nonempty.
+
+A shared expression DAG can preserve correlations. For `x-x`, independent
+symbolic evidence may establish zero while interval subtraction remains wide.
+Sharing a cache is an optimization, not an equality proof or ownership
+permission; eviction and recomputation may change work but not the subject or
+fixed resource/status semantics. Sound observations also do not establish that
+the policy choosing refinements is fair or productive.
+
+Unrestricted coefficients and rational endpoints need arbitrary-precision
+numeric payloads. Operational work and retained-memory meters are a different
+object: they may use checked bounded counters and fixed allowances, reporting
+explicit interruption on exhaustion. A mathematical cost estimate separately
+states its numeric domain; neither kind of meter silently changes the exact
+numeric subject.
+
+The useful diagnostic names what is missing—numeric precision, structural or
+feasibility coverage, witness reconstruction, or domain/authority evidence—and
+can route an optional heuristic to a justified next check. Existing evidence
+portfolio and controller contracts suffice; no new production service follows.
+The [Draft13 research companion](../../../../research/recovery/structural-dispatch-boundaries-and-refinable-reals.md)
+keeps these proposals with their W7-REAL destination and standalone experiment
+status. `TARGET-CORE-005` remains an explicit language target; the proposed
+Collins-style protocol is not claimed implemented or adopted.

@@ -11,6 +11,38 @@ each bind their own exact subjects. The diagnostic does not reopen R1-CLOSE.
 Historical all-pass tables below describe their named September 7 checkpoints,
 not the current dirty source or its known legacy compatibility-manifest failure.
 
+## Current continuation: accepted baseline and initializer successor
+
+The [live roadmap](../roadmaps/LOOM_NEAR_TERM_EXECUTION_STATUS.md) is the current
+work queue. The [early initializer increment](LOOM_EARLY_INITIALIZER_ENTRY_2026-09-12.md)
+adds a sealed borrowed local view, not an I2-P successor or production transition.
+The [EI33 installation](LOOM_EI33_BASELINE_RESERVATION_INSTALLATION.md) is accepted
+on its exact source; EI22's EA owner completion is already recorded. Next use the
+[EI34 profile/resource rebase](LOOM_EI34_INITIALIZER_PROFILE_RESOURCE_REBASE.md)
+and [successor proposal](LOOM_INITIALIZER_ENTRY_ENCODING_PROPOSAL_2026-09-12.md).
+The supplied EI34 reviews select the initializer profile, component-bound scope
+and consumer/canonical successor together. [EI35](LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md)
+implements that private successor with pre-execution component-bound closure.
+Three actual source cases prepare; two retain a separately localized A ordinary
+closure-body flow blocker. Review this changed source and its exact results
+separately; this is not capacity acceptance or a public cutover. No unchanged
+baseline census redesign, repeated EA act or quota change is required.
+The [external Verus pilot](LOOM_VERUS_CHARGE_PILOT_2026-09-12.md) proves
+only the extracted charge kernel under named upstream assumptions. It does not
+replace current constructor, caller, observer, or capacity checks.
+
+The [append follow-through](LOOM_VERUS_APPEND_AND_OBSERVER_2026-09-12.md) extends
+the external proof to one exact caller and adds three integrated observer tests;
+87 unique default-profile tests pass, with one manual ignore. The
+[initializer bound account](LOOM_INITIALIZER_PRECONSTRUCTION_BOUND_2026-09-12.md)
+retains historical source-derived counts and limitations. The current baseline
+composition supersedes that old global-bound work order; only the initializer
+successor's new populations and exact applicability are implemented in EI35
+and remain subject to source-bound review.
+
+These later source-bound increments do not move the historical acceptance or
+full-suite receipts below onto newer source. V4/UL and existing stop rules remain.
+
 ## September 12 bounded capacity decomposition (default edit profile)
 
 The test-only `i2p_capacity_diagnostic.rs` executes the real private

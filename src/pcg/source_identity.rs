@@ -336,6 +336,12 @@ pub struct SourceCompilationIdentityContextV1 {
 }
 
 impl SourceCompilationIdentityContextV1 {
+    /// Private preparatory acquisition: stored extents, without reconstruction
+    /// or exposing source-context identities. The caller accounts for the query.
+    pub(crate) fn acquisition_extents(&self) -> [usize; 2] {
+        [self.imports.len(), self.unit_identities.len()]
+    }
+
     pub fn new(
         namespace_segments: Vec<String>,
         entry_unit: Vec<String>,

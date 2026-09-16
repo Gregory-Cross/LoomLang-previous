@@ -6,7 +6,7 @@
     "Clone of admitted source"
   ],
   "inventory": {
-    "phase_sha256": "2ec57f0370b0a0a2a7d83f3f69cccd0f1259e82f65420019f95aab4ec2c5fa44",
+    "phase_sha256": "f0ed065b5a63d9a130627982417b0dc79942fd8f592af0d0132cbf31e91e05a3",
     "capability_blocks": [
       [
         "src/compiler/callable_materialization.rs",
@@ -40,6 +40,14 @@
       ]
     ],
     "capability_references": [
+      [
+        "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_capacity_diagnostic.rs",
+        "crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),"
+      ],
+      [
+        "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_dimension_acquisition.rs",
+        "crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),"
+      ],
       [
         "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs",
         "crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),"

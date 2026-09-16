@@ -4,6 +4,41 @@ Descriptive planning view, not a replacement roadmap or permission to implement.
 
 ## Comparison view
 
+The September 12 Draft10 continuation adds consumer-specific constructions,
+not transitions in the implemented compiler. The
+[current recovery account](../../../research/recovery/recovery-to-target-design.md)
+distinguishes fixed-claim evidence transformation, answer transport, execution
+refinement and auxiliary indexes. A checked finite quotient, ordered context
+summary, exact separator or filtered reduction can supply a particular useful
+result; none supplies universal equivalence or a mandatory graph representation.
+The Lean substitution experiment and evidence-portfolio proposal reuse the
+existing interpretation, authorization and lifetime boundaries. Historical
+T01–T07 observations and generic/native convergence below retain their subjects.
+No research experiment is added to the Foundation/W2 path, and no CM/EA/V5
+completion follows from the new mathematical examples.
+
+The selected Draft9 continuation is informative target/research integration.
+The [Lean/MM crosswalk](../../../research/recovery/lean-import-and-memory-contracts.md#next-experiment)
+records what belongs where and when. Exact imported terms, receiver-bound model
+selection and dependency-closed correspondence extend the model lessons; the
+first authentic Lean experiment remains separately selected W4 work. Rich
+retention is not a new Foundation or W2-PREVIEW prerequisite.
+
+RC-461/500 converges with `TARGET-GEN-003–004` and G-01–G-05's exact substitutions,
+private recursive reservations and atomic publication. RC-501 converges with
+`TARGET-LIR-004–006`'s validated shared native lowering and distinct JIT/AOT
+contracts. These are existing target answers to historical failure modes, not
+current implementation completion. The legacy parser/backend bodies remain
+recovery leads; name fallbacks, phantom-invariant shortcuts and allocation-chosen
+duplication are superseded mechanisms, not compatibility adapters.
+
+Sequence/quotient relations, one-hole contexts, checked evidence simplification,
+minimax merge heights and uniqueness/region experiments have named future
+consumers and discriminators. They add no gate edges. Archive/session/runtime
+memory planes clarify T06 without replacing the sole graph proposal. The
+original T01–T07 observations still describe their recorded baseline, not the
+compiler being checked concurrently with this documentation.
+
 CORE10 clarifies the accepted working CORE9-R1 increment and connects its
 examples to proposed consumer-relative abstractions and checked plans.
 It changes no implementation baseline, target obligation,

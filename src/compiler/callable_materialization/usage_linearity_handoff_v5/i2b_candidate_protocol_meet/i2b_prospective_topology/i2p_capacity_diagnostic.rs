@@ -6,6 +6,7 @@ use std::rc::Weak;
 #[derive(Debug)]
 struct Phase {
     name: &'static str,
+    input_drops_at_entry: usize,
     before: I2paReadinessCountersV1,
     after: Option<(I2paReadinessCountersV1, bool)>,
     functions: [usize; 2],
@@ -28,12 +29,130 @@ struct Pair {
 #[derive(Debug, Default)]
 pub(super) struct PrepareDiagnosticV1 {
     phases: Vec<Phase>,
+    input_drops: Vec<I2paReadinessCountersV1>,
     pairs: Vec<Pair>,
     meter: Option<Weak<RefCell<I2paMeterV1>>>,
     spans: Vec<IndexSpan>,
     stack: Vec<usize>,
     core_spans: Vec<CoreSpan>,
     core_stack: Vec<usize>,
+    seal_spans: Vec<SealSpan>,
+    seal_active: Option<usize>,
+    first_denied: Option<FirstDeniedAuthorization>,
+    pending_comparison: Option<NativeReplayComparison>,
+    native_comparisons: Vec<NativeReplayComparison>,
+    checked_family_intervals: Vec<CheckedFamilyIntervalV1>,
+    checked_family_active: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NativeReplayComparison {
+    operation: &'static str,
+    left: usize,
+    right: usize,
+    operands_before: I2paReadinessCountersV1,
+    entered_after_authorization: Option<I2paReadinessCountersV1>,
+    exited_after_comparison: Option<I2paReadinessCountersV1>,
+}
+
+/// Scalar lifecycle/meter milestones for one independently checked local table.
+/// No family payload, canonical bytes, observer, or semantic authority is retained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CheckedFamilyIntervalV1 {
+    pub(super) phase: usize,
+    pub(super) retained_at: I2paReadinessCountersV1,
+    pub(super) bridge_before: Option<I2paReadinessCountersV1>,
+    pub(super) bridge_after: Option<I2paReadinessCountersV1>,
+    pub(super) encoding_entered: Option<I2paReadinessCountersV1>,
+    pub(super) mint_entered: Option<I2paReadinessCountersV1>,
+    pub(super) dropped_at: Option<I2paReadinessCountersV1>,
+    pub(super) core_equality_entered: Option<I2paReadinessCountersV1>,
+    pub(super) replay_entered: Option<I2paReadinessCountersV1>,
+}
+
+/// Fixed-size scalar evidence, not a retained canonical value or event stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FirstDeniedAuthorization {
+    work: AuthorityWorkV1,
+    amount: usize,
+    failure: AuthorityObservationFailureV1,
+    location: &'static std::panic::Location<'static>,
+    phase: Option<&'static str>,
+    phase_entry_source_bytes: Option<usize>,
+    before: I2paReadinessCountersV1,
+    protected_comparison: Option<NativeReplayComparison>,
+}
+
+/// The owner puts this last, after all six boxed input fields. Drop therefore
+/// observes completed field destruction; it does not count freed heap bytes.
+/// A Weak handle cannot keep the observer, meter or diagnostic alive.
+#[derive(Debug, Default)]
+pub(super) struct FrozenInputsDropSentinelV1(Weak<RefCell<PrepareDiagnosticV1>>);
+
+impl FrozenInputsDropSentinelV1 {
+    pub(super) fn new(diagnostic: Option<&Rc<RefCell<PrepareDiagnosticV1>>>) -> Self {
+        Self(diagnostic.map(Rc::downgrade).unwrap_or_default())
+    }
+}
+
+// Preserve structural equality of uninstrumented input bundles. Instrumented
+// test handles compare by observer identity, not mutable diagnostic contents.
+impl PartialEq for FrozenInputsDropSentinelV1 {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl Eq for FrozenInputsDropSentinelV1 {}
+
+impl Drop for FrozenInputsDropSentinelV1 {
+    fn drop(&mut self) {
+        if let Some(diagnostic) = self.0.upgrade() {
+            let mut diagnostic = diagnostic.borrow_mut();
+            let counters = diagnostic
+                .meter
+                .as_ref()
+                .expect("observed inputs have a meter")
+                .upgrade()
+                .expect("input fields drop before the active meter")
+                .borrow()
+                .snapshot();
+            diagnostic.input_drops.push(counters);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SealRecord {
+    tag: u8,
+    ordinal: usize,
+    bytes: usize,
+    destination_bytes: usize,
+    before: I2paReadinessCountersV1,
+    after: Option<(I2paReadinessCountersV1, usize, bool, bool)>,
+}
+
+#[derive(Clone, Debug)]
+struct SealFamily {
+    tag: u8,
+    records: usize,
+    payload: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+struct SealSpan {
+    role: &'static str,
+    phase: Option<usize>,
+    before: I2paReadinessCountersV1,
+    after: Option<(I2paReadinessCountersV1, bool)>,
+    fields: Option<[usize; 5]>,
+    blockers: Vec<usize>,
+    sorted_blockers: Vec<usize>,
+    families: Vec<SealFamily>,
+    records: Vec<SealRecord>,
+    payload: Option<usize>,
+    mint: Option<(usize, usize, Option<usize>, bool)>,
+    returned: Option<([usize; 5], usize, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,8 +192,173 @@ fn index(kind: DiagnosticScanKindV1) -> usize {
 impl PrepareDiagnosticV1 {
     fn event(&mut self, event: AuthorityDiagnosticEventV1, counters: I2paReadinessCountersV1) {
         match event {
+            AuthorityDiagnosticEventV1::NativeReplayComparisonOperands { left, right } => {
+                assert!(self.pending_comparison.is_none());
+                self.pending_comparison = Some(NativeReplayComparison {
+                    operation: "D native replay comparison",
+                    left,
+                    right,
+                    operands_before: counters,
+                    entered_after_authorization: None,
+                    exited_after_comparison: None,
+                });
+            }
+            AuthorityDiagnosticEventV1::SealSpanEntered(role) => {
+                assert!(
+                    self.seal_active.is_none()
+                        && self.stack.is_empty()
+                        && self.core_stack.is_empty()
+                );
+                self.seal_active = Some(self.seal_spans.len());
+                self.seal_spans.push(SealSpan {
+                    role,
+                    phase: self
+                        .phases
+                        .len()
+                        .checked_sub(1)
+                        .filter(|i| self.phases[*i].after.is_none()),
+                    before: counters,
+                    after: None,
+                    fields: None,
+                    blockers: Vec::new(),
+                    sorted_blockers: Vec::new(),
+                    families: Vec::new(),
+                    records: Vec::new(),
+                    payload: None,
+                    mint: None,
+                    returned: None,
+                });
+            }
+            AuthorityDiagnosticEventV1::SealSpanExited(success) => {
+                let i = self.seal_active.take().expect("sealer entry");
+                assert!(self.seal_spans[i].after.is_none());
+                self.seal_spans[i].after = Some((counters, success));
+            }
+            AuthorityDiagnosticEventV1::SealFields(fields) => {
+                let s = &mut self.seal_spans[self.seal_active.unwrap()];
+                assert!(s.fields.replace(fields).is_none());
+            }
+            AuthorityDiagnosticEventV1::SealBlocker(bytes) => {
+                self.seal_spans[self.seal_active.unwrap()]
+                    .blockers
+                    .push(bytes);
+            }
+            AuthorityDiagnosticEventV1::SealSortedBlocker(bytes) => {
+                self.seal_spans[self.seal_active.unwrap()]
+                    .sorted_blockers
+                    .push(bytes);
+            }
+            AuthorityDiagnosticEventV1::SealFamily { tag, records } => {
+                if let Some(i) = self.seal_active {
+                    self.seal_spans[i].families.push(SealFamily {
+                        tag,
+                        records,
+                        payload: None,
+                    });
+                }
+            }
+            AuthorityDiagnosticEventV1::SealFamilyPayload { tag, bytes } => {
+                if let Some(i) = self.seal_active {
+                    let f = self.seal_spans[i].families.last_mut().unwrap();
+                    assert_eq!(f.tag, tag);
+                    assert!(f.payload.replace(bytes).is_none());
+                }
+            }
+            AuthorityDiagnosticEventV1::SealRecordStarted {
+                tag,
+                record,
+                bytes,
+                destination_bytes,
+            } => {
+                if let Some(i) = self.seal_active {
+                    let s = &mut self.seal_spans[i];
+                    assert!(
+                        s.records
+                            .last()
+                            .is_none_or(|r| r.after.is_some_and(|(_, _, ok, _)| ok))
+                    );
+                    s.records.push(SealRecord {
+                        tag,
+                        ordinal: record,
+                        bytes,
+                        destination_bytes,
+                        before: counters,
+                        after: None,
+                    });
+                }
+            }
+            AuthorityDiagnosticEventV1::SealRecordFinished {
+                destination_bytes,
+                completed,
+                prefix_preserved,
+            } => {
+                if let Some(i) = self.seal_active {
+                    let r = self.seal_spans[i].records.last_mut().unwrap();
+                    assert!(
+                        r.after
+                            .replace((counters, destination_bytes, completed, prefix_preserved))
+                            .is_none()
+                    );
+                }
+            }
+            AuthorityDiagnosticEventV1::SealPayload(bytes) => {
+                assert!(
+                    self.seal_spans[self.seal_active.unwrap()]
+                        .payload
+                        .replace(bytes)
+                        .is_none()
+                );
+            }
+            AuthorityDiagnosticEventV1::WitnessMint {
+                domain_bytes,
+                identity_bytes,
+                previous_bytes,
+                equal,
+            } => {
+                if let Some(i) = self.seal_active {
+                    assert!(
+                        self.seal_spans[i]
+                            .mint
+                            .replace((domain_bytes, identity_bytes, previous_bytes, equal))
+                            .is_none()
+                    );
+                }
+            }
+            AuthorityDiagnosticEventV1::SealReturned {
+                fields,
+                payload_bytes,
+                identity_bytes,
+            } => {
+                assert!(
+                    self.seal_spans[self.seal_active.unwrap()]
+                        .returned
+                        .replace((fields, payload_bytes, identity_bytes))
+                        .is_none()
+                );
+            }
             AuthorityDiagnosticEventV1::CoreSpanEntered { name, builder } => {
+                assert!(self.seal_active.is_none(), "sealer is disjoint from core");
                 assert!(self.stack.is_empty(), "core and index work are disjoint");
+                if let Some(i) = self.checked_family_active {
+                    let interval = &mut self.checked_family_intervals[i];
+                    match name {
+                        "encoding" => {
+                            assert!(interval.encoding_entered.replace(counters).is_none())
+                        }
+                        "mint" => assert!(interval.mint_entered.replace(counters).is_none()),
+                        _ => {}
+                    }
+                } else if name == "core-equality" {
+                    let interval = self
+                        .checked_family_intervals
+                        .last_mut()
+                        .expect("checked family precedes core equality");
+                    assert!(
+                        interval.dropped_at.is_some(),
+                        "family table drops before equality"
+                    );
+                    assert!(interval.core_equality_entered.replace(counters).is_none());
+                }
                 let parent = self.core_stack.last().copied();
                 if let Some(i) = parent {
                     assert!(self.core_spans[i].builder && !builder);
@@ -95,6 +379,10 @@ impl PrepareDiagnosticV1 {
                 self.core_spans[i].after = Some((counters, success));
             }
             AuthorityDiagnosticEventV1::IndexSpanEntered { name, kind } => {
+                assert!(
+                    self.seal_active.is_none(),
+                    "sealer is disjoint from indexes"
+                );
                 assert!(
                     self.core_stack.is_empty(),
                     "core and index work are disjoint"
@@ -157,6 +445,7 @@ impl PrepareDiagnosticV1 {
                 assert!(self.phases.last().is_none_or(|phase| phase.after.is_some()));
                 self.phases.push(Phase {
                     name,
+                    input_drops_at_entry: self.input_drops.len(),
                     before: counters,
                     after: None,
                     functions: [0; 2],
@@ -167,6 +456,7 @@ impl PrepareDiagnosticV1 {
                 });
             }
             AuthorityDiagnosticEventV1::PhaseExited(name, success) => {
+                assert!(self.seal_active.is_none(), "sealer exits even on rejection");
                 assert!(
                     self.stack.is_empty() && self.core_stack.is_empty(),
                     "child intervals exit even on rejection"
@@ -225,6 +515,91 @@ impl PrepareDiagnosticV1 {
         completed: bool,
         counters: I2paReadinessCountersV1,
     ) {
+        if name == "epoch D core families" {
+            if completed {
+                let i = self
+                    .checked_family_active
+                    .take()
+                    .expect("checked family owner entry");
+                assert!(
+                    self.checked_family_intervals[i]
+                        .dropped_at
+                        .replace(counters)
+                        .is_none()
+                );
+            } else {
+                assert!(self.checked_family_active.is_none());
+                let i = self.checked_family_intervals.len();
+                self.checked_family_intervals.push(CheckedFamilyIntervalV1 {
+                    phase: self.phases.len().checked_sub(1).unwrap(),
+                    retained_at: counters,
+                    bridge_before: None,
+                    bridge_after: None,
+                    encoding_entered: None,
+                    mint_entered: None,
+                    dropped_at: None,
+                    core_equality_entered: None,
+                    replay_entered: None,
+                });
+                self.checked_family_active = Some(i);
+            }
+            return;
+        }
+        if name == "D checked-family budget bridge" {
+            let i = self
+                .checked_family_active
+                .expect("checked family retained across bridge");
+            let interval = &mut self.checked_family_intervals[i];
+            if completed {
+                assert!(interval.bridge_before.is_some());
+                assert!(interval.bridge_after.replace(counters).is_none());
+            } else {
+                assert!(interval.dropped_at.is_none());
+                assert!(interval.bridge_before.replace(counters).is_none());
+            }
+            return;
+        }
+        if name == "epoch D replay begins" && !completed {
+            assert!(
+                self.checked_family_active.is_none(),
+                "family table drops before replay"
+            );
+            let interval = self
+                .checked_family_intervals
+                .last_mut()
+                .expect("checked family precedes replay");
+            assert!(interval.dropped_at.is_some());
+            assert!(interval.replay_entered.replace(counters).is_none());
+            return;
+        }
+        if name == "D native replay comparison" {
+            if completed {
+                let mut comparison = self
+                    .pending_comparison
+                    .take()
+                    .expect("actual comparison operands");
+                assert!(comparison.entered_after_authorization.is_some());
+                assert!(
+                    comparison
+                        .exited_after_comparison
+                        .replace(counters)
+                        .is_none()
+                );
+                self.native_comparisons.push(comparison);
+            } else {
+                let comparison = self
+                    .pending_comparison
+                    .as_mut()
+                    .expect("actual comparison operands");
+                assert!(
+                    comparison
+                        .entered_after_authorization
+                        .replace(counters)
+                        .is_none()
+                );
+            }
+            return;
+        }
         let kind = match name {
             "D family scan comparison" => DiagnosticScanKindV1::Family,
             "D SCC scan comparison" => DiagnosticScanKindV1::Scc,
@@ -264,6 +639,15 @@ impl PrepareDiagnosticV1 {
     }
 }
 
+impl PrepareDiagnosticV1 {
+    pub(super) fn first_checked_family_interval(&self) -> CheckedFamilyIntervalV1 {
+        self.checked_family_intervals
+            .first()
+            .copied()
+            .expect("at least one independently checked family table")
+    }
+}
+
 pub(super) fn attach(
     observer: AuthorityObservationV1,
     diagnostic: Option<&Rc<RefCell<PrepareDiagnosticV1>>>,
@@ -277,7 +661,31 @@ pub(super) fn attach(
     let event_meter = Rc::downgrade(meter);
     let operations = Rc::clone(diagnostic);
     let operation_meter = Rc::downgrade(meter);
+    let denied = Rc::clone(diagnostic);
+    let denied_meter = Rc::downgrade(meter);
     observer
+        .with_denied_authorization(move |work, amount, failure, location| {
+            // Never call failure()/diagnostic() on the borrowed observer here.
+            let before = denied_meter
+                .upgrade()
+                .expect("active meter")
+                .borrow()
+                .snapshot();
+            let mut trace = denied.borrow_mut();
+            if trace.first_denied.is_none() {
+                let phase = trace.phases.last().filter(|p| p.after.is_none());
+                trace.first_denied = Some(FirstDeniedAuthorization {
+                    work,
+                    amount,
+                    failure,
+                    location,
+                    phase: phase.map(|p| p.name),
+                    phase_entry_source_bytes: phase.map(|p| p.before.source_canonical_bytes),
+                    before,
+                    protected_comparison: trace.pending_comparison,
+                });
+            }
+        })
         .with_diagnostic(move |event| {
             let counters = event_meter
                 .upgrade()
@@ -294,6 +702,216 @@ pub(super) fn attach(
                 .snapshot();
             operations.borrow_mut().operation(name, completed, counters);
         })
+}
+
+pub(super) fn report_prepare_outcome(
+    diagnostic: &Rc<RefCell<PrepareDiagnosticV1>>,
+    shape: &str,
+    outcome: &str,
+    failure_stage: Option<I2paFailureStageV1>,
+    terminal: I2paReadinessCountersV1,
+) {
+    released(diagnostic);
+    let trace = diagnostic.borrow();
+    assert!(trace.stack.is_empty() && trace.core_stack.is_empty() && trace.seal_active.is_none());
+    assert_eq!(failure_stage.is_none(), outcome == "prepared");
+    assert!(trace.phases.iter().all(|phase| phase.after.is_some()));
+
+    for (id, interval) in trace.checked_family_intervals.iter().enumerate() {
+        assert!(
+            interval.dropped_at.is_some(),
+            "checked table owner always unwinds"
+        );
+        if interval.bridge_after.is_some() {
+            assert!(interval.bridge_before.is_some());
+        }
+        if interval.encoding_entered.is_some() {
+            assert!(
+                interval.bridge_after.is_some(),
+                "encoding follows the budget bridge"
+            );
+        }
+        if interval.mint_entered.is_some() {
+            assert!(interval.encoding_entered.is_some(), "mint follows encoding");
+        }
+        if interval.core_equality_entered.is_some() {
+            assert!(
+                interval.mint_entered.is_some(),
+                "core equality follows mint"
+            );
+            assert!(
+                interval.dropped_at.is_some(),
+                "table drops before core equality"
+            );
+        }
+        if interval.replay_entered.is_some() {
+            assert!(interval.core_equality_entered.is_some());
+            assert!(
+                interval.dropped_at.is_some(),
+                "table drops before reverse replay"
+            );
+        }
+        println!(
+            "EI28_CHECKED_FAMILY shape={shape} id={id} phase={} retained_at={:?} bridge_before={:?} bridge_after={:?} encoding_entered={:?} mint_entered={:?} dropped_at={:?} core_equality_entered={:?} replay_entered={:?}",
+            interval.phase,
+            interval.retained_at,
+            interval.bridge_before,
+            interval.bridge_after,
+            interval.encoding_entered,
+            interval.mint_entered,
+            interval.dropped_at,
+            interval.core_equality_entered,
+            interval.replay_entered,
+        );
+    }
+
+    for (id, comparison) in trace.native_comparisons.iter().enumerate() {
+        let entered = comparison
+            .entered_after_authorization
+            .expect("completed comparison entered");
+        let exited = comparison
+            .exited_after_comparison
+            .expect("completed comparison exited");
+        assert_eq!(entered, exited, "structural equality itself is uncharged");
+        assert_eq!(
+            delta(comparison.operands_before, entered),
+            [
+                0,
+                comparison.left.max(comparison.right),
+                0,
+                0,
+                0,
+                comparison.left.max(comparison.right)
+            ],
+            "comparison authorization is the complete operand maximum"
+        );
+        println!(
+            "EI28_NATIVE_COMPARISON shape={shape} id={id} left={} right={} operands_before={:?} entered_after_authorization={entered:?} exited_after_comparison={exited:?}",
+            comparison.left, comparison.right, comparison.operands_before,
+        );
+    }
+    if let Some(comparison) = trace.pending_comparison {
+        assert!(comparison.exited_after_comparison.is_none());
+        println!("EI28_NATIVE_COMPARISON_PENDING shape={shape} comparison={comparison:?}");
+    }
+
+    if let Some(denied) = trace.first_denied {
+        assert_eq!(
+            denied.before, terminal,
+            "failed atomic request commits nothing"
+        );
+        if let Some(comparison) = denied.protected_comparison {
+            assert_eq!(comparison.operands_before, denied.before);
+            assert!(comparison.entered_after_authorization.is_none());
+            assert_eq!(denied.amount, comparison.left.max(comparison.right));
+        }
+        println!("EI28_FIRST_DENIAL shape={shape} denial={denied:?}");
+    } else {
+        println!("EI28_FIRST_DENIAL shape={shape} denial=none");
+    }
+    println!(
+        "EI28_PREPARE_OUTCOME shape={shape} outcome={outcome} failure_stage={failure_stage:?} native_comparisons_completed={} native_comparison_pending={} terminal={terminal:?}",
+        trace.native_comparisons.len(),
+        trace.pending_comparison.is_some(),
+    );
+    if shape == "occurrence-origins-retained" {
+        // EI35's source-bound continuation after closed role/profile checks.
+        // Original EI31 receipts retain their original values. New boundary
+        // validation is counted; redundant helper digest reads are not added.
+        // This remains an observation, not a permanent admission constraint.
+        // Keep this discriminator exact until an authorized successor remeasures
+        // it: arbitrary typed errors must not masquerade as capacity evidence.
+        assert_eq!(outcome, "prepared");
+        assert_eq!(failure_stage, None);
+        assert_eq!(trace.native_comparisons.len(), 2);
+        assert!(trace.pending_comparison.is_none());
+        let comparison = trace.native_comparisons.last().unwrap();
+        assert_eq!((comparison.left, comparison.right), (3_223_248, 3_223_248));
+        assert_eq!(
+            comparison.operands_before.source_canonical_bytes,
+            80_716_093
+        );
+        assert_eq!(
+            comparison
+                .exited_after_comparison
+                .unwrap()
+                .source_canonical_bytes,
+            83_939_341
+        );
+        assert!(trace.first_denied.is_none());
+        assert_eq!(
+            terminal,
+            I2paReadinessCountersV1 {
+                source_records: 16_955,
+                source_canonical_bytes: 95_322_682,
+                owners: 2,
+                occurrences: 3,
+                concrete_relations: 3,
+                open_dependencies: 0,
+                iterations: 0,
+                path_components: 14,
+                scc_records: 2,
+                scc_references: 3,
+                derived_index_entries: 14,
+                canonical_output_bytes: 84_274_261,
+                canonical_ordering_work: 5_133,
+                reconstruction_work: 8_857_544,
+                aggregate_work: 188_483_062,
+                peak_live_authority_records: 496,
+            }
+        );
+        println!(
+            "EI27_BASELINE_REFERENCE former_stage=SuccessfulSourceValidation former_operation=native-replay-comparison former_operands=3223248 former_source_before=132388691 former_phase_entry_source=53708666 fixed_final_subtraction_oracle=false"
+        );
+    }
+    report_core(shape, &trace, terminal);
+}
+
+#[test]
+fn i2pa_capacity_first_denial_survives_suppressed_charge_and_later_event() {
+    let mut limits = I2paLimitsV1::default();
+    limits.source_canonical_bytes = 5;
+    let meter = Rc::new(RefCell::new(I2paMeterV1::new(limits)));
+    let census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+    let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+    let observer = attach(
+        i2pa_authority_observer(&meter, &census),
+        Some(&diagnostic),
+        &meter,
+    );
+    observer
+        .charge(AuthorityWorkV1::CanonicalByteRead, 3)
+        .unwrap();
+    let before = meter.borrow().snapshot();
+    let mut protected_entered = false;
+    let result = observer.precharge_structural_equality(3, 3).map(|_| {
+        protected_entered = true;
+    });
+    assert!(result.is_err() && !protected_entered);
+    let first = diagnostic
+        .borrow()
+        .first_denied
+        .expect("first failed callback");
+    assert_eq!(first.amount, 3);
+    assert_eq!(first.before, before);
+    assert!(
+        observer
+            .charge(AuthorityWorkV1::CanonicalByteRead, 1)
+            .is_err()
+    );
+    observer.diagnostic(AuthorityDiagnosticEventV1::PhaseEntered(
+        "later notification",
+    ));
+    observer.diagnostic(AuthorityDiagnosticEventV1::PhaseExited(
+        "later notification",
+        false,
+    ));
+    assert_eq!(diagnostic.borrow().first_denied, Some(first));
+    assert_eq!(meter.borrow().snapshot(), before);
+    assert!(census.borrow().matches(before));
+    drop(observer);
+    drop(meter);
+    released(&diagnostic);
 }
 
 fn prepare(
@@ -363,6 +981,147 @@ fn released(diagnostic: &Rc<RefCell<PrepareDiagnosticV1>>) {
             .is_none(),
         "meter ownership reclaimed"
     );
+}
+
+fn prepare_input_lifetime_case(
+    cyclic: bool,
+    failure: Option<I2paFailureStageV1>,
+    diagnostic: Option<Rc<RefCell<PrepareDiagnosticV1>>>,
+    terminal: Rc<RefCell<Option<I2paReadinessCountersV1>>>,
+) -> PrivateI2paPrepareResultV1 {
+    use super::super::tests::{acyclic_direct_chain_fixture, cyclic_direct_fixture};
+    let (module, ordinals) = if cyclic {
+        cyclic_direct_fixture(2)
+    } else {
+        acyclic_direct_chain_fixture(2)
+    };
+    let source = semantically_typed_fixture(module);
+    let (mut module, structures) = source.open_for_callable_materialization(
+        crate::compiler::callable_materialization::CallableMaterializationAccess::new(),
+    );
+    module.callable_topology = Some(build_topology(&module).expect("valid original V4 topology"));
+    let source = SemanticallyTypedMonoCatProgram::restore_after_private_i2pa(
+        module,
+        structures,
+        crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),
+    );
+    let original = source.clone();
+    let mut session = PrivateI2paConstructionSessionV1::fixture(
+        source,
+        ordinals.into_iter().collect(),
+        I2paLimitsV1::default(),
+        failure,
+    );
+    session.diagnostic = diagnostic;
+    session.terminal = Some(terminal);
+    let result = session.prepare();
+    let returned = match &result {
+        PrivateI2paPrepareResultV1::Prepared(value) => &value.source,
+        PrivateI2paPrepareResultV1::Rejected(value) => &value.source,
+    };
+    assert!(returned.module().callable_topology.is_some());
+    assert!(semantic_authority_preserved_for_test(&original, returned));
+    result
+}
+
+fn assert_inputs_dropped_before_revalidation(
+    diagnostic: &Rc<RefCell<PrepareDiagnosticV1>>,
+    success: bool,
+) -> I2paReadinessCountersV1 {
+    released(diagnostic);
+    let trace = diagnostic.borrow();
+    assert_eq!(
+        trace.input_drops.len(),
+        1,
+        "one completed owned input bundle"
+    );
+    assert_eq!(
+        trace.phases.len(),
+        2,
+        "real D and source validation both entered"
+    );
+    let derivation = &trace.phases[0];
+    let revalidation = &trace.phases[1];
+    assert_eq!(derivation.name, "D derivation");
+    assert_eq!(derivation.input_drops_at_entry, 0);
+    assert!(derivation.after.expect("D completed").1);
+    assert_eq!(revalidation.name, "source revalidation");
+    assert_eq!(
+        revalidation.input_drops_at_entry, 1,
+        "actual input field destruction must precede revalidation entry"
+    );
+    assert_eq!(trace.input_drops[0], revalidation.before);
+    let (after, actual_success) = revalidation.after.expect("revalidation completed");
+    assert_eq!(actual_success, success);
+    assert!(after.aggregate_work > revalidation.before.aggregate_work);
+    assert!(
+        revalidation.functions[0] > 0,
+        "independent reconstruction ran"
+    );
+    after
+}
+
+#[test]
+fn i2pa_inputs_drop_before_source_revalidation_success() {
+    for cyclic in [false, true] {
+        let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+        let terminal = Rc::new(RefCell::new(None));
+        let prepared = expect_prepared(prepare_input_lifetime_case(
+            cyclic,
+            None,
+            Some(Rc::clone(&diagnostic)),
+            Rc::clone(&terminal),
+        ));
+        let revalidated = assert_inputs_dropped_before_revalidation(&diagnostic, true);
+        assert!(prepared.adjuncts.readiness.counters.aggregate_work > revalidated.aggregate_work);
+        assert_eq!(
+            *terminal.borrow(),
+            Some(prepared.adjuncts.readiness.counters)
+        );
+        let original = prepared.source.clone();
+        assert!(semantic_authority_preserved_for_test(
+            &original,
+            &commit_private_candidate(prepared).source,
+        ));
+    }
+}
+
+#[test]
+fn i2pa_inputs_drop_before_late_revalidation_rejection_preserves_source() {
+    let stage = I2paFailureStageV1::SuccessfulSourceValidation;
+    let mut plain = None;
+    for traced in [false, true] {
+        let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+        let terminal = Rc::new(RefCell::new(None));
+        let result = prepare_input_lifetime_case(
+            false,
+            Some(stage),
+            traced.then(|| Rc::clone(&diagnostic)),
+            Rc::clone(&terminal),
+        );
+        let failure = match result {
+            PrivateI2paPrepareResultV1::Rejected(failure) => failure,
+            PrivateI2paPrepareResultV1::Prepared(_) => panic!("late injected failure must reject"),
+        };
+        assert_eq!(failure.stage, stage);
+        assert_eq!(failure.error, I2paErrorV1::InjectedFailure(stage));
+        assert!(failure.blocked.is_none());
+        let terminal = terminal.borrow().expect("rejection drops the meter");
+        if traced {
+            assert_eq!(
+                assert_inputs_dropped_before_revalidation(&diagnostic, false),
+                terminal
+            );
+            let (plain_source, plain_terminal) = plain.as_ref().expect("untraced control");
+            assert_eq!(&terminal, plain_terminal);
+            assert!(semantic_authority_preserved_for_test(
+                plain_source,
+                &failure.source
+            ));
+        } else {
+            plain = Some((failure.source, terminal));
+        }
+    }
 }
 
 fn print_interval(
@@ -445,10 +1204,12 @@ fn i2pa_capacity_two_owner_decomposition_preserves_authority_and_charges() {
             traced.adjuncts.readiness.counters,
         );
         assert_eq!(trace.phases.len(), 2);
-        assert_eq!(trace.phases[0].functions, [4, 1]);
-        assert_eq!(trace.phases[1].functions, [7, 2]);
-        assert_eq!(trace.phases[0].scans, [4, 1]);
-        assert_eq!(trace.phases[1].scans, [7, 2]);
+        // Each validator keeps its independent census but no longer repeats it
+        // in expected-reconstruction; forward/reverse and SCC checks remain.
+        assert_eq!(trace.phases[0].functions, [3, 1]);
+        assert_eq!(trace.phases[1].functions, [2, 1]);
+        assert_eq!(trace.phases[0].scans, [3, 1]);
+        assert_eq!(trace.phases[1].scans, [2, 1]);
         assert!(
             trace
                 .pairs
@@ -461,7 +1222,7 @@ fn i2pa_capacity_two_owner_decomposition_preserves_authority_and_charges() {
                 .iter()
                 .filter(|pair| pair.kind == DiagnosticScanKindV1::Scc)
                 .count(),
-            if cyclic { 0 } else { 3 }
+            if cyclic { 0 } else { 2 }
         );
         let mut cursor = I2paReadinessCountersV1::default();
         for (i, phase) in trace.phases.iter().enumerate() {
@@ -764,7 +1525,7 @@ fn report_indexes(shape: &str, trace: &PrepareDiagnosticV1) {
                 if phase_index == 0 {
                     [1, 1, 1]
                 } else {
-                    [0, 3, 2]
+                    [0, 1, 1]
                 }
             );
         }
@@ -788,6 +1549,146 @@ struct CoreAttribution {
     indexes: [usize; 6],
     outside: [usize; 6],
     remainder: [usize; 6],
+    sealers: [usize; 6],
+}
+
+fn sum_lengths(values: impl IntoIterator<Item = usize>) -> usize {
+    values
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .unwrap()
+}
+
+fn report_sealer(shape: &str, id: usize, span: &SealSpan) -> [usize; 6] {
+    let (end, completed) = span.after.expect("sealer exit");
+    let observed = delta(span.before, end);
+    println!(
+        "SEAL_BUILDER shape={shape} id={id} phase={:?} role={} completed={completed} inclusive={observed:?}",
+        span.phase, span.role
+    );
+    for family in &span.families {
+        let records: Vec<_> = span
+            .records
+            .iter()
+            .filter(|r| r.tag == family.tag)
+            .collect();
+        let lengths: Vec<_> = records.iter().map(|r| r.bytes).collect();
+        for (ordinal, r) in records.iter().enumerate() {
+            assert_eq!(r.ordinal, ordinal);
+            let (after, destination, ok, prefix) = r.after.expect("append result");
+            let charges = delta(r.before, after);
+            println!(
+                "SEAL_RECORD shape={shape} builder={id} tag={} record={} bytes={} destination_before={} destination_after={destination} completed={ok} prefix_preserved={prefix} charges={charges:?}",
+                r.tag, r.ordinal, r.bytes, r.destination_bytes
+            );
+            if ok {
+                assert_eq!(destination, sum_lengths([r.destination_bytes, 8, r.bytes]));
+                assert_eq!(charges, [0, r.bytes, 8 + r.bytes, 0, 2, 10 + 2 * r.bytes]);
+            }
+        }
+        if let Some(payload) = family.payload {
+            assert_eq!(records.len(), family.records);
+            assert!(records.iter().all(|r| r.after.unwrap().2));
+            assert_eq!(
+                payload,
+                sum_lengths([9, 8 * lengths.len(), sum_lengths(lengths.iter().copied())])
+            );
+        }
+        println!(
+            "SEAL_FAMILY shape={shape} builder={id} tag={} records={} record_bytes={lengths:?} payload={:?}",
+            family.tag, family.records, family.payload
+        );
+    }
+    if completed {
+        let fields = span.fields.expect("input fields");
+        let payload = span.payload.expect("completed encoding");
+        let (domain, identity, previous, equal) = span.mint.expect("mint outcome");
+        assert!(equal);
+        assert_eq!(
+            domain,
+            StableCallableTopologyReconstructionWitnessIdentityV1::DOMAIN.len()
+        );
+        assert_eq!(identity, sum_lengths([domain, payload]));
+        assert_eq!(
+            span.returned,
+            Some((fields, payload, identity)),
+            "all final retained fields reached"
+        );
+        let families = sum_lengths(span.families.iter().map(|f| f.payload.unwrap()));
+        let records = sum_lengths(span.records.iter().map(|r| r.bytes));
+        let blockers = sum_lengths(span.blockers.iter().copied());
+        let field_bytes = sum_lengths(fields);
+        let mut expected_sorted = span.blockers.clone();
+        let mut actual_sorted = span.sorted_blockers.clone();
+        expected_sorted.sort();
+        actual_sorted.sort();
+        assert_eq!(
+            expected_sorted, actual_sorted,
+            "same operands after semantic sort"
+        );
+        let duplicate_reads = sum_lengths(span.sorted_blockers.windows(2).map(|p| p[0].max(p[1])));
+        assert_eq!(
+            payload,
+            sum_lengths([
+                1,
+                5 * 8,
+                field_bytes,
+                8,
+                8 * span.families.len(),
+                families,
+                8,
+                8 * span.blockers.len(),
+                blockers,
+                8,
+            ])
+        );
+        let expected_read = sum_lengths([
+            records,
+            field_bytes,
+            families,
+            blockers,
+            duplicate_reads,
+            domain,
+            identity,
+            if previous == Some(identity) {
+                identity
+            } else {
+                0
+            },
+        ]);
+        let expected_output = sum_lengths([
+            families,
+            blockers,
+            payload,
+            payload,
+            identity,
+            if previous.is_none() { identity } else { 0 },
+            field_bytes,
+        ]);
+        assert_eq!(
+            observed[1], expected_read,
+            "operand-based logical read census"
+        );
+        assert_eq!(
+            observed[2], expected_output,
+            "each separately owned byte buffer"
+        );
+        println!(
+            "SEAL_OPERANDS shape={shape} builder={id} fields={fields:?} blockers={:?} sorted_blockers={:?} payload={payload} identity={identity} domain={domain} previous={previous:?} expected_source={expected_read} expected_output={expected_output}",
+            span.blockers, span.sorted_blockers
+        );
+    } else {
+        assert!(span.returned.is_none());
+        println!(
+            "SEAL_PARTIAL shape={shape} builder={id} payload={:?} mint={:?}",
+            span.payload, span.mint
+        );
+    }
+    observed
+}
+
+fn sealer_remainder(value: &CoreAttribution) -> [usize; 6] {
+    std::array::from_fn(|i| value.remainder[i].checked_sub(value.sealers[i]).unwrap())
 }
 
 impl CoreAttribution {
@@ -810,7 +1711,7 @@ fn report_core(
     trace: &PrepareDiagnosticV1,
     terminal: I2paReadinessCountersV1,
 ) -> CoreMeasurement {
-    assert!(trace.stack.is_empty() && trace.core_stack.is_empty());
+    assert!(trace.stack.is_empty() && trace.core_stack.is_empty() && trace.seal_active.is_none());
     let mut measurement = CoreMeasurement {
         phases: Vec::new(),
         total: CoreAttribution {
@@ -850,7 +1751,15 @@ fn report_core(
                 let mut children = [0usize; 6];
                 let mut self_work = [0usize; 6];
                 let mut cursor = span.before;
-                let stages = ["family-construction", "census", "encoding", "mint"];
+                let (stages, expected_self): (&[&str], [usize; 6]) =
+                    if span.name == "expected-reconstruction" {
+                        (&["encoding", "mint"], [0; 6])
+                    } else {
+                        (
+                            &["family-construction", "census", "encoding", "mint"],
+                            [0, 0, 0, 0, 1, 1],
+                        )
+                    };
                 let parts: Vec<_> = trace
                     .core_spans
                     .iter()
@@ -880,7 +1789,7 @@ fn report_core(
                 sum_into(&mut reconciled, self_work);
                 assert_eq!(reconciled, inclusive);
                 if success {
-                    assert_eq!(self_work, [0, 0, 0, 0, 1, 1], "entry Operation only");
+                    assert_eq!(self_work, expected_self, "role-specific entry work");
                 }
                 println!(
                     "CORE_BUILDER shape={shape} phase={phase_index} id={i} role={} completed={success} inclusive={inclusive:?} children={children:?} self={self_work:?}",
@@ -917,22 +1826,61 @@ fn report_core(
         // from actual gaps, independently of the arithmetic subtraction.
         root_intervals.sort_by_key(|(before, _)| before.aggregate_work);
         let mut cursor = phase.before;
-        for (before, after) in root_intervals {
+        for &(before, after) in &root_intervals {
             sum_into(&mut result.remainder, delta(cursor, before));
             cursor = after;
         }
         sum_into(&mut result.remainder, delta(cursor, end));
         result.reconcile();
+        let mut seal_roles = [0usize; 2];
+        for (id, span) in trace
+            .seal_spans
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.phase == Some(phase_index))
+        {
+            let role = match span.role {
+                "validation" => 0,
+                "standalone" => 1,
+                _ => panic!("sealer role"),
+            };
+            seal_roles[role] += 1;
+            let charges = report_sealer(shape, id, span);
+            assert!(!completed || span.after.unwrap().1);
+            sum_into(&mut result.sealers, charges);
+            root_intervals.push((span.before, span.after.unwrap().0));
+        }
+        root_intervals.sort_by_key(|(before, _)| before.aggregate_work);
+        let mut remainder = [0; 6];
+        let mut seal_cursor = phase.before;
+        for (before, after) in root_intervals {
+            sum_into(&mut remainder, delta(seal_cursor, before));
+            seal_cursor = after;
+        }
+        sum_into(&mut remainder, delta(seal_cursor, end));
+        assert_eq!(remainder, sealer_remainder(&result));
+        let mut seal_sum = result.core;
+        for part in [result.indexes, result.outside, result.sealers, remainder] {
+            sum_into(&mut seal_sum, part);
+        }
+        assert_eq!(seal_sum, result.inclusive);
+        if completed {
+            assert_eq!(seal_roles, [1, 0]);
+        }
+        println!(
+            "SEAL_PHASE shape={shape} phase={phase_index} completed={completed} roles_validation_standalone={seal_roles:?} inclusive={:?} core={:?} indexes={:?} outside={:?} sealers={:?} remainder={remainder:?}",
+            result.inclusive, result.core, result.indexes, result.outside, result.sealers
+        );
         if completed {
             assert_eq!(
                 roles,
                 if phase_index == 0 {
                     [1, 1, 1, 0]
                 } else {
-                    [0, 3, 2, 0]
+                    [0, 1, 1, 0]
                 }
             );
-            assert_eq!(outside_counts, [if phase_index == 0 { 1 } else { 2 }; 4]);
+            assert_eq!(outside_counts, [1; 4]);
         }
         println!(
             "CORE_ROLES shape={shape} phase={phase_index} forward_reverse_expected_standalone={roles:?} outside_family_census_equality_witness={outside_counts:?}"
@@ -944,6 +1892,7 @@ fn report_core(
         sum_into(&mut measurement.total.core, result.core);
         sum_into(&mut measurement.total.indexes, result.indexes);
         sum_into(&mut measurement.total.outside, result.outside);
+        sum_into(&mut measurement.total.sealers, result.sealers);
         sum_into(
             &mut measurement.total.remainder,
             delta(phase_cursor, phase.before),
@@ -962,6 +1911,15 @@ fn report_core(
         "CORE_TOTAL shape={shape} inclusive={:?} core={:?} indexes={:?} outside={:?} remainder={:?}",
         total.inclusive, total.core, total.indexes, total.outside, total.remainder
     );
+    println!(
+        "SEAL_TOTAL shape={shape} inclusive={:?} core={:?} indexes={:?} outside={:?} sealers={:?} remainder={:?}",
+        total.inclusive,
+        total.core,
+        total.indexes,
+        total.outside,
+        total.sealers,
+        sealer_remainder(total)
+    );
     measurement
 }
 
@@ -976,6 +1934,15 @@ fn report_core_difference(scope: &str, left: &CoreAttribution, right: &CoreAttri
         difference(left.indexes, right.indexes),
         difference(left.outside, right.outside),
         difference(left.remainder, right.remainder)
+    );
+    println!(
+        "SEAL_MATCHED scope={scope} inclusive={:?} core={:?} indexes={:?} outside={:?} sealers={:?} remainder={:?}",
+        difference(left.inclusive, right.inclusive),
+        difference(left.core, right.core),
+        difference(left.indexes, right.indexes),
+        difference(left.outside, right.outside),
+        difference(left.sealers, right.sealers),
+        difference(sealer_remainder(left), sealer_remainder(right))
     );
 }
 
@@ -1138,11 +2105,302 @@ fn i2pa_capacity_core_encoding_denial_preserves_failure_and_terminal_counters() 
     ));
 }
 
+#[test]
+fn i2pa_capacity_sealer_output_denial_preserves_read_prefix_and_terminal() {
+    let baseline = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+    drop(expect_prepared(prepare(
+        false,
+        I2paLimitsV1::default(),
+        Some(Rc::clone(&baseline)),
+    )));
+    released(&baseline);
+    let root = baseline.borrow().seal_spans[0].clone();
+    let target = root.records.iter().find(|r| r.bytes > 0).unwrap().clone();
+    assert_eq!(root.phase, Some(0));
+    let mut limits = I2paLimitsV1::default();
+    limits.canonical_output_bytes = target.before.canonical_output_bytes.checked_add(8).unwrap();
+    // write_bytes performs two Operations, emits the u64 length, then accepts
+    // the record read before its compound append write is denied.
+    let mut expected = target.before;
+    expected.reconstruction_work += 2;
+    expected.canonical_output_bytes += 8;
+    expected.source_canonical_bytes += target.bytes;
+    expected.aggregate_work += 10 + target.bytes;
+    let mut retained = Vec::new();
+    for traced in [false, true] {
+        let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+        let terminal = Rc::new(RefCell::new(None));
+        let failure = match prepare_with_terminal(
+            false,
+            limits,
+            traced.then(|| Rc::clone(&diagnostic)),
+            Some(Rc::clone(&terminal)),
+        ) {
+            PrivateI2paPrepareResultV1::Rejected(failure) => failure,
+            _ => panic!("sealer family append must reject"),
+        };
+        assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+        assert_eq!(
+            failure.error,
+            I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A canonical output bytes",
+                limit: limits.canonical_output_bytes,
+            }
+        );
+        assert_eq!(terminal.borrow().unwrap(), expected);
+        if traced {
+            released(&diagnostic);
+            let trace = diagnostic.borrow();
+            assert_eq!(trace.seal_spans.len(), 1);
+            let denied = &trace.seal_spans[0];
+            assert_eq!(denied.before, root.before);
+            assert_eq!(denied.after, Some((expected, false)));
+            assert!(denied.payload.is_none() && denied.mint.is_none() && denied.returned.is_none());
+            let append = denied.records.last().unwrap();
+            assert_eq!(
+                append.before, target.before,
+                "same actual preceding work reached"
+            );
+            assert_eq!(append.bytes, target.bytes);
+            assert_eq!(
+                append.after,
+                Some((expected, target.destination_bytes + 8, false, true))
+            );
+            assert_eq!(trace.phases[0].after, Some((expected, false)));
+            report_core("sealer-output-denial", &trace, expected);
+            println!(
+                "SEAL_DENIAL shape=two-chain stage=FrozenSourceDerivation source_bytes={} prefix_preserved=true mint_reached=false counters={expected:?}",
+                target.bytes
+            );
+        }
+        retained.push((failure, expected));
+    }
+    assert_eq!(retained[0].1, retained[1].1);
+    assert_eq!(retained[0].0.error, retained[1].0.error);
+    assert_eq!(retained[0].0.stage, retained[1].0.stage);
+    assert!(semantic_authority_preserved_for_test(
+        &retained[0].0.source,
+        &retained[1].0.source
+    ));
+}
+
+#[test]
+fn i2pa_capacity_sealer_standalone_blockers_and_mint_branches() {
+    // A builder-only operand control, not a semantically admitted Blocked
+    // candidate. Real prepares above retain their own validation boundaries.
+    let prepared = expect_prepared(prepare(false, I2paLimitsV1::default(), None));
+    let core = &prepared.eligible.core;
+    let adjuncts = &prepared.adjuncts.frozen_adjuncts;
+    let families = [
+        C4CoreFamilyEncodingV1 {
+            tag: 1,
+            records: vec![vec![10, 20], vec![10, 20]],
+        },
+        C4CoreFamilyEncodingV1 {
+            tag: 2,
+            records: vec![vec![30]],
+        },
+    ];
+    let mut seed = I1Session::new(I1Limits::default());
+    let requirement = StableCandidateSubjectRequirementIdentityV1(
+        seed.mint(StableCandidateSubjectRequirementIdentityV1::DOMAIN, vec![1])
+            .unwrap(),
+    );
+    let blockers: Vec<_> = [vec![1], vec![2, 3]]
+        .into_iter()
+        .map(
+            |payload| CallableTopologyBlockerV1::UnsupportedCallableConstruction {
+                requirement: requirement.clone(),
+                identity: TopologyBlockerIdentityV1::Invocation(
+                    StableCallableTopologyBlockerIdentityV1(
+                        seed.mint(StableCallableTopologyBlockerIdentityV1::DOMAIN, payload)
+                            .unwrap(),
+                    ),
+                ),
+            },
+        )
+        .collect();
+    let mut results = Vec::new();
+    for traced in [false, true] {
+        let meter = Rc::new(RefCell::new(I2paMeterV1::new(I2paLimitsV1::default())));
+        let census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+        let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+        let observer = attach(
+            i2pa_authority_observer(&meter, &census),
+            traced.then_some(&diagnostic),
+            &meter,
+        );
+        let mut session = I1Session::observed(I1Limits::default(), &observer);
+        let mut budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+        let first = seal_reconstruction_witness_observed(
+            core,
+            adjuncts,
+            &blockers,
+            &families,
+            7,
+            &mut session,
+            &mut budget,
+            &observer,
+            "standalone",
+        )
+        .unwrap();
+        let second = seal_reconstruction_witness_observed(
+            core,
+            adjuncts,
+            &blockers,
+            &families,
+            7,
+            &mut session,
+            &mut budget,
+            &observer,
+            "standalone",
+        )
+        .unwrap();
+        assert_eq!(first, second);
+        // Force a digest collision only for this standalone test session.
+        session.force_digest = Some(match &first.identity {
+            ReconstructionWitnessRootV1::Baseline(identity) => identity.0.digest,
+            ReconstructionWitnessRootV1::EntryV1(_) => {
+                panic!("standalone baseline sealer returned an EntryV1 root")
+            }
+        });
+        let collision = seal_reconstruction_witness_observed(
+            core,
+            adjuncts,
+            &blockers,
+            &families,
+            8,
+            &mut session,
+            &mut budget,
+            &observer,
+            "standalone",
+        )
+        .unwrap_err();
+        assert!(matches!(
+            collision,
+            I2bDTopologyError::Identity(I1Error::StableDigestCollision)
+        ));
+        let end = meter.borrow().snapshot();
+        assert!(census.borrow().matches(end));
+        if traced {
+            let trace = diagnostic.borrow();
+            assert!(trace.phases.is_empty() && trace.seal_active.is_none());
+            assert_eq!(trace.seal_spans.len(), 3);
+            for (id, span) in trace.seal_spans.iter().enumerate() {
+                assert_eq!(span.role, "standalone");
+                assert_eq!(span.phase, None);
+                assert_eq!(span.blockers.len(), 2);
+                report_sealer("standalone-blockers", id, span);
+            }
+            assert!(trace.seal_spans[0].mint.unwrap().2.is_none());
+            assert!(trace.seal_spans[1].mint.unwrap().2.is_some());
+            assert!(trace.seal_spans[1].mint.unwrap().3);
+            assert!(!trace.seal_spans[2].mint.unwrap().3);
+            assert_eq!(trace.seal_spans[2].after, Some((end, false)));
+            println!("SEAL_STANDALONE completed=2 collision=1 blockers=2 counters={end:?}");
+        }
+        results.push((first, collision, end));
+        drop(session);
+        drop(observer);
+        drop(meter);
+        if traced {
+            released(&diagnostic);
+        }
+    }
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
+fn i2pa_capacity_sealer_final_clone_denial_is_incomplete() {
+    let baseline = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+    drop(expect_prepared(prepare(
+        false,
+        I2paLimitsV1::default(),
+        Some(Rc::clone(&baseline)),
+    )));
+    released(&baseline);
+    let root = baseline.borrow().seal_spans[0].clone();
+    let final_bytes = root.fields.unwrap()[4];
+    assert!(final_bytes > 0);
+    let mut expected = root.after.unwrap().0;
+    let mut limits = I2paLimitsV1::default();
+    limits.canonical_output_bytes = expected.canonical_output_bytes - 1;
+    expected.canonical_output_bytes -= final_bytes;
+    expected.aggregate_work -= final_bytes;
+    let mut retained = Vec::new();
+    for traced in [false, true] {
+        let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
+        let terminal = Rc::new(RefCell::new(None));
+        let failure = match prepare_with_terminal(
+            false,
+            limits,
+            traced.then(|| Rc::clone(&diagnostic)),
+            Some(Rc::clone(&terminal)),
+        ) {
+            PrivateI2paPrepareResultV1::Rejected(failure) => failure,
+            _ => panic!("last retained sealer field must reject"),
+        };
+        assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+        assert_eq!(
+            failure.error,
+            I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A canonical output bytes",
+                limit: limits.canonical_output_bytes,
+            }
+        );
+        assert_eq!(terminal.borrow().unwrap(), expected);
+        if traced {
+            released(&diagnostic);
+            let trace = diagnostic.borrow();
+            assert_eq!(trace.seal_spans.len(), 1);
+            let denied = &trace.seal_spans[0];
+            assert_eq!(denied.before, root.before);
+            assert_eq!(
+                denied.mint, root.mint,
+                "mint succeeded before the final field"
+            );
+            assert_eq!(denied.after, Some((expected, false)));
+            assert!(denied.returned.is_none());
+            report_core("sealer-final-clone-denial", &trace, expected);
+            println!(
+                "SEAL_FINAL_CLONE_DENIAL field=scc bytes={final_bytes} completed=false mint_reached=true counters={expected:?}"
+            );
+        }
+        retained.push((failure, expected));
+    }
+    assert_eq!(retained[0].1, retained[1].1);
+    assert_eq!(retained[0].0.error, retained[1].0.error);
+    assert!(semantic_authority_preserved_for_test(
+        &retained[0].0.source,
+        &retained[1].0.source
+    ));
+}
+
 fn measured_session(
     shape: &str,
     mut session: PrivateI2paConstructionSessionV1,
 ) -> (usize, CoreMeasurement) {
     let original = session.source.clone();
+    let plain = expect_prepared(
+        PrivateI2paConstructionSessionV1 {
+            source: session.source.clone(),
+            source_mode: match &session.source_mode {
+                PrivateI2paSourceModeV1::Production => PrivateI2paSourceModeV1::Production,
+                PrivateI2paSourceModeV1::Fixture(ordinals) => {
+                    PrivateI2paSourceModeV1::Fixture(ordinals.clone())
+                }
+            },
+            derivation_profile: dimension_acquisition::complete::SelectedProfile::default(),
+            limits: session.limits,
+            injected_failure: session.injected_failure,
+            diagnostic: None,
+            terminal: None,
+            acquisition: None,
+            reservation: None,
+            reservation_observation: None,
+        }
+        .prepare(),
+    );
     let diagnostic = Rc::new(RefCell::new(PrepareDiagnosticV1::default()));
     let terminal = Rc::new(RefCell::new(None));
     session.diagnostic = Some(Rc::clone(&diagnostic));
@@ -1160,6 +2418,32 @@ fn measured_session(
     let core_measurement = report_core(shape, &trace, final_counters);
     match result {
         PrivateI2paPrepareResultV1::Prepared(prepared) => {
+            assert_eq!(
+                plain.adjuncts.readiness.counters,
+                prepared.adjuncts.readiness.counters
+            );
+            assert_eq!(plain.eligible.core, prepared.eligible.core);
+            assert_eq!(
+                plain.adjuncts.frozen_reconstruction,
+                prepared.adjuncts.frozen_reconstruction
+            );
+            assert_eq!(
+                plain.exact_witness.identity,
+                prepared.exact_witness.identity
+            );
+            assert_eq!(
+                plain.behavior_witness.identity,
+                prepared.behavior_witness.identity
+            );
+            assert_eq!(plain.binding.identity, prepared.binding.identity);
+            assert!(semantic_authority_preserved_for_test(
+                &plain.source,
+                &prepared.source
+            ));
+            println!(
+                "SEAL_TRANSPARENCY shape={shape} outcome=prepared counters={:?}",
+                prepared.adjuncts.readiness.counters
+            );
             assert!(semantic_authority_preserved_for_test(
                 &original,
                 &prepared.source
@@ -1281,7 +2565,8 @@ fn i2pa_capacity_matched_scc_shapes_and_one_production_prepare() {
     }
     report_core_difference("prepare", &left.total, &right.total);
     // Text parsing and semantic derivation are outside this private-prepare sample.
-    // This is one production-mode preparation, not the multi-attempt roundtrip.
+    // One measured production prepare plus its separate untraced transparency
+    // control, not the multi-attempt roundtrip helper.
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tools/tests/semantic_boundary/textual_source_scalar.loom");
     let context = crate::pcg::source_identity::SourceCompilationIdentityContextV1::new(

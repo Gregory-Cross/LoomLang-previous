@@ -20,6 +20,16 @@ use std::rc::Rc;
 #[path = "i2p_capacity_diagnostic.rs"]
 mod capacity_diagnostic;
 
+#[cfg(test)]
+#[path = "i2p_source_eligibility.rs"]
+mod source_eligibility;
+
+#[path = "i2p_dimension_acquisition.rs"]
+mod dimension_acquisition;
+
+#[path = "i2p_capped_arithmetic.rs"]
+mod capped_arithmetic;
+
 stable_identity_type!(
     StableExactCallableTopologyV5SourceWitnessIdentityV1,
     b"LOOM\0EXACT_CALLABLE_TOPOLOGY_V5_SOURCE_WITNESS\0V1"
@@ -57,6 +67,13 @@ const READINESS_PAYLOAD_BYTES: usize = 132;
 const READINESS_RECONSTRUCTION_PRECHARGE: usize = 133;
 const READINESS_AGGREGATE_PRECHARGE: usize = 266;
 
+#[path = "i2p_initializer_roots.rs"]
+mod initializer_roots;
+use initializer_roots::*;
+#[path = "i2p_initializer_accounting.rs"]
+mod initializer_accounting;
+use initializer_accounting::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum I2paFailureStageV1 {
     FrozenSourceDerivation = 1,
@@ -79,6 +96,7 @@ pub(super) enum I2paFailureStageV1 {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum I2paErrorV1 {
+    AcquisitionCandidate(dimension_acquisition::FailureKind),
     InjectedFailure(I2paFailureStageV1),
     BlockedSource,
     FrozenSourceFailure,
@@ -241,8 +259,11 @@ enum I2paMeteredResourceV1 {
 struct I2paMeterV1 {
     limits: I2paLimitsV1,
     counters: I2paReadinessCountersV1,
+    entry_root_cost: EntryRootCostV1,
     #[cfg(test)]
     terminal: Option<Rc<RefCell<Option<I2paReadinessCountersV1>>>>,
+    #[cfg(test)]
+    reservation_trace: Option<Rc<RefCell<dimension_acquisition::complete::Trace>>>,
 }
 
 #[cfg(test)]
@@ -259,8 +280,11 @@ impl I2paMeterV1 {
         Self {
             limits,
             counters: I2paReadinessCountersV1::default(),
+            entry_root_cost: EntryRootCostV1::default(),
             #[cfg(test)]
             terminal: None,
+            #[cfg(test)]
+            reservation_trace: None,
         }
     }
 
@@ -429,6 +453,10 @@ impl I2paMeterV1 {
     /// Authorizes a conservative pre-construction capacity bound without
     /// publishing that allowance as the canonical lifecycle census.
     fn authorize_peak_reservation(&self, reservation: usize) -> Result<(), I2paErrorV1> {
+        #[cfg(test)]
+        if let Some(trace) = &self.reservation_trace {
+            trace.borrow_mut().authorizer_operand = Some(reservation);
+        }
         if reservation > I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT {
             return Err(I2paErrorV1::ResourceLimitExceeded {
                 resource: "I2-P-A predecessor admission reservation",
@@ -616,8 +644,8 @@ impl I2paLiveAuthorityCensusV1 {
 
 #[derive(Debug)]
 struct ExactCallableTopologyV5SourceWitnessV1 {
-    source_identity: StableProspectiveCallableTopologyIdentityV5,
-    identity: StableExactCallableTopologyV5SourceWitnessIdentityV1,
+    source_identity: EligibleTopologyRootV1,
+    identity: ExactSourceWitnessRootV1,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -690,9 +718,9 @@ struct CallableBehaviorTopologyWitnessV1 {
 
 #[derive(Debug)]
 struct CallableSourceBehaviorBindingV1 {
-    exact_source: StableExactCallableTopologyV5SourceWitnessIdentityV1,
+    exact_source: ExactSourceWitnessRootV1,
     behavior: StableCallableBehaviorTopologyWitnessIdentityV1,
-    identity: StableCallableSourceBehaviorBindingIdentityV1,
+    identity: SourceBehaviorBindingRootV1,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -716,21 +744,21 @@ struct PrivateI2paReadinessRecordV1 {
 
 #[derive(Debug)]
 struct PrivateI2paReconstructionWitnessV1 {
-    source: StableProspectiveCallableTopologyIdentityV5,
-    exact: StableExactCallableTopologyV5SourceWitnessIdentityV1,
+    source: EligibleTopologyRootV1,
+    exact: ExactSourceWitnessRootV1,
     behavior: StableCallableBehaviorTopologyWitnessIdentityV1,
-    binding: StableCallableSourceBehaviorBindingIdentityV1,
+    binding: SourceBehaviorBindingRootV1,
     indexes: StablePrivateI2paDerivedIndexesIdentityV1,
-    frozen_reconstruction: StableCallableTopologyReconstructionWitnessIdentityV1,
-    frozen_v4: StableV4CorrespondenceIdentityV1,
-    identity: StablePrivateI2paReconstructionWitnessIdentityV1,
+    frozen_reconstruction: ReconstructionWitnessRootV1,
+    frozen_v4: V4CorrespondenceRootV1,
+    identity: PrivateI2paReconstructionRootV1,
 }
 
 #[derive(Debug)]
 struct SealedEligibleCallableTopologyV5AuthorityV1 {
     core: PrivateCallableTopologyV5AssemblyCore,
     eligibility_profile: CallableTopologyEligibilityProfileV1,
-    identity: StableProspectiveCallableTopologyIdentityV5,
+    identity: EligibleTopologyRootV1,
 }
 
 #[derive(Debug)]
@@ -738,7 +766,7 @@ struct SealedBlockedCallableTopologyV5AuthorityV1 {
     core: PrivateCallableTopologyV5AssemblyCore,
     eligibility_profile: CallableTopologyEligibilityProfileV1,
     blockers: Box<[CallableTopologyBlockerV1]>,
-    identity: StableBlockedAssemblyIdentityV5,
+    identity: BlockedTopologyRootV1,
     frozen_adjuncts: PrivateCallableTopologyV5ValidationAdjunctsV1,
     reconstruction: IndependentReconstructionReportV1,
     v4_correspondence: V4CorrespondenceReportV1,
@@ -803,31 +831,56 @@ struct FrozenI2paSourceInputsV1 {
     ordinary: Box<PrivateOrdinaryOriginReplayV1>,
     subjects: Box<PrivateSubjectRequirementDerivationV1>,
     meets: Box<PrivateCandidateProtocolMeetDerivationV1>,
+    // Struct fields drop in declaration order. Keep the test sentinel last so
+    // its event follows destruction of every owned input field, not merely a
+    // source marker next to drop(inputs). It is not allocator telemetry.
+    #[cfg(test)]
+    drop_sentinel: capacity_diagnostic::FrozenInputsDropSentinelV1,
 }
 
 #[derive(Debug)]
 struct PrivateI2paConstructionSessionV1 {
     source: SemanticallyTypedMonoCatProgram,
     source_mode: PrivateI2paSourceModeV1,
+    derivation_profile: dimension_acquisition::complete::SelectedProfile,
     limits: I2paLimitsV1,
     injected_failure: Option<I2paFailureStageV1>,
     #[cfg(test)]
     diagnostic: Option<Rc<RefCell<capacity_diagnostic::PrepareDiagnosticV1>>>,
     #[cfg(test)]
     terminal: Option<Rc<RefCell<Option<I2paReadinessCountersV1>>>>,
+    #[cfg(test)]
+    acquisition: Option<dimension_acquisition::Probe>,
+    #[cfg(test)]
+    reservation: Option<dimension_acquisition::complete::Options>,
+    #[cfg(test)]
+    reservation_observation: Option<Rc<RefCell<dimension_acquisition::complete::Trace>>>,
 }
 
 impl PrivateI2paConstructionSessionV1 {
+    fn entry(source: SemanticallyTypedMonoCatProgram) -> Self {
+        let mut session = Self::new(source);
+        session.derivation_profile = dimension_acquisition::complete::SelectedProfile::entry();
+        session
+    }
+
     fn new(source: SemanticallyTypedMonoCatProgram) -> Self {
         Self {
             source,
             source_mode: PrivateI2paSourceModeV1::Production,
+            derivation_profile: dimension_acquisition::complete::SelectedProfile::default(),
             limits: I2paLimitsV1::default(),
             injected_failure: None,
             #[cfg(test)]
             diagnostic: None,
             #[cfg(test)]
             terminal: None,
+            #[cfg(test)]
+            acquisition: None,
+            #[cfg(test)]
+            reservation: None,
+            #[cfg(test)]
+            reservation_observation: None,
         }
     }
 
@@ -841,10 +894,14 @@ impl PrivateI2paConstructionSessionV1 {
         Self {
             source,
             source_mode: PrivateI2paSourceModeV1::Fixture(ordinals),
+            derivation_profile: dimension_acquisition::complete::SelectedProfile::default(),
             limits,
             injected_failure,
             diagnostic: None,
             terminal: None,
+            acquisition: None,
+            reservation: None,
+            reservation_observation: None,
         }
     }
 }
@@ -862,7 +919,10 @@ struct PreparedAuthorityWithoutSourceV1 {
 struct RejectedAuthorityWithoutSourceV1 {
     stage: I2paFailureStageV1,
     error: I2paErrorV1,
-    blocked: Option<SealedBlockedCallableTopologyV5AuthorityV1>,
+    // One moved authority, not a second owner population. Keep the uncommon
+    // blocked payload off every Result error slot in the staged constructors.
+    // The original outer rejection representation is restored on return.
+    blocked: Option<Box<SealedBlockedCallableTopologyV5AuthorityV1>>,
 }
 
 fn append_len(bytes: &mut Vec<u8>, len: usize) -> Result<(), I2paErrorV1> {
@@ -941,9 +1001,7 @@ fn identity_set_size<T>(
     )
 }
 
-fn exact_source_payload_size(
-    source: &StableProspectiveCallableTopologyIdentityV5,
-) -> Result<usize, I2paErrorV1> {
+fn exact_source_payload_size(source: &EligibleTopologyRootV1) -> Result<usize, I2paErrorV1> {
     checked_sum(
         "I2-P-A canonical output bytes",
         [4, 4, 1, framed_size(source.canonical_bytes())?],
@@ -1012,11 +1070,9 @@ fn encode_identity_set<T>(
     Ok(())
 }
 
-fn exact_source_payload(
-    source: &StableProspectiveCallableTopologyIdentityV5,
-) -> Result<Vec<u8>, I2paErrorV1> {
+fn exact_source_payload(source: &EligibleTopologyRootV1) -> Result<Vec<u8>, I2paErrorV1> {
     let mut payload = Vec::new();
-    payload.extend_from_slice(&EXACT_WITNESS_SCHEMA.to_le_bytes());
+    payload.extend_from_slice(&selected_p_schema(source.mode()).to_le_bytes());
     payload.extend_from_slice(&SOURCE_TOPOLOGY_SCHEMA.to_le_bytes());
     payload.push(1);
     append_bytes(&mut payload, source.canonical_bytes())?;
@@ -1028,15 +1084,56 @@ fn derive_exact_source_witness(
     session: &mut I1Session,
     meter: &mut I2paMeterV1,
 ) -> Result<ExactCallableTopologyV5SourceWitnessV1, I2paErrorV1> {
-    source.identity.validate()?;
+    let mode = source.core.identity.mode();
+    entry_root_validate_precharge(
+        mode,
+        source.identity.mode(),
+        EligibleTopologyRootV1::domain(mode),
+        source.identity.canonical_bytes(),
+        meter,
+    )?;
+    source
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
+    entry_root_work(
+        mode,
+        checked_sum(
+            "EntryV1 exact remint input",
+            [
+                framed_size(source.eligibility_profile.identity.canonical_bytes())?,
+                framed_size(source.core.identity.canonical_bytes())?,
+                source.eligibility_profile.identity.canonical_bytes().len(),
+                source.core.identity.canonical_bytes().len(),
+            ],
+        )?,
+        meter,
+    )?;
     let mut expected_source = Vec::new();
     append_bytes(
         &mut expected_source,
         source.eligibility_profile.identity.canonical_bytes(),
     )?;
     append_bytes(&mut expected_source, source.core.identity.canonical_bytes())?;
-    let expected_source =
-        StableProspectiveCallableTopologyIdentityV5::mint(session, expected_source)?;
+    let expected_source = match mode {
+        EntryDerivationModeV1::Baseline => {
+            EligibleTopologyRootV1::mint_session_selected(session, expected_source, mode)?
+        }
+        EntryDerivationModeV1::EntryV1 => EligibleTopologyRootV1::mint_session_with_meter(
+            session,
+            expected_source,
+            mode,
+            entry_root_mint_callback(meter, true, false),
+        )?,
+    };
+    let equality = expected_source
+        .canonical_bytes()
+        .len()
+        .max(source.identity.canonical_bytes().len());
+    entry_root_work(
+        mode,
+        checked_sum("EntryV1 exact root comparison", [equality, equality])?,
+        meter,
+    )?;
     if expected_source != source.identity
         || expected_source.canonical_bytes() != source.identity.canonical_bytes()
     {
@@ -1047,10 +1144,15 @@ fn derive_exact_source_witness(
         exact_source_payload_size(&source.identity)?,
     )?;
     meter.charge_aggregate_only(1)?;
-    let identity = StableExactCallableTopologyV5SourceWitnessIdentityV1::mint(
+    entry_root_read(mode, source.identity.canonical_bytes().len(), meter)?;
+    let identity = ExactSourceWitnessRootV1::mint_metered(
         session,
         exact_source_payload(&source.identity)?,
+        mode,
+        meter,
+        false,
     )?;
+    entry_root_copy(mode, source.identity.canonical_bytes().len(), meter)?;
     Ok(ExactCallableTopologyV5SourceWitnessV1 {
         source_identity: source.identity.clone(),
         identity,
@@ -1384,11 +1486,15 @@ fn behavior_payload(
 }
 
 fn independently_encode_exact_source(
-    source: &StableProspectiveCallableTopologyIdentityV5,
+    source: &EligibleTopologyRootV1,
     meter: &mut I2paMeterV1,
 ) -> Result<Vec<u8>, I2paErrorV1> {
     let mut bytes = Vec::new();
-    reconstruction_append(&mut bytes, &1u32.to_le_bytes(), meter)?;
+    reconstruction_append(
+        &mut bytes,
+        &selected_p_schema(source.mode()).to_le_bytes(),
+        meter,
+    )?;
     reconstruction_append(&mut bytes, &5u32.to_le_bytes(), meter)?;
     reconstruction_push(&mut bytes, 1, meter)?;
     reconstruction_bytes(&mut bytes, source.canonical_bytes(), meter)?;
@@ -1951,6 +2057,15 @@ fn derive_binding(
     session: &mut I1Session,
     meter: &mut I2paMeterV1,
 ) -> Result<CallableSourceBehaviorBindingV1, I2paErrorV1> {
+    let mode = exact.source_identity.mode();
+    entry_root_validate_precharge(
+        mode,
+        exact.identity.mode(),
+        ExactSourceWitnessRootV1::domain(mode),
+        exact.identity.canonical_bytes(),
+        meter,
+    )?;
+    exact.identity.validate_for(mode)?;
     let payload_size = checked_sum(
         "I2-P-A canonical output bytes",
         [
@@ -1962,10 +2077,12 @@ fn derive_binding(
     meter.charge(I2paMeteredResourceV1::CanonicalOutputBytes, payload_size)?;
     meter.charge_aggregate_only(1)?;
     let mut payload = Vec::new();
-    payload.extend_from_slice(&BINDING_SCHEMA.to_le_bytes());
+    entry_root_read(mode, exact.identity.canonical_bytes().len(), meter)?;
+    payload.extend_from_slice(&selected_p_schema(mode).to_le_bytes());
     append_bytes(&mut payload, exact.identity.canonical_bytes())?;
     append_bytes(&mut payload, behavior.identity.canonical_bytes())?;
-    let identity = StableCallableSourceBehaviorBindingIdentityV1::mint(session, payload)?;
+    let identity = SourceBehaviorBindingRootV1::mint_metered(session, payload, mode, meter, false)?;
+    entry_root_copy(mode, exact.identity.canonical_bytes().len(), meter)?;
     Ok(CallableSourceBehaviorBindingV1 {
         exact_source: exact.identity.clone(),
         behavior: behavior.identity.clone(),
@@ -2420,6 +2537,48 @@ fn derive_reconstruction_witness(
     session: &mut I1Session,
     meter: &mut I2paMeterV1,
 ) -> Result<PrivateI2paReconstructionWitnessV1, I2paErrorV1> {
+    let mode = eligible.core.identity.mode();
+    for (actual, domain, canonical) in [
+        (
+            eligible.identity.mode(),
+            EligibleTopologyRootV1::domain(mode),
+            eligible.identity.canonical_bytes(),
+        ),
+        (
+            exact.identity.mode(),
+            ExactSourceWitnessRootV1::domain(mode),
+            exact.identity.canonical_bytes(),
+        ),
+        (
+            binding.identity.mode(),
+            SourceBehaviorBindingRootV1::domain(mode),
+            binding.identity.canonical_bytes(),
+        ),
+        (
+            frozen_reconstruction.witness.identity.mode(),
+            ReconstructionWitnessRootV1::domain(mode),
+            frozen_reconstruction.witness.identity.canonical_bytes(),
+        ),
+        (
+            frozen_v4.identity.mode(),
+            V4CorrespondenceRootV1::domain(mode),
+            frozen_v4.identity.canonical_bytes(),
+        ),
+    ] {
+        entry_root_validate_precharge(mode, actual, domain, canonical, meter)?;
+    }
+    eligible
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
+    exact.identity.validate_for(mode)?;
+    binding.identity.validate_for(mode)?;
+    frozen_reconstruction
+        .witness
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
+    frozen_v4
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
     let payload_size = checked_sum(
         "I2-P-A canonical output bytes",
         std::iter::once(4).chain(
@@ -2439,7 +2598,22 @@ fn derive_reconstruction_witness(
     )?;
     meter.charge(I2paMeteredResourceV1::CanonicalOutputBytes, payload_size)?;
     meter.charge_aggregate_only(1)?;
-    let mut payload = RECONSTRUCTION_SCHEMA.to_le_bytes().to_vec();
+    let mut payload = selected_p_schema(mode).to_le_bytes().to_vec();
+    let selected_fields = checked_sum(
+        "EntryV1 reconstruction fields",
+        [
+            eligible.identity.canonical_bytes().len(),
+            exact.identity.canonical_bytes().len(),
+            binding.identity.canonical_bytes().len(),
+            frozen_reconstruction
+                .witness
+                .identity
+                .canonical_bytes()
+                .len(),
+            frozen_v4.identity.canonical_bytes().len(),
+        ],
+    )?;
+    entry_root_read(mode, selected_fields, meter)?;
     for value in [
         eligible.identity.canonical_bytes(),
         exact.identity.canonical_bytes(),
@@ -2451,7 +2625,9 @@ fn derive_reconstruction_witness(
     ] {
         append_bytes(&mut payload, value)?;
     }
-    let identity = StablePrivateI2paReconstructionWitnessIdentityV1::mint(session, payload)?;
+    let identity =
+        PrivateI2paReconstructionRootV1::mint_metered(session, payload, mode, meter, false)?;
+    entry_root_copy(mode, selected_fields, meter)?;
     Ok(PrivateI2paReconstructionWitnessV1 {
         source: eligible.identity.clone(),
         exact: exact.identity.clone(),
@@ -2660,6 +2836,7 @@ fn behavior_record_census(
                         [
                             total,
                             record.internal_references.len(),
+                            record.members.len(),
                             record.external_references.len(),
                             record.open_references.len(),
                         ],
@@ -2709,6 +2886,15 @@ fn authoritative_frozen_predecessor_record_census(
     for usage in shadow.definition_usage.iter() {
         add(2)?; // definition usage and logical parameter profile
         add(usage.parameter_profile.logical_parameters.len())?;
+    }
+    if let Some(entries) = &shadow.initializer_entries {
+        add(1)?;
+        add(entries.entries.len())?;
+    }
+    add(predecessor.subjects.initializer_requirements.len())?;
+    if let Some(profile) = &core.initializer_profile {
+        add(2)?; // Pi and K; B0 remains counted once above.
+        add(profile.registry.producers.len())?;
     }
     for contract in shadow.capture_contracts.iter() {
         add(contract.ordered_logical_capture_paths.len())?;
@@ -2765,10 +2951,17 @@ fn authoritative_frozen_predecessor_record_census(
                     match &candidate.outcome {
                         CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
                             add(3)?; // subject, meet fields, parameter profile
+                            // These arrays retain logical projections separately from their owners.
+                            add(value.subject.contributors.len())?;
+                            add(value.contributors.len())?;
+                            add(value.candidate_origin_declarations.len())?;
                             add(value.fields.parameter_profile.logical_parameters.len())?;
                         }
                         CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
                             add(1)?; // subject
+                            add(value.subject.contributors.len())?;
+                            add(value.contributors.len())?;
+                            add(value.candidate_origin_declarations.len())?;
                             for fact in value.mismatch_facts.iter() {
                                 add(1)?;
                                 add(fact.observations.len())?;
@@ -2779,6 +2972,7 @@ fn authoritative_frozen_predecessor_record_census(
                 match outcome {
                     ClosedProtocolUseMeetOutcomeV1::Requirement(value) => {
                         add(2)?; // fields and parameter profile
+                        add(value.candidate_requirements.len())?;
                         add(value.fields.parameter_profile.logical_parameters.len())?;
                     }
                     ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) => {
@@ -2792,10 +2986,17 @@ fn authoritative_frozen_predecessor_record_census(
                             match &candidate.outcome {
                                 CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
                                     add(3)?;
+                                    // These arrays retain logical projections separately from their owners.
+                                    add(value.subject.contributors.len())?;
+                                    add(value.contributors.len())?;
+                                    add(value.candidate_origin_declarations.len())?;
                                     add(value.fields.parameter_profile.logical_parameters.len())?;
                                 }
                                 CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
                                     add(1)?;
+                                    add(value.subject.contributors.len())?;
+                                    add(value.contributors.len())?;
+                                    add(value.candidate_origin_declarations.len())?;
                                     for fact in value.mismatch_facts.iter() {
                                         add(1)?;
                                         add(fact.observations.len())?;
@@ -2809,6 +3010,40 @@ fn authoritative_frozen_predecessor_record_census(
         }
     }
     for bundle in core.direct_authority.iter() {
+        let bundle = match bundle {
+            DirectAuthorityBundleV1::Invocation(value) => value,
+            DirectAuthorityBundleV1::Initializer(value) => {
+                // Bundle is counted by caller: application, target, premise,
+                // PP, arguments, outcome, census and census request remain.
+                add(8)?;
+                add(value
+                    .application
+                    .expected_parameter_profile
+                    .logical_parameters
+                    .len())?;
+                add(value.application.arguments.values().len())?;
+                add(usize::from(value.relation.is_some()))?;
+                if let DirectCallApplicationMatchV1::AdapterRequired(request) =
+                    &value.application.application_match
+                {
+                    add(1)?;
+                    add(request.source_values.len())?;
+                    add(request.target_values.len())?;
+                }
+                let census = match &value.outcome {
+                    InitializerOutcomeV1::Checked { census, .. } => {
+                        add(1)?;
+                        census
+                    }
+                    InitializerOutcomeV1::Unavailable { census, .. } => census,
+                };
+                if let InitializerCensusRequestV1::Adapter(request) = &census.request {
+                    add(request.source_values.len())?;
+                    add(request.target_values.len())?;
+                }
+                continue;
+            }
+        };
         // The bundle is counted by the caller. Enumerate owned nested records:
         // application, code target, target protocol ref, invocation subject,
         // parameter profile, argument relation, outcome, census, census request.
@@ -2838,9 +3073,18 @@ fn authoritative_frozen_predecessor_record_census(
                 add(request.target_values.len())?;
             }
         }
-        match &bundle.outcome {
-            DirectCallUsageOutcomeV1::Requirement { .. } => add(1)?, // direct rule request
-            DirectCallUsageOutcomeV1::RuleUnavailable { .. } => {}
+        let census = match &bundle.outcome {
+            DirectCallUsageOutcomeV1::Requirement { census, .. } => {
+                add(1)?; // direct rule request
+                census
+            }
+            DirectCallUsageOutcomeV1::RuleUnavailable { census, .. } => census,
+        };
+        // The census owns a separate request copy. Its aggregate was included
+        // above, but its value records are distinct from the application's.
+        if let ProducerClassCensusRequestV1::Adapter(request) = &census.request {
+            add(request.source_values.len())?;
+            add(request.target_values.len())?;
         }
     }
     Ok(total)
@@ -2885,6 +3129,22 @@ fn independently_count_frozen_predecessor_records(
     for usage in shadow.definition_usage.iter().rev() {
         add(2)?; // definition usage and logical parameter profile
         add(usage.parameter_profile.logical_parameters.len())?;
+    }
+    if let Some(profile) = &core.initializer_profile {
+        add(1)?; // Pi
+        add(1)?; // K
+        for _ in profile.registry.producers.iter().rev() {
+            add(1)?;
+        }
+    }
+    for _ in predecessor.subjects.initializer_requirements.iter().rev() {
+        add(1)?;
+    }
+    if let Some(authority) = &shadow.initializer_entries {
+        for _ in authority.entries.iter().rev() {
+            add(1)?;
+        }
+        add(1)?;
     }
     for contract in shadow.capture_contracts.iter().rev() {
         add(contract.ordered_logical_capture_paths.len())?;
@@ -2944,10 +3204,17 @@ fn independently_count_frozen_predecessor_records(
                     match &candidate.outcome {
                         CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
                             add(3)?; // subject, meet fields, parameter profile
+                            // These arrays retain logical projections separately from their owners.
+                            add(value.subject.contributors.len())?;
+                            add(value.contributors.len())?;
+                            add(value.candidate_origin_declarations.len())?;
                             add(value.fields.parameter_profile.logical_parameters.len())?;
                         }
                         CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
                             add(1)?; // subject
+                            add(value.subject.contributors.len())?;
+                            add(value.contributors.len())?;
+                            add(value.candidate_origin_declarations.len())?;
                             for fact in value.mismatch_facts.iter().rev() {
                                 add(1)?;
                                 add(fact.observations.len())?;
@@ -2958,6 +3225,7 @@ fn independently_count_frozen_predecessor_records(
                 match outcome {
                     ClosedProtocolUseMeetOutcomeV1::Requirement(value) => {
                         add(2)?; // fields and parameter profile
+                        add(value.candidate_requirements.len())?;
                         add(value.fields.parameter_profile.logical_parameters.len())?;
                     }
                     ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) => {
@@ -2971,10 +3239,17 @@ fn independently_count_frozen_predecessor_records(
                             match &candidate.outcome {
                                 CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
                                     add(3)?;
+                                    // These arrays retain logical projections separately from their owners.
+                                    add(value.subject.contributors.len())?;
+                                    add(value.contributors.len())?;
+                                    add(value.candidate_origin_declarations.len())?;
                                     add(value.fields.parameter_profile.logical_parameters.len())?;
                                 }
                                 CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
                                     add(1)?;
+                                    add(value.subject.contributors.len())?;
+                                    add(value.contributors.len())?;
+                                    add(value.candidate_origin_declarations.len())?;
                                     for fact in value.mismatch_facts.iter().rev() {
                                         add(1)?;
                                         add(fact.observations.len())?;
@@ -2988,6 +3263,57 @@ fn independently_count_frozen_predecessor_records(
         }
     }
     for bundle in core.direct_authority.iter().rev() {
+        let bundle = match bundle {
+            DirectAuthorityBundleV1::Invocation(value) => value,
+            DirectAuthorityBundleV1::Initializer(value) => {
+                // Traverse separately owned records in reverse, without using
+                // the forward census helper or the reservation coefficients.
+                if value.relation.is_some() {
+                    add(1)?;
+                }
+                let census = match &value.outcome {
+                    InitializerOutcomeV1::Unavailable { census, .. } => census,
+                    InitializerOutcomeV1::Checked { census, .. } => {
+                        add(1)?;
+                        census
+                    }
+                };
+                if let InitializerCensusRequestV1::Adapter(request) = &census.request {
+                    for _ in request.target_values.iter().rev() {
+                        add(1)?;
+                    }
+                    for _ in request.source_values.iter().rev() {
+                        add(1)?;
+                    }
+                }
+                add(3)?; // census request, census and outcome
+                if let DirectCallApplicationMatchV1::AdapterRequired(request) =
+                    &value.application.application_match
+                {
+                    for _ in request.target_values.iter().rev() {
+                        add(1)?;
+                    }
+                    for _ in request.source_values.iter().rev() {
+                        add(1)?;
+                    }
+                    add(1)?;
+                }
+                for _ in value.application.arguments.values().iter().rev() {
+                    add(1)?;
+                }
+                for _ in value
+                    .application
+                    .expected_parameter_profile
+                    .logical_parameters
+                    .iter()
+                    .rev()
+                {
+                    add(1)?;
+                }
+                add(5)?; // arguments, PP, premise, target and application
+                continue;
+            }
+        };
         // The bundle is counted by the caller. Enumerate owned nested records:
         // application, code target, target protocol ref, invocation subject,
         // parameter profile, argument relation, outcome, census, census request.
@@ -3017,9 +3343,18 @@ fn independently_count_frozen_predecessor_records(
                 add(request.target_values.len())?;
             }
         }
-        match &bundle.outcome {
-            DirectCallUsageOutcomeV1::Requirement { .. } => add(1)?, // direct rule request
-            DirectCallUsageOutcomeV1::RuleUnavailable { .. } => {}
+        let census = match &bundle.outcome {
+            DirectCallUsageOutcomeV1::Requirement { census, .. } => {
+                add(1)?; // direct rule request
+                census
+            }
+            DirectCallUsageOutcomeV1::RuleUnavailable { census, .. } => census,
+        };
+        // Independently include this separately owned copy's value records;
+        // the census-request aggregate is already one of the nine above.
+        if let ProducerClassCensusRequestV1::Adapter(request) = &census.request {
+            add(request.source_values.len())?;
+            add(request.target_values.len())?;
         }
     }
     Ok(total)
@@ -3055,6 +3390,7 @@ fn frozen_d_semantic_record_census_core(
                         [
                             total,
                             record.internal_references.len(),
+                            record.members.len(),
                             record.external_references.len(),
                             record.open_references.len(),
                         ],
@@ -3065,11 +3401,9 @@ fn frozen_d_semantic_record_census_core(
     )
 }
 
-/// Conservative authority reservation for the frozen predecessor stage.  One
-/// source record may participate in a relation with every source record in
-/// every frozen D resource family.  Three simultaneous generations cover the
-/// original A/B/C inputs, the D-owned copies, and independent reconstruction.
-/// This deliberately authorizes before any of those records are created.
+/// Historical estimator retained only for explicit arithmetic controls.
+/// Its general sufficiency was refuted; no private prepare route calls it.
+#[cfg(test)]
 fn predecessor_stage_peak_upper_bound(source_records: usize) -> Result<usize, I2paErrorV1> {
     let relation_space =
         source_records
@@ -3088,7 +3422,8 @@ fn predecessor_stage_peak_upper_bound(source_records: usize) -> Result<usize, I2
     )
 }
 
-/// Independent arithmetic reconstruction of the same conservative bound.
+/// Independent arithmetic reconstruction of the same historical estimator.
+#[cfg(test)]
 fn independently_reconstruct_predecessor_stage_peak(
     source_records: usize,
 ) -> Result<usize, I2paErrorV1> {
@@ -3170,6 +3505,7 @@ fn independently_count_behavior_records(
                         record.open_references.len(),
                         record.external_references.len(),
                         record.internal_references.len(),
+                        record.members.len(),
                         running,
                     ],
                 )
@@ -3213,6 +3549,7 @@ fn independently_count_frozen_d_semantic_records_core(
                         record.open_references.len(),
                         record.external_references.len(),
                         record.internal_references.len(),
+                        record.members.len(),
                         running,
                     ],
                 )
@@ -4598,27 +4935,91 @@ fn independently_validate_provisional(
     reconstruction: &PrivateI2paReconstructionWitnessV1,
     meter: &mut I2paMeterV1,
 ) -> Result<(), I2paErrorV1> {
-    eligible.identity.validate()?;
-    exact.identity.validate()?;
+    let mode = eligible.core.identity.mode();
+    for (actual, domain, canonical) in [
+        (
+            eligible.identity.mode(),
+            EligibleTopologyRootV1::domain(mode),
+            eligible.identity.canonical_bytes(),
+        ),
+        (
+            exact.identity.mode(),
+            ExactSourceWitnessRootV1::domain(mode),
+            exact.identity.canonical_bytes(),
+        ),
+        (
+            binding.identity.mode(),
+            SourceBehaviorBindingRootV1::domain(mode),
+            binding.identity.canonical_bytes(),
+        ),
+        (
+            reconstruction.identity.mode(),
+            PrivateI2paReconstructionRootV1::domain(mode),
+            reconstruction.identity.canonical_bytes(),
+        ),
+        (
+            frozen_reconstruction.witness.identity.mode(),
+            ReconstructionWitnessRootV1::domain(mode),
+            frozen_reconstruction.witness.identity.canonical_bytes(),
+        ),
+        (
+            frozen_v4.identity.mode(),
+            V4CorrespondenceRootV1::domain(mode),
+            frozen_v4.identity.canonical_bytes(),
+        ),
+    ] {
+        entry_root_validate_precharge(mode, actual, domain, canonical, meter)?;
+    }
+    eligible
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
+    exact.identity.validate_for(mode)?;
     behavior.identity.validate()?;
-    binding.identity.validate()?;
+    binding.identity.validate_for(mode)?;
     indexes.identity.validate()?;
-    reconstruction.identity.validate()?;
-    frozen_reconstruction.witness.identity.validate()?;
-    frozen_v4.identity.validate()?;
+    reconstruction.identity.validate_for(mode)?;
+    frozen_reconstruction
+        .witness
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
+    frozen_v4
+        .identity
+        .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
 
     let mut session = i2pa_identity_session();
     let expected_exact_payload = independently_encode_exact_source(&eligible.identity, meter)?;
     meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
-    let expected_exact = StableExactCallableTopologyV5SourceWitnessIdentityV1::mint(
+    let expected_exact = ExactSourceWitnessRootV1::mint_metered(
         &mut session,
         expected_exact_payload,
+        mode,
+        meter,
+        true,
     )?;
     independently_compare_bytes(
         exact.identity.canonical_bytes(),
         expected_exact.canonical_bytes(),
         meter,
         I2paErrorV1::ExactWitnessMismatch,
+    )?;
+    entry_root_work(
+        mode,
+        checked_sum(
+            "EntryV1 exact structural comparison",
+            [
+                exact
+                    .source_identity
+                    .canonical_bytes()
+                    .len()
+                    .max(eligible.identity.canonical_bytes().len()),
+                exact
+                    .identity
+                    .canonical_bytes()
+                    .len()
+                    .max(expected_exact.canonical_bytes().len()),
+            ],
+        )?,
+        meter,
     )?;
     if exact.source_identity != eligible.identity || exact.identity != expected_exact {
         return Err(I2paErrorV1::ExactWitnessMismatch);
@@ -4641,7 +5042,11 @@ fn independently_validate_provisional(
     }
 
     let mut expected_binding_payload = Vec::new();
-    reconstruction_append(&mut expected_binding_payload, &1u32.to_le_bytes(), meter)?;
+    reconstruction_append(
+        &mut expected_binding_payload,
+        &selected_p_schema(mode).to_le_bytes(),
+        meter,
+    )?;
     reconstruction_bytes(
         &mut expected_binding_payload,
         exact.identity.canonical_bytes(),
@@ -4653,15 +5058,37 @@ fn independently_validate_provisional(
         meter,
     )?;
     meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
-    let expected_binding = StableCallableSourceBehaviorBindingIdentityV1::mint(
+    let expected_binding = SourceBehaviorBindingRootV1::mint_metered(
         &mut session,
         expected_binding_payload,
+        mode,
+        meter,
+        true,
     )?;
     independently_compare_bytes(
         binding.identity.canonical_bytes(),
         expected_binding.canonical_bytes(),
         meter,
         I2paErrorV1::SourceBehaviorBindingMismatch,
+    )?;
+    entry_root_work(
+        mode,
+        checked_sum(
+            "EntryV1 binding structural comparison",
+            [
+                binding
+                    .exact_source
+                    .canonical_bytes()
+                    .len()
+                    .max(exact.identity.canonical_bytes().len()),
+                binding
+                    .identity
+                    .canonical_bytes()
+                    .len()
+                    .max(expected_binding.canonical_bytes().len()),
+            ],
+        )?,
+        meter,
     )?;
     if binding.exact_source != exact.identity
         || binding.behavior != behavior.identity
@@ -4688,7 +5115,7 @@ fn independently_validate_provisional(
     let mut expected_reconstruction_payload = Vec::new();
     reconstruction_append(
         &mut expected_reconstruction_payload,
-        &1u32.to_le_bytes(),
+        &selected_p_schema(mode).to_le_bytes(),
         meter,
     )?;
     for value in [
@@ -4703,15 +5130,63 @@ fn independently_validate_provisional(
         reconstruction_bytes(&mut expected_reconstruction_payload, value, meter)?;
     }
     meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
-    let expected_reconstruction = StablePrivateI2paReconstructionWitnessIdentityV1::mint(
+    let expected_reconstruction = PrivateI2paReconstructionRootV1::mint_metered(
         &mut session,
         expected_reconstruction_payload,
+        mode,
+        meter,
+        true,
     )?;
     independently_compare_bytes(
         reconstruction.identity.canonical_bytes(),
         expected_reconstruction.canonical_bytes(),
         meter,
         I2paErrorV1::ReconstructionMismatch,
+    )?;
+    entry_root_work(
+        mode,
+        checked_sum(
+            "EntryV1 reconstruction structural comparison",
+            [
+                reconstruction
+                    .source
+                    .canonical_bytes()
+                    .len()
+                    .max(eligible.identity.canonical_bytes().len()),
+                reconstruction
+                    .exact
+                    .canonical_bytes()
+                    .len()
+                    .max(exact.identity.canonical_bytes().len()),
+                reconstruction
+                    .binding
+                    .canonical_bytes()
+                    .len()
+                    .max(binding.identity.canonical_bytes().len()),
+                reconstruction
+                    .frozen_reconstruction
+                    .canonical_bytes()
+                    .len()
+                    .max(
+                        frozen_reconstruction
+                            .witness
+                            .identity
+                            .canonical_bytes()
+                            .len(),
+                    ),
+                reconstruction
+                    .frozen_v4
+                    .canonical_bytes()
+                    .len()
+                    .max(frozen_v4.identity.canonical_bytes().len()),
+                reconstruction
+                    .identity
+                    .canonical_bytes()
+                    .len()
+                    .max(expected_reconstruction.canonical_bytes().len()),
+            ],
+        )?,
+        meter,
     )?;
     if reconstruction.source != eligible.identity
         || reconstruction.exact != exact.identity
@@ -4723,6 +5198,31 @@ fn independently_validate_provisional(
         || reconstruction.identity != expected_reconstruction
     {
         return Err(I2paErrorV1::ReconstructionMismatch);
+    }
+    // Reserve the selected-root commit comparisons before readiness freezes
+    // the meter. The original terminal plan remains unchanged.
+    entry_root_work(
+        mode,
+        checked_sum(
+            "EntryV1 commit root comparisons",
+            [
+                eligible.identity.canonical_bytes().len(),
+                exact.identity.canonical_bytes().len(),
+            ],
+        )?,
+        meter,
+    )?;
+    if meter.entry_root_cost
+        != independently_count_entry_root_cost(
+            eligible,
+            exact,
+            binding,
+            reconstruction,
+            frozen_reconstruction,
+            frozen_v4,
+        )?
+    {
+        return Err(I2paErrorV1::ReadinessMismatch);
     }
     Ok(())
 }
@@ -4765,6 +5265,20 @@ fn derive_frozen_source_inputs_observed(
     mode: &PrivateI2paSourceModeV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
+    derive_frozen_source_inputs_selected_observed(
+        EntryDerivationModeV1::Baseline,
+        module,
+        mode,
+        authority_observer,
+    )
+}
+
+fn derive_frozen_source_inputs_selected_observed(
+    entry_mode: EntryDerivationModeV1,
+    module: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let sources = Box::new(source_authorities_observed(
@@ -4774,8 +5288,20 @@ fn derive_frozen_source_inputs_observed(
     )?);
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let shadow = Box::new(
-        derive_shadow_observed(module, &sources, authority_observer)
-            .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?,
+        match entry_mode {
+            EntryDerivationModeV1::Baseline => {
+                derive_shadow_observed(module, &sources, authority_observer)
+            }
+            EntryDerivationModeV1::EntryV1 => derive_shadow_with_order_selected_observed(
+                module,
+                &sources,
+                I1Limits::default(),
+                TraversalOrder::Forward,
+                entry_mode,
+                authority_observer,
+            ),
+        }
+        .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?,
     );
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let traversal = Box::new(
@@ -4795,23 +5321,25 @@ fn derive_frozen_source_inputs_observed(
     );
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let subjects = Box::new(
-        i2b_subject_requirement::derive_subject_requirements_observed(
+        i2b_subject_requirement::derive_subject_requirements_selected_observed(
             module,
             &shadow,
             &traversal,
             &ordinary,
+            entry_mode,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
     );
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let meets = Box::new(
-        i2b_candidate_protocol_meet::derive_candidate_protocol_meets_observed(
+        i2b_candidate_protocol_meet::derive_candidate_protocol_meets_selected_observed(
             module,
             &shadow,
             &traversal,
             &ordinary,
             &subjects,
+            entry_mode,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
@@ -4823,6 +5351,8 @@ fn derive_frozen_source_inputs_observed(
         ordinary,
         subjects,
         meets,
+        #[cfg(test)]
+        drop_sentinel: capacity_diagnostic::FrozenInputsDropSentinelV1::default(),
     }))
 }
 
@@ -4842,65 +5372,102 @@ fn independently_validate_frozen_source_inputs_observed(
     inputs: &FrozenI2paSourceInputsV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2paErrorV1> {
-    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_shadow_with_order_observed(
+    independently_validate_frozen_source_inputs_selected_observed(
+        EntryDerivationModeV1::Baseline,
         module,
-        &inputs.sources,
-        I1Limits::default(),
-        TraversalOrder::Reverse,
+        inputs,
         authority_observer,
     )
-    .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
-    let stored = &inputs.shadow;
-    authority_observer.charge(AuthorityWorkV1::RecordVisit, 7)?;
-    authority_observer.precharge_structural_equality(
-        shadow_authority_structural_equality_bound(stored)?,
-        shadow_authority_structural_equality_bound(&reconstructed)?,
-    )?;
-    if stored.semantic != reconstructed.semantic
-        || stored.owners != reconstructed.owners
-        || stored.relations != reconstructed.relations
-        || stored.definition_usage != reconstructed.definition_usage
-        || stored.capture_contracts != reconstructed.capture_contracts
-        || stored.recursive_current != reconstructed.recursive_current
-        || stored.ordinary_rule != reconstructed.ordinary_rule
-        || stored.root != reconstructed.root
-    {
-        return Err(I2paErrorV1::SourceAuthority(
-            I1Error::ReconstructionMismatch,
-        ));
+}
+
+fn independently_validate_frozen_source_inputs_selected_observed(
+    entry_mode: EntryDerivationModeV1,
+    module: &MonoCatModule,
+    inputs: &FrozenI2paSourceInputsV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2paErrorV1> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    if inputs.shadow.root.mode() != entry_mode {
+        return Err(I1Error::EntryDerivationModeMismatch.into());
     }
-    let stored_payload = canonical_shadow_payload_observed(
-        &stored.semantic,
-        &stored.owners,
-        &stored.relations,
-        &stored.definition_usage,
-        &stored.capture_contracts,
-        &stored.recursive_current,
-        authority_observer,
-    )
-    .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
-    let reconstructed_payload = canonical_shadow_payload_observed(
-        &reconstructed.semantic,
-        &reconstructed.owners,
-        &reconstructed.relations,
-        &reconstructed.definition_usage,
-        &reconstructed.capture_contracts,
-        &reconstructed.recursive_current,
-        authority_observer,
-    )
-    .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
-    if !authority_observer.compare_bytes(&stored_payload, &reconstructed_payload)?
-        || !authority_observer.compare_bytes(
-            stored.root.canonical_bytes(),
-            reconstructed.root.canonical_bytes(),
-        )?
+    // Complete independent shadow/root validation before the A/B/C replays.
+    // All reconstruction and copy charges remain; only owner overlap changes.
     {
-        return Err(I2paErrorV1::SourceAuthority(
-            I1Error::ReconstructionMismatch,
-        ));
+        let reconstructed = derive_shadow_with_order_selected_observed(
+            module,
+            &inputs.sources,
+            I1Limits::default(),
+            TraversalOrder::Reverse,
+            entry_mode,
+            authority_observer,
+        )
+        .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
+        #[cfg(test)]
+        let reconstructed = authority_observer.validation_owner("epoch P shadow", reconstructed);
+        let stored = &inputs.shadow;
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 7)?;
+        authority_observer.precharge_structural_equality(
+            shadow_authority_structural_equality_bound(stored)?,
+            shadow_authority_structural_equality_bound(&reconstructed)?,
+        )?;
+        if stored.semantic != reconstructed.semantic
+            || stored.owners != reconstructed.owners
+            || stored.relations != reconstructed.relations
+            || stored.definition_usage != reconstructed.definition_usage
+            || stored.capture_contracts != reconstructed.capture_contracts
+            || stored.recursive_current != reconstructed.recursive_current
+            || stored.ordinary_rule != reconstructed.ordinary_rule
+            || stored.initializer_entries != reconstructed.initializer_entries
+            || stored.root != reconstructed.root
+        {
+            return Err(I2paErrorV1::SourceAuthority(
+                I1Error::ReconstructionMismatch,
+            ));
+        }
+        let stored_payload = canonical_shadow_payload_selected_observed(
+            &stored.semantic,
+            &stored.owners,
+            &stored.relations,
+            &stored.definition_usage,
+            &stored.capture_contracts,
+            &stored.recursive_current,
+            stored.initializer_entries.as_ref(),
+            authority_observer,
+        )
+        .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
+        #[cfg(test)]
+        let stored_payload =
+            authority_observer.validation_owner("epoch P stored payload", stored_payload);
+        let reconstructed_payload = canonical_shadow_payload_selected_observed(
+            &reconstructed.semantic,
+            &reconstructed.owners,
+            &reconstructed.relations,
+            &reconstructed.definition_usage,
+            &reconstructed.capture_contracts,
+            &reconstructed.recursive_current,
+            reconstructed.initializer_entries.as_ref(),
+            authority_observer,
+        )
+        .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
+        #[cfg(test)]
+        let reconstructed_payload = authority_observer
+            .validation_owner("epoch P reconstructed payload", reconstructed_payload);
+        if !authority_observer.compare_bytes(&stored_payload, &reconstructed_payload)?
+            || !authority_observer.compare_bytes(
+                stored.root.canonical_bytes(),
+                reconstructed.root.canonical_bytes(),
+            )?
+        {
+            return Err(I2paErrorV1::SourceAuthority(
+                I1Error::ReconstructionMismatch,
+            ));
+        }
+        stored
+            .root
+            .validate_for_observed(entry_mode, authority_observer)?;
     }
-    stored.root.validate_observed(authority_observer)?;
+    #[cfg(test)]
+    authority_observer.operation_boundary("epoch P replay begins", false);
     i2b_candidate_origin::independently_reconstruct_origin_replay_observed(
         module,
         &inputs.shadow,
@@ -4915,22 +5482,24 @@ fn independently_validate_frozen_source_inputs_observed(
         authority_observer,
     )
     .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
-    i2b_subject_requirement::independently_reconstruct_subject_requirements_observed(
+    i2b_subject_requirement::independently_reconstruct_subject_requirements_selected_observed(
         module,
         &inputs.shadow,
         &inputs.traversal,
         &inputs.ordinary,
         &inputs.subjects,
+        entry_mode,
         authority_observer,
     )
     .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
-    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_observed(
+    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_selected_observed(
         module,
         &inputs.shadow,
         &inputs.traversal,
         &inputs.ordinary,
         &inputs.subjects,
         &inputs.meets,
+        entry_mode,
         authority_observer,
     )
     .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
@@ -4978,8 +5547,25 @@ fn validate_frozen_candidate_source_observed(
     requested_failure: Option<I2paFailureStageV1>,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), RejectedAuthorityWithoutSourceV1> {
+    validate_frozen_candidate_source_selected_observed(
+        EntryDerivationModeV1::Baseline,
+        module,
+        frozen,
+        requested_failure,
+        authority_observer,
+    )
+}
+
+fn validate_frozen_candidate_source_selected_observed(
+    mode: EntryDerivationModeV1,
+    module: &MonoCatModule,
+    frozen: &PrivateProspectiveCallableTopologyV5Outcome,
+    requested_failure: Option<I2paFailureStageV1>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), RejectedAuthorityWithoutSourceV1> {
     injected(requested_failure, I2paFailureStageV1::EligibilityValidation)?;
-    independently_reconstruct_private_prospective_topology_observed(
+    independently_reconstruct_private_prospective_topology_selected_observed(
+        mode,
         module,
         frozen,
         authority_observer,
@@ -5110,9 +5696,11 @@ fn finalize_i2pa_authority_v1(
     );
     if requested_failure == Some(I2paFailureStageV1::IndependentReconstruction) {
         let mut corruption_session = i2pa_identity_session();
-        reconstruction.source = StableProspectiveCallableTopologyIdentityV5::mint(
+        let mode = reconstruction.source.mode();
+        reconstruction.source = EligibleTopologyRootV1::mint_session_selected(
             &mut corruption_session,
             b"I2-P-A deliberate valid-identity reconstruction mismatch".to_vec(),
+            mode,
         )
         .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error.into()))?;
     }
@@ -5244,7 +5832,7 @@ fn prepare_authority_without_source(
             return Err(RejectedAuthorityWithoutSourceV1 {
                 stage: I2paFailureStageV1::EligibilityValidation,
                 error: I2paErrorV1::BlockedSource,
-                blocked: Some(SealedBlockedCallableTopologyV5AuthorityV1 {
+                blocked: Some(Box::new(SealedBlockedCallableTopologyV5AuthorityV1 {
                     core,
                     eligibility_profile,
                     blockers,
@@ -5252,7 +5840,7 @@ fn prepare_authority_without_source(
                     frozen_adjuncts: adjuncts,
                     reconstruction: frozen_reconstruction,
                     v4_correspondence: frozen_v4_correspondence,
-                }),
+                })),
             });
         }
     };
@@ -5274,13 +5862,39 @@ impl PrivateI2paConstructionSessionV1 {
         let Self {
             source,
             source_mode,
+            derivation_profile,
             limits,
             injected_failure,
             #[cfg(test)]
             diagnostic,
             #[cfg(test)]
             terminal,
+            #[cfg(test)]
+            acquisition,
+            #[cfg(test)]
+            reservation,
+            #[cfg(test)]
+            reservation_observation,
         } = self;
+        #[cfg(not(test))]
+        let policy = dimension_acquisition::complete::Policy::selected(derivation_profile);
+        #[cfg(test)]
+        let selected_mode = derivation_profile.mode();
+        #[cfg(test)]
+        let options = {
+            // Overrides and observation are test controls, never route selection.
+            let mut options = reservation.unwrap_or_else(|| {
+                let mut options = dimension_acquisition::complete::Options::default();
+                options.profile = derivation_profile;
+                options
+            });
+            if let Some(trace) = reservation_observation {
+                options.trace = trace;
+            }
+            options
+        };
+        #[cfg(test)]
+        let policy = dimension_acquisition::complete::Policy::for_test(&options, selected_mode);
         let (mut module, structures) = source.open_for_callable_materialization(
             crate::compiler::callable_materialization::CallableMaterializationAccess::new(),
         );
@@ -5293,6 +5907,7 @@ impl PrivateI2paConstructionSessionV1 {
                     #[cfg(test)]
                     {
                         shared_meter.borrow_mut().terminal = terminal;
+                        shared_meter.borrow_mut().reservation_trace = Some(options.trace.clone());
                     }
                     let independent_census =
                         Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
@@ -5336,17 +5951,29 @@ impl PrivateI2paConstructionSessionV1 {
                             I2paErrorV1::ReadinessMismatch,
                         ));
                     }
-                    let predecessor_peak =
-                        frozen_try!(predecessor_stage_peak_upper_bound(source_records));
-                    let independent_predecessor_peak = frozen_try!(
-                        independently_reconstruct_predecessor_stage_peak(source_records)
-                    );
-                    if predecessor_peak != independent_predecessor_peak {
-                        break 'frozen Err(reject(
-                            I2paFailureStageV1::FrozenSourceDerivation,
-                            I2paErrorV1::ReadinessMismatch,
+                    // The optional partial probe remains test-only. Complete
+                    // checked acquisition below is the unconditional private path.
+                    #[cfg(test)]
+                    if let Some(probe) = acquisition.as_ref() {
+                        frozen_try!(dimension_acquisition::run_probe(
+                            &module,
+                            original_topology.as_ref(),
+                            &source_mode,
+                            &authority_observer,
+                            probe,
                         ));
                     }
+                    let checked_reservation =
+                        frozen_try!(dimension_acquisition::complete::acquire_checked(
+                            &module,
+                            original_topology.as_ref(),
+                            &source_mode,
+                            &authority_observer,
+                            &policy,
+                            #[cfg(test)]
+                            &options,
+                        ));
+                    let predecessor_peak = checked_reservation.value();
                     if let Err(error) = shared_meter
                         .borrow()
                         .authorize_peak_reservation(predecessor_peak)
@@ -5356,40 +5983,61 @@ impl PrivateI2paConstructionSessionV1 {
                             error,
                         ));
                     }
-                    let inputs = frozen_try!(derive_frozen_source_inputs_observed(
+                    #[cfg(test)]
+                    {
+                        options.trace.borrow_mut().protected_entered = true;
+                    }
+                    let inputs = frozen_try!(derive_frozen_source_inputs_selected_observed(
+                        checked_reservation.mode(),
                         &module,
                         &source_mode,
                         &authority_observer,
                     ));
-                    frozen_try!(independently_validate_frozen_source_inputs_observed(
-                        &module,
-                        &inputs,
-                        &authority_observer,
-                    ));
+                    #[cfg(test)]
+                    {
+                        options.trace.borrow_mut().frozen_inputs_derived = true;
+                    }
+                    #[cfg(test)]
+                    let inputs = {
+                        let mut inputs = inputs;
+                        inputs.drop_sentinel = capacity_diagnostic::FrozenInputsDropSentinelV1::new(
+                            diagnostic.as_ref(),
+                        );
+                        inputs
+                    };
+                    frozen_try!(
+                        independently_validate_frozen_source_inputs_selected_observed(
+                            checked_reservation.mode(),
+                            &module,
+                            &inputs,
+                            &authority_observer,
+                        )
+                    );
+                    #[cfg(test)]
+                    {
+                        options.trace.borrow_mut().frozen_inputs_validated = true;
+                    }
                     #[cfg(test)]
                     authority_observer
                         .diagnostic(AuthorityDiagnosticEventV1::PhaseEntered("D derivation"));
-                    let derived = derive_private_prospective_topology_observed(
-                        &module,
-                        &inputs.shadow,
-                        &inputs.traversal,
-                        &inputs.ordinary,
-                        &inputs.subjects,
-                        &inputs.meets,
-                        &authority_observer,
-                    )
-                    .map_err(|error| {
-                        observed_i2pa_error(
-                            &authority_observer,
-                            I2paErrorV1::ProspectiveTopology(error),
-                        )
-                    });
+                    let derived = checked_reservation
+                        .derive(&inputs, &authority_observer)
+                        .map_err(|error| {
+                            observed_i2pa_error(
+                                &authority_observer,
+                                I2paErrorV1::ProspectiveTopology(error),
+                            )
+                        });
                     #[cfg(test)]
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseExited(
                         "D derivation",
                         derived.is_ok(),
                     ));
                     let frozen = frozen_try!(derived);
+                    #[cfg(test)]
+                    {
+                        options.trace.borrow_mut().prospective_derived = true;
+                    }
                     let actual_predecessor_peak = frozen_try!(
                         authoritative_predecessor_stage_census(source_records, frozen.core())
                     );
@@ -5398,6 +6046,10 @@ impl PrivateI2paConstructionSessionV1 {
                             source_records,
                             frozen.core(),
                         ));
+                    #[cfg(test)]
+                    {
+                        options.trace.borrow_mut().post_d_operand = Some(predecessor_peak);
+                    }
                     if actual_predecessor_peak != independently_counted_predecessor_peak
                         || actual_predecessor_peak > predecessor_peak
                     {
@@ -5415,11 +6067,17 @@ impl PrivateI2paConstructionSessionV1 {
                             error,
                         ));
                     }
+                    // D owns the derived result; its borrowed input fields have
+                    // no later consumer. Retain the completed D peak/census,
+                    // then release this bundle before the separate validation.
+                    // This does not reduce D's earlier peak or refund work.
+                    drop(inputs);
                     #[cfg(test)]
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseEntered(
                         "source revalidation",
                     ));
-                    let validated = validate_frozen_candidate_source_observed(
+                    let validated = validate_frozen_candidate_source_selected_observed(
+                        checked_reservation.mode(),
                         &module,
                         &frozen,
                         injected_failure,
@@ -5434,9 +6092,8 @@ impl PrivateI2paConstructionSessionV1 {
                         break 'frozen Err(rejected);
                     }
                     // None of the frozen semantic records retain the neutral
-                    // observer. Drop all transient frozen inputs and the
-                    // callback before reclaiming the sole I2-P-A meter.
-                    drop(inputs);
+                    // observer. The transient input bundle is already gone;
+                    // release the callback before reclaiming the sole meter.
                     drop(authority_observer);
                     let independently_counted = match Rc::try_unwrap(independent_census) {
                         Ok(census) => census.into_inner(),
@@ -5505,7 +6162,7 @@ impl PrivateI2paConstructionSessionV1 {
                 source,
                 stage: rejected.stage,
                 error: rejected.error,
-                blocked: rejected.blocked,
+                blocked: rejected.blocked.map(|blocked| *blocked),
             }),
         }
     }
@@ -6106,6 +6763,23 @@ pub(super) fn frozen_observation_preserves_predecessor_authority_for_test(
 ) -> Result<(), I2paErrorV1> {
     let mode = PrivateI2paSourceModeV1::Fixture(ordinals.iter().copied().collect());
     frozen_observation_preserves_predecessor_authority(module, &mode)
+}
+
+#[cfg(test)]
+pub(super) fn validate_epoch_source_inputs_for_test(
+    module: &MonoCatModule,
+    ordinals: &[(DefId, u32)],
+    observer: &AuthorityObservationV1,
+) -> Result<(), I2paErrorV1> {
+    let mode = PrivateI2paSourceModeV1::Fixture(ordinals.iter().copied().collect());
+    let inputs = derive_frozen_source_inputs(module, &mode)?;
+    let before = derive_frozen_source_inputs(module, &mode)?;
+    let result = independently_validate_frozen_source_inputs_observed(module, &inputs, observer);
+    assert_eq!(
+        inputs, before,
+        "validation preserves its borrowed source on both returns"
+    );
+    result
 }
 
 #[cfg(test)]
@@ -7090,6 +7764,210 @@ fn one_under_limits(
 }
 
 #[cfg(test)]
+pub(super) fn adapter_census_sensitivity_for_test(
+    module: MonoCatModule,
+    ordinals: &[(DefId, u32)],
+    core: &PrivateCallableTopologyV5AssemblyCore,
+    expected_bundle_records: usize,
+    expected_census_values: usize,
+) {
+    assert_eq!(core.direct_authority.len(), 1);
+    let predecessor = authoritative_frozen_predecessor_record_census(core).unwrap();
+    let independent = independently_count_frozen_predecessor_records(core).unwrap();
+    let semantic = frozen_d_semantic_record_census_core(core).unwrap();
+    assert_eq!(predecessor, independent);
+
+    // Census-only malformed copies isolate physical ownership of the existing
+    // logical value records. They are never validated or published as authority.
+    let mut no_bundle = core.clone();
+    no_bundle.direct_authority = Box::new([]);
+    for count in [
+        authoritative_frozen_predecessor_record_census(&no_bundle).unwrap(),
+        independently_count_frozen_predecessor_records(&no_bundle).unwrap(),
+    ] {
+        assert_eq!(predecessor - count, expected_bundle_records - 1);
+    }
+    assert_eq!(
+        semantic - frozen_d_semantic_record_census_core(&no_bundle).unwrap(),
+        expected_bundle_records
+    );
+
+    let mut no_census_values = core.clone();
+    let DirectAuthorityBundleV1::Invocation(no_census_bundle) =
+        &mut no_census_values.direct_authority[0]
+    else {
+        panic!("historical adapter census fixture must retain an invocation bundle")
+    };
+    let census = match &mut no_census_bundle.outcome {
+        DirectCallUsageOutcomeV1::Requirement { census, .. }
+        | DirectCallUsageOutcomeV1::RuleUnavailable { census, .. } => census,
+    };
+    let ProducerClassCensusRequestV1::Adapter(request) = &mut census.request else {
+        panic!("expected the existing adapter census")
+    };
+    assert_eq!(
+        request.source_values.len() + request.target_values.len(),
+        expected_census_values
+    );
+    request.source_values = Box::new([]);
+    request.target_values = Box::new([]);
+    let DirectAuthorityBundleV1::Invocation(original_bundle) = &core.direct_authority[0] else {
+        panic!("historical adapter census fixture must retain an invocation bundle")
+    };
+    assert_eq!(no_census_bundle.application, original_bundle.application);
+    for count in [
+        authoritative_frozen_predecessor_record_census(&no_census_values).unwrap(),
+        independently_count_frozen_predecessor_records(&no_census_values).unwrap(),
+    ] {
+        assert_eq!(predecessor - count, expected_census_values);
+    }
+    assert_eq!(
+        semantic - frozen_d_semantic_record_census_core(&no_census_values).unwrap(),
+        expected_census_values
+    );
+
+    let source = semantically_typed_fixture(module);
+    let source_records = source_record_census(source.module()).unwrap();
+    let peak = authoritative_predecessor_stage_census(source_records, core).unwrap();
+    assert_eq!(
+        peak,
+        independently_reconstruct_predecessor_stage_census(source_records, core).unwrap()
+    );
+    assert_eq!(
+        peak - authoritative_predecessor_stage_census(source_records, &no_census_values).unwrap(),
+        3 * expected_census_values
+    );
+    assert_eq!(
+        peak - independently_reconstruct_predecessor_stage_census(
+            source_records,
+            &no_census_values
+        )
+        .unwrap(),
+        3 * expected_census_values
+    );
+    for result in [
+        authoritative_predecessor_stage_census(usize::MAX, core),
+        independently_reconstruct_predecessor_stage_census(usize::MAX, core),
+    ] {
+        assert_eq!(
+            result,
+            Err(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A predecessor-stage actual peak"
+            ))
+        );
+    }
+
+    // Exercise the real transaction: exact capacity preserves the existing
+    // structured Blocked return; one less rejects at the preceding peak check.
+    for limit in [peak, peak - 1] {
+        let original = source.clone();
+        let limits = I2paLimitsV1 {
+            peak_live_authority_records: limit,
+            ..I2paLimitsV1::default()
+        };
+        let result = PrivateI2paConstructionSessionV1::fixture(
+            source.clone(),
+            ordinals.iter().copied().collect(),
+            limits,
+            None,
+        )
+        .prepare();
+        let PrivateI2paPrepareResultV1::Rejected(failure) = result else {
+            panic!("an unavailable adapter cannot produce a prepared candidate")
+        };
+        assert!(semantic_authority_preserved_for_test(
+            &original,
+            &failure.source
+        ));
+        if limit == peak {
+            assert_eq!(failure.stage, I2paFailureStageV1::EligibilityValidation);
+            assert_eq!(failure.error, I2paErrorV1::BlockedSource);
+            assert!(!failure.blocked.as_ref().unwrap().blockers.is_empty());
+        } else {
+            assert_eq!(
+                failure.stage,
+                I2paFailureStageV1::SuccessfulSourceValidation
+            );
+            assert_eq!(
+                failure.error,
+                I2paErrorV1::ResourceLimitExceeded {
+                    resource: "I2-P-A peak live authority records",
+                    limit,
+                }
+            );
+            assert!(failure.blocked.is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn adapter_census_multiplicity_for_test(
+    module: MonoCatModule,
+    core: &PrivateCallableTopologyV5AssemblyCore,
+) {
+    assert_eq!(core.direct_authority.len(), 2);
+    let source = semantically_typed_fixture(module);
+    let source_records = source_record_census(source.module()).unwrap();
+    let predecessor = authoritative_frozen_predecessor_record_census(core).unwrap();
+    let independent = independently_count_frozen_predecessor_records(core).unwrap();
+    assert_eq!(predecessor, independent);
+    let predecessor_stage = authoritative_predecessor_stage_census(source_records, core).unwrap();
+    let independent_stage =
+        independently_reconstruct_predecessor_stage_census(source_records, core).unwrap();
+    assert_eq!(predecessor_stage, independent_stage);
+
+    // These are count-only malformed copies. They are never validated or
+    // published as authority; their retained applications stay unchanged.
+    for (cleared, expected_actual_decrease, expected_stage_decrease) in [
+        (&[0usize][..], 3usize, 9usize),
+        (&[1usize][..], 3usize, 9usize),
+        (&[0usize, 1usize][..], 6usize, 18usize),
+    ] {
+        let mut changed = core.clone();
+        for &index in cleared {
+            let DirectAuthorityBundleV1::Invocation(changed_bundle) =
+                &mut changed.direct_authority[index]
+            else {
+                panic!(
+                    "historical ProductSpread fixture must retain an invocation bundle at {index}"
+                )
+            };
+            let census = match &mut changed_bundle.outcome {
+                DirectCallUsageOutcomeV1::Requirement { census, .. }
+                | DirectCallUsageOutcomeV1::RuleUnavailable { census, .. } => census,
+            };
+            let ProducerClassCensusRequestV1::Adapter(request) = &mut census.request else {
+                panic!("expected ProductSpread adapter census at occurrence {index}")
+            };
+            assert_eq!(request.source_values.len() + request.target_values.len(), 3);
+            request.source_values = Box::new([]);
+            request.target_values = Box::new([]);
+            let DirectAuthorityBundleV1::Invocation(original_bundle) =
+                &core.direct_authority[index]
+            else {
+                panic!(
+                    "historical ProductSpread fixture must retain an invocation bundle at {index}"
+                )
+            };
+            assert_eq!(changed_bundle.application, original_bundle.application);
+        }
+
+        for count in [
+            authoritative_frozen_predecessor_record_census(&changed).unwrap(),
+            independently_count_frozen_predecessor_records(&changed).unwrap(),
+        ] {
+            assert_eq!(predecessor - count, expected_actual_decrease);
+        }
+        for count in [
+            authoritative_predecessor_stage_census(source_records, &changed).unwrap(),
+            independently_reconstruct_predecessor_stage_census(source_records, &changed).unwrap(),
+        ] {
+            assert_eq!(predecessor_stage - count, expected_stage_decrease);
+        }
+    }
+}
+
+#[cfg(test)]
 pub(super) fn architecture_guard_for_test() {
     fn struct_body<'source>(source: &'source str, name: &str) -> &'source str {
         let declaration = format!("struct {name} {{");
@@ -7157,7 +8035,7 @@ pub(super) fn architecture_guard_for_test() {
     assert_eq!(eligible.matches(':').count(), 3);
     assert!(eligible.contains("core: PrivateCallableTopologyV5AssemblyCore"));
     assert!(eligible.contains("eligibility_profile: CallableTopologyEligibilityProfileV1"));
-    assert!(eligible.contains("identity: StableProspectiveCallableTopologyIdentityV5"));
+    assert!(eligible.contains("identity: EligibleTopologyRootV1"));
     for forbidden in [
         "adjunct",
         "reconstruction",
@@ -7170,8 +8048,8 @@ pub(super) fn architecture_guard_for_test() {
 
     let exact = struct_body(production, "ExactCallableTopologyV5SourceWitnessV1");
     assert_eq!(exact.matches(':').count(), 2);
-    assert!(exact.contains("source_identity: StableProspectiveCallableTopologyIdentityV5"));
-    assert!(exact.contains("identity: StableExactCallableTopologyV5SourceWitnessIdentityV1"));
+    assert!(exact.contains("source_identity: EligibleTopologyRootV1"));
+    assert!(exact.contains("identity: ExactSourceWitnessRootV1"));
     for forbidden in [
         "behavior",
         "binding",
@@ -7189,7 +8067,7 @@ pub(super) fn architecture_guard_for_test() {
         "fn derive_exact_source_witness(",
     );
     for required in [
-        "EXACT_WITNESS_SCHEMA",
+        "selected_p_schema(source.mode())",
         "SOURCE_TOPOLOGY_SCHEMA",
         "payload.push(1)",
         "source.canonical_bytes()",
@@ -7329,9 +8207,9 @@ pub(super) fn architecture_guard_for_test() {
 
     let binding = struct_body(production, "CallableSourceBehaviorBindingV1");
     assert_eq!(binding.matches(':').count(), 3);
-    assert!(binding.contains("exact_source: StableExactCallableTopologyV5SourceWitnessIdentityV1"));
+    assert!(binding.contains("exact_source: ExactSourceWitnessRootV1"));
     assert!(binding.contains("behavior: StableCallableBehaviorTopologyWitnessIdentityV1"));
-    assert!(binding.contains("identity: StableCallableSourceBehaviorBindingIdentityV1"));
+    assert!(binding.contains("identity: SourceBehaviorBindingRootV1"));
 
     let adjuncts = struct_body(production, "PrivateI2paValidationAdjunctsV1");
     assert_eq!(adjuncts.matches(':').count(), 6);
@@ -7531,6 +8409,916 @@ fn i2pa_scan_precharge_preserves_existing_census_failure_no_rollback() {
 }
 
 #[cfg(test)]
+mod event_correspondence_tests {
+    use super::*;
+
+    #[test]
+    fn i2pa_d_product_spread_clone_caller_accounts_each_owned_field() {
+        fn independent_clone_oracle(
+            request: &ApplicationConventionAdapterRequestV1,
+        ) -> (usize, usize) {
+            let ApplicationConventionAdapterRequestV1 {
+                class,
+                source_convention,
+                target_convention,
+                source_values,
+                target_values,
+                identity,
+            } = request;
+
+            // Clone is scalar-only for this field, so canonical-buffer accounting
+            // deliberately excludes it. The exhaustive match forces disposition
+            // of every future rule-class variant.
+            match *class {
+                ApplicationConventionAdapterRuleClassV1::UnitInsertion
+                | ApplicationConventionAdapterRuleClassV1::UnitElision
+                | ApplicationConventionAdapterRuleClassV1::ProductSpread
+                | ApplicationConventionAdapterRuleClassV1::ProductGather => {}
+            }
+
+            let sum_values = |values: &[StableSemanticObjectIdentityV1]| {
+                values.iter().try_fold(0usize, |sum, value| {
+                    sum.checked_add(value.canonical_bytes().len())
+                })
+            };
+            let source_values_bytes = sum_values(source_values).expect("source-value byte sum");
+            let target_values_bytes = sum_values(target_values).expect("target-value byte sum");
+            let complete = [
+                source_convention.canonical_bytes().len(),
+                target_convention.canonical_bytes().len(),
+                source_values_bytes,
+                target_values_bytes,
+                identity.canonical_bytes().len(),
+            ]
+            .into_iter()
+            .try_fold(0usize, |sum, bytes| sum.checked_add(bytes))
+            .expect("complete request clone byte sum");
+            (complete, target_values_bytes)
+        }
+
+        // Exercise the real ProductSpread fixture through the real observed D
+        // caller. The output contains the original application request and the
+        // independently owned request produced by the protected Clone call.
+        let meter = Rc::new(RefCell::new(I2paMeterV1::new(I2paLimitsV1::default())));
+        let census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+        let observer = i2pa_authority_observer(&meter, &census);
+        let result = super::super::tests::derive_product_spread_observed_for_i2pa_test(&observer);
+        assert!(census.borrow().matches(meter.borrow().snapshot()));
+
+        let [DirectAuthorityBundleV1::Invocation(bundle)] = result.core().direct_authority.as_ref()
+        else {
+            panic!("ProductSpread fixture must have one invocation bundle")
+        };
+        let DirectCallApplicationMatchV1::AdapterRequired(application_request) =
+            &bundle.application.application_match
+        else {
+            panic!("ProductSpread must retain an application adapter request")
+        };
+        let DirectCallUsageOutcomeV1::RuleUnavailable {
+            census: retained, ..
+        } = &bundle.outcome
+        else {
+            panic!("empty adapter registry must retain its complete census")
+        };
+        let ProducerClassCensusRequestV1::Adapter(census_request) = &retained.request else {
+            panic!("adapter census must own the cloned adapter request")
+        };
+
+        let (required, target_values_bytes) = independent_clone_oracle(application_request);
+        assert_eq!(
+            adapter_request_clone_bytes(application_request).unwrap(),
+            required
+        );
+        assert_eq!(application_request, census_request);
+        assert_ne!(
+            application_request.source_values.as_ptr(),
+            census_request.source_values.as_ptr()
+        );
+        assert_ne!(
+            application_request.target_values.as_ptr(),
+            census_request.target_values.as_ptr()
+        );
+        for (left, right) in application_request
+            .source_values
+            .iter()
+            .zip(census_request.source_values.iter())
+            .chain(
+                application_request
+                    .target_values
+                    .iter()
+                    .zip(census_request.target_values.iter()),
+            )
+        {
+            assert_eq!(left, right);
+            assert_ne!(
+                left.canonical_bytes().as_ptr(),
+                right.canonical_bytes().as_ptr()
+            );
+        }
+        assert_ne!(
+            application_request
+                .source_convention
+                .canonical_bytes()
+                .as_ptr(),
+            census_request.source_convention.canonical_bytes().as_ptr()
+        );
+        assert_ne!(
+            application_request
+                .target_convention
+                .canonical_bytes()
+                .as_ptr(),
+            census_request.target_convention.canonical_bytes().as_ptr()
+        );
+        assert_ne!(
+            application_request.identity.canonical_bytes().as_ptr(),
+            census_request.identity.canonical_bytes().as_ptr()
+        );
+
+        // Independent omission control: both real stores agree on the same wrong
+        // request after removing the genuinely copied target_values contribution.
+        // Agreement therefore survives while request sufficiency fails.
+        assert!(target_values_bytes > 0);
+        let omitted = required.checked_sub(target_values_bytes).unwrap();
+        let bad_meter = Rc::new(RefCell::new(I2paMeterV1::new(I2paLimitsV1::default())));
+        let bad_census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+        bad_meter
+            .borrow_mut()
+            .charge(I2paMeteredResourceV1::CanonicalOutputBytes, omitted)
+            .unwrap();
+        bad_census
+            .borrow_mut()
+            .charge(I2paMeteredResourceV1::CanonicalOutputBytes, omitted)
+            .unwrap();
+        assert!(bad_census.borrow().matches(bad_meter.borrow().snapshot()));
+        assert_eq!(
+            bad_meter.borrow().snapshot().canonical_output_bytes,
+            omitted
+        );
+        assert_ne!(
+            omitted, required,
+            "store agreement cannot prove clone sufficiency"
+        );
+    }
+
+    #[test]
+    fn i2pa_d_product_spread_selected_clone_debit_equals_independent_oracle() {
+        fn independent_clone_oracle(request: &ApplicationConventionAdapterRequestV1) -> usize {
+            let ApplicationConventionAdapterRequestV1 {
+                class,
+                source_convention,
+                target_convention,
+                source_values,
+                target_values,
+                identity,
+            } = request;
+
+            // The class is scalar-only. Exhaustive matching forces an explicit
+            // disposition if the rule-class enum grows.
+            match *class {
+                ApplicationConventionAdapterRuleClassV1::UnitInsertion
+                | ApplicationConventionAdapterRuleClassV1::UnitElision
+                | ApplicationConventionAdapterRuleClassV1::ProductSpread
+                | ApplicationConventionAdapterRuleClassV1::ProductGather => {}
+            }
+
+            let values_bytes = |values: &[StableSemanticObjectIdentityV1]| {
+                values.iter().try_fold(0usize, |sum, value| {
+                    sum.checked_add(value.canonical_bytes().len())
+                })
+            };
+            let source_values = values_bytes(source_values).expect("source-value byte sum");
+            let target_values = values_bytes(target_values).expect("target-value byte sum");
+            [
+                source_convention.canonical_bytes().len(),
+                target_convention.canonical_bytes().len(),
+                source_values,
+                target_values,
+                identity.canonical_bytes().len(),
+            ]
+            .into_iter()
+            .try_fold(0usize, |sum, bytes| sum.checked_add(bytes))
+            .expect("complete request clone byte sum")
+        }
+
+        let (request, actual_debit) =
+            super::super::tests::product_spread_direct_outcome_clone_debit_for_i2pa_test();
+        let required = independent_clone_oracle(&request);
+        assert!(required > 0);
+        assert_eq!(
+            actual_debit, required,
+            "the selected caller must authorize exactly the owned canonical buffers cloned"
+        );
+    }
+
+    const WORK: [AuthorityWorkV1; 7] = [
+        AuthorityWorkV1::RecordVisit,
+        AuthorityWorkV1::RecordReservation,
+        AuthorityWorkV1::CanonicalByteRead,
+        AuthorityWorkV1::CanonicalByteWrite,
+        AuthorityWorkV1::Ordering,
+        AuthorityWorkV1::Operation,
+        AuthorityWorkV1::PathMember,
+    ];
+
+    // Independent request oracle: no production sort_work, resource selector,
+    // meter, census update, or matches implementation computes the expectation.
+    fn request(work: AuthorityWorkV1, amount: usize) -> Option<(usize, usize)> {
+        let category = match work {
+            AuthorityWorkV1::RecordVisit | AuthorityWorkV1::RecordReservation => 0,
+            AuthorityWorkV1::CanonicalByteRead => 1,
+            AuthorityWorkV1::CanonicalByteWrite => 2,
+            AuthorityWorkV1::Ordering => 3,
+            AuthorityWorkV1::Operation | AuthorityWorkV1::PathMember => 4,
+        };
+        let normalized = if work == AuthorityWorkV1::Ordering {
+            let mut power = 1u128;
+            let mut rounds = 0u128;
+            while power < amount as u128 {
+                power *= 2;
+                rounds += 1;
+            }
+            usize::try_from((amount as u128) * (rounds + 1)).ok()?
+        } else {
+            amount
+        };
+        Some((category, normalized))
+    }
+
+    fn category(counters: &mut I2paReadinessCountersV1, index: usize) -> &mut usize {
+        match index {
+            0 => &mut counters.source_records,
+            1 => &mut counters.source_canonical_bytes,
+            2 => &mut counters.canonical_output_bytes,
+            3 => &mut counters.canonical_ordering_work,
+            4 => &mut counters.reconstruction_work,
+            _ => panic!("invalid test category"),
+        }
+    }
+
+    fn projection(c: I2paReadinessCountersV1) -> I2paFrozenObservationCensusV1 {
+        I2paFrozenObservationCensusV1 {
+            source_records: c.source_records,
+            source_canonical_bytes: c.source_canonical_bytes,
+            canonical_output_bytes: c.canonical_output_bytes,
+            canonical_ordering_work: c.canonical_ordering_work,
+            reconstruction_work: c.reconstruction_work,
+            aggregate_work: c.aggregate_work,
+        }
+    }
+
+    fn expected_after(
+        mut before: I2paReadinessCountersV1,
+        work: AuthorityWorkV1,
+        amount: usize,
+    ) -> I2paReadinessCountersV1 {
+        let (index, normalized) = request(work, amount).expect("representable test request");
+        *category(&mut before, index) += normalized;
+        before.aggregate_work += normalized;
+        before
+    }
+
+    fn pair(
+        seed: I2paReadinessCountersV1,
+    ) -> (
+        Rc<RefCell<I2paMeterV1>>,
+        Rc<RefCell<I2paFrozenObservationCensusV1>>,
+    ) {
+        let mut meter = I2paMeterV1::new(I2paLimitsV1 {
+            source_records: usize::MAX,
+            source_canonical_bytes: usize::MAX,
+            canonical_output_bytes: usize::MAX,
+            canonical_ordering_work: usize::MAX,
+            reconstruction_work: usize::MAX,
+            aggregate_work: usize::MAX,
+            ..I2paLimitsV1::default()
+        });
+        meter.counters = seed;
+        (
+            Rc::new(RefCell::new(meter)),
+            Rc::new(RefCell::new(projection(seed))),
+        )
+    }
+
+    fn exact(
+        expected: I2paReadinessCountersV1,
+        meter: &Rc<RefCell<I2paMeterV1>>,
+        census: &Rc<RefCell<I2paFrozenObservationCensusV1>>,
+    ) -> bool {
+        meter.borrow().snapshot() == expected && *census.borrow() == projection(expected)
+    }
+
+    #[test]
+    fn i2pa_event_all_work_variants_match_normalized_completed_prefixes() {
+        let mut expected = I2paReadinessCountersV1 {
+            peak_live_authority_records: 19,
+            ..I2paReadinessCountersV1::default()
+        };
+        let (meter, census) = pair(expected);
+        let observer = i2pa_authority_observer(&meter, &census);
+        for amount in [0, 1, 2, 3, 4, 7, 8, 9, 31, 32, 33] {
+            for work in WORK {
+                expected = expected_after(expected, work, amount);
+                observer.clone().charge(work, amount).unwrap();
+                assert!(exact(expected, &meter, &census), "{work:?}({amount})");
+                assert!(census.borrow().matches(meter.borrow().snapshot()));
+            }
+        }
+        assert_eq!(observer.failure(), None);
+        drop(observer);
+        assert_eq!(Rc::strong_count(&meter), 1);
+        assert_eq!(Rc::strong_count(&census), 1);
+        let (fresh_meter, fresh_census) = pair(I2paReadinessCountersV1::default());
+        assert!(exact(
+            I2paReadinessCountersV1::default(),
+            &fresh_meter,
+            &fresh_census
+        ));
+    }
+
+    #[test]
+    fn i2pa_event_category_and_aggregate_rejection_preserve_prior_prefix() {
+        let labels = [
+            "I2-P-A source records",
+            "I2-P-A source canonical bytes",
+            "I2-P-A canonical output bytes",
+            "I2-P-A canonical ordering work",
+            "I2-P-A reconstruction work",
+        ];
+        for work in WORK {
+            let (index, _) = request(work, 2).unwrap();
+            for failure_kind in 0..4 {
+                let mut seed = I2paReadinessCountersV1 {
+                    peak_live_authority_records: 19,
+                    ..I2paReadinessCountersV1::default()
+                };
+                if failure_kind < 2 {
+                    *category(&mut seed, index) = 1;
+                    seed.aggregate_work = 1;
+                } else {
+                    *category(
+                        &mut seed,
+                        if failure_kind == 2 {
+                            index
+                        } else {
+                            (index + 1) % 5
+                        },
+                    ) = usize::MAX;
+                    seed.aggregate_work = usize::MAX;
+                }
+                let (meter, census) = pair(seed);
+                let expected_failure = match failure_kind {
+                    0 => {
+                        let mut m = meter.borrow_mut();
+                        match index {
+                            0 => m.limits.source_records = 1,
+                            1 => m.limits.source_canonical_bytes = 1,
+                            2 => m.limits.canonical_output_bytes = 1,
+                            3 => m.limits.canonical_ordering_work = 1,
+                            4 => m.limits.reconstruction_work = 1,
+                            _ => unreachable!(),
+                        }
+                        AuthorityObservationFailureV1::Limit {
+                            resource: labels[index],
+                            limit: 1,
+                        }
+                    }
+                    1 => {
+                        meter.borrow_mut().limits.aggregate_work = 1;
+                        AuthorityObservationFailureV1::Limit {
+                            resource: "I2-P-A aggregate work",
+                            limit: 1,
+                        }
+                    }
+                    2 => AuthorityObservationFailureV1::Overflow {
+                        resource: labels[index],
+                    },
+                    3 => AuthorityObservationFailureV1::Overflow {
+                        resource: "I2-P-A aggregate work",
+                    },
+                    _ => unreachable!(),
+                };
+                let observer = i2pa_authority_observer(&meter, &census);
+                assert_eq!(
+                    observer.charge(work, 2),
+                    Err(I1Error::ObservationInterrupted)
+                );
+                assert_eq!(observer.failure(), Some(expected_failure));
+                assert!(exact(seed, &meter, &census));
+                assert_eq!(
+                    observer.clone().charge(AuthorityWorkV1::RecordVisit, 0),
+                    Err(I1Error::ObservationInterrupted)
+                );
+                assert!(exact(seed, &meter, &census));
+                assert_eq!(observer.failure(), Some(expected_failure));
+            }
+        }
+    }
+
+    #[test]
+    fn i2pa_event_exact_maximum_and_zero_are_admitted_before_overflow() {
+        for work in WORK {
+            let (index, amount) = request(work, 1).unwrap();
+            assert_eq!(amount, 1);
+            let mut seed = I2paReadinessCountersV1::default();
+            *category(&mut seed, index) = usize::MAX - 1;
+            seed.aggregate_work = usize::MAX - 1;
+            let (meter, census) = pair(seed);
+            let observer = i2pa_authority_observer(&meter, &census);
+            observer.charge(work, 1).unwrap();
+            let expected = expected_after(seed, work, 1);
+            assert_eq!(expected.aggregate_work, usize::MAX);
+            assert!(exact(expected, &meter, &census));
+            observer.charge(work, 0).unwrap();
+            assert!(exact(expected, &meter, &census));
+            assert_eq!(
+                observer.charge(work, 1),
+                Err(I1Error::ObservationInterrupted)
+            );
+            assert!(exact(expected, &meter, &census));
+        }
+    }
+
+    #[test]
+    fn i2pa_event_normalization_overflow_precedes_either_store() {
+        let seed = expected_after(
+            I2paReadinessCountersV1::default(),
+            AuthorityWorkV1::Operation,
+            3,
+        );
+        let (meter, census) = pair(seed);
+        let observer = i2pa_authority_observer(&meter, &census);
+        assert_eq!(request(AuthorityWorkV1::Ordering, usize::MAX), None);
+        assert_eq!(
+            observer.charge(AuthorityWorkV1::Ordering, usize::MAX),
+            Err(I1Error::ObservationInterrupted)
+        );
+        assert_eq!(
+            observer.failure(),
+            Some(AuthorityObservationFailureV1::Overflow {
+                resource: "I2-P-A canonical ordering work"
+            })
+        );
+        assert!(exact(seed, &meter, &census));
+        assert_eq!(
+            observer.charge(AuthorityWorkV1::Operation, 0),
+            Err(I1Error::ObservationInterrupted)
+        );
+        assert!(exact(seed, &meter, &census));
+    }
+
+    #[test]
+    fn i2pa_event_pending_charge_and_incomplete_accounting_discriminator() {
+        let seed = I2paReadinessCountersV1::default();
+        let expected = expected_after(seed, AuthorityWorkV1::Ordering, 3);
+        assert_eq!(expected.canonical_ordering_work, 9);
+        let (meter, census) = pair(seed);
+        // Execute the two real store operations separately to observe the
+        // proof-only pending event, not a new runtime transaction object.
+        meter
+            .borrow_mut()
+            .charge(I2paMeteredResourceV1::CanonicalOrderingWork, 9)
+            .unwrap();
+        assert_eq!(meter.borrow().snapshot(), expected);
+        assert_eq!(*census.borrow(), projection(seed));
+        // Omitting the census update satisfies <= but not exact accounting.
+        assert!(census.borrow().aggregate_work <= meter.borrow().snapshot().aggregate_work);
+        assert!(!exact(expected, &meter, &census));
+        assert!(!census.borrow().matches(meter.borrow().snapshot()));
+        census
+            .borrow_mut()
+            .charge(I2paMeteredResourceV1::CanonicalOrderingWork, 9)
+            .unwrap();
+        assert!(exact(expected, &meter, &census));
+    }
+
+    #[test]
+    fn i2pa_event_equal_stores_with_wrong_normalization_fail_request_oracle() {
+        let seed = I2paReadinessCountersV1::default();
+        let expected = expected_after(seed, AuthorityWorkV1::Ordering, 3);
+        let (meter, census) = pair(seed);
+        // Deliberately faulty test-only adapter: both stores receive raw length
+        // 3, instead of the independently specified normalized charge 9.
+        meter
+            .borrow_mut()
+            .charge(I2paMeteredResourceV1::CanonicalOrderingWork, 3)
+            .unwrap();
+        census
+            .borrow_mut()
+            .charge(I2paMeteredResourceV1::CanonicalOrderingWork, 3)
+            .unwrap();
+        assert!(census.borrow().matches(meter.borrow().snapshot()));
+        assert!(!exact(expected, &meter, &census));
+        assert_eq!(meter.borrow().snapshot().aggregate_work, 3);
+        assert_eq!(expected.aggregate_work, 9);
+    }
+}
+
+#[cfg(test)]
+mod retained_projection_census_tests {
+    use super::*;
+
+    fn prepared_direct() -> PreparedPrivateCallableMaterializedV5CommitV1 {
+        let (module, ordinals) =
+            super::super::tests::direct_fixture(super::super::tests::DirectFixtureKind::Static, 0);
+        match PrivateI2paConstructionSessionV1::fixture(
+            semantically_typed_fixture(module),
+            ordinals.into_iter().collect(),
+            I2paLimitsV1::default(),
+            None,
+        )
+        .prepare()
+        {
+            PrivateI2paPrepareResultV1::Prepared(value) => value,
+            PrivateI2paPrepareResultV1::Rejected(failure) => panic!("{failure:?}"),
+        }
+    }
+
+    fn copy_eligible(
+        value: &SealedEligibleCallableTopologyV5AuthorityV1,
+    ) -> SealedEligibleCallableTopologyV5AuthorityV1 {
+        SealedEligibleCallableTopologyV5AuthorityV1 {
+            core: value.core.clone(),
+            eligibility_profile: value.eligibility_profile.clone(),
+            identity: value.identity.clone(),
+        }
+    }
+
+    fn boundaries(
+        prepared: &PreparedPrivateCallableMaterializedV5CommitV1,
+        eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+        behavior: &CallableBehaviorTopologyWitnessV1,
+    ) -> [usize; 11] {
+        let source = source_record_census(prepared.source.module()).unwrap();
+        let authoritative = authoritative_peak_boundaries(
+            source,
+            eligible,
+            &prepared.adjuncts.frozen_adjuncts,
+            behavior,
+            &prepared.adjuncts.derived_indexes,
+        )
+        .unwrap();
+        assert_eq!(
+            authoritative,
+            independently_reconstruct_peak_boundaries(
+                source,
+                eligible,
+                &prepared.adjuncts.frozen_adjuncts,
+                behavior,
+                &prepared.adjuncts.derived_indexes,
+            )
+            .unwrap()
+        );
+        authoritative
+    }
+
+    #[test]
+    fn i2pa_projection_scc_members_have_distinct_frozen_and_behavior_stage_weights() {
+        let prepared = prepared_direct();
+        let before = boundaries(&prepared, &prepared.eligible, &prepared.behavior_witness);
+        let frozen = frozen_d_semantic_record_census(&prepared.eligible).unwrap();
+        let behavior = behavior_record_census(&prepared.behavior_witness).unwrap();
+        assert_eq!(
+            frozen,
+            independently_count_frozen_d_semantic_records(&prepared.eligible).unwrap()
+        );
+        assert_eq!(
+            behavior,
+            independently_count_behavior_records(&prepared.behavior_witness).unwrap()
+        );
+        // This existing direct fixture has two singleton SCCs. Each population
+        // independently owns two member projections, despite equal identities.
+        let mut no_members = copy_eligible(&prepared.eligible);
+        assert_eq!(no_members.core.scc_authority.records.len(), 2);
+        for record in no_members.core.scc_authority.records.iter_mut() {
+            assert_eq!(record.members.len(), 1);
+            record.members = Box::new([]);
+        }
+        for value in [
+            frozen_d_semantic_record_census(&no_members).unwrap(),
+            independently_count_frozen_d_semantic_records(&no_members).unwrap(),
+        ] {
+            assert_eq!(frozen - value, 2);
+        }
+        let changed = boundaries(&prepared, &no_members, &prepared.behavior_witness);
+        assert_eq!(
+            std::array::from_fn::<_, 11, _>(|i| before[i] - changed[i]),
+            [4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        );
+
+        // No Clone implementation is added to the owning witness. This explicit
+        // count-only copy is never validated, sealed, committed or admitted.
+        let original = &prepared.behavior_witness;
+        let mut no_behavior_members = CallableBehaviorTopologyWitnessV1 {
+            owners: original.owners.clone(),
+            occurrences: original.occurrences.clone(),
+            direct_relations: original.direct_relations.clone(),
+            candidate_relations: original.candidate_relations.clone(),
+            open_dependencies: original.open_dependencies.clone(),
+            iterations: original.iterations.clone(),
+            graph: original.graph.clone(),
+            scc_records: original.scc_records.clone(),
+            condensation: original.condensation.clone(),
+            scc_authority: original.scc_authority.clone(),
+            identity: original.identity.clone(),
+        };
+        for record in no_behavior_members.scc_records.iter_mut() {
+            assert_eq!(record.members.len(), 1);
+            record.members = Box::new([]);
+        }
+        for value in [
+            behavior_record_census(&no_behavior_members).unwrap(),
+            independently_count_behavior_records(&no_behavior_members).unwrap(),
+        ] {
+            assert_eq!(behavior - value, 2);
+        }
+        let changed = boundaries(&prepared, &prepared.eligible, &no_behavior_members);
+        assert_eq!(
+            std::array::from_fn::<_, 11, _>(|i| before[i] - changed[i]),
+            [0, 0, 0, 0, 2, 2, 2, 4, 2, 2, 2]
+        );
+        let both = boundaries(&prepared, &no_members, &no_behavior_members);
+        assert_eq!(
+            std::array::from_fn::<_, 11, _>(|i| before[i] - both[i]),
+            [4, 2, 2, 2, 4, 4, 4, 6, 4, 4, 4]
+        );
+        assert_eq!(original.identity, no_behavior_members.identity);
+        assert_eq!(prepared.eligible.identity, no_members.identity);
+        assert_eq!(prepared.eligible.core.identity, no_members.core.identity);
+    }
+
+    fn clear_candidate_projection(candidate: &mut CandidateArmOutcomeV1, field: usize) -> usize {
+        let (subject, contributors, declarations) = match &mut candidate.outcome {
+            CandidateDefinitionMeetOutcomeV1::Requirement(value) => (
+                &mut value.subject,
+                &mut value.contributors,
+                &mut value.candidate_origin_declarations,
+            ),
+            CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => (
+                &mut value.subject,
+                &mut value.contributors,
+                &mut value.candidate_origin_declarations,
+            ),
+        };
+        match field {
+            0 => std::mem::take(&mut subject.contributors).len(),
+            1 => std::mem::take(contributors).len(),
+            2 => std::mem::take(declarations).len(),
+            _ => panic!("unknown projection field"),
+        }
+    }
+
+    fn clear_projection(
+        core: &mut PrivateCallableTopologyV5AssemblyCore,
+        use_index: usize,
+        secondary: bool,
+        candidate: usize,
+        field: usize,
+    ) -> usize {
+        let meets = &mut core.predecessor.meets;
+        let outcome = meets
+            .ordinary
+            .iter_mut()
+            .map(|v| &mut v.outcome)
+            .chain(meets.traversal.iter_mut().map(|v| &mut v.outcome))
+            .nth(use_index)
+            .unwrap();
+        let ProspectiveUseOutcomeV1::Closed {
+            candidates,
+            outcome,
+            ..
+        } = outcome
+        else {
+            panic!("closed use")
+        };
+        if field == 3 {
+            let ClosedProtocolUseMeetOutcomeV1::Requirement(value) = outcome else {
+                panic!("protocol requirement")
+            };
+            return std::mem::take(&mut value.candidate_requirements).len();
+        }
+        if secondary {
+            let ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) = outcome else {
+                panic!("second owned population")
+            };
+            clear_candidate_projection(&mut value.candidate_outcomes[candidate], field)
+        } else {
+            clear_candidate_projection(&mut candidates[candidate], field)
+        }
+    }
+
+    fn c_projection_contributions(case: u8, expected_total: usize) {
+        let prepared = prepared_direct();
+        // C's existing source/requirement fixtures derive and independently
+        // reconstruct these meet records. Embed them only in a census container:
+        // this is NOT a D derivation for that C subject and is never admitted.
+        let mut base = copy_eligible(&prepared.eligible);
+        base.core.predecessor.meets =
+            super::super::super::tests::projection_census_fixture_for_i2pa(case);
+        let mut targets = Vec::new();
+        for (use_index, use_outcome) in base
+            .core
+            .predecessor
+            .meets
+            .ordinary
+            .iter()
+            .map(|v| &v.outcome)
+            .chain(
+                base.core
+                    .predecessor
+                    .meets
+                    .traversal
+                    .iter()
+                    .map(|v| &v.outcome),
+            )
+            .enumerate()
+        {
+            let ProspectiveUseOutcomeV1::Closed {
+                candidates,
+                outcome,
+                ..
+            } = use_outcome
+            else {
+                panic!("closed fixture")
+            };
+            for candidate in 0..candidates.len() {
+                for field in 0..3 {
+                    targets.push((use_index, false, candidate, field));
+                }
+            }
+            match outcome {
+                ClosedProtocolUseMeetOutcomeV1::Requirement(_) => {
+                    targets.push((use_index, false, 0, 3))
+                }
+                ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) => {
+                    assert_eq!(candidates.as_ref(), value.candidate_outcomes.as_ref());
+                    assert_ne!(candidates.as_ptr(), value.candidate_outcomes.as_ptr());
+                    for candidate in 0..value.candidate_outcomes.len() {
+                        for field in 0..3 {
+                            targets.push((use_index, true, candidate, field));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!targets.is_empty());
+        let predecessor = authoritative_frozen_predecessor_record_census(&base.core).unwrap();
+        assert_eq!(
+            predecessor,
+            independently_count_frozen_predecessor_records(&base.core).unwrap()
+        );
+        let before = boundaries(&prepared, &base, &prepared.behavior_witness);
+        let mut total = 0;
+        let mut all_cleared = copy_eligible(&base);
+        for &(use_index, secondary, candidate, field) in &targets {
+            let mut changed = copy_eligible(&base);
+            let removed =
+                clear_projection(&mut changed.core, use_index, secondary, candidate, field);
+            assert!(removed > 0);
+            total += removed;
+            assert_eq!(
+                removed,
+                clear_projection(
+                    &mut all_cleared.core,
+                    use_index,
+                    secondary,
+                    candidate,
+                    field
+                )
+            );
+            for counted in [
+                authoritative_frozen_predecessor_record_census(&changed.core).unwrap(),
+                independently_count_frozen_predecessor_records(&changed.core).unwrap(),
+            ] {
+                assert_eq!(
+                    predecessor - counted,
+                    removed,
+                    "case={case} target={use_index}/{secondary}/{candidate}/{field}"
+                );
+            }
+            let after = boundaries(&prepared, &changed, &prepared.behavior_witness);
+            for i in 0..11 {
+                assert_eq!(
+                    before[i] - after[i],
+                    if i == 0 { 3 * removed } else { removed }
+                );
+            }
+            assert_eq!(changed.core.identity, base.core.identity);
+            assert_eq!(
+                changed.core.predecessor.meets.root,
+                base.core.predecessor.meets.root
+            );
+        }
+        assert_eq!(total, expected_total);
+        for counted in [
+            authoritative_frozen_predecessor_record_census(&all_cleared.core).unwrap(),
+            independently_count_frozen_predecessor_records(&all_cleared.core).unwrap(),
+        ] {
+            assert_eq!(predecessor - counted, expected_total);
+        }
+    }
+
+    #[test]
+    fn i2pa_projection_c_success_contributes_seven_retained_references() {
+        c_projection_contributions(0, 7);
+    }
+
+    #[test]
+    fn i2pa_projection_c_candidate_failure_counts_both_owned_populations() {
+        c_projection_contributions(1, 12);
+    }
+
+    #[test]
+    fn i2pa_projection_c_protocol_failure_counts_both_requirement_populations() {
+        c_projection_contributions(2, 12);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn i2pa_empty_compositional_revalidation_completes_one_fresh_replay_and_restores_source() {
+    use crate::pcg::arena::MonoCatGraph;
+
+    // EI31 removes the extra reverse-wrapper cycle, not the independent native
+    // replay. The old three-owner 82 > 81 witness remains historical evidence;
+    // its removal does not establish the old reservation formula's sufficiency.
+    let source = semantically_typed_fixture(MonoCatModule::new(MonoCatGraph::new()));
+    let (mut module, _) = source.open_for_callable_materialization(
+        crate::compiler::callable_materialization::CallableMaterializationAccess::new(),
+    );
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let source_records = source_record_census(&module).unwrap();
+    assert_eq!(source_records, 1); // The required Pure effect is still a record.
+    let reservation = predecessor_stage_peak_upper_bound(source_records).unwrap();
+    assert_eq!(reservation, 81);
+
+    let meter = Rc::new(RefCell::new(I2paMeterV1::new(I2paLimitsV1::default())));
+    meter
+        .borrow()
+        .authorize_peak_reservation(reservation)
+        .unwrap();
+    let census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+    let replay_milestones = Rc::new(RefCell::new([0usize; 2]));
+    let captured = Rc::clone(&replay_milestones);
+    let observer =
+        i2pa_authority_observer(&meter, &census).with_operation_boundary(move |name, completed| {
+            if name == "epoch D replay begins" {
+                assert!(!completed);
+                captured.borrow_mut()[0] += 1;
+            } else if name == "D native replay comparison" && completed {
+                captured.borrow_mut()[1] += 1;
+            }
+        });
+    let inputs = derive_frozen_source_inputs_observed(
+        &module,
+        &PrivateI2paSourceModeV1::Fixture(BTreeMap::new()),
+        &observer,
+    )
+    .unwrap();
+    independently_validate_frozen_source_inputs_observed(&module, &inputs, &observer).unwrap();
+    let frozen = derive_private_prospective_topology_observed(
+        &module,
+        &inputs.shadow,
+        &inputs.traversal,
+        &inputs.ordinary,
+        &inputs.subjects,
+        &inputs.meets,
+        &observer,
+    )
+    .unwrap();
+    assert_eq!(*replay_milestones.borrow(), [1, 1]);
+    let core = frozen.core();
+    assert_eq!(
+        authoritative_frozen_predecessor_record_census(core).unwrap(),
+        20
+    );
+    assert_eq!(frozen_d_semantic_record_census_core(core).unwrap(), 20);
+    let entries = &frozen.native.adjuncts().derived_indexes.entries;
+    assert_eq!(entries.len(), 4);
+    assert!(entries.iter().all(|entry| entry.kind == 10));
+    // Existing P units: semantic core, four index entries, and the adjunct,
+    // index and readiness aggregates. No embedded identities/buffers added.
+    let one_native = 20 + entries.len() + 3;
+    let checkpoint = authoritative_predecessor_stage_census(source_records, core).unwrap();
+    assert_eq!(checkpoint, 67);
+    assert!(checkpoint <= reservation);
+    meter.borrow_mut().observe_peak(checkpoint).unwrap();
+    drop(inputs);
+    validate_frozen_candidate_source_observed(&module, &frozen, None, &observer).unwrap();
+    assert_eq!(*replay_milestones.borrow(), [2, 2]);
+    assert!(observer.failure().is_none());
+    assert!(census.borrow().matches(meter.borrow().snapshot()));
+    // Reaches the complete uninstrumented private transaction as well. This
+    // does not claim public-source applicability or measure allocator bytes.
+    let prepared =
+        prepare_and_commit_fixture_for_test(MonoCatModule::new(MonoCatGraph::new()), &[]).unwrap();
+    assert_eq!(prepared.owners, 0);
+    assert!(prepared.source_restored_without_v4);
+    println!(
+        "EI31_REPLAY source={source_records} native={one_native} initial_completed=1 revalidation_completed=1 checkpoint={checkpoint} historical_reservation={reservation} source_restored_without_v4=true"
+    );
+}
+
+#[cfg(test)]
 #[test]
 #[ignore = "manual admission-boundary measurement for the R1 source-review record"]
 fn i2pa_measure_full_transaction_admission_boundary() {
@@ -7656,7 +9444,12 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
         }
     }
 
-    fn prepare_boundary_rejection(module: MonoCatModule, ordinals: &[(DefId, u32)]) {
+    fn prepare_boundary_rejection(
+        module: MonoCatModule,
+        ordinals: &[(DefId, u32)],
+        expected_stage: I2paFailureStageV1,
+        expected_resource: &'static str,
+    ) {
         let source = semantically_typed_fixture(module);
         match PrivateI2paConstructionSessionV1::fixture(
             source,
@@ -7667,21 +9460,17 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
         .prepare()
         {
             PrivateI2paPrepareResultV1::Rejected(failure) => {
-                // R1's reached-pair scan allowances exhaust source-canonical
-                // work first in this one-over fixture during source validation. The
-                // admitted fixture still exercises both explicit late failures.
-                assert_eq!(
-                    failure.stage,
-                    I2paFailureStageV1::SuccessfulSourceValidation
+                // The one-over fixtures and first denial are source-bound
+                // observations, not permanent requirements that larger work
+                // fail or always exhaust the same resource first.
+                assert_eq!(failure.stage, expected_stage, "{:?}", failure.error);
+                assert!(
+                    matches!(failure.error,
+                        I2paErrorV1::ResourceLimitExceeded { resource, limit: 134_217_728, .. }
+                        if resource == expected_resource),
+                    "unexpected boundary outcome: {:?}",
+                    failure.error
                 );
-                assert!(matches!(
-                    failure.error,
-                    I2paErrorV1::ResourceLimitExceeded {
-                        resource: "I2-P-A source canonical bytes",
-                        limit: 134_217_728,
-                        ..
-                    }
-                ));
                 assert!(failure.source.module().callable_topology.is_none());
                 assert!(failure.blocked.is_none());
             }
@@ -7699,17 +9488,16 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 let empty = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
                 prepare_commit_and_drop(empty, &[], 0, 0, 0);
             }
-            // Measured complete-transaction admission boundaries, not merely
-            // the last passing power of two: 9/10 chain owners and 8/9 SCC
-            // owners straddle I2-P-A's 134,217,728 source-canonical-byte limit
-            // after explicit family/SCC scan comparisons became metered work.
-            // The limiting resource changed; the independently remeasured
-            // accepted/rejected owner counts did not.
+            // Retain the measured 14/15 chain and 13/14 SCC admission brackets.
+            // EI35's selected-mode input validation makes both one-over cases
+            // hit source bytes during revalidation, before EI31's output-byte
+            // denials. Neither receipt is a permanent required failure
+            // boundary. All limits are unchanged.
             // Larger tiers also hit frozen predecessor limits. The separate
             // frozen 16,384-vertex SCC primitive test does not imply admission
             // of a full source/requirements/witness transaction at that size.
-            const ADVERSARIAL_CHAIN_MEMBERS: usize = 9;
-            const ADVERSARIAL_SCC_MEMBERS: usize = 8;
+            const ADVERSARIAL_CHAIN_MEMBERS: usize = 14;
+            const ADVERSARIAL_SCC_MEMBERS: usize = 13;
             {
                 let (acyclic, ordinals) = acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS);
                 prepare_commit_and_drop(
@@ -7731,7 +9519,12 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 );
                 let (rejected, rejected_ordinals) =
                     acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS + 1);
-                prepare_boundary_rejection(rejected, &rejected_ordinals);
+                prepare_boundary_rejection(
+                    rejected,
+                    &rejected_ordinals,
+                    I2paFailureStageV1::SuccessfulSourceValidation,
+                    "I2-P-A source canonical bytes",
+                );
             }
             {
                 let (cyclic, ordinals) = cyclic_direct_fixture(ADVERSARIAL_SCC_MEMBERS);
@@ -7754,7 +9547,12 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 );
                 let (rejected, rejected_ordinals) =
                     cyclic_direct_fixture(ADVERSARIAL_SCC_MEMBERS + 1);
-                prepare_boundary_rejection(rejected, &rejected_ordinals);
+                prepare_boundary_rejection(
+                    rejected,
+                    &rejected_ordinals,
+                    I2paFailureStageV1::SuccessfulSourceValidation,
+                    "I2-P-A source canonical bytes",
+                );
             }
 
             let (late, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);

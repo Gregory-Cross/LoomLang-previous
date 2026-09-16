@@ -156,6 +156,15 @@ impl std::fmt::Debug for SemanticallyTypedMonoCatProgram {
 readonly_accessors!(SemanticallyTypedMonoCatProgram);
 
 impl SemanticallyTypedMonoCatProgram {
+    /// Borrows the initializer's validated local entry, not callable authority.
+    /// The view cannot outlive this sealed source or mutate its retained facts.
+    pub(crate) fn initializer_entry(
+        &self,
+        definition: crate::pcg::ids::DefId,
+    ) -> Option<crate::compiler::semantic_signature::ValidatedInitializerEntry<'_>> {
+        crate::compiler::semantic_signature::validated_initializer_entry(self, definition)
+    }
+
     pub(crate) fn publish_derived(
         module: MonoCatModule,
         structures: StructureGraph,
@@ -241,6 +250,61 @@ impl CallableMaterializedMonoCatProgram {
 
 #[cfg(test)]
 mod authority_tests {
+    #[test]
+    fn initializer_entry_accessor_rechecks_test_only_source_tampering() {
+        use super::{EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram};
+        use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+        use crate::pcg::ids::MonoCatId;
+        use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+        use crate::pcg::mono_cat_node::MonoCatNode;
+        use crate::structure_graph::StructureGraph;
+
+        let mut graph = MonoCatGraph::new();
+        let root = graph.add_node(
+            MonoCatNode::CatConstant("7".into()),
+            SourceAnchor::Synthetic,
+        );
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "sealed_initializer".into(),
+            kind: DefinitionKind::GlobalInitializer,
+            user_parameter_count: 3,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        let source = crate::compiler::semantic_signature::derive(
+            EvidenceErasedMonoCatProgram::validate(MonomorphizedMonoCatProgram::from_parts(
+                module,
+                StructureGraph::new(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(source.initializer_entry(definition).is_some());
+        for mutation in 0..5 {
+            // No mutation or raw sealing hook is exposed outside this test.
+            let mut changed = source.clone();
+            let module = &mut changed.artifact.module;
+            match mutation {
+                0 => module.definitions[definition].kind = DefinitionKind::Function,
+                1 => module.definitions[definition].root = MonoCatId::from_u32(9999),
+                2 => module.callable_signatures.outputs_by_definition[definition] = None,
+                3 => module.node_semantic_signatures[root] = None,
+                4 => {
+                    let entry = module.node_semantic_signatures[root].as_mut().unwrap();
+                    entry.source = entry.target;
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                changed.initializer_entry(definition).is_none(),
+                "mutation {mutation}"
+            );
+        }
+        assert!(source.initializer_entry(definition).is_some());
+    }
+
     #[test]
     fn production_phase_source_has_no_generic_proof_minting_or_mutation_api() {
         let phase_source = include_str!("mono_cat_phase.rs");

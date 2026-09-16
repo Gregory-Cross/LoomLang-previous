@@ -1,6 +1,6 @@
 # Loom implementation roadmap — current working plan
 
-Updated 2026-09-12 for `Loom-release-repair`. Exact implementation subjects and
+Updated 2026-09-16 for `Loom-release-repair`. Exact implementation subjects and
 execution evidence live in the named audit receipts; Git HEAD alone is not a
 complete source identity. This page does not predict a later checkpoint hash.
 
@@ -14,18 +14,106 @@ their exact bytes and prerequisite graph. Read governing scope through the
 This operational narrative does not adopt semantics, transfer old evidence or
 complete a gate.
 
-## Now: three tracks, one eventual convergence
+## Now: implementation and the next handoffs
 
 | Track | Current state | Next bounded action | Exact waiting boundary |
 |---|---|---|---|
-| R1 accounting and tooling | R1-CLOSE accepted/closed for the owner-selected September 12 subject | Preserve the [procedure/result acceptance](../audits/LOOM_R1_CLOSE_OWNER_ACCEPTANCE_2026-09-12.md); reopen only for a concrete new finding | Legacy manifest remains nonzero; acceptance is bounded, not a general waiver |
-| W1-SIG/Q2 → W1-CM → W1-EA | W1-SIG admitted scope and CM path/member repair accepted; checked-byte/identity work has focused evidence; current intrinsic/law hardening has completed focused development checks | Discharge CM's own selected completion procedure and source-bound review, then W1-EA's obligations | No automatic CM completion, V5 cutover or production-route advance |
-| Capacity diagnosis | Complete core construction measured at 10.8–20.6% of revalidation source bytes across five selected cases; indexes, external validation and remainder separately reconciled | Select the next unattributed construction/reconstruction interval; distinguish internal migration from public/cold cases | Logical accounting, not timing or peak memory; no optimization, limit increase or universal capacity PASS |
+| R1 accounting and tooling | R1-CLOSE accepted/closed for the owner-selected September 12 subject | Preserve the [procedure/result acceptance](../audits/LOOM_R1_CLOSE_OWNER_ACCEPTANCE_2026-09-12.md) and appended [reservation reliance restriction](../audits/LOOM_EI21_RESERVATION_RELIANCE.md) | Historical acceptance is not evidence for the refuted reservation-sufficiency assertion; unrelated repairs and nonzero dispositions retain their scopes |
+| W1-SIG/Q2 → W1-CM → W1-EA | Original production-V4 CM completion remains owner-accepted. [EI22 W1-EA completion is now owner-selected and recorded](../audits/LOOM_EI22_CALLER_AND_EA_DISPOSITION.md#owner-completion-recorded-with-ei33), on its exact reviewed source/procedure/result | Preserve legacy exit 1/checkpoint whitespace exit 2 as separately accepted nonzero dispositions; reuse the [single EA/I3 consumption map](../audits/LOOM_EI20_EA_I3_CONSUMPTION_MAP.md) and assess later-source applicability where needed | No owner act or repeated review remains pending for EI22 itself. Neither acceptance nor its full matrix transfers automatically to newer source, capacity or cutover |
+| Capacity disposition | Owner selected the reviewed finite private-entry corpus under all sixteen unchanged constructor limits | Apply the [bound selection](../audits/LOOM_INDEX_CAPACITY_ATTRIBUTION_2026-09-12.md#owner-selected-private-entry-corpus), retain unresolved source cases, and pin each relying slice's exact coverage | Entry selection is not completed V5-to-EA capacity acceptance. Admission brackets are source-bound observations, not permanent failure requirements; physical/public/cold bounds remain separate |
+| Foundation source preparation | FND-SOURCE-01 through [EI18](../audits/LOOM_EI18_OWNERSHIP_AND_RETAINED_AUDIT.md): ten actual-source/public-API tests, including repeated success/rejection/success and same-callable carrier distinctions; all ten rerun in EI20 | Retain complete EA payload/census continuity and exact LIR/backend/JIT cutoff checks; replace stop expectations only when the genuine next production transition is implemented | Preparatory coverage, not W1-EA acceptance, completed execution or permission to bypass UsageLinearity |
+| P/D baseline and Entry successor | [EI33's installation is accepted](../audits/LOOM_EI33_BASELINE_RESERVATION_INSTALLATION.md) on its exact subject. [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) implements the selected private EntryV1 profile/consumer/resource successor: three source cases prepare; two expose a later A ordinary closure-body flow blocker | Review the Entry patch and its exact bound/verification evidence. Then address checked closure-body/capture flow authority separately; do not conflate invocation domain with helper-body input | EI35 implementation is not acceptance. Fixed 8 MiB acquisition and all sixteen constructor limits remain; no completed V5-to-EA capacity or public V5/UsageLinearity cutover |
+| Bounded verification portfolio | EI33 and EI31 receipts remain historical at their accepted scopes; EI35 carries its own selected controls, fixed eight-source census and final owning-profile receipts | Review the actual EI35 command outcomes and nonzero dispositions; do not transfer precursor or baseline passes to changed source. Chain 14/15 and cycle 13/14 remain observations, not required maxima | Manual/benchmark ignores and legacy manifest/HEAD whitespace exits 1/2 remain explicit, not passes or new waivers. No new Kani/Verus or physical-performance claim. Admission, lifecycle census, scratch payload and byte/work counters remain different measures |
 
 The registered join is `R1-CLOSE + W1-EA + applicable A0-CAPACITY` before the
 separately authorized `W1-CM-V5` cutover. CM's own completion remains a real
 boundary on that path. A missing compatibility check blocks claims that require
 it, not every unrelated task.
+
+The first post-acceptance [V4 EA revalidation](../audits/LOOM_V4_EA_REVALIDATION_2026-09-12.md)
+passed 75 focused library tests and all seven public-source integration tests
+using source-verified retained default executables. No rebuild or full-suite
+rerun was needed. That historical subject remains separate. EI20 now refreshes
+all six external-firewall probes under default and all features, including valid
+consumer controls. EI21's 75-test reuse was focused evidence. EI22 now supplies
+the missing current full matrix and direct procedure, with test-only CatFix and
+authority-inventory fixture maintenance. Supplied independent reviews accept the
+exact EI22 exit-contract subject; the owner has now selected its exact procedure/
+result and recorded completion. Reservation work is not an additional EA prerequisite.
+No signature contract was changed by these checks.
+
+The five-path Closure correction is now accepted by both supplied reviews and
+integrated. Its exact scratch evidence retains 156 unique passes and one ignore,
+including all six previously failing cases and the corrected body-domain fixture.
+The integrated subject adds a separate canonical-byte regression: normal minting
+already stores domain-prefixed bytes, contrary to the earlier proposal's premise.
+That integrated Closure checkpoint passed 320 unique library tests plus seven public-source integration
+tests, with one manual admission probe ignored; `cargo check --tests`, formatting
+and scoped whitespace checks passed. Full submission matrices remain deferred,
+not waived. Frozen contracts remained unchanged at that checkpoint. The
+[reconciliation record](../audits/LOOM_DEFINITION_ENTRY_RECONCILIATION_2026-09-12.md#initializer-successor-owner-selection-and-concrete-delta)
+records the owner's subsequent selection of distinct initializer code-entry
+requirements. They do not establish callable permissions or prohibit permissions
+established by the result's own contracts. The concrete successor and eventual
+patch remain subject to separate review. The
+[corrected encoding proposal](../audits/LOOM_INITIALIZER_ENTRY_ENCODING_PROPOSAL_2026-09-12.md)
+specifies a validated borrowed view, later stable owner binding, the application/
+outcome chain, shared counters, version boundaries and both reviews' controls.
+The integrated Closure repair and initializer successor under implementation are distinct
+from original-subject CM acceptance and final private-entry admission.
+
+The subsequent [early initializer increment](../audits/LOOM_EARLY_INITIALIZER_ENTRY_2026-09-12.md)
+implements a private borrowed `ValidatedInitializerEntry` and checks the Unit-to-
+whole-result relationship in both sealing paths. Current-source checks pass 337
+unique library tests (including sixteen new regressions) and seven public-source
+integration tests, with one manual probe ignored; exact scope is in that audit. It
+creates no callable mapping, execution permission, new identity or I1/B/D/P
+initializer admission. The revised successor proposal now distinguishes fixed
+entry derivation from occurrence-level rule checking, selects exact profiles by
+role, and specifies source-closed bundle coverage. EI33 closes the ordinary
+baseline reservation installation. [EI34](../audits/LOOM_EI34_INITIALIZER_PROFILE_RESOURCE_REBASE.md)
+now routes the initializer additions through that component composition, with
+explicitly bound acquisition and unconditional profile overhead. The supplied
+EI34 reviews select that coupled profile/resource scope; EI35 implements it with
+changed returned/peak leaves and witness/readiness costs, subject to separate
+source-bound review. Its exact current record preserves both later A blockers.
+Do not restart the unchanged-collection baseline investigation.
+
+The parallel [Verus charge pilot](../audits/LOOM_VERUS_CHARGE_PILOT_2026-09-12.md)
+verified an exact extracted accounting kernel and rejected four faulty variants.
+It remains optional external verification work, not a Foundation prerequisite or
+proof of the integrated compiler/callers. Loom's toolchain and production cutoff
+are unchanged.
+
+The [append-proof/observer follow-through](../audits/LOOM_VERUS_APPEND_AND_OBSERVER_2026-09-12.md)
+adds an exact extracted caller proof and three real observer regressions; the
+then-current default edit selection passed 87 unique tests with one manual ignore.
+No tests were removed or full matrices waived. The
+[source-derived resource-bound account](../audits/LOOM_INITIALIZER_PRECONSTRUCTION_BOUND_2026-09-12.md)
+preserves historical candidate counts, including both NoCommon arrays and shared-
+DAG occurrences. Its then-open temporary-owner schedule predates EI31's compositional
+validator and EI33's accepted installation; use EI34 for current successor work.
+The two subsequent supplied reviews accept the bounded early-entry implementation
+and three observer regressions on the exact delivered subject. The
+[proof-target/tooling follow-through](../audits/LOOM_VERUS_PROOF_TARGETS_2026-09-12.md)
+records their runner/receipt-binding corrections and the separate verification
+track. The [EI16 increment](../audits/LOOM_EI16_LIFETIME_AND_OBSERVER_HARNESS.md)
+now releases P's completed inputs before separate source revalidation. Both
+Drop-based tests pass and both reject moving the drop back; independent
+reconstruction and the observed accounting output remain unchanged. Its focused
+default profile passes 94 unique tests with one manual ignore, not a full matrix.
+No local/whole-invocation heap improvement is claimed without measurement.
+
+The count probes expose invocation-only H/B/lookup omissions for a current
+private initializer fixture and a separately owned adapter array omitted by P's
+record census under symmetric value units. [EI17](../audits/LOOM_EI17_ADAPTER_CENSUS_AND_VERIFICATION.md)
+repairs both record traversals using the existing units for those separately owned
+values, without another aggregate charge or representation change. Four adapter
+shapes have before/after regressions. Subsequent EI22–EI33 work supplies and
+installs the baseline component composition. The remaining initializer delta
+must follow actual ownership (including the census's separately retained adapter
+values), not the old global multiplier. Keep exact counts distinct from upper
+envelopes; do not infer initializer admission or restart an optimization campaign.
 
 ## Completed checkpoints and the current bounded increment
 
@@ -34,17 +122,29 @@ it, not every unrelated task.
 | W0-D-R1 / W0-E | Located independent acceptance of the retained integer baseline and bounded interpreter/backend inventory; recovery pointers below | Active-policy/shared-primitive limitations; regression execution is not ordinary source-to-backend reachability |
 | W1SIG-01 / Q1 / Q2 | [Semantic-signature audit](../audits/SEMANTIC_SIGNATURE_W1SIG.md): static-definition repair, nonblocking Q1 and September 12 admitted-scope completion accepted | Callable materialization, final effects and production migration |
 | R1-CLOSE | [Owner acceptance](../audits/LOOM_R1_CLOSE_OWNER_ACCEPTANCE_2026-09-12.md): exact reviewed repair ledger and paired procedure/result accepted | The historical nonzero manifest result remains; no acceptance of every later checkout |
-| CM path/member repair and checked bytes | [CM audit](../audits/CALLABLE_MATERIALIZATION_W1CM.md): accepted structural-path/member repair, later checked-byte and independent-identity evidence, finite boundary map and completion procedure | Precursor qualifications and own completion review; no aggregate-memory policy inferred |
-| Core/index attribution | [Capacity account](../audits/LOOM_INDEX_CAPACITY_ATTRIBUTION_2026-09-12.md): complete builders, caller roles, encoding-denial control and exact measured intervals | Remaining traffic, physical measurements and applicable capacity acceptance |
+| CM completion, original subject | [Owner acceptance](../audits/LOOM_CM_COMPLETION_ACCEPTANCE_2026-09-12.md): independently accepted production-V4 completion, exact 726-file inventory and CM-specific legacy/relocation procedure/result | Newer source and W1-EA need their own applicability/review; legacy exit 1 and whole-checkpoint whitespace exit 2 remain nonzero with their reviewed dispositions |
+| Core/index/sealer attribution | [Capacity account](../audits/LOOM_INDEX_CAPACITY_ATTRIBUTION_2026-09-12.md): complete builders, caller roles, encoding/append/final-clone denial controls and exact measured intervals; 154 focused passes for the sealer increment | Remaining traffic, physical measurements and applicable capacity acceptance |
 | Current intrinsic/law and binding hardening | [Identity-hardening audit](../audits/LOOM_IDENTITY_HARDENING_2026-09-12.md): current bounded implementation; final execution details in audit | Focused development verification, not CM/EA/V5 acceptance or a new realization bridge |
 
-The current increment passed 281 selected Rust tests and 21 binding-tooling
+The focused intrinsic/law increment passed 281 selected Rust tests and 21 binding-tooling
 Python tests. Its wrong-law mutation was discriminated, and normal-library Q2
 and source-binding controls completed in both selected configurations. Those
 results bind the parent's exact retained artifacts and invocations; they are
 not a full matrix or a declaration of gate completion. Earlier full and focused
 runs remain attached to their original subjects in the owning audits. A later
 documentary edit is not a fresh execution of those tests.
+
+The later CM completion matrix and archive are now independently accepted for
+their exact original source, with the owner's explicit CM-specific procedure/
+result selection. This roadmap update does not require another full compiler
+run. Retain the raw legacy manifest exit 1 and whole-checkpoint whitespace exit 2
+with their reviewed dispositions; neither command passed. This CM act is
+separate from R1's acceptance and waives no unrelated failure.
+The archive SHA256 is
+`041d7c257b8edbc16b38eda9bdb5fd07d82c05c35aed36ce4e40ff8a12446a17`;
+its complete reviewed source inventory records HEAD
+`45c48120f8128f2e8c82af5134616b0f1548538d`. The archive binds that inventory,
+not a claim that HEAD alone describes later documentary or diagnostic changes.
 
 The Q2 handoff's “W0-E not established by this task” was scoped, not evidence
 that W0-E had never been accepted. Conversely, matching one historically tested
@@ -55,7 +155,10 @@ revalidated. Historical receipts and acceptance acts remain unchanged.
 
 ### Runnable Foundation
 
-Finish the actual CM/EA/capacity convergence and separately authorized V5
+Prioritize W1-FND through checked `OriginalRetained`; the
+[release/disclosure plan](LOOM_PUBLIC_PREVIEW_RELEASE_AND_DISCLOSURE_PLAN.md#22-candidate-foundation-contract-and-coverage)
+holds the candidate contract and coverage selection. Finish the actual
+CM acceptance/EA/capacity convergence and separately authorized V5
 cutover before UsageLinearity. Production remains V4 until the atomic
 topology/EffectAudit migration; private I2-P/I3 preparation retains its own
 stops. UsageLinearity, target binding, checked O0, representation/physical
@@ -64,10 +167,182 @@ real supported path. Lower-level native fixtures do not bypass a missing
 upstream audit. W1-OPT-DEMO remains optional: useful execution does not require
 heuristic optimization first.
 
-Conformance preparation starts before release. Select public cases and
-thresholds before favorable examples; distinguish internal migration evidence
-from advertised cold workloads. Shipping the compiler binary is not promising
-standalone Loom-program emission, which retains W6-AOT's separate contract.
+Conformance preparation starts before the UL implementation relies on the
+candidate scope: pin compositional syntax and elaboration closure, enabled
+production paths, exclusions, exact cases/expectations, justified departures and
+thresholds. A smaller public subset does not narrow UL's existing exit contract.
+Use an actually restricted capability for a usage-negative; captures and ordinary
+products are not automatically linear. Checked failure can reach the host through
+LoomStatus without adding unselected source recovery syntax. Compare canonical
+LIR interpreter and JIT against independent source expectations, including
+applicable failure order and identity-sensitive lifetime/discharge observations.
+
+A bounded downstream obligation/consumer inventory and explicitly incomplete
+internal packaging rehearsal may proceed early without manufacturing audit
+artifacts or opening the production cutoff. Capacity exploration can inform
+prospective bounds; public cold workloads do not replace internal migration
+evidence. Keep Loom O0, native code-generation settings and the compiler build
+profile distinct. Shipping the compiler binary does not promise standalone
+Loom-program emission, which retains W6-AOT's separate contract. No seven-day
+schedule or new research prerequisite is introduced.
+
+#### Development plan through W1-FND
+
+The owner selected W1-FND as the immediate development destination on September
+12. The table below decomposes existing gates into deliverables, not new gates or
+a claim that the entire route is authorized to execute today. Reuse accepted
+predecessor work; bind any current applicability claim to the actual source. The
+critical route is CM completion -> V4 EA -> reviewed private I3 slices -> atomic
+V5 -> genuine UsageLinearity -> target -> checked O0 -> native -> integration ->
+Foundation. Applicable internal capacity joins before V5; release-scoped capacity
+joins Foundation. W0-RT0 and W0-E remain explicit side prerequisites.
+
+Capacity has two distinct milestones: applicable predecessor reviews,
+**private-entry coverage and narrow slice authorization** -> private I3 slices
+-> **completed-route capacity and remaining cutover dispositions** -> I3-E.
+The final route assessment cannot precede building that route, and entry-corpus
+selection cannot discharge it. Initializer applicability depends on the actual
+selected predecessor and required corpus; unrelated read-only I3 preparation
+need not wait, while required initializer-dependent cases cannot be omitted.
+The [shared EA/I3 map](../audits/LOOM_EI20_EA_I3_CONSUMPTION_MAP.md) and
+[UL discriminators](../compiler/USAGE_LINEARITY_PREIMPLEMENTATION_DISCRIMINATORS.md)
+are preparation, not implementation authorization or new gates.
+
+| Work package / entry | Concrete implementation or decision | Finished result and review boundary |
+|---|---|---|
+| **Completed preparation: FND-SOURCE-01, extended EI17** | One external integration harness uses ordinary `Linker` and `CompilerPipeline` APIs on scalar/composition, direct-call and captured-callable source fixtures. Complete EA identity/evidence/census comparisons cover consuming entry points; LIR/backend/JIT requests retain the exact UL cutoff. Distinct unconstrained-signature and malformed-source negatives reject earlier. Same-process repeated use checks rejection and authority/context drop. No production edits or fixture authority constructor in this track. | Nine parent-verified tests pass. A reached cutoff is current-boundary evidence, never an executed Foundation example. The next phase still needs its actual prerequisite/contract disposition. |
+| **CM accepted -> W1-EA** | Original CM and [EI22's exact W1-EA completion](../audits/LOOM_EI22_CALLER_AND_EA_DISPOSITION.md#owner-completion-recorded-with-ei33) are owner-selected/accepted. Assess delta applicability separately for newer relying source; repair only demonstrated gaps. | No pending owner act on EI22 itself. Preserve legacy exit 1, checkpoint whitespace exit 2 and predecessor records; neither acceptance nor matrix evidence transfers automatically to newer source. |
+| **Migration eligibility preparation** | [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) implements the selected EntryV1 I1/B/C/D/P successor. `compose_order`, `compose_reversed` and scalar prepare privately; `forward_call`/`make_adder` retain A ordinary shape rejection; three distinct ingress negatives remain. Direct/tail/self-tail components use the real semantic producer. | Review the bounded Entry patch, then select a checked helper-body/capture-flow handoff for A. Keep invocation domain environment-free and Open origins unclosed without evidence. Preserve the entire corpus, exact limits, restoration, combined ceilings and version checks. No helper/callable-map substitution, filtered-success corpus, weakened blocker or production V5 API. |
+| **Applicable A0-CAPACITY, parallel** | Owner selected the named finite private-entry workload under unchanged sixteen-coordinate constructor limits. Preserve unresolved source cases and bind each relying slice's exact structural/control inventory. Before I3-E, assess the completed private V5-to-EffectAudited route, including validation, failure and cleanup. | Entry selection is not final capacity acceptance. Mandatory internal V4 report/witness validation remains candidate cost; only additional two-route/projection/comparison assessment is separate. Admission-bracket observations may improve under an authorized change; strict budget rules remain. No quota or guessed optimization authority. |
+| **Private I3-A / I3-B** | After the required predecessor review and narrow slice contract/authorization, implement the consuming V5 adapter and behavior-pure local SCC authority, then fresh EA-1 through EA-3E records through one retained semantic kernel behind the private version adapters. Retain the sole owning typed V5 source and exact requirements; identity bytes are not a substitute for typed UL queries. Begin controlled owner/occurrence/relation/SCC projections in I3-A and extend equations/endpoints in I3-B. | Each slice stops for its source-bound review under the [atomic cutover contract](../compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md#19-development-sequence-and-next-authorization). No production consumer, copied V4/V5 semantic implementations, retagging or second authoritative derivation. Independent outcomes/mutations remain necessary even with a shared kernel. |
+| **Private I3-C / I3-D -> I3-E / W1-CM-V5** | Add finalization/result bindings in I3-C; I3-D closes full bidirectional operational coverage and mutations, including usage/provenance-only versus behavior changes, disconnected stability, SCC closure, adjunct corruption and consuming failures. Final capacity evidence covers the completed private source-to-EA path, not constructors alone. Only after R1-CLOSE + W1-EA + applicable capacity and the slice decisions, switch publication and EA consumption together. | Reviewed comparison and separately authorized atomic cutover. No mixed V4/V5 state or selectable modes; keep V4 regression evidence. Operational equivalence does not establish usage permission; the UL cutoff remains until genuine UL exists. |
+| **W1-UL, after V5** | Three increments: (1) exact pre-UL callable/capture/argument/result-borrow/invocation inputs, capability/lineage schemas and private obligation construction, with smallest real transfers; (2) correlated region/join/exit/borrow/finite-recurrence states and genuine call/capture transfers; (3) construction-specific intrinsic capability, protocol fulfillment, complete obligation traceability/validation and sealed publication. Check declared guarantees first, not maximally permissive inferred contracts. | No placeholder consumers/discharge paths in published obligations; capture-derived results cannot authorize their predecessor. General recursive-datatype solving remains deferred. Close the [full enabled-path exit](../compiler/USAGE_LINEARITY_AUDIT_CONTRACT.md#exit-gate), not a scalar subset. Any admission narrowing needs explicit disposition and an actual fail-closed boundary. |
+| **W1-TARGET -> W1-O0** | With W1-UL and applicable W0-RT0 evidence, consume audited authority into the exact preselected target/runtime/semantic policy. Implement checked `OriginalRetained` at the canonical optimizer boundary, preserving source/target binding and audit reports without a fictional transformation proof. Reuse existing target/configuration support where its contract fits. | Wrong target/policy/subject rejects; no target substitution, optional-search requirement or unchecked optimizer entry. Follow the [optimizer phase contract](../compiler/CERTIFIED_OPTIMIZER_PHASE_CONTRACT.md). Rust build mode and native optimization settings remain separate from Loom's semantic O0 disposition. |
+| **W1-NATIVE, with W0-E** | Reconnect the ordinary audited chain to existing representation classification, ownership plans, SSA lowering, validated LIR, storage legalization and JIT. Fill only actual missing interfaces; carry semantic obligations to their physical discharge and the host-result/artifact lifetime. | Completed canonical interpreter and native cases with exact expected values/statuses, ordered failure/result suppression and identity-sensitive cleanup. Existing lower-level regression drivers remain separate; exposing one is not the implementation. |
+| **W1-INTEGRATION -> W1-FND** | Replace preparatory cutoff expectations only when their production transition is truly available. Run the owner-pinned compositional subset and minimum suite through every consuming phase, supported modes and exact distribution. Freeze justified exceptions, independent outcomes and cold/absolute thresholds before selecting favorable cases. | Applicable integration and capacity evidence plus completed canonical LIR-interpreter/JIT outcome/status/ownership/cleanup agreement. No stopped observations counted as completed cases. Exact release claim and final publication/disclosure decisions remain distinct. |
+
+**Implementation ownership and rhythm.** Astra/xhigh `foundation_implementation`
+completed the first bounded scratch patch and remains the implementation lead;
+it may use a useful one-level leaf within each assigned envelope. The primary owns integration, verification scheduling,
+gate dispositions and the next assignment. Keep one repository writer and one
+heavy compiler build/test stream. On each report, take the next eligible patch;
+do not keep a reviewer role running an obsolete task or let the lead silently
+cross a contract review boundary. A blocked transition does not stop independent
+conformance preparation, consumer tracing or a demonstrated current-source fix.
+
+**Decisions just before reliance.** Original CM completion and private-entry
+corpus/limits are selected; exact-subject EI22 V4 EA owner completion is recorded.
+EI33's reservation installation is source-bound accepted;
+[EI34's bounded definition-entry profile/resource successor](../audits/LOOM_EI34_INITIALIZER_PROFILE_RESOURCE_REBASE.md#subsequent-selection-ei35-implementation-underway)
+is selected and [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) implements
+it for review. The three prepared cases, two A blockers and three ingress
+negatives remain separately recorded. Consult the package's exact final command
+receipts rather than treating intermediate precursor checks as whole-route
+admission or acceptance. The A body-flow repair remains a separate next decision.
+Establish delta applicability for
+newer relying source separately; do not repeat EI22's completed review. Do not reopen
+this entire plan or implement unselected signature changes. Prepare the Foundation syntax/composition,
+admission and test selection on the [existing release-plan surface](LOOM_PUBLIC_PREVIEW_RELEASE_AND_DISCLOSURE_PLAN.md#22-candidate-foundation-contract-and-coverage)
+before UL scope relies on it. Select platforms, execution mode, distribution
+terms and exact public payload before release packaging. No seven-day date,
+invented numeric threshold, automatic disclosure or implicit scope reduction.
+
+**Verification without repeated full runs.** During a bounded edit, use the
+relevant enumerated tests, formatting and compile checks; retain exact source,
+binary, invocation and omissions. For FND-SOURCE-01 the primary uses default
+`cargo check --tests` and separately enumerates/runs `--test
+foundation_source_boundary`, locked/offline MSVC, two build jobs and serial tests.
+The I2PA toolkit lane is not relabeled a Foundation lane: its mandatory edit
+tests apply again if that code changes. The existing CM matrix remains reusable
+only for its exact reviewed predecessor. Owning I3/final review matrices still
+run once on each required frozen review subject; small diffs, documentation edits
+and these focused tests neither trigger unrelated reruns nor waive mandatory ones.
+
+The September 12 planning reviews refine these work orders; neither reviewed
+the prepared CM archive or grants its completion acceptance. An authorized
+verification mechanism may be reused where applicable, but each owning slice
+still needs its exact execution/result and disposition. The CM relocation
+receipt and existing whitespace classification are not universal waivers.
+
+**Carry these discriminators through implementation.** I3 retains a valid
+permission-changing/behavior-invariant pair with different exact source binding,
+plus a provenance-only control. UL later tests a use whose verdict depends on
+that permission; do not key usage results by behavior identity. Protocol false
+means not guaranteed, not intrinsic prohibition. CM/EA acceptance neither proves
+eventual UL acceptance nor makes a conservative Open topology sufficient evidence
+of missing protocol authority.
+
+UL call entry validates the complete argument vector atomically, including a
+same-lineage consume/borrow conflict. That does not roll back prior argument or
+capture evaluation. Pair equal-status failures before and after entry, tracking
+the reached prefix, transferred obligations and responsible discharger. Consume
+the existing admitted evaluation order; do not select a new order. At joins,
+retain predecessor-correlated borrow-root/live-owner facts, not independent sets;
+a swapped-root control must reject despite unchanged sets/counts. Use finite
+recurrence slots, not complete execution-path or runtime-iteration expansion.
+
+**Source-harness evolution.** Keep precise first-unavailable-boundary assertions:
+V4 EA -> UL stop; after cutover V5-bound EA -> UL stop; partial UL publishes no
+consumable usage authority; completed phases advance to the actual next stop;
+native completion requires independent outcomes. Never accept either the old
+error or success indiscriminately. Preserve earlier malformed/signature/usage
+negatives. Cross-request byte/census equality is content agreement, not proof
+that one owning artifact traversed every internal phase; internal consuming
+checks own that separate obligation.
+
+**Three concurrent preparation tasks, completed.** The implementation lead supplied
+the private source-eligibility regression/inventory; a second Astra/xhigh finisher
+supplied one nonredundant native result-publication regression; the primary completed
+W0-RT0 evidence applicability and the selected semantic-obligation/physical-consumer
+mapping, plus a managed-call-result failure-frame regression at that consumer.
+Scratch writes are disjoint and root integrates; one build/test stream.
+These are existing-boundary tests and prerequisite closure, not permission to
+implement I3/UL or expose regression-only production paths. W0-RT0 starts from
+the existing [runtime reconciliation](../audits/RUNTIME_ABI_W0RT0.md), not a claim
+that its prior evidence is absent.
+
+The installed test-only additions pass the parent-bound `fnp0912/checks/edit-r2`
+run: 91 selected tests, including 11 new, plus formatting/default compile checks.
+One manual capacity probe remains ignored; no full default/all-feature suite was
+rerun. The exact source/binary receipt and first exploratory failure run are
+retained in the consumer-readiness account below. Production and gate status are
+unchanged; a successful current-rejection regression is not an admission repair.
+
+The primary's [consumer-readiness account](../audits/LOOM_FOUNDATION_CONSUMER_READINESS_2026-09-12.md)
+now recovers that baseline and names the four actual downstream validators and
+missing semantic bindings. Existing physical checks are reusable; the production
+UL authority/translation is not yet implemented. Historical runtime identity
+bytes do not, by themselves, accept a later whole native pipeline.
+
+The census's four `MissingDefinitionProtocol(def0)` cases are a pre-eligibility
+source-authority gap, not resource denial or four semantic eligibility blockers.
+The source producer intentionally omits a callable-definition protocol for these
+GlobalInitializers; I1 currently requires one for every definition. Preserve the
+exact returned source/helper authority and obtain the narrow producer/consumer
+disposition; do not turn a successful diagnostic test into acceptance of this
+restriction. The first exploratory run and its four test failures remain evidence.
+
+Subsequent review and external `entry0912/probe-r1` expose two later convention
+defects: I1 removes an already absent environment, and signature production
+regroups whole product arguments. One control passes and six invariant tests
+fail, including actual MonoCat inference/publication-to-I1 evidence. This is
+pre-repair evidence; repository production Rust and frozen contracts remain
+unchanged pending the separately presented reconciliation decision.
+
+FND-SOURCE-01 evidence is retained under external `fnd0912/checks/edit-r2`:
+formatting, default test compilation and all seven enumerated tests pass. The
+first delivery's five-pass/one-failure run is preserved separately. Its unused
+`id{x}=x` example was wrongly expected to have a concrete signature; the repaired
+pair retains that exact earlier rejection and supplies a genuine `id{42}` call
+constraint for the positive. No compiler defaulting rule was changed. The root
+checked every test and installed four new test/fixture files, preserving existing
+source and the real Git index. This is focused edit verification, not a fresh
+full matrix, public Foundation result or gate acceptance.
+
+**Release focus.** Defer applied optimization, W2 generality, Lean import, alternate
+backends, AOT and research implementation. Use the existing compiler architecture
+and contracts through a narrow, honestly supported Foundation path. Stop broad
+planning unless a concrete implementation/review exposes a contradiction.
 
 ### Local mathematics, language and concrete libraries
 
@@ -116,7 +391,133 @@ conditions make them selectable experiments, not preview gates.
 | Set/lattice/linear compatibility | A concrete compatible witness plus a locally consistent but globally impossible case; retain the chosen framework's hypotheses |
 | Move-relative minimax barriers | Exact finite move-graph reference; sampled upper bounds kept distinct from certified lower bounds; charge survey cost |
 | Certified Koszul/Morse kernels | Selected algebra or based complex, independent certificates and malformed-candidate controls; no optimization-safety analogy |
-| Finite prior-preserving controllers | Exact finite stationarity and declared prior, separate mixing/usefulness measurements, acquisition costs and matched whole-task controls |
+| Finite prior-preserving exploration and action policies | Exact sampler stationarity and declared prior; separately compare action policies, mixing/usefulness, acquisition costs and matched whole-task controls |
+| Authentic selected Lean import | One pinned producer/decoder/environment closure, two models on one carrier, one law and an independent interpretation checker; wrong receiver/operator, missing dependency and partial-group controls |
+| Dependent, quotient and structural-context libraries | Exact admitted operations preserve the chosen index/equivalence/context relationship; malformed index, representative-sensitive observation and fact-breaking focus edit |
+| Resource realization alternatives | One unchanged operation with unique/shared alias controls, actual cleanup and transitive lifetime; count allocation/retention/work only after semantic checks |
+
+The September 12 Draft10 reassessment sharpens, rather than expands into gates,
+these independently selectable experiments:
+
+| Selected refinement | Next concrete result and discriminator |
+|---|---|
+| RC-503 certificate replacement | First subtract one explicit checked syzygy in a pinned polynomial fragment; retain original accepted evidence and reject changed constraints or worse measured cost. A full basis is optional later work, not entry machinery. |
+| RC-504 contexts and traversal | Derive one tree's frames and ordered fold action; compare full re-folding, wrong frame order and one-occurrence/shared-node edits. A consuming callback-failure case tracks produced B and remaining A ownership. |
+| RC-505 finite exact quotient | Independently check a complete finite deterministic state/action table and stable partition, with wrong transition/omitted action controls. No timeout-based program-equivalence claim. |
+| RC-506 evidence alternatives | Same exact claim with different supports; unavailable premise, disallowed assumption and wrong-model controls. Compare availability and whole acquisition/check costs without mutating truth. |
+
+#### Draft13 structural dispatch, boundaries and refinable Real
+
+New small refinements accumulate in the [Draft14 candidate queue](../research/recovery/draft14-candidates.md),
+not another ledger rollout. The current compiler path has no research dependency.
+
+The [Draft13 companion](../research/recovery/structural-dispatch-boundaries-and-refinable-reals.md)
+integrates RC-507–RC-525 and maps all Draft11 reassessments A01–A28 to retained
+homes, experiments or deferred leads. The exact sources remain the
+[full Draft13 ledger](../research/recovery/LOOM_RESEARCH_CONCEPT_RECOVERY_LEDGER_v0.1-draft.13.md),
+[Draft11 additions](../research/recovery/LOOM_ROSALIND_JOANNA_ESF_RECOVERY_2026-09-12.md),
+[Gosper additions](../research/recovery/LOOM_GOSPER_REAL_RECOVERY_2026-09-13.md)
+and [algebraic/boundary additions](../research/recovery/LOOM_ALGEBRAIC_RECOGNITION_AND_BOUNDARY_RECOVERY_2026-09-13.md).
+They remain informative research proposals, not current compiler support,
+executed historical code, a new gate or a dependency of the active
+Foundation route. Source-reported control groups and unavailable ZIPs are not
+newly rerun evidence here.
+
+The exact predecessor archive SHA-256
+`a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b`
+was subsequently accepted at its bounded informative scope. The refinements
+below are a follow-through postimage, not part of that accepted archive; they do
+not extend the acceptance to this revision or to any compiler status.
+
+The sequence column below is an experiment order, not a serial gate graph. Each
+experiment fixes a real consumer, keeps finding distinct from checking, and
+accounts separately for discovery, certificate checking, conversion or
+materialization, solving, reconstruction, retained memory and arithmetic bit
+cost. Exact, witness, all-optima, counting and approximate requests keep their
+different coverage rules.
+
+| Sequence / record | Existing route and first useful experiment | Current status |
+|---|---|---|
+| 2 — RC-507 | Summary/library research: compare a checked fixed-offset block with sequential execution, including zero-net overflow, failure observation and retained BigInt work | Recovered construction/experiment; not implemented |
+| 2 — RC-508 | Grammar/finite-control research: check every small expansion prefix, then answer one large guarded block query without claiming arbitrary-recursion speed | Recovered construction/experiment; not implemented |
+| 2 — RC-509 | Boundary service: endpoint-conditioned finite tour table with explicit compatibility, value and source-witness reconstruction | Recovered construction/experiment; not implemented |
+| 2 — RC-510 | Checked-plan interface: compose one applicable affine error transformer, then verify the consumer's exact bound or approximation result relation | Recovered construction/interface; not adopted |
+| 1 — RC-511 | Affine/integer obstruction service: exact rational cycle witness plus composite-modulus row certificate with RHS binding | Recovered construction/experiment; not implemented |
+| 3 — RC-512 | Graph-kernel research: exact rational resolvent with row/column-mass checks and a general-sheaf negative control | Recovered construction/experiment; optional |
+| 3 — RC-513 | Symmetry view/policy: return a four-cycle orbit or distribution and reject an intrinsic canonical vertex without tie structure | Recovered construction/negative experiment; optional |
+| 3 — RC-514 | Symbolic library research: compare a factored rational polynomial score circuit with its checked feature lift, including expansion/storage cost | Recovered construction/hypothesis; lower priority |
+| 3 — RC-515 | Checked-edit research: compose two individually valid field updates and reject the coupled-invariant violation | Recovered construction/experiment; optional |
+| 3 — RC-516 | LoomLab measurement: preserve declared semantic-class mass across aliases and report a spelling-uniform prior as a changed prior | Recovered construction/experiment; optional |
+| 4 — RC-517 | `TARGET-CORE-005`/W7-REAL: first exact closed-interval rational homographic enclosure/width check with pole and openness controls, then a standalone arbitrary-precision Collins-style producer with `sqrt(2)*sqrt(2)`, near ties, domain and interruption cases | Target elaboration and proposed interface; not current implementation |
+| 4 — RC-518 | W7-REAL realization research: two consumers share one exact expression DAG; compare completed answers and separately test cold/warm allowance exhaustion | Proposed construction/experiment; not adopted |
+| 4 — RC-519 | Boundary/solver research: a tiny exact-real branch-and-bound consumer checks each prune and the final requested optimum guarantee | Proposed high-value experiment; not implemented |
+| 4 — RC-520 | Controller research: compare a fair policy and operand-refinement heuristics by sound requested guarantee and work, not identical traces | Proposed policy experiment; optional |
+| 1 — RC-521 | Structural dispatch: fixed finite majority/affine catalogue, checked converter and real independent 2-SAT/row-solving consumers, including a projected-witness counting discriminator | Proposed high-value SRE/library experiment; first candidate |
+| 1 — RC-522 | Residual solving: a supplied complete case tree with specialized leaves and exact general fallback; SAT/UNSAT/witness coverage checked separately | Proposed construction/experiment; follows RC-521 |
+| 2 — RC-523 | Boundary service: exact rational Schur response carrying loads and constant, checked solve/positivity evidence and optional interior reconstruction | Proposed high-value boundary service; no compiler dependency |
+| 3 — RC-524 | Quotient research: finite stochastic class model retaining class mass, observations/policy scope, finite-horizon marginal error and separately bounded class-observable reward error | Proposed construction/experiment; no exact-path or hidden-state-policy claim |
+| 4 — RC-525 | Integrated boundary consumer: compare structural-only, numeric-only and mixed refinement under a request fixed as exact or epsilon-optimal beforehand; accept an exact unique winner only from a strict `>2 epsilon` surrogate margin or separated complete certified intervals, never from overlap | Proposed construction/experiment; after separate soundness |
+
+Sequence 1 also includes a witness-producing sort/minimum client and modular row
+obstruction. Sequence 2 adds guarded finite-control summaries and exact boundary
+reconstruction, with arithmetic, trace and materialization negative controls.
+Sequence 3 adds stochastic quotienting and one restricted rewrite planner using
+partition, conflict-forest or exact general leaves; controller comparisons retain
+coupled invariants and semantic-class mass. Sequence 4 first establishes an exact
+closed-interval rational homographic enclosure kernel and records its
+incompleteness for excluded endpoint poles, then a standalone BigInt/rational
+Collins reference with coordinate transport, correlation, zero-domain and
+near-tie cases, and only then places it inside one boundary or branch-and-bound
+consumer.
+
+`TARGET-CORE-005` and W7-REAL remain an explicit eventual language target, not
+research-only prose. Its existing W5-RAT dependency is unchanged; a standalone
+reference may use its own exact carrier without changing Loom's foundation.
+Whole-real enclosures after CF coordinate transport, consumer guarantees rather
+than identical policy traces, independent symbolic resolution of overlaps,
+partial-operation domains and interruption are required design refinements.
+Exact requests are never silently downgraded, and cache sharing supplies neither
+real equality nor ownership permission.
+
+Lower-priority attention feature lifts, symmetry-respecting views, graph-resolvent/
+sheaf distinctions, Writer/effect encodings, archive/library connections and
+proof-versus-publication leads remain visible in the companion. The alternate
+Draft10 meanings remain qualified as D10-P:RC-503–506. None of this changes MG,
+SSG, PSG or PCG roles, creates a universal IR/controller, or alters the current
+implementation and acceptance rows above.
+
+For Lean, the first authentic closure/two-model/one-law experiment needs a
+justified interpretation and paired-context substitution argument, followed by
+two ordinary consumers under their own realization contracts. A derivation
+generator and checker agreeing on a wrong interpretation is not sufficient.
+General dependent translation and a universal proof IR remain unnecessary.
+
+The solver refinements retain separate modes: complete finite graph references,
+observed paths as upper bounds, and sound complete cut exclusions as lower bounds.
+Charge graph acquisition and include the fixed-graph constant-shift no-effect
+control. Use filtered, not merely terminal, invariants for persistence questions.
+Compare exact join-tree separators with marginal propagation; sound inconsistency
+needs no all-instance completeness theorem. For sampling, distinguish invariance
+from mixing, include state-dependent-kernel and direct-sampling controls, and
+keep policy progress/resource obligations separate from contribution checking.
+These are future experiments, not newly executed library results.
+
+The [Draft9 companion](../research/recovery/lean-import-and-memory-contracts.md)
+develops these latter entries without adding gates. First preserve an authentic
+small mathematical closure and check its selected interpretation; then a
+separately admitted executable bridge can connect two ordinary clients and a
+resource-sensitive operation. No live Lean process or universal imported proof
+language becomes a requirement of the current compiler. Archive/session/runtime
+memory work can use the existing MG/SSG/PSG responsibilities without first
+selecting universal RC or arena allocation.
+
+RC-461/500 already matches the target's exact specialization keys and atomic
+groups (`TARGET-GEN-003–004`, G-01–G-05); RC-501 matches validated shared lowering
+with distinct JIT/AOT contracts (`TARGET-LIR-004–006`). Record that convergence
+before considering new design. Current implementation support is not established
+by the match. Recursion-family sketches, historical parser/codegen bodies and
+broader quotient/dependent imports remain separately scoped leads; the W3/W4/W7
+and W6-AOT boundaries above remain intact.
 
 Existing summary/factorization, TSP, geometry and cooperation experiments remain
 available under their own contracts; no universal solver or new research
@@ -168,9 +569,11 @@ procedures do not waive an owning final matrix or review. The standing
 verification, not obsolete task-specific instructions copied into this roadmap.
 
 The complete core-builder account separates construction, census, encoding,
-mint, external validation, indexes and remainder. In the matched four-owner
-source-byte difference, core decreases 5,300 while indexes add 39,240 and
-remainder adds 60,723. Absolute shares and controlled differences answer
+mint, external validation, indexes and remainder. The sealer extension partitions
+that earlier remainder without changing its historical meaning. In the matched
+four-owner revalidation source-byte difference, core decreases 5,300, indexes add
+39,240, external work decreases 2,120, sealers add 9,430 and the new remainder
+adds 51,293: the same 92,543 total. Absolute shares and controlled differences answer
 different questions. Vary canonical bytes, payload distribution, SCC shape,
 adjacent comparisons and repeated validation independently; owner count alone
 is not a capacity coordinate. Repeated scans may become an M-REUSE measurement,
@@ -185,6 +588,14 @@ historical scope; reviewers did not receive the second CORE10 ZIP, so its
 correction is not inferred externally accepted. The selected Regina
 documentary successor adds informative contracts and research routing while
 preserving rule blocks, baseline identity and existing evidence dispositions.
+Draft9 continues that informative work with exact new raw inputs, a Lean/MM
+companion, chapter-level constructions and bounded cross-connections; its
+documentation does not change the concurrent CM verification subject or status.
+Draft10 preserves that prose and adds only selected dated reassessments and
+four synthesis records at their existing homes. Its reported 14 reference groups
+refer to an unsupplied controls ZIP and are not rerun or independent execution
+evidence here. The two new reviews refine the proposed experiments; they do not
+adopt the suite or change a compiler completion boundary.
 This bounded exception to the earlier expansion pause does not reopen every
 mechanism. New prose review remains pending.
 

@@ -598,8 +598,8 @@ struct ProspectiveTraversalProtocolUseV1 {
 pub(super) struct PrivateCandidateProtocolMeetDerivationV1 {
     ordinary: Box<[ProspectiveOrdinaryProtocolUseV1]>,
     traversal: Box<[ProspectiveTraversalProtocolUseV1]>,
-    subject_requirement_root: StablePrivateSubjectRequirementDerivationIdentityV1,
-    root: StablePrivateCandidateProtocolMeetIdentityV1,
+    subject_requirement_root: SubjectRequirementRootV1,
+    root: CandidateProtocolMeetRootV1,
     pub(super) readiness: I2bCandidateMeetReadiness,
 }
 
@@ -3622,7 +3622,46 @@ fn derive_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateCandidateProtocolMeetDerivationV1, I2bCandidateMeetError> {
+    derive_with_order_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        limits,
+        order,
+        consult_v4,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+fn derive_with_order_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    limits: I2bCandidateMeetLimits,
+    order: TraversalOrder,
+    consult_v4: bool,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateProtocolMeetDerivationV1, I2bCandidateMeetError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    if shadow.root.mode() != mode
+        || subjects.root.mode() != mode
+        || shadow.initializer_entries.is_some() != (mode == EntryDerivationModeV1::EntryV1)
+        || (mode == EntryDerivationModeV1::Baseline
+            && !subjects.initializer_requirements.is_empty())
+    {
+        return Err(I1Error::EntryDerivationModeMismatch.into());
+    }
+    if mode == EntryDerivationModeV1::EntryV1 {
+        subjects
+            .root
+            .validate_for_observed(mode, authority_observer)?;
+    }
     let mut session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bCandidateMeetBudget::new(limits);
     let mut ordinary_uses = Vec::new();
@@ -3784,14 +3823,17 @@ fn derive_with_order_observed(
             authority_observer,
         )?;
     }
-    budget.canonical_bytes(
-        StablePrivateCandidateProtocolMeetIdentityV1::DOMAIN.len() + root_payload.len(),
-    )?;
-    let root = StablePrivateCandidateProtocolMeetIdentityV1::mint(&mut session, root_payload)?;
+    budget.canonical_bytes(CandidateProtocolMeetRootV1::domain(mode).len() + root_payload.len())?;
+    let root = CandidateProtocolMeetRootV1::mint_selected(&mut session, root_payload, mode)?;
     let mut result = PrivateCandidateProtocolMeetDerivationV1 {
         ordinary: ordinary_uses.into_boxed_slice(),
         traversal: traversal_uses.into_boxed_slice(),
-        subject_requirement_root: subjects.root.clone(),
+        subject_requirement_root: if mode == EntryDerivationModeV1::EntryV1 {
+            authority_observer
+                .clone_source_canonical(&subjects.root, subjects.root.canonical_bytes().len())?
+        } else {
+            subjects.root.clone()
+        },
         root,
         readiness: I2bCandidateMeetReadiness::default(),
     };
@@ -3863,6 +3905,30 @@ pub(super) fn derive_candidate_protocol_meets_observed(
     )
 }
 
+pub(super) fn derive_candidate_protocol_meets_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateProtocolMeetDerivationV1, I2bCandidateMeetError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    derive_with_order_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        I2bCandidateMeetLimits::default(),
+        TraversalOrder::Forward,
+        true,
+        mode,
+        authority_observer,
+    )
+}
+
 pub(super) fn independently_reconstruct_candidate_protocol_meets(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -3892,8 +3958,33 @@ pub(super) fn independently_reconstruct_candidate_protocol_meets_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bCandidateMeetError> {
+    independently_reconstruct_candidate_protocol_meets_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        stored,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+pub(super) fn independently_reconstruct_candidate_protocol_meets_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    stored: &PrivateCandidateProtocolMeetDerivationV1,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bCandidateMeetError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_with_order_observed(
+    if stored.root.mode() != mode || stored.subject_requirement_root.mode() != mode {
+        return Err(I1Error::EntryDerivationModeMismatch.into());
+    }
+    let reconstructed = derive_with_order_selected_observed(
         module,
         shadow,
         traversal,
@@ -3902,12 +3993,23 @@ pub(super) fn independently_reconstruct_candidate_protocol_meets_observed(
         I2bCandidateMeetLimits::default(),
         TraversalOrder::Reverse,
         true,
+        mode,
         authority_observer,
     )?;
     authority_observer.precharge_structural_equality(
         stored.readiness.canonical_bytes,
         reconstructed.readiness.canonical_bytes,
     )?;
+    if mode == EntryDerivationModeV1::EntryV1 {
+        // The selected B root is also owned separately from the C root payload.
+        authority_observer.precharge_structural_equality(
+            stored.subject_requirement_root.canonical_bytes().len(),
+            reconstructed
+                .subject_requirement_root
+                .canonical_bytes()
+                .len(),
+        )?;
+    }
     if stored != &reconstructed {
         return Err(I2bCandidateMeetError::ReconstructionMismatch);
     }
@@ -3916,7 +4018,9 @@ pub(super) fn independently_reconstruct_candidate_protocol_meets_observed(
     if reconstruction_budget.counters.reconstruction_work != stored.readiness.reconstruction_work {
         return Err(I2bCandidateMeetError::ReconstructionMismatch);
     }
-    stored.root.validate_observed(authority_observer)?;
+    stored
+        .root
+        .validate_for_observed(mode, authority_observer)?;
     if !authority_observer.compare_bytes(
         stored.subject_requirement_root.canonical_bytes(),
         subjects.root.canonical_bytes(),
@@ -3987,8 +4091,33 @@ pub(super) fn independently_reconstruct_native_candidate_protocol_meets_observed
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bCandidateMeetError> {
+    independently_reconstruct_native_candidate_protocol_meets_selected_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        subjects,
+        stored,
+        EntryDerivationModeV1::Baseline,
+        authority_observer,
+    )
+}
+
+pub(super) fn independently_reconstruct_native_candidate_protocol_meets_selected_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    subjects: &PrivateSubjectRequirementDerivationV1,
+    stored: &PrivateCandidateProtocolMeetDerivationV1,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bCandidateMeetError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_with_order_observed(
+    if stored.root.mode() != mode || stored.subject_requirement_root.mode() != mode {
+        return Err(I1Error::EntryDerivationModeMismatch.into());
+    }
+    let reconstructed = derive_with_order_selected_observed(
         module,
         shadow,
         traversal,
@@ -3997,12 +4126,22 @@ pub(super) fn independently_reconstruct_native_candidate_protocol_meets_observed
         I2bCandidateMeetLimits::default(),
         TraversalOrder::Reverse,
         false,
+        mode,
         authority_observer,
     )?;
     authority_observer.precharge_structural_equality(
         stored.readiness.canonical_bytes,
         reconstructed.readiness.canonical_bytes,
     )?;
+    if mode == EntryDerivationModeV1::EntryV1 {
+        authority_observer.precharge_structural_equality(
+            stored.subject_requirement_root.canonical_bytes().len(),
+            reconstructed
+                .subject_requirement_root
+                .canonical_bytes()
+                .len(),
+        )?;
+    }
     if stored != &reconstructed {
         return Err(I2bCandidateMeetError::ReconstructionMismatch);
     }
@@ -4011,7 +4150,9 @@ pub(super) fn independently_reconstruct_native_candidate_protocol_meets_observed
     if reconstruction_budget.counters.reconstruction_work != stored.readiness.reconstruction_work {
         return Err(I2bCandidateMeetError::ReconstructionMismatch);
     }
-    stored.root.validate_observed(authority_observer)?;
+    stored
+        .root
+        .validate_for_observed(mode, authority_observer)?;
     if !authority_observer.compare_bytes(
         stored.subject_requirement_root.canonical_bytes(),
         subjects.root.canonical_bytes(),
@@ -4505,6 +4646,66 @@ mod tests {
                 binding.requirement = replacement.clone();
             }
         }
+    }
+
+    // Reuse the existing derived C subjects for P's count-only projection tests.
+    // Reminted mismatch subjects are a C reconstruction fixture, not permission
+    // to admit them through the source-derived B or production boundary.
+    pub(super) fn projection_census_fixture_for_i2pa(
+        case: u8,
+    ) -> PrivateCandidateProtocolMeetDerivationV1 {
+        let (module, ordinals) = if case == 2 {
+            let (module, owner, [a, z]) = super::super::tests::opposite_candidate_order_fixture();
+            (module, vec![(a, 2), (z, 1), (owner, 3)])
+        } else {
+            assert!(case <= 1);
+            let (module, owner, _, _) =
+                super::super::tests::ordinary_shared_candidate_declaration_fixture(0);
+            (module, vec![(owner, 1)])
+        };
+        let (shadow, traversal, ordinary, mut subjects) =
+            super::super::tests::derive_i2b_b(&module, &ordinals);
+        if case == 1 {
+            let OriginAwareCandidateKnowledgeV1::Closed { arms } =
+                &ordinary.invocations[0].candidates
+            else {
+                panic!("closed ordinary fixture");
+            };
+            let indices = requirement_indices_for_arm(&subjects, &arms[0].identity);
+            assert_eq!(indices.len(), 2);
+            rewrite_requirement(&mut subjects, indices[1], |requirement| {
+                requirement.capture_lifetime = match requirement.capture_lifetime {
+                    CaptureLifetimeClass::Static => CaptureLifetimeClass::CapturedEnvironment,
+                    _ => CaptureLifetimeClass::Static,
+                };
+            });
+        } else if case == 2 {
+            let owner = shadow.owners[&ordinals[1].0].clone();
+            let indices = requirement_indices_for_owner(&subjects, &owner);
+            assert!(!indices.is_empty());
+            for index in indices {
+                rewrite_requirement(&mut subjects, index, |requirement| {
+                    requirement.environment = EnvironmentConsumption::Consumed;
+                    requirement.capture_lifetime = CaptureLifetimeClass::CapturedEnvironment;
+                    requirement.parameter_profile = profile(31);
+                    requirement.result_mode = SemanticResultUsageMode::Produced;
+                    requirement.result_identity = StableSemanticResultUsageModeIdentityV1::mint(
+                        &mut I1Session::new(I1Limits::default()),
+                        vec![31, 9],
+                    )
+                    .unwrap();
+                    requirement.disposition = PreUlRequirementDispositionV1::UnsupportedInV1;
+                });
+            }
+        }
+        let derived =
+            derive_candidate_protocol_meets(&module, &shadow, &traversal, &ordinary, &subjects)
+                .unwrap();
+        independently_reconstruct_candidate_protocol_meets(
+            &module, &shadow, &traversal, &ordinary, &subjects, &derived,
+        )
+        .unwrap();
+        derived
     }
 
     fn requirement_indices_for_owner(

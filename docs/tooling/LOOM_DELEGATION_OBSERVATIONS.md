@@ -1,5 +1,18 @@
 # Delegation observations: strict v2 and preserved v1 history
 
+## Status: scoring paused (owner direction, 2026-09-15)
+
+After the [final bounded log review](LOOM_DELEGATION_ANALYSIS_2026-09-15.md), stop
+new grades, per-attempt performance records, telemetry collection, scoring-only
+BOLO/grade reassessments and backlog backfills until the owner explicitly resumes
+them. Preserve all existing logs/spools and unresolved dispositions as history;
+the pause neither clears pending findings nor obliges later retroactive scoring.
+Normal task cards, delivery checks, bug reports, relevant provenance investigation
+and mandatory verification/acceptance gates continue. Document actual defects in
+the ordinary work record; do not suppress them or infer blame from model names.
+The procedures below are retained for explicit analysis or future resumption,
+not standing instructions to restart collection. No primary-performance dataset.
+
 This is workflow evidence, not compiler, conformance, approval or freeze authority.
 It measures subagent selection and output only. Do not create observation attempts,
 grades, failure records, or model/effort telemetry for the primary agent. The owner
@@ -194,9 +207,11 @@ verification strength, selection bias and sample count when comparing runs.
 There is no overall score or automatic escalation rule in v1. Subjective grades
 are noisy observations, not mathematical measurements or independent approval.
 
-The owner prefers trying Astra low/medium before Sol max and Luna xhigh/max only
-on very easy work. These remain hypotheses: observations from different tasks
-cannot establish a head-to-head cost/quality advantage. Do not run paid duplicate
+The Astra low/medium-before-Sol-max and Luna xhigh/max preference recorded here
+on 2026-09-10 is historical. Current routing direction is maintained in
+[the role guide](LOOM_SUBAGENT_ROLES.md). These remain hypotheses: observations
+from different tasks cannot establish a head-to-head cost/quality advantage.
+Do not run paid duplicate
 agents just to calibrate the policy unless the user authorizes an experiment.
 Propose an evidence-backed selector only after enough comparable observations;
 do not quietly turn a few favorable records into a mandatory routing algorithm.

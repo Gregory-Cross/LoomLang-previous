@@ -73,6 +73,37 @@ fusion: the fold bridge in §6 below
 and compiler companion still require their precise operation equations and
 evaluation, failure, resource and usage correspondence.
 
+### A context can update a fold result
+
+The September 12 Draft10 continuation gives the same supported description a
+second use. For a finite tree `Leaf(A) | Branch(Tree A,Tree A)`, differentiate
+the one-layer `A+X²` with respect to recursive X. Its two frame forms retain
+either a right sibling around a left hole or a left sibling around a right hole.
+A stack of these frames reconstructs a selected subtree occurrence. This differs
+from differentiating with respect to A to focus an element.
+
+Let h be a pure fold whose branch algebra is `a:B×B→B`. Each frame acts on
+the focus summary: a left hole applies `b↦a(b,h(right))`, a right hole applies
+`b↦a(h(left),b)`. Induction on the actual ordered stack establishes
+`h(plug(context,t))=act_h(context,h(t))`. Thus exact cached sibling summaries
+can avoid re-folding unchanged siblings after a replacement. No associative or
+commutative law is needed; the context preserves parenthesization and order.
+
+For `a(x,y)=2x+3y`, an inner left hole with sibling summary 4 gives `2b+12`;
+an outer right hole with sibling summary 5 gives `10+3b`. Inside-out composition
+is `6b+46`, whereas reversing the frames gives `6b+32`. A bag of ancestors
+is insufficient. A shared `Branch(s,s)` can reuse the summary of s but still
+uses it twice. A left-occurrence edit is not a global edit of the shared node.
+
+The [research companion](../../../../research/recovery/regina-second-pass-constructive-contracts.md#datatype-contexts)
+develops these proposed context laws, not a new rule or an executed library.
+A datatype derivative describes holes; an incremental function derivative
+describes output changes. A lawful connection needs the selected fold and its
+observations. An owned traversal additionally retains produced target parts and
+remaining source parts, with distinct cleanup obligations if a callback fails.
+Stack safety, constant memory and effect-preserving fusion do not follow from
+the structural equation.
+
 ## 3. Move a property through a lawful view
 
 The sequence in [Generics and staged requirements](generics-and-staged-requirements.md) is sorted under an exact selected total ordering `≤_O`. The ordering is part of the statement: `[1,2,3]` is nondecreasing under ordinary integer order, but not under its reversal.
@@ -288,3 +319,50 @@ extends this lesson to bounds, feasible candidates and checked repairs. Those
 interfaces have different result contracts: preserving some minimizing witness
 is useful for one solver but is not a substitute for preserving an ordinary
 program's required observations.
+
+## 7. Recognize a tractable representation for a named consumer
+
+A finite relation can carry checked evidence that a particular operation
+preserves it, and that evidence can justify a selected conversion and solver.
+On Booleans, implication `{00,01,11}` is closed under coordinatewise majority
+and has the 2-CNF description `not x or y`. Even parity
+`x xor y xor z = 0` instead admits the affine/minority operation: majority of
+`000`, `011` and `101` is `001`, outside the relation. Carrier and arity alone
+therefore cannot select the algorithm. One exact operation must preserve every
+relation used by the selected template, including its empty-relation and
+constant-pin conventions.
+
+A useful first library experiment checks a finite explicit relation, converts a
+majority/bijunctive case to clauses or an affine case to equations, and sends
+that representation to an independently specified 2-SAT or row-solving
+consumer. The converted formula must describe exactly the original relation
+(after existentially projecting auxiliary variables), not merely consist of
+clauses true of its tuples. The converter relates returned assignments to that
+original relation. A satisfiable answer needs one valid reconstruction; an
+unsatisfiable answer needs complete coverage. Optimization, enumeration and
+counting require stronger cost, tie and multiplicity contracts.
+
+A finite counting control makes the auxiliary-variable qualification concrete.
+Over `x,y in {0,1}`, let `R(x) iff exists y. x=0`. The original relation has
+one public solution, `x=0`, while the auxiliary formula has two extended
+witnesses, `(0,0)` and `(0,1)`. Splitting on `y` creates disjoint branches in
+the extended state but overlapping projections onto `x`. A claimed count of the
+original relation therefore needs a declared finite counted-variable domain and
+complete feasible coverage, plus projected counting, an explicit multiplicity
+correction, or unique auxiliary witnesses. Correct satisfiability reconstruction
+alone does not establish that count.
+
+Primitive-positive relation recipes preserve suitable operations through
+conjunction, equality, wiring and existential witnesses. That theorem need not
+make eager elimination cheap. A succinct recipe may retain auxiliaries or a
+checked decomposition instead of materializing an enormous table. Measure
+recognition, certificate checking, conversion, solving, reconstruction, memory
+and arithmetic bit cost separately. A closure witness is applicability evidence,
+not a generic claim that one propagation algorithm solves every tractable
+template.
+
+The [Draft13 research companion](../../../../research/recovery/structural-dispatch-boundaries-and-refinable-reals.md)
+places this structural-dispatch example with complete residual case trees,
+boundary certificates and refinable numeric consumers. Those are selectable
+experiments, not new syntax, a universal relation IR or a current compiler
+capability.

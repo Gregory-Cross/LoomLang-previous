@@ -1,9 +1,16 @@
 ---
 name: loom-delegation-records
-description: Record or assess Loom subagent deliveries, check later defect attribution, or analyze delegation observations; primary-owned and subagent-only.
+description: Analyze historical Loom delegation observations when requested, or manage subagent scoring after explicit owner resumption; routine collection is paused.
 ---
 
 # Delegation evidence and judgments
+
+Owner pause (2026-09-15): do not create grades, performance/telemetry records,
+scoring-only attribution audits or backlog backfills until explicitly resumed.
+Preserve historical logs, spools and unresolved dispositions. Ordinary delivery
+verification, bug reporting and task-relevant provenance checks continue without
+this scoring workflow. For requested historical analysis, follow the analysis
+route below; collection instructions are dormant while paused.
 
 This is the primary's logging procedure, not a worker role or a new grading
 system. Read the relevant sections of the

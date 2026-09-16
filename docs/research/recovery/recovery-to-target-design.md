@@ -9,6 +9,60 @@ homes. Its linked Draft8 and Regina uploads retain their own source identities
 and reported evidence. This continuation does not revise the historical probe
 results below or adopt the proposed mechanisms.
 
+The [Lean import and memory continuation](lean-import-and-memory-contracts.md)
+incorporates Draft9 RC-455–502 as informative constructions. It separates exact
+mathematical retention, selected interpretation and executable realization;
+develops receiver-bound model projection, dependency-closed import and a bounded
+correspondence checker; and connects sequence/quotient interfaces to semantic
+ownership and physical lifetime. Its convergence table points to existing
+generic/native target answers rather than redesigning their mechanisms.
+
+The cross-connections have deliberately different contracts. The
+[Regina continuation](regina-second-pass-constructive-contracts.md#same-subject-evidence)
+rechecks transformed evidence for one fixed subject, while Morse reduction
+needs transport between different complexes. Dependency indexes remain indexes.
+Its minimax merge heights, abstract-enclosure/witness distinction, structural
+one-hole contexts and sampler/policy split make the related research interfaces
+more concrete without creating a universal representation relation. Exact
+symmetric TSP, including the existing nonmetric and branch-relative cases,
+retains its separate ambitions and obligations. Neither import work nor a new
+research engine becomes a prerequisite for those experiments or ordinary code.
+
+### September 12 Draft10: use the relationship the consumer needs
+
+The [Draft10 synthesis](LOOM_CROSS_LEDGER_SYNTHESIS_2026-09-12.md) adds RC-503–506
+and dated reassessments, not another complete recovery pass. The current
+[Lean/MM](lean-import-and-memory-contracts.md) and
+[Regina](regina-second-pass-constructive-contracts.md) continuations preserve
+their earlier exposition and develop the new material at its existing homes.
+The useful common question is what a consumer can obtain—not whether every
+mechanism can be renamed a cheaper representation.
+
+| Kind of work | Exact receiving obligation |
+|---|---|
+| Evidence transform | Same claim, interpretation, assumptions and admitted checking policy |
+| Subject/answer transport | Requested value, bound or witnesses through the stated relationship and direction |
+| Implementation refinement | All permitted observable executions and the required progress/resource contract |
+| Auxiliary index | Correct query/support relationship; an index is not the proof or selected semantics |
+
+Composition needs the exact intermediate subject, including its model, context,
+version and observations; equal carrier names do not suffice. A result-only
+bridge cannot support a later trace-sensitive consumer without another argument.
+Symbolic composition may avoid materializing an intermediate representation,
+but cannot discard its premise. Direct recognition and useful new bounds remain
+valuable even when they neither transform a subject nor save work.
+
+The constructive delta is an explicit small certificate reduction before optional
+full syzygy-basis machinery; context-driven fold updates and traversal ownership;
+an independently checked closed finite quotient; exact-claim evidence portfolios;
+paired-context Lean substitution; path/cut barriers and filtered invariants; and
+exact separator gluing with correlation-aware refinement. The two new reviews
+further distinguish sound refutation from completeness, stationary kernels from
+useful/adaptive sampling, and cache eviction from losing an unpublished result.
+The raw synthesis's reported 14 reference groups have no supplied controls ZIP
+here and are not newly verified evidence. Compiler stops, raw historical records
+and the existing exact symmetric TSP ambitions remain unchanged.
+
 ## 1. Follow a useful result through its consumers
 
 The books now follow three connected stories: a finite model supplies an operation, a sequence carries a property through a view, and checked translations admit an exact summary. Each asks what a consumer needs and what a construction can preserve. The research opportunity is to discover more such relationships and make them reusable: establish a property, preserve it through a change, maintain it compositionally, and refine a summary when a consumer exposes information it lost.

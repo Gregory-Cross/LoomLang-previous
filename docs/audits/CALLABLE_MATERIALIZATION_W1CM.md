@@ -1,5 +1,16 @@
 # W1-CM Callable Materialization Audit
 
+## Current disposition: original-subject completion accepted
+
+Both September 12 independent reviews accept the original production-V4 CM
+completion subject. The owner explicitly selected its CM-specific unchanged
+legacy plus pinned relocation procedure/result and recorded completion. See the
+[exact acceptance record](LOOM_CM_COMPLETION_ACCEPTANCE_2026-09-12.md).
+Legacy manifest exit 1 and whole-checkpoint whitespace exit 2 retain their
+reviewed dispositions; neither command is relabeled as passed. Newer source,
+W1-EA and private V5 remain separate. The historical preparation/status accounts
+below describe their own earlier moments, not the current acceptance state.
+
 ## September 12 production-V4 focused revalidation
 
 Status: **focused development checks passed; independent W1-CM completion

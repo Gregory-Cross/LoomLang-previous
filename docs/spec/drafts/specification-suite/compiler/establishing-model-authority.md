@@ -88,6 +88,58 @@ The retained-object miniature offers a second useful outcome. Its consumer asks 
 
 ## From mathematical authority to a particular use
 
+### Check what an imported term means here
+
+A proposed Lean bridge starts with an authentic versioned export and its exact
+dependency closure. Successful decoding is not admission. A missing model,
+constructor or universe reference blocks the relying declaration; an independent
+complete component can remain useful. A mutual declaration group stays private
+until its complete validation, without permitting circular self-certification.
+Proof bodies remain exactly recoverable; a dependency index helps find them but
+cannot replace the evidence requested by an independent checker.
+
+For a small selected grammar, the importer can propose a syntax-directed
+correspondence derivation `Γ ; J ⊢ source-term ↦ target-term`. Constant cases
+retain exact declarations and universe substitutions; binder/application cases
+check scope and capture-avoiding substitution; projection cases retain the
+receiver and selected member; proposition cases retain their actual logic and
+domain. J pins the interpretation and environments. An independently specified
+checker validates the derivation, not just a producer-supplied success flag.
+Unsupported source forms have no derivation in that selected bridge. This does
+not introduce a universal proof language or enlarge the finite evidence method.
+
+The language chapter's AND-to-OR mutation is a finite independent negative
+oracle. Both models are lawful, yet only the selected AND operation interprets
+that source theorem. A correct source proof, or two decoders agreeing after
+discarding the receiver, cannot supply the missing relationship. Intended-source
+statement, admissible assumptions, interpretation and executable realization
+remain separately checked questions. The [recovery companion](../../../../research/recovery/lean-import-and-memory-contracts.md#correspondence)
+gives the first bounded experiment and its nonexecution limits.
+
+### Preserve the model correlation through substitution
+
+The September 12 Draft10 reassessment sharpens that proposed bridge to paired
+source/target contexts `Γ ; Δ ; J ⊢ e ↦ t ▷ d`. A checked derivation must imply
+the declared interpretation; its checker and J cannot simply share an unsupported
+AND-to-OR assumption. The selected rule-soundness argument is separate from
+generating well-formed certificates. Interpreting a small target fragment back
+into a trusted checker is an alternative route, not a required second system.
+
+For admitted substitutions, establish
+`translate_J(e[σ]) ≃ translate_J(e)[translate_J(σ)]` in the chosen relationship.
+Binder extension, universe applications, model sorts, projected receivers and
+domain premises must survive together. In `op_M(unit_M,x)=x`, conjunction gives
+`True AND x=x` and disjunction gives `False OR x=x`; both are legitimate
+instances. Mixing OR with the first model's True unit fails at False. Separate
+name matches cannot recover the lost correlation between those two fields.
+
+The next separately selected experiment retains one authentic declaration
+closure, two exact models, one law and two ordinary consumers of its checked
+interpretation. Start with the Boolean and function/projection fragment needed
+for that use; archived dependent Pi syntax does not force general dependent
+translation. Finite receiver/binder/universe mutations are useful controls, not
+a soundness proof or a new admission method for the rules above.
+
 Model certification ends with a precise mathematical guarantee. [Operation realization](checked-transformation-and-consumption.md#COMP-OP-005) connects the exact selected operation to executable behavior, including every applicable termination, failure, effect, resource, usage, and call-domain obligation. The next [specialization chapter](specialization-witnesses-and-erasure.md) retains that connection when generic assumptions meet actual arguments and proof representation disappears.
 
 The governing sources are local algebra LA-01–LA-11, schema S-01–S-04, generic G-01/G-02/G-04, and target `TARGET-CHECK-001–003`, `TARGET-ALG-002–004`, and `TARGET-MG-003–005`. The [research companion](../../../../research/recovery/recovery-to-target-design.md) keeps broader recognizers, construction grammars, query profiles, and working-overlay exchanges as explicit proposals rather than additional marked rules.

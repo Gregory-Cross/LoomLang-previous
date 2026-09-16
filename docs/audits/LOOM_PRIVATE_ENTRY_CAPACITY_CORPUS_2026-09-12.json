@@ -1,0 +1,146 @@
+{
+  "schema": "loom.private-entry-capacity-selection.v1",
+  "selection_id": "PRIVATE-ENTRY-2026-09-12",
+  "owner_decision": "Explicit current-thread owner selection, September 12; see capacity audit",
+  "reviewed_archive_sha256": "527801618639bcc4f1eee46432123bb2e934d5a85d39026171278649a88faf60",
+  "source_snapshot": "298bb41c08d932ccd30ce806a08b44303ceb4a8bc4acdeec2a8a91a1d5e12f9c",
+  "limits": {
+    "source_records": 4194304,
+    "source_canonical_bytes": 134217728,
+    "owners": 1048576,
+    "occurrences": 4194304,
+    "concrete_relations": 1048576,
+    "open_dependencies": 1048576,
+    "iterations": 1048576,
+    "path_components": 16777216,
+    "scc_records": 1048576,
+    "scc_references": 4194304,
+    "derived_index_entries": 16777216,
+    "canonical_output_bytes": 134217728,
+    "canonical_ordering_work": 134217728,
+    "reconstruction_work": 134217728,
+    "aggregate_work": 536870912,
+    "peak_live_authority_records": 12582912
+  },
+  "limits_identity": {
+    "encoding": "UTF-8 JSON sorted keys, compact separators, no newline",
+    "sha256": "026a10d98617a4ef557788cf346585333462ac98184334e1afe62a4c32587851"
+  },
+  "limit_producer": {
+    "path": "C:/Users/gregg/Loom-release-repair/src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs",
+    "sha256": "2161bb99324f8b80c6bb86d41058297153a2cb8f7c90932d02bf53f84e641f4e"
+  },
+  "separate_predecessor_admission_reservation": 12582912,
+  "source_corpus_producer": {
+    "path": "C:/Users/gregg/Loom-release-repair/src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_eligibility.rs",
+    "sha256": "cf8126956913854d5941851f24ad5e7a95698c176b3af512db121468cb863e66"
+  },
+  "source_cases": [
+    {
+      "name": "textual_source_scalar",
+      "path": "tools/tests/semantic_boundary/textual_source_scalar.loom",
+      "sha256": "ca8acd4a5f360dfca0ed287f9f909e665bb6d0d20d4a9915815ab1b77d6d2d9a",
+      "role": "positive"
+    },
+    {
+      "name": "forward_call",
+      "path": "tests/fixtures/lir/forward_call.loom",
+      "sha256": "3cd6a773f5e1e3db8a6a24d70b0c835bd8c64625e900b787f8e29b7d91f689eb",
+      "role": "unresolved_initializer_compatibility"
+    },
+    {
+      "name": "compose_order",
+      "path": "tests/fixtures/lir/compose_order.loom",
+      "sha256": "a9ce1d1e0c88206c910ebf079a58a4c133561c433014210789c85f32fc285b30",
+      "role": "unresolved_initializer_compatibility"
+    },
+    {
+      "name": "make_adder",
+      "path": "tests/fixtures/lir/make_adder.loom",
+      "sha256": "cb011b660a53bbe676553af4aea12583a88a8161875ad5dbb9e4bab10768ff3e",
+      "role": "unresolved_initializer_compatibility"
+    },
+    {
+      "name": "identity",
+      "path": "tests/fixtures/lir/identity.loom",
+      "sha256": "e9d18430a1a1ed74d0977b4ed9222dea795143302836ec6c27df764a8419df9d",
+      "role": "earlier_negative"
+    },
+    {
+      "name": "concrete_identity",
+      "path": "tests/fixtures/foundation_source_boundary/concrete_identity.loom",
+      "sha256": "b2167fc8dc8706b60bb6b3b869cd8d810911b736bb22057682e553d9fe18db30",
+      "role": "unresolved_ingress_coverage"
+    },
+    {
+      "name": "compose_reversed",
+      "path": "tests/fixtures/foundation_source_boundary/compose_reversed.loom",
+      "sha256": "809a2511225506f44e098eef567ed853f1d6f4b6c9e933acc2e82cb0f98294d8",
+      "role": "unresolved_initializer_compatibility"
+    },
+    {
+      "name": "malformed",
+      "path": "tests/fixtures/foundation_source_boundary/malformed.loom",
+      "sha256": "f3c94baab864d135aef42f3367f364f7307788c753a87ce6d064b7455f1a121f",
+      "role": "earlier_negative"
+    }
+  ],
+  "source_identity_context": {
+    "package": [
+      "LoomRegression"
+    ],
+    "module": [
+      "Main"
+    ],
+    "revision": [],
+    "path_policy": "Retain exact mirrored source/build context from each cited invocation; relocation is a fresh measurement subject"
+  },
+  "measured_construction_cases": [
+    "two-owner chain",
+    "two-owner cycle",
+    "four-owner cycle",
+    "two disjoint two-owner cycles",
+    "normal-source scalar"
+  ],
+  "construction_fixture_source": {
+    "path": "C:/Users/gregg/Loom-release-repair/src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs",
+    "sha256": "2161bb99324f8b80c6bb86d41058297153a2cb8f7c90932d02bf53f84e641f4e"
+  },
+  "resource_sentinels": {
+    "probe": "i2pa_measure_full_transaction_admission_boundary",
+    "observations": {
+      "chain": [
+        9,
+        10
+      ],
+      "cycle": [
+        8,
+        9
+      ]
+    },
+    "admission_brackets_permanent": false,
+    "evidence": {
+      "path": "C:/Users/gregg/.codex/visualizations/2026/09/09/01a08789-1ad8-7a33-bd8d-b930ac441eb7/fnd0912/capacity-admission/summary.json",
+      "sha256": "48c5b16e4f1b3cf2629493059dfc03f51c01c113fc22aff31f546905715421f5"
+    }
+  },
+  "strict_budget_controls": [
+    "exact limit",
+    "one under",
+    "checked overflow",
+    "denied operation not entered",
+    "late failure",
+    "destruction"
+  ],
+  "structural_coverage": "Retain applicable existing call-kind, occurrence, open-dependency, SCC and ownership-continuity fixtures required by the selected slice; each slice must bind its finite exact selection before reliance. This record does not replace broader predecessor/cutover corpus obligations.",
+  "cost_partition": "Mandatory internal V4 witness/report validation remains candidate cost. Only additional two-route projection/comparison is migration-assessment overhead.",
+  "unselected": [
+    "completed private V5-to-EA capacity acceptance",
+    "production V5 cutover",
+    "quota increases",
+    "signature contract",
+    "new optimization",
+    "physical-memory/time thresholds",
+    "public release capacity"
+  ]
+}

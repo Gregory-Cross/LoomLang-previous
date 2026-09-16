@@ -7,7 +7,8 @@ description: Plan, dispatch and integrate bounded Loom subagent work as the prim
 
 Use this workflow when useful independent work can run while the primary works.
 Do not manufacture a split for a trivial tool operation or force every task
-through every role. The primary owns the team plan and may grant a direct Astra
+through every role. Keep tiny tasks local and batch related questions when that
+saves context and integration work. The primary owns the team plan and may grant a direct Astra
 coordinator the bounded delegation envelope in the role guide. Other workers
 return scheduling needs; loading this skill does not grant delegation authority.
 
@@ -54,15 +55,16 @@ leaf, never two at once. Transfer the slot explicitly after the prior owner stop
 Keep heavy compiler matrices singular. Check open retained sessions as well as
 active work; a host refusal is not permission to spawn around its cap. For a
 transient model-capacity failure, the owner authorizes retrying the same still-useful
-assignment with backoff while other work continues. Preserve failed attempts;
+assignment with backoff while other work continues. Report material dispatch blockers;
 check status before retrying and do not duplicate an active task or switch models
 without a fresh selection decision.
 
-Use [loom-delegation-records](../loom-delegation-records/SKILL.md) for selection
-and later assessment; this remains primary-owned, including descendants. A
-coordinator supplies child cards/selection reasons before dispatch when practical
-and exact results afterward; it does not grade itself or its children. Record
-selection before dispatch when practical. A source
+Performance scoring/logging is paused by owner direction (2026-09-15). Do not
+load the records workflow or create grading/telemetry events for ordinary tasks.
+Keep route reasons in the normal task card. A coordinator supplies child cards
+and exact results for integration, not grading. Historical analysis or explicit
+resumption uses [loom-delegation-records](../loom-delegation-records/SKILL.md).
+A source
 mismatch stops the assignment; refresh its input authority before resuming.
 
 ## Integrate and verify
@@ -76,7 +78,8 @@ primary; a delegated report does not replace a mandatory gate.
 
 Bind downstream tasks to the actual returned or integrated bytes. If the primary
 changes a reviewed artifact, prior review covers only its earlier subject.
-Record the first delivery before linking any repair; do not rewrite its faults.
+Retain the delivered artifact and relevant defects when repairing it; this is
+ordinary engineering evidence, not a requirement for performance records.
 Check applicable owner decisions and independent acceptance separately.
 Only when a review package is requested or required, explicitly invoke
 [loom-review-package](../loom-review-package/SKILL.md); do not package every task.

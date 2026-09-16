@@ -47,8 +47,9 @@ The same source-evidence procedure can support an investigator, reviewer,
 finisher, coordinator or primary. The primary and explicitly authorized
 coordinator may use the delegation workflow. The
 [records procedure](../../.agents/skills/loom-delegation-records/SKILL.md) remains
-primary-owned for every depth. Workers return evidence; a coordinator checks its
-children, and the primary verifies decisive evidence and records assessments.
+primary-owned for every depth, but scoring/logging is paused by owner direction
+(2026-09-15). Workers return evidence; a coordinator checks its children, and the
+primary verifies decisive evidence without producing performance records.
 
 Each task card supplies exact inputs, selected skill/reference paths, allowed
 actions, output, checks and a stop condition. Required operations outside the
@@ -80,15 +81,17 @@ Do not infer eligibility from an agent name or inherited conversation alone.
   Assign scratch outputs explicitly too; never have two owners for the same bytes.
 - The root supplies exact permitted commands and required checks. The coordinator
   may assign a subset, order dependencies and select task-fit leaf models within
-  the approved scope. It cannot add heavy matrices, change gates, expand permissions,
+  the approved scope and the model/effort policy below, including the Astra
+  above-high exception. It cannot add heavy matrices, change gates, expand permissions,
   install, escalate, use network/MCP, mutate Git or approve acceptance. A smaller
   local check never substitutes for a mandatory final matrix.
 - Return child cards/selection reasons, dispatch outcomes, immutable delivery
   identities and verification evidence to the primary. The primary owns all
-  logging and strict assessments; no self-grades or inferred runtime confirmation.
+  verification; performance logging/assessments remain paused. No self-grades or
+  inferred runtime confirmation.
   Delegated source review is not the independent acceptance required by a gate.
 
-Example: an Astra/xhigh coordinator owns a Q2 validation handoff; its investigator
+Example: an Astra/high coordinator owns a Q2 validation handoff; its investigator
 checks a fixed caller census while its finisher prepares assigned probe postimages.
 The coordinator then checks those postimages and the primary runs any checks or
 installation requiring its authority. The existing completion-review stop remains.
@@ -96,28 +99,89 @@ installation requiring its authority. The existing completion-review stop remain
 ## Choose model and effort separately
 
 Project role TOMLs omit `model` and `model_reasoning_effort`; the existing
-[project fallback](../../.codex/config.toml) remains Sol/high. Give each spawn an
-explicit supported pair when the task warrants another route. These are task-fit
-hypotheses, not measured cost/quality rankings:
+[project fallback](../../.codex/config.toml) remains Sol/high. Owner direction
+(2026-09-13) supersedes the earlier Astra/xhigh development-lead default: use Sol
+more often, with Astra normally capped at high. Give assignments explicit supported
+pairs rather than inheriting the primary's expensive route. These are practical
+selection hypotheses, not measured cost/quality rankings:
 
-- Use tools for exact mechanical facts. Luna/xhigh fits very easy finite extraction
-  needing light interpretation; max needs a specific reason, not broader scope.
-- Terra/medium fits a focused moderate-depth trace with a known endpoint.
-- Sol/high fits bounded nontrivial investigation, implementation/document finishing
-  and review. Medium can fit explicit, readily checked transformations. Do not
-  classify semantic or authority-bearing documentation as automatically easy.
-- Astra/medium fits ambiguity, coupled correctness or costly verification/rework;
-  low can fit a clearer, narrower version. Consider these before Sol/max without
-  assuming superiority or lower usage. Other supported pairs remain available.
-- Increase effort for genuine reasoning difficulty, not length or prestige.
-  High/xhigh/max/ultra need a task-specific reason; repair missing inputs/scope
-  before escalating. No automatic retry ladder or duplicate comparison trials.
+| Task shape | Starting choices |
+|---|---|
+| Exact mechanical facts | Tools; no subagent merely to relay their output |
+| Very easy finite extraction or straightforward bounded cleanup with an explicit oracle | Luna/low or medium; Terra/low or medium when light interpretation is needed |
+| Focused trace with a known endpoint or readily checked small change | Terra/medium or high; Sol/high if nontrivial reasoning remains |
+| Routine substantive implementation, documentation or review with a clear contract | Sol/high; xhigh when several interacting cases need sustained reasoning |
+| Demanding but well-bounded investigation, implementation or review needing sustained reasoning | Sol/xhigh or ultra; use ultra for a concrete additional reasoning burden, not by default |
+| Ambiguous or tightly coupled correctness, authority or proof obligations | Astra/low for a narrow, clearer case; medium or high as the coupling and rework risk increase |
+| Experimental scratch-only helper or prototype with explicit deterministic acceptance checks | Muse/high may be tried narrowly; include critical platform and boundary cases and independently verify the result; one delivery does not establish a route ranking |
 
-For a bounded development lead spanning implementation, evidence and stop gates,
-Astra/xhigh is a reasonable starting point; use ultra when the owner requests it
-or coupled semantics/review history justify it. This is not a blanket worker boost:
-choose leaf routes independently, and prefer a single lead when no
-useful split exists. Medium is an eligibility floor, not a mandate to delegate.
+Do not classify semantic or authority-bearing documentation as easy merely because
+it is prose. Conversely, a compiler-related task is not automatically difficult.
+Choose the least expensive plausible route for the actual obligation and verification
+cost, without asserting that a cheaper model or lower effort always finishes sooner.
+Treat contract clarity, oracle strength, platform sensitivity and semantic coupling
+as separate inputs. Increase effort for a named residual reasoning burden, not
+to compensate for missing inputs or unspecified acceptance criteria.
+An attributable first-delivery defect prompts a task-card/oracle review: include
+the missed case in the next relevant check and preserve the original delivery.
+It does not by itself justify an automatic model or effort ladder.
+
+The [September 15 log review](LOOM_DELEGATION_ANALYSIS_2026-09-15.md) extends the
+[September 13 review](LOOM_DELEGATION_ANALYSIS_2026-09-13.md), without establishing
+a model ranking or measured savings. Performance scoring, telemetry collection
+and backlog backfills are paused until the owner explicitly resumes them.
+
+### Usage-conscious assignment
+
+- Keep tiny extraction/finishing work local or use deterministic tools. Delegate
+  a coherent independent outcome, not one agent per small question. Parallelism
+  is useful when there is real work for the primary to do concurrently.
+- Supply the smallest sufficient source context and a bounded answer format.
+  Reuse an idle agent only when its context and route fit; do not copy the full
+  conversation or repeatedly ask different agents to rediscover the same chain.
+- For population/accounting, equality or identity work, name the actual consumer,
+  included/excluded fields and relevant negative case. For helper writes, include
+  failure-path output restrictions and platform cases. These were recurring
+  misses even at xhigh/ultra; effort alone does not supply a missing premise.
+- A cheap decisive probe or early vertical slice can expose a mistaken premise
+  before a large helper or report is built. Use that when it reduces expected
+  rework; do not add a universal extra approval gate or duplicate test matrix.
+- Escalate for a concrete unresolved reasoning problem after fixing missing
+  inputs/scope. Use the appropriate Astra route directly for tightly coupled
+  authority/proof work rather than spending multiple cheap attempts first.
+  Neither a model title nor a successful prior task proves this task is safe.
+
+Keep model/effort and a brief task-fit reason in the normal task card, not a
+separate performance record. No routine shadow reviewers, model comparisons or
+score-maintenance agents. Required source-bound reviews remain required.
+
+**Astra above high is exceptional.** Use xhigh/max/ultra only for a genuinely
+exceptionally difficult assignment, recording the concrete reason: for example,
+novel proof obligations spanning several authority boundaries or conflicting
+semantic constraints that cannot be separated safely. A lead/reviewer title, long
+input, previous use of ultra, or ordinary correctness risk is insufficient. This
+applies to coordinator children too; there is no blanket team boost. Repair missing
+inputs or scope first. A later explicit owner override can select another route.
+
+A bounded coordinating lead normally uses Astra/medium or high when delegation is
+useful; a leaf implementation lead can use Sol/xhigh or ultra. The existing rule
+that only a direct Astra/medium-or-higher coordinator may delegate is unchanged.
+Medium is an eligibility floor, not a mandate to delegate or escalate effort.
+
+Cross-model effort comparisons such as "Astra/low beats Sol/high" or "Sol/xhigh
+beats Astra/low" are task-dependent hypotheses, not a calibrated ordering. Official
+[Astra](https://developers.openai.com/api/docs/models/gpt-6-astra) and
+[Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) documentation
+describes capability and supported API effort levels, but does not establish that
+exact interleaving. Use the active host's supported options (including ultra when
+exposed); do not silently equate API max with host ultra. Learn from ordinary
+source-verified deliveries and attributed escapes, not extra comparison trials,
+automatic escalation ladders or pooled incomparable scores.
+
+Reuse relevant context without assuming an existing agent changes model/effort
+when these files change. If its route cannot be changed explicitly, use a new
+bounded assignment with the selected route. Keep requested and confirmed settings
+distinct. Do not request fast mode unless the owner explicitly authorizes it again.
 
 ## Host support and limits
 

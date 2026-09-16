@@ -107,6 +107,32 @@ The [early-erasure ADR](../../../../adr/002-selected-f05-erasure-allocation.md) 
 
 ## Continue to executable consumption
 
+### A recovered failure mode already has a target home
+
+Draft9 RC-499/500 reinforces this chapter's distinction, not another
+specialization architecture. A schematic empty sequence begins with a scoped
+unknown element parameter; `Cons(1,Nil)` constrains it. That unknown is neither
+an empty semantic carrier nor permission to choose a Bottom layout. A source
+use still underconstrained at its relying executable boundary rejects under
+the selected generic contract.
+
+Two instantiations with the same result type can select different operations.
+The target's `TARGET-GEN-003–004` therefore binds complete ordered substitutions,
+the exact selected model/operation and relevant meaning-changing behavior,
+not only an expected result or an arena node. Its recursive group protocol
+reserves identities privately, completes and validates all members, then publishes
+atomically. Same-key recursion uses the reservation; unsupported different-key
+recursion cannot observe or publish a half-typed helper. G-03 retains the need
+for its owning recursive implementation contract; this convergence is not a
+claim that current source generics already work.
+
+A different proof of the same fixed law can change authorization without changing
+semantic specialization. A changed operation cannot. A decision object's tag or
+a selected model method can remain computationally relevant after a proof field
+erases; visibility or the word “evidence” does not decide runtime relevance.
+The [Lean/MM companion](../../../../research/recovery/lean-import-and-memory-contracts.md#convergence)
+connects these target answers with bounded recursion-family and importer leads.
+
 After specialization and erasure, callable, effect, usage, target, representation, and backend consumers still require their own authority. The [checked-transformation continuation](checked-transformation-and-consumption.md) follows how a candidate's established relationship reaches the actual downstream consumer. The [research companion](../../../../research/recovery/recovery-to-target-design.md) develops reusable witnesses and staged dispatchers as bounded proposals.
 
 Retained sources are generic G-01–G-04, local algebra LA-08–LA-10, target `TARGET-GEN-003–007`, `TARGET-PIPE-004–006`, and Sorts `SORT-PIPE-002–004`. Sequence recognition, property transport, and observation-preserving check elimination develop the supplied CORE9 reviews; they are not reports of compiler execution.

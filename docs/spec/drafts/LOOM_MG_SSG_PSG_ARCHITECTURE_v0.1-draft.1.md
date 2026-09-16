@@ -6,7 +6,7 @@
 
 **Status: proposed architecture; not adopted, implemented, or formally verified**
 
-Working revision: 9 September 2026, boundary-refinement review incorporated; maintained in the repository as one evolving draft.
+Working revision: 12 September 2026; boundary-refinement review and Draft9 import/memory connections retained, with a dated Draft10 working-set clarification; maintained as one evolving draft.
 
 MasterGraph is the mathematical library Loom can draw upon. The Session Structure Graph determines what part of that library is available in a particular environment. The Program Structure Graph records the mathematics a particular program actually selects, introduces, instantiates, and needs to justify its behavior. These are three different responsibilities. Their separation allows the library to become encyclopedic without making every compilation encyclopedic.
 
@@ -121,6 +121,47 @@ The following transitions explain ownership; they do not prescribe additional co
 Shared storage does not collapse these transitions. Publishing bytes makes them retrievable; publishing a root establishes membership in its scope; validating a named guarantee makes a particular consumer entitled to rely on it. A package can be retained without being admitted for proof use.
 
 These are also separate transaction boundaries. A compound command declares whether it coordinates publication or permits independently committed actions with a partial-success report. A later PSG failure does not implicitly roll back an earlier MG import. The exact failure and concurrency contract is developed in §14.2.
+
+<a id="archive-session-runtime-memory"></a>
+### 3.6 Memory residency is not another authority scope
+
+The [Draft9 recovery companion](../../research/recovery/lean-import-and-memory-contracts.md#memory-planes)
+distinguishes three practical memory planes without adding a fourth graph.
+Immutable mathematical archive content includes terms, proof bodies and exact
+references. Session working memory includes decoded nodes, indexes, candidate
+sets and private search state. Executable runtime memory contains values whose
+use is governed by Loom's separate ownership and ABI contracts.
+
+These are not MG, SSG and PSG under new names. SSG can pin nonresident archive
+content, PSG can reference a selected proof, and both can use recomputable
+indexes. Evicting an index or cold proof body need not change the mathematical
+subject. A relying replay nevertheless needs exact recoverable evidence and
+its environment/checking policy, or remains unavailable. A dependency index is
+not a replacement proof; borrowed archive views retain their backing lifetime.
+Sharing one open expression node also does not make binder-dependent operations
+context-free. Full identity/collision handling and the selected resource bounds
+remain required even with compact DAG storage.
+
+This permits useful archive and cache engineering without first selecting a
+universal runtime RC/arena policy. It likewise prevents a storage choice from
+granting semantic duplication or changing the program's selected mathematics.
+
+**Draft10 reassessment, 12 September.** A disposable index is not the sole
+unpublished copy of a new session-local mathematical result. Before dropping
+that copy, account for durable publication, another accepted recoverable support,
+or explicit loss of later availability under the chosen retention policy.
+Mathematical truth does not change with residency. A relying fresh-check request
+may need evidence that an already admitted conclusion-only use does not.
+Small exact-claim evidence portfolios can retain different support and cost
+alternatives without introducing another MG or mutable truth store.
+
+Scope-sensitive operations use their actual context/support projection; this
+does not require every context-independent decoder or closed-term cache to key
+on the whole session. Immutable open syntax may be shared while its checked
+judgments remain context-bound. These are informative refinements of the
+existing query, admission and publication boundaries, not three new allocators
+or an implementation mandate. The [incremental-answer companion](specification-suite/compiler/checking-summaries-and-incremental-answers.md)
+develops the alternative-support and changed-request examples.
 
 ## 4. Structure, Relation, and Sort: organizing concepts, not three unchecked tags
 

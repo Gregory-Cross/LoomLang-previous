@@ -2273,6 +2273,18 @@ fn lower_catfix_factorial() -> (
         .push(SemanticObject::Callable(helper_signature));
     module.callable_signatures.outputs_by_definition[initializer] = Some(callable_output);
 
+    // The initializer executes Unit -> Callable; the helper's i64 -> i64
+    // protocol describes invoking the result, not entering this CatFix root.
+    let unit_object = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Unit);
+    module.node_semantic_signatures[fix] =
+        Some(Loom::pcg::callable_signature::SemanticMorphismSignature {
+            source: unit_object,
+            target: callable_output,
+        });
+
     let lir = lower_fixture(module, structures);
     let find = |definition| {
         lir.functions
@@ -3276,6 +3288,115 @@ fn native_checked_shift_rejects_hardware_masking_counts() {
         right.invoke(right_entry, &[NativeScalar::I64(-8)]).unwrap(),
         ExecutionOutcome::Returned(vec![NativeScalar::I64(-4)])
     );
+}
+
+#[test]
+fn foundation_host_result_pair_publishes_only_after_complete_success() {
+    // This source fixture uses the existing private backend-regression linker.
+    // Ordinary production compilation still stops at UsageLinearity.
+    let module = lower("foundation_host_result_pair");
+    let (entry, environment) = callable_entry(&module);
+    let function = &module.functions[entry];
+    let block = function.entry_block.unwrap();
+    let computations = function.blocks[block]
+        .instructions
+        .iter()
+        .filter_map(
+            |instruction| match function.instructions[*instruction].operation {
+                Instruction::IAddChecked { .. } => Some("add"),
+                Instruction::IModChecked { .. } => Some("remainder"),
+                Instruction::IDivChecked { .. } => Some("divide"),
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_eq!(computations, ["add", "remainder", "divide"]);
+
+    // Independent source oracles: 14 + 1 finishes before 84 / (14 % 7)
+    // fails; 11 gives (12, 21), and -11 gives (-10, -21). MAX % 7 is zero,
+    // so MAX distinguishes the earlier add overflow from the later divide.
+    let cases = [
+        (
+            14,
+            Err(("Division by zero", NativeTrapCode::IntegerDivisionByZero)),
+        ),
+        (11, Ok([12, 21])),
+        (
+            i64::MAX,
+            Err(("Integer overflow", NativeTrapCode::IntegerOverflow)),
+        ),
+        (-11, Ok([-10, -21])),
+        (
+            14,
+            Err(("Division by zero", NativeTrapCode::IntegerDivisionByZero)),
+        ),
+    ];
+    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let interpreted_rows = cases
+        .iter()
+        .map(|(input, _)| {
+            interpreter.call(
+                entry,
+                &[
+                    RuntimeValue::Environment(environment),
+                    RuntimeValue::I64(*input),
+                ],
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(interpreter.finish().unwrap().live_heap_objects, 0);
+    drop(interpreter);
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert_eq!(
+        legal.functions[entry]
+            .physical_abi
+            .host_results
+            .components
+            .iter()
+            .map(|component| component.ty)
+            .collect::<Vec<_>>(),
+        [LirType::I64, LirType::I64]
+    );
+    let artifact = native_jit::compile(legal).unwrap();
+    let mut output = [
+        NativeScalar::I64(0x5a5a_1234_4321_5a5a),
+        NativeScalar::I64(-0x1234_5678_7654_3210),
+    ];
+    // Reuse the output slice to check failure both before and after publication.
+    for ((input, expected), interpreted) in cases.into_iter().zip(interpreted_rows) {
+        let before = output;
+        let native = artifact
+            .invoke_into(entry, &[NativeScalar::I64(input)], &mut output)
+            .unwrap();
+        match expected {
+            Ok(values) => {
+                assert_eq!(
+                    interpreted.unwrap().as_slice(),
+                    &values.map(RuntimeValue::I64),
+                    "source result for {input}"
+                );
+                let expected = values.map(NativeScalar::I64);
+                assert_eq!(native, ExecutionOutcome::Returned(expected.to_vec()));
+                assert_eq!(output, expected, "both result components for {input}");
+            }
+            Err((message, trap)) => {
+                assert_eq!(
+                    interpreted,
+                    Err(message.into()),
+                    "source failure for {input}"
+                );
+                assert_eq!(native, ExecutionOutcome::Trapped(trap));
+                // This observes the public NativeScalar slice. Internal sret
+                // scratch and the wrapper's raw output buffer are separate.
+                assert_eq!(output, before, "failure published a component for {input}");
+            }
+        }
+    }
 }
 
 #[test]

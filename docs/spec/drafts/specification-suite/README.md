@@ -2,13 +2,42 @@
 
 Editorial draft; adoption remains pending. The manifests identify the exact source and review assemblies without imposing a shared revision banner on every component.
 
-The September 12 Regina recovery is the current documentary successor to
-CORE11-R1. It adds three focused explanatory constructions and a selected
-[research companion](../../../research/recovery/regina-second-pass-constructive-contracts.md).
+The exact predecessor archive SHA-256
+`a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b`
+received bounded review acceptance: EI18 only for its delivered regression
+increment, and Draft13 only as an informative documentary integration. This
+follow-through incorporates the reviewers' documentary corrections. Their
+acceptance does not transfer to these new bytes, adopt the suite, establish a
+Foundation prerequisite, or establish compiler implementation status.
+
+The September 13 Draft13 continuation adds explanatory examples of checked
+structural dispatch, finite-control summaries and refinable exact-real
+observations. The [new research companion](../../../research/recovery/structural-dispatch-boundaries-and-refinable-reals.md)
+connects those lessons to concrete experiments and routes all nineteen new
+records and the dated reassessments. The [live roadmap](../../../roadmaps/LOOM_NEAR_TERM_EXECUTION_STATUS.md)
+places them in its longer-term research sequence, not the Foundation queue.
+The four exact recovery uploads are preserved beside the companion. They are
+research inputs; reported experiments are not newly executed Loom evidence.
+Later Draft13 corrections qualify the earlier Gosper proposals without editing
+their retained historical text. New prose review and suite adoption remain pending.
+
+The September 12 Draft9 integration continues the Regina documentary successor
+to CORE11-R1. It retains those three explanatory constructions and the
+[Regina companion](../../../research/recovery/regina-second-pass-constructive-contracts.md),
+and adds selected Lean-import/memory contracts and cross-connections.
 New prose review remains pending. The [revision account](review-notes.md)
 retains the earlier CORE11-R1 scope and review history. This explicitly selected
 bounded continuation is an exception to the earlier expansion pause, not general
 permission to restart every proposed mechanism or implementation.
+
+The preceding September 12 Draft10 delta continued that prose with
+four new recovery records and dated reassessments. It develops ordered
+datatype-context summary updates, complete finite quotients, fixed-claim evidence
+transforms and alternative supports. The Lean example now makes paired-context
+substitution and correlated model projections explicit. Refinement, answer
+transport and auxiliary indexes keep different contracts. The corrected research
+entry recommends a small explicit certificate transform before optional full
+syzygy-basis work. No new rule, profile, compiler gate or acceptance is implied.
 
 The implementation baseline and its source fingerprints remain the exact
 historical subject already recorded, not an inventory of today's compiler.
@@ -68,6 +97,20 @@ It also routes captures, relation capabilities and observation/cleanup lessons
 to their existing owners. Exact Draft8 and Regina uploads are retained as
 research provenance, not incorporated into the normative corpus or accepted
 as fresh execution evidence. No research companion is a third normative volume.
+The [Lean import and memory account](../../../research/recovery/lean-import-and-memory-contracts.md)
+continues the model story through authentic retained terms, selected
+interpretation and executable realization. It supplies receiver-bound Boolean
+models, an independent AND-to-OR negative, dependent-sequence and quotient
+interfaces, and semantic-ownership-before-storage examples. Its crosswalk marks
+current target convergence, future library experiments and historical leads
+separately. Exact Draft9 and Lean/MM uploads remain immutable research inputs;
+none of their reported miniature controls is a newly executed Loom example.
+The [Draft10 continuation](../../../research/recovery/LOOM_CROSS_LEDGER_SYNTHESIS_2026-09-12.md)
+adds the selected constructions and links earlier reassessments without rewriting
+their raw histories. Its cited controls ZIP was not supplied here: the reported
+14 groups remain supplied reports, not independently inspected executions.
+The current companions also incorporate the two new reviews' distinctions about
+sound inconsistency, adaptive sampling and partially owned traversal state.
 The [review notes](review-notes.md) bind the
 accepted CORE9-R1 predecessor and subsequent CORE10 review at their actual
 documentary scopes, describe their bounded revisions, and identify the preserved

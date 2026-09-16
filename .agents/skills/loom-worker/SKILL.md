@@ -43,6 +43,7 @@ and preservation evidence; distinguish source inspection from test execution.
 Use the role/card output bound; report omitted scope rather than silently
 truncating. Do not grade yourself or create delegation telemetry records.
 Coordinators additionally return child cards, requested routes, delivery identities,
-checks and omissions to the primary for descendant logging and assessment.
+checks and omissions to the primary for integration and verification. Performance
+scoring/logging is paused; do not create extra records for it.
 No worker grants adoption, conformance, independent acceptance, freeze or phase
 authority; the primary verifies evidence and checks the applicable decisions.

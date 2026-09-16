@@ -8,6 +8,9 @@ use super::I1Error;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(any(test, kani))]
+mod observer_harness;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AuthorityWorkV1 {
     RecordVisit,
@@ -51,6 +54,10 @@ pub(super) enum DiagnosticScanKindV1 {
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(super) enum AuthorityDiagnosticEventV1 {
+    NativeReplayComparisonOperands {
+        left: usize,
+        right: usize,
+    },
     FunctionEntered(DiagnosticScanKindV1),
     ScanEntered(DiagnosticScanKindV1),
     PairReached {
@@ -70,6 +77,42 @@ pub(super) enum AuthorityDiagnosticEventV1 {
         builder: bool,
     },
     CoreSpanExited(bool),
+    SealSpanEntered(&'static str),
+    SealSpanExited(bool),
+    SealFields([usize; 5]),
+    SealBlocker(usize),
+    SealSortedBlocker(usize),
+    SealFamily {
+        tag: u8,
+        records: usize,
+    },
+    SealFamilyPayload {
+        tag: u8,
+        bytes: usize,
+    },
+    SealRecordStarted {
+        tag: u8,
+        record: usize,
+        bytes: usize,
+        destination_bytes: usize,
+    },
+    SealRecordFinished {
+        destination_bytes: usize,
+        completed: bool,
+        prefix_preserved: bool,
+    },
+    SealPayload(usize),
+    WitnessMint {
+        domain_bytes: usize,
+        identity_bytes: usize,
+        previous_bytes: Option<usize>,
+        equal: bool,
+    },
+    SealReturned {
+        fields: [usize; 5],
+        payload_bytes: usize,
+        identity_bytes: usize,
+    },
     IndexScc {
         members: usize,
         identity_bytes: usize,
@@ -137,6 +180,81 @@ struct ObservationStateV1 {
     operation_boundary: Option<Box<dyn FnMut(&'static str, bool)>>,
     #[cfg(test)]
     diagnostic: Option<Box<dyn FnMut(AuthorityDiagnosticEventV1)>>,
+    #[cfg(test)]
+    denied_authorization: Option<
+        Box<
+            dyn FnMut(
+                AuthorityWorkV1,
+                usize,
+                AuthorityObservationFailureV1,
+                &'static std::panic::Location<'static>,
+            ),
+        >,
+    >,
+}
+
+/// Test-only owner wrapper. Field order makes the sentinel observe destruction
+/// of the actual value, not merely entry into its wrapper's destructor. A weak
+/// callback handle cannot prolong the observer or its accounting sink.
+#[cfg(test)]
+pub(super) struct ValidationOwnerV1<T> {
+    value: T,
+    _after_value: ValidationOwnerDropV1,
+}
+
+#[cfg(test)]
+impl<T> std::ops::Deref for ValidationOwnerV1<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+#[cfg(test)]
+impl<T: PartialEq> PartialEq<T> for ValidationOwnerV1<T> {
+    fn eq(&self, other: &T) -> bool {
+        self.value == *other
+    }
+}
+
+#[cfg(test)]
+struct ValidationOwnerDropV1 {
+    name: &'static str,
+    observer: std::rc::Weak<RefCell<ObservationStateV1>>,
+}
+
+#[cfg(test)]
+impl Drop for ValidationOwnerDropV1 {
+    fn drop(&mut self) {
+        if let Some(state) = self.observer.upgrade() {
+            if let Some(callback) = state.borrow_mut().operation_boundary.as_mut() {
+                callback(self.name, true);
+            }
+        }
+    }
+}
+
+/// Disjoint witness-sealer interval. The guard is stack-local; retained
+/// diagnostics contain only values, never this observer or a meter reference.
+#[cfg(test)]
+pub(super) struct DiagnosticSealSpanV1 {
+    observer: AuthorityObservationV1,
+    completed: bool,
+}
+
+#[cfg(test)]
+impl DiagnosticSealSpanV1 {
+    pub(super) fn complete(mut self) {
+        self.completed = true;
+    }
+}
+
+#[cfg(test)]
+impl Drop for DiagnosticSealSpanV1 {
+    fn drop(&mut self) {
+        self.observer
+            .diagnostic(AuthorityDiagnosticEventV1::SealSpanExited(self.completed));
+    }
 }
 
 /// Clones share only a caller-owned accounting sink, never semantic authority.
@@ -169,6 +287,8 @@ impl AuthorityObservationV1 {
             operation_boundary: None,
             #[cfg(test)]
             diagnostic: None,
+            #[cfg(test)]
+            denied_authorization: None,
         }))))
     }
 
@@ -201,6 +321,18 @@ impl AuthorityObservationV1 {
     }
 
     #[cfg(test)]
+    pub(super) fn validation_owner<T>(&self, name: &'static str, value: T) -> ValidationOwnerV1<T> {
+        self.operation_boundary(name, false);
+        ValidationOwnerV1 {
+            value,
+            _after_value: ValidationOwnerDropV1 {
+                name,
+                observer: self.0.as_ref().map(Rc::downgrade).unwrap_or_default(),
+            },
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn with_diagnostic(
         self,
         callback: impl FnMut(AuthorityDiagnosticEventV1) + 'static,
@@ -210,6 +342,27 @@ impl AuthorityObservationV1 {
             .expect("enabled test observer")
             .borrow_mut()
             .diagnostic = Some(Box::new(callback));
+        self
+    }
+
+    /// Test-only sink for the first callback denial. It must not reenter this
+    /// observer: charge still holds its state borrow. The accounting callback
+    /// has returned, so its own meter/census borrows have already ended.
+    #[cfg(test)]
+    pub(super) fn with_denied_authorization(
+        self,
+        callback: impl FnMut(
+            AuthorityWorkV1,
+            usize,
+            AuthorityObservationFailureV1,
+            &'static std::panic::Location<'static>,
+        ) + 'static,
+    ) -> Self {
+        self.0
+            .as_ref()
+            .expect("enabled test observer")
+            .borrow_mut()
+            .denied_authorization = Some(Box::new(callback));
         self
     }
 
@@ -240,9 +393,19 @@ impl AuthorityObservationV1 {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn seal_span(&self, role: &'static str) -> DiagnosticSealSpanV1 {
+        self.diagnostic(AuthorityDiagnosticEventV1::SealSpanEntered(role));
+        DiagnosticSealSpanV1 {
+            observer: self.clone(),
+            completed: false,
+        }
+    }
+
     /// Must be called before the operation it authorizes. On rejection, the
     /// frozen implementation propagates an interruption; the observing entry
     /// boundary returns the caller's resource error, not a semantic decision.
+    #[cfg_attr(test, track_caller)]
     pub(super) fn charge(&self, work: AuthorityWorkV1, amount: usize) -> Result<(), I1Error> {
         let Some(state) = &self.0 else {
             return Ok(());
@@ -253,6 +416,10 @@ impl AuthorityObservationV1 {
         }
         if let Err(failure) = (state.callback)(work, amount) {
             state.failure = Some(failure);
+            #[cfg(test)]
+            if let Some(callback) = state.denied_authorization.as_mut() {
+                callback(work, amount, failure, std::panic::Location::caller());
+            }
             return Err(I1Error::ObservationInterrupted);
         }
         Ok(())
@@ -272,6 +439,7 @@ impl AuthorityObservationV1 {
         })
     }
 
+    #[cfg_attr(test, track_caller)]
     pub(super) fn compare_bytes(&self, left: &[u8], right: &[u8]) -> Result<bool, I1Error> {
         if self.0.is_none() {
             return Ok(left == right);
@@ -292,6 +460,7 @@ impl AuthorityObservationV1 {
     /// Preauthorizes the complete byte-pair traversal that an immediately
     /// following frozen structural equality may perform. The original equality
     /// remains the semantic authority; this is accounting only.
+    #[cfg_attr(test, track_caller)]
     pub(super) fn precharge_structural_equality(
         &self,
         left_canonical_bound: usize,
@@ -343,6 +512,7 @@ impl AuthorityObservationV1 {
     /// canonical buffers. The caller supplies the checked total size of the
     /// buffers actually copied by `Clone`; both authorizations precede the
     /// unchanged clone operation.
+    #[cfg_attr(test, track_caller)]
     pub(super) fn clone_source_canonical<T: Clone>(
         &self,
         value: &T,
@@ -355,6 +525,7 @@ impl AuthorityObservationV1 {
 
     /// Copies predecessor/source canonical authority into a newly retained
     /// transaction-local key or payload. Both authorizations precede the copy.
+    #[cfg_attr(test, track_caller)]
     pub(super) fn copy_source_canonical_bytes(&self, bytes: &[u8]) -> Result<Vec<u8>, I1Error> {
         self.charge(AuthorityWorkV1::CanonicalByteRead, bytes.len())?;
         self.charge(AuthorityWorkV1::CanonicalByteWrite, bytes.len())?;
@@ -371,6 +542,7 @@ impl AuthorityObservationV1 {
 
 /// Copies retained/source canonical authority into a newly encoded payload.
 /// The source bytes are visited and the destination bytes are emitted.
+#[cfg_attr(test, track_caller)]
 pub(super) fn append_canonical_bytes(
     target: &mut Vec<u8>,
     bytes: &[u8],
@@ -574,5 +746,240 @@ mod tests {
                 .compare_bytes(b"abc", b"abc")
                 .unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod ei14_observer_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct CanonicalTrace {
+        attempts: Vec<(AuthorityWorkV1, usize)>,
+        charged: [usize; 2],
+    }
+
+    fn deny_canonical_write(
+        failure: AuthorityObservationFailureV1,
+    ) -> (AuthorityObservationV1, Rc<RefCell<CanonicalTrace>>) {
+        let trace = Rc::new(RefCell::new(CanonicalTrace::default()));
+        let captured = Rc::clone(&trace);
+        let observer = AuthorityObservationV1::new(move |work, amount| {
+            let mut trace = captured.borrow_mut();
+            trace.attempts.push((work, amount));
+            match work {
+                AuthorityWorkV1::CanonicalByteRead => {
+                    trace.charged[0] += amount;
+                    Ok(())
+                }
+                AuthorityWorkV1::CanonicalByteWrite => Err(failure),
+                _ => panic!("unexpected canonical operation: {work:?}"),
+            }
+        });
+        (observer, trace)
+    }
+
+    #[test]
+    fn i2pa_observer_append_second_denial_retains_read_and_preserves_destination() {
+        let first_failure = AuthorityObservationFailureV1::Limit {
+            resource: "ei14 append canonical output",
+            limit: 0,
+        };
+        let (observer, trace) = deny_canonical_write(first_failure);
+        let shared = observer.clone();
+        let prefix = vec![0xaa, 0x00, 0xfe];
+        let source = [1, 2, 3, 4];
+        let mut destination = prefix.clone();
+        let expected_attempts = [
+            (AuthorityWorkV1::CanonicalByteRead, 4),
+            (AuthorityWorkV1::CanonicalByteWrite, 4),
+        ];
+
+        assert_eq!(
+            append_canonical_bytes(&mut destination, &source, &observer),
+            Err(I1Error::ObservationInterrupted)
+        );
+        assert_eq!(destination, prefix);
+        assert_eq!(trace.borrow().attempts.as_slice(), expected_attempts);
+        // Two separate authorizations: denying the write does not refund the read.
+        assert_eq!(trace.borrow().charged, [4, 0]);
+        assert_eq!(observer.failure(), Some(first_failure));
+        assert_eq!(shared.failure(), Some(first_failure));
+
+        // A pre-existing clone sees the same failure and never invokes the sink again.
+        assert_eq!(
+            append_canonical_bytes(&mut destination, &[9, 8], &shared),
+            Err(I1Error::ObservationInterrupted)
+        );
+        assert_eq!(destination, prefix);
+        assert_eq!(trace.borrow().attempts.as_slice(), expected_attempts);
+        assert_eq!(trace.borrow().charged, [4, 0]);
+        assert_eq!(observer.failure(), Some(first_failure));
+        assert_eq!(shared.failure(), Some(first_failure));
+
+        let fresh_trace = Rc::new(RefCell::new(CanonicalTrace::default()));
+        let captured = Rc::clone(&fresh_trace);
+        let fresh = AuthorityObservationV1::new(move |work, amount| {
+            let mut trace = captured.borrow_mut();
+            trace.attempts.push((work, amount));
+            match work {
+                AuthorityWorkV1::CanonicalByteRead => trace.charged[0] += amount,
+                AuthorityWorkV1::CanonicalByteWrite => trace.charged[1] += amount,
+                _ => panic!("unexpected canonical operation: {work:?}"),
+            }
+            Ok(())
+        });
+        assert_eq!(fresh.failure(), None);
+        assert_eq!(
+            append_canonical_bytes(&mut destination, &source, &fresh),
+            Ok(())
+        );
+        assert_eq!(destination, [0xaa, 0x00, 0xfe, 1, 2, 3, 4]);
+        assert_eq!(fresh_trace.borrow().attempts.as_slice(), expected_attempts);
+        assert_eq!(fresh_trace.borrow().charged, [4, 4]);
+        assert_eq!(fresh.failure(), None);
+        assert_eq!(observer.failure(), Some(first_failure));
+        assert_eq!(trace.borrow().attempts.as_slice(), expected_attempts);
+        assert_eq!(trace.borrow().charged, [4, 0]);
+    }
+
+    #[test]
+    fn i2pa_observer_add_latches_first_overflow_without_replacing_prior_failure() {
+        let attempts = Rc::new(RefCell::new(Vec::new()));
+        let captured = Rc::clone(&attempts);
+        let observer = AuthorityObservationV1::new(move |work, amount| {
+            captured.borrow_mut().push((work, amount));
+            Ok(())
+        });
+        let shared = observer.clone();
+        let arithmetic_failure = AuthorityObservationFailureV1::Overflow {
+            resource: "authority observation",
+        };
+        assert_eq!(observer.add(usize::MAX, 0), Ok(usize::MAX));
+        assert_eq!(observer.failure(), None);
+        assert_eq!(
+            observer.add(usize::MAX, 1),
+            Err(I1Error::CanonicalLengthOverflow)
+        );
+        assert_eq!(observer.failure(), Some(arithmetic_failure));
+        assert_eq!(shared.failure(), Some(arithmetic_failure));
+        assert_eq!(
+            shared.add(usize::MAX - 1, 2),
+            Err(I1Error::CanonicalLengthOverflow)
+        );
+        assert_eq!(shared.failure(), Some(arithmetic_failure));
+        assert_eq!(
+            shared.charge(AuthorityWorkV1::Operation, 0),
+            Err(I1Error::ObservationInterrupted)
+        );
+        assert!(attempts.borrow().is_empty());
+
+        // The latch guards charge, not every method: these paths do not charge.
+        assert_eq!(shared.add(2, 3), Ok(5));
+        assert_eq!(shared.compare_bytes(b"x", b""), Ok(false));
+        assert_eq!(observer.failure(), Some(arithmetic_failure));
+        assert!(attempts.borrow().is_empty());
+
+        // Both callback-failure variants must retain their exact original payload.
+        for first_failure in [
+            AuthorityObservationFailureV1::Limit {
+                resource: "ei14 original callback limit",
+                limit: 7,
+            },
+            AuthorityObservationFailureV1::Overflow {
+                resource: "ei14 original callback overflow",
+            },
+        ] {
+            let attempts = Rc::new(RefCell::new(Vec::new()));
+            let captured = Rc::clone(&attempts);
+            let observer = AuthorityObservationV1::new(move |work, amount| {
+                captured.borrow_mut().push((work, amount));
+                Err(first_failure)
+            });
+            assert_eq!(
+                observer.charge(AuthorityWorkV1::Operation, 8),
+                Err(I1Error::ObservationInterrupted)
+            );
+            assert_eq!(observer.failure(), Some(first_failure));
+            let shared = observer.clone();
+            assert_eq!(
+                shared.add(usize::MAX, 1),
+                Err(I1Error::CanonicalLengthOverflow)
+            );
+            assert_eq!(
+                observer.add(1, usize::MAX),
+                Err(I1Error::CanonicalLengthOverflow)
+            );
+            assert_eq!(observer.failure(), Some(first_failure));
+            assert_eq!(shared.failure(), Some(first_failure));
+            assert_eq!(
+                shared.charge(AuthorityWorkV1::CanonicalByteRead, 0),
+                Err(I1Error::ObservationInterrupted)
+            );
+            assert_eq!(
+                attempts.borrow().as_slice(),
+                [(AuthorityWorkV1::Operation, 8)]
+            );
+        }
+
+        let disabled = AuthorityObservationV1::disabled();
+        assert_eq!(
+            disabled.add(usize::MAX, 1),
+            Err(I1Error::CanonicalLengthOverflow)
+        );
+        assert_eq!(disabled.failure(), None);
+        assert_eq!(disabled.charge(AuthorityWorkV1::Operation, 1), Ok(()));
+    }
+
+    #[test]
+    fn i2pa_observer_source_clone_second_denial_retains_read_without_clone_or_retry() {
+        struct CloneProbe {
+            canonical: Vec<u8>,
+            clones: Rc<RefCell<usize>>,
+        }
+        impl Clone for CloneProbe {
+            fn clone(&self) -> Self {
+                *self.clones.borrow_mut() += 1;
+                Self {
+                    canonical: self.canonical.clone(),
+                    clones: Rc::clone(&self.clones),
+                }
+            }
+        }
+
+        let clone_count = Rc::new(RefCell::new(0usize));
+        let probe = CloneProbe {
+            canonical: vec![2, 3, 5, 7, 11, 13, 17],
+            clones: Rc::clone(&clone_count),
+        };
+        let first_failure = AuthorityObservationFailureV1::Overflow {
+            resource: "ei14 source clone canonical output",
+        };
+        let (observer, trace) = deny_canonical_write(first_failure);
+        assert!(matches!(
+            observer.clone_source_canonical(&probe, probe.canonical.len()),
+            Err(I1Error::ObservationInterrupted)
+        ));
+        let expected_attempts = [
+            (AuthorityWorkV1::CanonicalByteRead, 7),
+            (AuthorityWorkV1::CanonicalByteWrite, 7),
+        ];
+        assert_eq!(trace.borrow().attempts.as_slice(), expected_attempts);
+        assert_eq!(trace.borrow().charged, [7, 0]);
+        assert_eq!(*clone_count.borrow(), 0);
+        assert_eq!(probe.canonical, [2, 3, 5, 7, 11, 13, 17]);
+        assert_eq!(observer.failure(), Some(first_failure));
+
+        let shared = observer.clone();
+        assert!(matches!(
+            shared.clone_source_canonical(&probe, probe.canonical.len()),
+            Err(I1Error::ObservationInterrupted)
+        ));
+        assert_eq!(trace.borrow().attempts.as_slice(), expected_attempts);
+        assert_eq!(trace.borrow().charged, [7, 0]);
+        assert_eq!(*clone_count.borrow(), 0);
+        assert_eq!(probe.canonical, [2, 3, 5, 7, 11, 13, 17]);
+        assert_eq!(observer.failure(), Some(first_failure));
+        assert_eq!(shared.failure(), Some(first_failure));
     }
 }

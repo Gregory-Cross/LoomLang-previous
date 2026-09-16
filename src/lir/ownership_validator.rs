@@ -8762,6 +8762,166 @@ mod tests {
     }
 
     #[test]
+    fn foundation_call_failure_frames_distinguish_entry_and_produced_results() {
+        // A physical failure-frame discriminator, not semantic UL authority.
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let machine_integer = module.representations.builtins.machine_i64;
+        let parameter = AbiParameter {
+            ty: LirType::EnvironmentRef,
+            representation: managed,
+            role: AbiParameterRole::User,
+            ownership: ParameterOwnership::Consumed,
+        };
+        let callee = module.functions.push(LirFunction::new_runtime_shim(
+            "produces_owned_result".into(),
+            AbiSignature {
+                params: smallvec::smallvec![parameter.clone()],
+                returns: smallvec::smallvec![AbiResult {
+                    ty: LirType::EnvironmentRef,
+                    representation: managed,
+                    ownership: ResultOwnership::Produced,
+                }],
+            },
+            SourceAnchor::default(),
+        ));
+        let mut function = LirFunction::new_runtime_shim(
+            "caller_with_surviving_owner".into(),
+            empty_signature(smallvec::smallvec![parameter.clone(), parameter]),
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let block = builder.create_block();
+        builder.set_entry_block(block).unwrap();
+        let argument = owned_parameter(&mut builder, block, managed);
+        let survivor = builder.append_block_parameter(
+            block,
+            managed,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder.set_value_ownership(
+            survivor,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::Parameter(1),
+            },
+        );
+        builder.set_environment_origin(survivor, Some(EnvironmentOrigin::RcHeap));
+        let survivor_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(managed, OwnershipAtomSource::Parameter(1));
+        builder.function_mut().values[survivor].ownership_atom = Some(survivor_atom).into();
+        let trivial = builder.append_instruction(
+            block,
+            Instruction::IConst { value: 1 },
+            &[machine_integer],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        builder.append_instruction(
+            block,
+            Instruction::IDivChecked {
+                lhs: trivial,
+                rhs: trivial,
+            },
+            &[machine_integer],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        );
+        let result = builder.append_instruction(
+            block,
+            Instruction::CallStatic {
+                function: callee,
+                args: smallvec::smallvec![argument],
+            },
+            &[managed],
+            &[LirType::EnvironmentRef],
+            SourceAnchor::default(),
+        )[0];
+        builder.set_value_ownership(
+            result,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::CallResult,
+            },
+        );
+        builder.set_environment_origin(result, Some(EnvironmentOrigin::RcHeap));
+        let result_atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(managed, OwnershipAtomSource::CallResult);
+        builder.function_mut().values[result].ownership_atom = Some(result_atom).into();
+        builder.function_mut().ownership_provenance.record_bundle(
+            smallvec::smallvec![result],
+            managed,
+            Some(result_atom),
+        );
+        drop(builder);
+        let before_entry = function.blocks[block].instructions[1];
+        let call = function.blocks[block].instructions[2];
+        let argument_atom = function.values[argument].ownership_atom.expand().unwrap();
+        let frame = entry_ownership_frame(&function, block).unwrap();
+        let unchanged = frame.clone();
+        let abi = &module.functions[callee].abi_signature;
+        OwnershipValidator::validate_call_ownership(
+            &module,
+            &function,
+            call,
+            &[argument],
+            &[result],
+            &abi.params,
+            &abi.returns,
+        )
+        .unwrap();
+
+        let pre_entry =
+            derive_failure_cleanup_site(&module, &function, block, before_entry, &frame)
+                .unwrap()
+                .unwrap();
+        assert_eq!(pre_entry.atomicity(), FailureAtomicity::BeforeEffects);
+        assert_eq!(
+            pre_entry.actions(),
+            &[
+                CleanupAction::ReleaseAtom(survivor_atom),
+                CleanupAction::ReleaseAtom(argument_atom),
+            ]
+        );
+        let post_entry = derive_failure_cleanup_site(&module, &function, block, call, &frame)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            post_entry.atomicity(),
+            FailureAtomicity::AfterConsumedCallArguments
+        );
+        assert_eq!(
+            post_entry.actions(),
+            &[CleanupAction::ReleaseAtom(survivor_atom)]
+        );
+        assert_eq!(
+            post_entry.site(),
+            FailureSite::Instruction {
+                block,
+                instruction: call
+            }
+        );
+
+        // The same call's success really acquires its nonzero managed result.
+        // Thus failure's omission cannot pass because the fixture has no result.
+        let success = apply_instruction_ownership(&module, &function, block, call, &frame).unwrap();
+        assert_eq!(
+            success.cleanup_actions(),
+            vec![
+                CleanupAction::ReleaseAtom(result_atom),
+                CleanupAction::ReleaseAtom(survivor_atom),
+            ]
+        );
+        assert_eq!(
+            frame, unchanged,
+            "sibling derivations changed caller authority"
+        );
+    }
+
+    #[test]
     fn exceptional_terminal_policies_distinguish_recoverable_and_process_fatal() {
         let block = BlockId::from_u32(3);
         let owner = OwnershipAtomId::from_u32(4);

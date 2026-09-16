@@ -88,6 +88,32 @@ Representation, observation, enumeration, checking, and execution thus answer se
 
 The [MG/SSG/PSG proposal](../../LOOM_MG_SSG_PSG_ARCHITECTURE_v0.1-draft.1.md) organizes this ambition: MasterGraph retains reusable mathematics, a Session Structure Graph pins what a session may consider, and a Program Structure Graph records particular commitments. Working proposals and checked local results have their own scope; they do not silently revise old selections. These are conceptual responsibilities, not a demand for a universal intermediate representation. The [research companion](../../../../research/recovery/recovery-to-target-design.md) develops recognition, construction, and retained mathematics further. Next, [establishing model authority](../compiler/establishing-model-authority.md) follows the finite example into the compiler's exact checking responsibilities.
 
+## Bringing the selected model across a language boundary
+
+The same BoolAndMonoid/BoolOrMonoid example explains a useful proposed import
+boundary. A retained Lean model can expose its unit through a projection, but
+the receiver is part of the term: projecting from BoolAndMonoid yields True,
+while projecting from BoolOrMonoid yields False. Keeping only `Monoid.unit`
+loses which mathematical model was selected. An operation may project to a
+lambda rather than a globally named function; that expression still carries
+meaning. A discovery index can offer both models without binding either one.
+
+Faithful retention keeps the selected export's universes, binders, dependencies
+and model arguments even where Loom cannot yet interpret or execute them.
+A selected interpretation then explains the target carriers, operations and
+propositions. Executable realization is a further question, not a consequence
+of retaining or proving the mathematics. These responsibilities may reuse
+existing representations; they do not mandate three new IRs.
+
+For one finite negative, a valid source law `True AND x = x` becomes false if
+translation substitutes OR: at x=False the left side is True. Source proof
+validity and parseable target syntax cannot detect that lost correspondence
+by themselves. The [compiler continuation](../compiler/establishing-model-authority.md)
+develops a bounded checking interface. The [Lean recovery companion](../../../../research/recovery/lean-import-and-memory-contracts.md)
+also develops sequence-index and quotient interfaces through explicit admitted
+operations, rather than phantom names or universal canonical representatives.
+These are informative future constructions, not additions to F01–F05.
+
 ## Sources and continuation
 
 Retained authority: target `TARGET-ALG-001–006`, `TARGET-MG-001–007`; local algebra LA-01–LA-09; schema S-01–S-04; Sorts `SORT-MAP-001–003` and `SORT-KNOW-001–003`. Proposed examples develop recovery priorities P1/P2, ledger §§21.5, 22.1–22.2, 28.4–28.5, and the CORE9 reviews' distinction between evidence, models, and implementations.

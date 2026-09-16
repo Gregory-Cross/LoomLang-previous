@@ -1,0 +1,944 @@
+//! Checked source acquisition for the selected private baseline reservation.
+//! A resident subtotal is never used in place of the complete checked expression.
+
+use super::*;
+use crate::pcg::callable_signature::SemanticObject;
+use crate::pcg::ids::SemanticObjectId;
+use cranelift_entity::EntityRef;
+use std::mem::size_of;
+
+#[path = "i2p_complete_reservation.rs"]
+pub(super) mod complete;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Error {
+    MissingObject,
+    Cycle,
+    SummaryMismatch,
+    ExtentMismatch,
+    Arithmetic,
+    ScratchAllowance,
+    AllocationInterrupted,
+    Observed(I2paErrorV1),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in super::super) enum FailureKind {
+    ProfileMismatch,
+    CatalogueMismatch,
+    MissingObject,
+    ConsultedCycle,
+    SummaryMismatch,
+    ExtentMismatch,
+    ArithmeticUnavailable,
+    AllocationInterrupted,
+}
+
+fn add(a: usize, b: usize) -> Result<usize, Error> {
+    a.checked_add(b).ok_or(Error::Arithmetic)
+}
+
+fn operation(observer: &AuthorityObservationV1, amount: usize) -> Result<(), Error> {
+    observer
+        .charge(AuthorityWorkV1::Operation, amount)
+        .map_err(|e| Error::Observed(observed_i2pa_error(observer, e.into())))
+}
+
+/// An explicit candidate-only preparatory storage allowance, not a newly
+/// adopted constructor limit. Counts requested scalar storage, not authority
+/// records or allocator overhead. Work uses the existing observed interval.
+#[derive(Clone, Copy, Debug)]
+struct Allowance {
+    scratch_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Frame {
+    object: usize,
+    next_port: usize,
+    sum: usize,
+}
+
+struct Summary {
+    values: Vec<usize>,
+    rank: Vec<usize>,
+    order: Vec<usize>,
+}
+
+fn children(object: &SemanticObject) -> &[SemanticObjectId] {
+    match object {
+        SemanticObject::Product(ports) | SemanticObject::Sum(ports) => ports,
+        // Callable's protocol is deliberately NOT a dependency of lambda.
+        _ => &[],
+    }
+}
+
+fn object_at(module: &MonoCatModule, index: usize) -> Result<&SemanticObject, Error> {
+    // A forged table order is a usize, not an already validated entity ID.
+    // EntityRef::new debug-asserts then truncates to u32; reject before conversion.
+    if index >= module.callable_signatures.objects.len() {
+        return Err(Error::MissingObject);
+    }
+    module
+        .callable_signatures
+        .objects
+        .get(SemanticObjectId::new(index))
+        .ok_or(Error::MissingObject)
+}
+
+fn reserve<T>(len: usize) -> Result<Vec<T>, Error> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(len)
+        .map_err(|_| Error::AllocationInterrupted)?;
+    Ok(values)
+}
+
+fn summarize(
+    module: &MonoCatModule,
+    roots: impl Iterator<Item = SemanticObjectId>,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+) -> Result<Summary, Error> {
+    operation(observer, 1)?;
+    let n = module.callable_signatures.objects.len();
+    // Four dense arrays and at most n active frames. Child lists are borrowed;
+    // neither repeated ports nor exponential unfolding allocate more entries.
+    let width = 3 * size_of::<usize>() + size_of::<u8>() + size_of::<Frame>();
+    let bytes = n.checked_mul(width).ok_or(Error::Arithmetic)?;
+    if bytes > allowance.scratch_bytes {
+        return Err(Error::ScratchAllowance);
+    }
+    // Authorize all dense initialization before the first allocation/write.
+    operation(observer, n.checked_mul(4).ok_or(Error::Arithmetic)?)?;
+    let mut values = reserve(n)?;
+    values.resize(n, 0usize);
+    let mut rank = reserve(n)?;
+    rank.resize(n, usize::MAX);
+    let mut state = reserve(n)?;
+    state.resize(n, 0u8);
+    let mut order = reserve(n)?;
+    let mut stack: Vec<Frame> = reserve(n)?;
+    for root in roots {
+        operation(observer, 1)?;
+        let root = root.index();
+        object_at(module, root)?;
+        if state[root] == 2 {
+            continue;
+        }
+        state[root] = 1;
+        stack.push(Frame {
+            object: root,
+            ..Frame::default()
+        });
+        while !stack.is_empty() {
+            operation(observer, 1)?;
+            let frame = stack.last_mut().ok_or(Error::SummaryMismatch)?;
+            let object = object_at(module, frame.object)?;
+            let ports = children(object);
+            if frame.next_port < ports.len() {
+                let child = ports[frame.next_port].index();
+                object_at(module, child)?;
+                match state[child] {
+                    0 => {
+                        state[child] = 1;
+                        // No active node occurs twice; stack <= stored nodes.
+                        stack.push(Frame {
+                            object: child,
+                            ..Frame::default()
+                        });
+                    }
+                    1 => return Err(Error::Cycle),
+                    2 => {
+                        frame.sum = add(frame.sum, values[child])?;
+                        frame.next_port += 1;
+                    }
+                    _ => return Err(Error::SummaryMismatch),
+                }
+            } else {
+                let frame = stack.pop().ok_or(Error::SummaryMismatch)?;
+                values[frame.object] = match object {
+                    SemanticObject::Callable(_) => 1,
+                    SemanticObject::Product(_) | SemanticObject::Sum(_) => frame.sum,
+                    _ => 0,
+                };
+                state[frame.object] = 2;
+                rank[frame.object] = order.len();
+                order.push(frame.object);
+            }
+        }
+    }
+    Ok(Summary {
+        values,
+        rank,
+        order,
+    })
+}
+
+/// Checks source constructor, every port, rank uniqueness/well-foundedness and
+/// required-root coverage. Numeric recurrence alone would accept X=Product(X,Unit).
+fn check_summary(
+    module: &MonoCatModule,
+    roots: impl Iterator<Item = SemanticObjectId>,
+    summary: &Summary,
+    observer: &AuthorityObservationV1,
+) -> Result<usize, Error> {
+    operation(observer, 1)?;
+    let n = module.callable_signatures.objects.len();
+    if summary.values.len() != n || summary.rank.len() != n || summary.order.len() > n {
+        return Err(Error::SummaryMismatch);
+    }
+    for (position, &index) in summary.order.iter().enumerate() {
+        operation(observer, 1)?;
+        let object = object_at(module, index)?;
+        if summary.rank[index] != position {
+            return Err(Error::SummaryMismatch);
+        }
+        let expected = match object {
+            SemanticObject::Callable(_) => 1,
+            SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool => 0,
+            SemanticObject::Product(ports) | SemanticObject::Sum(ports) => {
+                let mut sum = 0usize;
+                // Independent forward recurrence over actual source ports.
+                for port in ports {
+                    operation(observer, 1)?;
+                    let child = port.index();
+                    object_at(module, child)?;
+                    let child_rank = summary.rank[child];
+                    if child_rank >= position || summary.order.get(child_rank) != Some(&child) {
+                        return Err(Error::SummaryMismatch);
+                    }
+                    sum = add(sum, summary.values[child])?;
+                }
+                sum
+            }
+        };
+        if summary.values[index] != expected {
+            return Err(Error::SummaryMismatch);
+        }
+    }
+    let mut maximum = 0;
+    for root in roots {
+        operation(observer, 1)?;
+        let index = root.index();
+        object_at(module, index)?;
+        if summary.order.get(summary.rank[index]) != Some(&index) {
+            return Err(Error::SummaryMismatch);
+        }
+        maximum = maximum.max(summary.values[index]);
+    }
+    Ok(maximum)
+}
+
+/// Safe global catalogue maximum for Q, without following callable protocols.
+/// This root set is explicit; the leaf helper itself checks only supplied roots.
+/// Per-definition construction-origin/occurrence catalogues remain unfinished.
+fn roots(module: &MonoCatModule) -> impl Iterator<Item = SemanticObjectId> + '_ {
+    module.callable_signatures.objects.keys()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Extents {
+    source_records: usize,
+    source_context: Option<[usize; 2]>,
+    fixture_ordinals: usize,
+    old: Option<[usize; 16]>,
+    fresh: [usize; 16],
+    consulted_leaf_maximum: usize,
+}
+
+struct Acquired<'a> {
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    extents: Extents,
+}
+
+fn topology_extents(
+    topology: &CallableTopology,
+    reverse: bool,
+    observer: &AuthorityObservationV1,
+) -> Result<[usize; 16], Error> {
+    topology.acquisition_extents(reverse, &mut |n| operation(observer, n), || {
+        Error::Arithmetic
+    })
+}
+
+#[cfg(test)]
+fn resident(extents: &[usize; 16]) -> Result<usize, Error> {
+    // EI22 generic field census: 2+q+d+p+k+c+i+2v+w+s+h+a+m+j+z.
+    extents[..14]
+        .iter()
+        .try_fold(add(2, extents[6])?, |sum, value| add(sum, *value))
+}
+
+fn query_source(
+    module: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+) -> Result<(usize, Option<[usize; 2]>, usize), Error> {
+    operation(observer, 1)?;
+    let mut total = module.definitions.len();
+    for len in [
+        module.graph.nodes.len(),
+        module.callable_signatures.objects.len(),
+        module.callable_signatures.entries.len(),
+        module.callable_signatures.effects.len(),
+    ] {
+        total = add(total, len)?;
+    }
+    for (_, slot) in module.node_semantic_signatures.iter() {
+        operation(observer, 1)?;
+        total = add(total, usize::from(slot.is_some()))?;
+    }
+    for (_, slot) in module.callable_signatures.by_definition.iter() {
+        operation(observer, 1)?;
+        total = add(total, usize::from(slot.is_some()))?;
+    }
+    for (_, slot) in module.callable_signatures.outputs_by_definition.iter() {
+        operation(observer, 1)?;
+        total = add(total, usize::from(slot.is_some()))?;
+    }
+    let context = module
+        .source_identity_context
+        .as_ref()
+        .map(|v| v.acquisition_extents());
+    let ordinals = match mode {
+        PrivateI2paSourceModeV1::Production => 0,
+        #[cfg(test)]
+        PrivateI2paSourceModeV1::Fixture(map) => map.len(),
+    };
+    Ok((total, context, ordinals))
+}
+
+fn acquire<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+) -> Result<Acquired<'a>, Error> {
+    let (source_records, source_context, fixture_ordinals) = query_source(module, mode, observer)?;
+    let old = original
+        .map(|v| topology_extents(v, false, observer))
+        .transpose()?;
+    let fresh = topology_extents(
+        module
+            .callable_topology
+            .as_ref()
+            .ok_or(Error::ExtentMismatch)?,
+        false,
+        observer,
+    )?;
+    let summary = summarize(module, roots(module), observer, allowance)?;
+    let consulted_leaf_maximum = check_summary(module, roots(module), &summary, observer)?;
+    drop(summary); // no summary table crosses into protected construction
+    Ok(Acquired {
+        module,
+        original,
+        mode,
+        extents: Extents {
+            source_records,
+            source_context,
+            fixture_ordinals,
+            old,
+            fresh,
+            consulted_leaf_maximum,
+        },
+    })
+}
+
+impl Acquired<'_> {
+    fn check_extents(&self, observer: &AuthorityObservationV1) -> Result<(), Error> {
+        let (s, c, f) = query_source(self.module, self.mode, observer)?;
+        let old = self
+            .original
+            .map(|v| topology_extents(v, true, observer))
+            .transpose()?;
+        let fresh = topology_extents(
+            self.module
+                .callable_topology
+                .as_ref()
+                .ok_or(Error::ExtentMismatch)?,
+            true,
+            observer,
+        )?;
+        if (s, c, f)
+            != (
+                self.extents.source_records,
+                self.extents.source_context,
+                self.extents.fixture_ordinals,
+            )
+            || old != self.extents.old
+            || fresh != self.extents.fresh
+        {
+            return Err(Error::ExtentMismatch);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn resident_base(&self) -> Result<usize, Error> {
+        let old = self
+            .extents
+            .old
+            .as_ref()
+            .map(resident)
+            .transpose()?
+            .unwrap_or(0);
+        [
+            old,
+            resident(&self.extents.fresh)?,
+            16,
+            self.extents.fixture_ordinals,
+        ]
+        .into_iter()
+        .try_fold(self.extents.source_records, add)
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(super) struct Probe {
+    pub(super) scratch_bytes: usize,
+    pub(super) output: Rc<RefCell<Option<usize>>>,
+}
+
+#[cfg(test)]
+pub(super) fn run_probe(
+    module: &MonoCatModule,
+    original: Option<&CallableTopology>,
+    mode: &PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    probe: &Probe,
+) -> Result<(), I2paErrorV1> {
+    let result = (|| {
+        let acquired = acquire(
+            module,
+            original,
+            mode,
+            observer,
+            Allowance {
+                scratch_bytes: probe.scratch_bytes,
+            },
+        )?;
+        acquired.check_extents(observer)?;
+        *probe.output.borrow_mut() = Some(acquired.resident_base()?);
+        Ok(())
+    })();
+    match result {
+        // Stop before the OLD reservation/constructor. This probe does not
+        // pretend that a resident subtotal is a complete candidate reservation.
+        Ok(()) => Err(I2paErrorV1::InjectedFailure(
+            I2paFailureStageV1::FrozenSourceDerivation,
+        )),
+        Err(Error::Observed(error)) => Err(error),
+        Err(Error::Arithmetic) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ArithmeticUnavailable,
+        )),
+        Err(Error::AllocationInterrupted) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::AllocationInterrupted,
+        )),
+        Err(Error::ScratchAllowance) => Err(I2paErrorV1::ResourceLimitExceeded {
+            resource: "EI24 preparatory scalar storage",
+            limit: probe.scratch_bytes,
+        }),
+        Err(Error::MissingObject) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::MissingObject,
+        )),
+        Err(Error::Cycle) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ConsultedCycle,
+        )),
+        Err(Error::SummaryMismatch) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::SummaryMismatch,
+        )),
+        Err(Error::ExtentMismatch) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ExtentMismatch,
+        )),
+    }
+}
+
+#[test]
+fn i2pa_acquisition_shared_ports_and_unconsulted_cycle() {
+    use crate::pcg::arena::MonoCatGraph;
+    use crate::pcg::ids::CallableEntrySignatureId;
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let callable = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(CallableEntrySignatureId::new(
+            9999,
+        )));
+    let product = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![
+            callable, callable
+        ]));
+    let unused_cycle = module.callable_signatures.objects.next_key();
+    module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![unused_cycle]));
+    let observer = AuthorityObservationV1::disabled();
+    let summary = summarize(
+        &module,
+        [product].into_iter(),
+        &observer,
+        Allowance {
+            scratch_bytes: 4096,
+        },
+    )
+    .unwrap();
+    assert_eq!(summary.order.len(), 2);
+    assert_eq!(
+        check_summary(&module, [product].into_iter(), &summary, &observer),
+        Ok(2)
+    );
+    assert_eq!(summary.rank[unused_cycle.index()], usize::MAX);
+}
+
+#[test]
+fn i2pa_acquisition_rejects_fabricated_zero_cycle_and_bad_order() {
+    use crate::pcg::arena::MonoCatGraph;
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let unit = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Unit);
+    let cycle = module.callable_signatures.objects.next_key();
+    module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![cycle, unit]));
+    let obs = AuthorityObservationV1::disabled();
+    assert!(matches!(
+        summarize(
+            &module,
+            [cycle].into_iter(),
+            &obs,
+            Allowance {
+                scratch_bytes: 4096
+            }
+        ),
+        Err(Error::Cycle)
+    ));
+    let forged = Summary {
+        values: vec![0, 0],
+        rank: vec![0, 1],
+        order: vec![0, 1],
+    };
+    assert_eq!(
+        check_summary(&module, [cycle].into_iter(), &forged, &obs),
+        Err(Error::SummaryMismatch)
+    );
+    let missing = SemanticObjectId::new(9999);
+    assert!(matches!(
+        summarize(
+            &module,
+            [missing].into_iter(),
+            &obs,
+            Allowance {
+                scratch_bytes: 4096
+            }
+        ),
+        Err(Error::MissingObject)
+    ));
+    assert_eq!(
+        check_summary(&module, [missing].into_iter(), &forged, &obs),
+        Err(Error::SummaryMismatch)
+    );
+}
+
+#[test]
+fn i2pa_acquisition_source_bound_topologies_and_omission_control() {
+    let (mut module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
+    let original = module.callable_topology.take().unwrap();
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
+    let obs = AuthorityObservationV1::disabled();
+    let mut acquired = acquire(
+        &module,
+        Some(&original),
+        &mode,
+        &obs,
+        Allowance {
+            scratch_bytes: 4096,
+        },
+    )
+    .unwrap();
+    assert_eq!(acquired.extents.source_records, 15);
+    assert_eq!(resident(acquired.extents.old.as_ref().unwrap()), Ok(18));
+    assert_eq!(resident(&acquired.extents.fresh), Ok(18));
+    assert_eq!(acquired.resident_base(), Ok(69));
+    acquired.check_extents(&obs).unwrap();
+    acquired.extents.old = None; // both formula evaluations would agree on 51
+    assert_eq!(acquired.resident_base(), Ok(51));
+    assert_eq!(acquired.check_extents(&obs), Err(Error::ExtentMismatch));
+}
+
+#[test]
+fn i2pa_acquisition_common_restoration_after_preparatory_denial() {
+    let (module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
+    let original = module.callable_topology.clone().unwrap();
+    let source = typed_preserving_original(module);
+    let before = source.clone();
+    let output = Rc::new(RefCell::new(None));
+    let terminal = Rc::new(RefCell::new(None));
+    let mut session = PrivateI2paConstructionSessionV1::fixture(
+        source,
+        ordinals.into_iter().collect(),
+        I2paLimitsV1::default(),
+        None,
+    );
+    session.terminal = Some(Rc::clone(&terminal));
+    session.acquisition = Some(Probe {
+        scratch_bytes: 0,
+        output: Rc::clone(&output),
+    });
+    let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+        panic!("must reject");
+    };
+    assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+    assert!(matches!(
+        failure.error,
+        I2paErrorV1::ResourceLimitExceeded {
+            resource: "EI24 preparatory scalar storage",
+            ..
+        }
+    ));
+    assert_eq!(
+        failure
+            .source
+            .module()
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .canonical_bytes(),
+        original.canonical_bytes()
+    );
+    assert!(semantic_authority_preserved_for_test(
+        &before,
+        &failure.source
+    ));
+    assert!(output.borrow().is_none());
+    assert!(terminal.borrow().as_ref().unwrap().reconstruction_work > 0);
+}
+
+// Reuse the existing test-only original-source restoration path. This neither
+// validates a topology by type nor substitutes it for fresh CM construction.
+#[cfg(test)]
+fn typed_preserving_original(module: MonoCatModule) -> SemanticallyTypedMonoCatProgram {
+    let original = module.callable_topology.clone();
+    let source = semantically_typed_fixture(module);
+    let (mut raw, structures) = source.open_for_callable_materialization(
+        crate::compiler::callable_materialization::CallableMaterializationAccess::new(),
+    );
+    raw.callable_topology = original;
+    SemanticallyTypedMonoCatProgram::restore_after_private_i2pa(
+        raw,
+        structures,
+        crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),
+    )
+}
+
+#[test]
+fn i2pa_acquisition_actual_selected_direct_shapes() {
+    for (cycle, owners) in [
+        (false, 2),
+        (true, 2),
+        (true, 4),
+        (false, 9),
+        (false, 10),
+        (true, 8),
+        (true, 9),
+    ] {
+        let (module, ordinals) = if cycle {
+            super::super::tests::cyclic_direct_fixture(owners)
+        } else {
+            super::super::tests::acyclic_direct_chain_fixture(owners)
+        };
+        let source = semantically_typed_fixture(module);
+        let before = source.clone();
+        let output = Rc::new(RefCell::new(None));
+        let terminal = Rc::new(RefCell::new(None));
+        let mut session = PrivateI2paConstructionSessionV1::fixture(
+            source,
+            ordinals.into_iter().collect(),
+            I2paLimitsV1::default(),
+            None,
+        );
+        session.terminal = Some(Rc::clone(&terminal));
+        session.acquisition = Some(Probe {
+            scratch_bytes: 4096,
+            output: Rc::clone(&output),
+        });
+        let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("probe must stop before old estimator")
+        };
+        assert_eq!(
+            failure.error,
+            I2paErrorV1::InjectedFailure(I2paFailureStageV1::FrozenSourceDerivation)
+        );
+        assert!(semantic_authority_preserved_for_test(
+            &before,
+            &failure.source
+        ));
+        let n = if cycle { owners } else { owners - 1 };
+        let nodes = owners + n;
+        let scc = if cycle { 1 } else { owners };
+        let source_records = if cycle {
+            7 * owners + 3
+        } else {
+            7 * owners + 1
+        };
+        assert_eq!(
+            *output.borrow(),
+            Some(source_records + 16 + owners + 4 + 3 * owners + 3 * n + nodes + scc)
+        );
+        println!(
+            "EI24_ACQUISITION cycle={cycle} owners={owners} resident_base={} work={}",
+            output.borrow().unwrap(),
+            terminal.borrow().as_ref().unwrap().reconstruction_work
+        );
+    }
+}
+
+#[test]
+fn i2pa_acquisition_different_original_and_projection_tamper() {
+    let (mut module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
+    let (mut other, _) = super::super::tests::cyclic_direct_fixture(4);
+    let original = other.callable_topology.take().unwrap();
+    let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let obs = AuthorityObservationV1::disabled();
+    let mut acquired = acquire(
+        &module,
+        Some(&original),
+        &mode,
+        &obs,
+        Allowance {
+            scratch_bytes: 4096,
+        },
+    )
+    .unwrap();
+    assert_eq!(acquired.resident_base(), Ok(88));
+    acquired.check_extents(&obs).unwrap();
+    acquired.extents.fresh[11] -= 1; // omit one SCC member projection
+    assert_eq!(acquired.check_extents(&obs), Err(Error::ExtentMismatch));
+}
+
+#[test]
+fn i2pa_acquisition_checked_leaf_overflow_and_work_denial() {
+    use crate::pcg::arena::MonoCatGraph;
+    use crate::pcg::ids::CallableEntrySignatureId;
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let mut previous = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(CallableEntrySignatureId::new(99)));
+    for _ in 0..usize::BITS {
+        previous = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                previous, previous
+            ]));
+    }
+    let obs = AuthorityObservationV1::disabled();
+    assert!(matches!(
+        summarize(
+            &module,
+            [previous].into_iter(),
+            &obs,
+            Allowance {
+                scratch_bytes: 16384
+            }
+        ),
+        Err(Error::Arithmetic)
+    ));
+    let meter = Rc::new(RefCell::new(I2paMeterV1::new(I2paLimitsV1 {
+        reconstruction_work: 1,
+        ..I2paLimitsV1::default()
+    })));
+    let census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+    let observed = i2pa_authority_observer(&meter, &census);
+    assert!(matches!(
+        summarize(
+            &module,
+            [previous].into_iter(),
+            &observed,
+            Allowance {
+                scratch_bytes: 16384
+            }
+        ),
+        Err(Error::Observed(_))
+    ));
+    assert_eq!(meter.borrow().snapshot().reconstruction_work, 1);
+    assert_eq!(meter.borrow().snapshot().aggregate_work, 1);
+    assert!(census.borrow().matches(meter.borrow().snapshot()));
+    // A denied precharge is atomic; retrying in the same interval cannot reset
+    // or erase the one earlier successful charge.
+    assert!(matches!(
+        summarize(
+            &module,
+            [previous].into_iter(),
+            &observed,
+            Allowance {
+                scratch_bytes: 16384
+            }
+        ),
+        Err(Error::Observed(_))
+    ));
+    assert_eq!(meter.borrow().snapshot().reconstruction_work, 1);
+    assert_eq!(meter.borrow().snapshot().aggregate_work, 1);
+    assert!(census.borrow().matches(meter.borrow().snapshot()));
+}
+
+#[test]
+fn i2pa_acquisition_rejects_omitted_roots_duplicate_order_and_changed_summary() {
+    use crate::pcg::arena::MonoCatGraph;
+    use crate::pcg::ids::CallableEntrySignatureId;
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let leaf = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(CallableEntrySignatureId::new(
+            9999,
+        )));
+    let product = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![leaf, leaf]));
+    let sum = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Sum(smallvec::smallvec![product, leaf]));
+    let obs = AuthorityObservationV1::disabled();
+    let mut summary = summarize(
+        &module,
+        roots(&module),
+        &obs,
+        Allowance {
+            scratch_bytes: 4096,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        check_summary(&module, roots(&module), &summary, &obs),
+        Ok(3)
+    );
+    summary.values[sum.index()] = 2;
+    assert_eq!(
+        check_summary(&module, roots(&module), &summary, &obs),
+        Err(Error::SummaryMismatch)
+    );
+    summary.values[sum.index()] = 3;
+    summary.order[sum.index()] = leaf.index();
+    assert_eq!(
+        check_summary(&module, roots(&module), &summary, &obs),
+        Err(Error::SummaryMismatch)
+    );
+    summary.order[sum.index()] = usize::MAX;
+    assert_eq!(
+        check_summary(&module, roots(&module), &summary, &obs),
+        Err(Error::MissingObject)
+    );
+    let incomplete = summarize(
+        &module,
+        [leaf].into_iter(),
+        &obs,
+        Allowance {
+            scratch_bytes: 4096,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        check_summary(&module, roots(&module), &incomplete, &obs),
+        Err(Error::SummaryMismatch)
+    );
+    assert_eq!(
+        check_summary(
+            &module,
+            [SemanticObjectId::new(9999)].into_iter(),
+            &incomplete,
+            &obs
+        ),
+        Err(Error::MissingObject)
+    );
+}
+
+#[test]
+fn i2pa_acquisition_actual_empty_split_cycle_and_production_context() {
+    use crate::pcg::arena::MonoCatGraph;
+    // Empty is a real selected source, not a skipped or guessed zero case.
+    let empty = semantically_typed_fixture(MonoCatModule::new(MonoCatGraph::new()));
+    let mut sessions = vec![PrivateI2paConstructionSessionV1::fixture(
+        empty,
+        BTreeMap::new(),
+        I2paLimitsV1::default(),
+        None,
+    )];
+    let (mut split, ordinals) = super::super::tests::cyclic_direct_fixture(4);
+    for (owner, definition) in split.definitions.iter() {
+        let MonoCatNode::CatApplyStatic { callee, .. } = &mut split.graph.nodes[definition.root]
+        else {
+            panic!("direct shape")
+        };
+        *callee = DefId::new(owner.index() ^ 1);
+    }
+    sessions.push(PrivateI2paConstructionSessionV1::fixture(
+        semantically_typed_fixture(split),
+        ordinals.into_iter().collect(),
+        I2paLimitsV1::default(),
+        None,
+    ));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tools/tests/semantic_boundary/textual_source_scalar.loom");
+    let context = crate::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+        vec!["LoomRegression".into()],
+        vec!["Main".into()],
+        Vec::new(),
+    )
+    .unwrap();
+    let parsed = crate::compiler::linker::Linker::new()
+        .link_unclassified_with_source_identity(path.to_str().unwrap(), context)
+        .unwrap();
+    let typed = crate::compiler::semantic_signature::derive(
+        crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(parsed).unwrap(),
+    )
+    .unwrap();
+    assert!(typed.module().has_source_declaration_authority());
+    let obs = AuthorityObservationV1::disabled();
+    let (_, context, ordinals) =
+        query_source(typed.module(), &PrivateI2paSourceModeV1::Production, &obs).unwrap();
+    assert_eq!(context, Some([0, 1]));
+    assert_eq!(ordinals, 0);
+    sessions.push(PrivateI2paConstructionSessionV1::new(typed));
+    for (name, mut session) in ["empty", "two-two-cycles", "production-scalar"]
+        .into_iter()
+        .zip(sessions)
+    {
+        let before = session.source.clone();
+        let output = Rc::new(RefCell::new(None));
+        session.acquisition = Some(Probe {
+            scratch_bytes: 16384,
+            output: Rc::clone(&output),
+        });
+        let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("probe must not authorize construction")
+        };
+        assert_eq!(
+            failure.error,
+            I2paErrorV1::InjectedFailure(I2paFailureStageV1::FrozenSourceDerivation),
+            "{name}"
+        );
+        assert!(
+            semantic_authority_preserved_for_test(&before, &failure.source),
+            "{name}"
+        );
+        let resident_base = output.borrow().unwrap();
+        assert!(resident_base >= 16, "{name}");
+        println!("EI24_ACQUISITION shape={name} resident_base={resident_base}");
+    }
+}

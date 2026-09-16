@@ -1,5 +1,12 @@
 # Lightweight delegation metrics
 
+**Collection paused by owner direction (2026-09-15).** Do not create scores,
+attempt/telemetry records, automatic analyses or backlog backfills until explicitly
+resumed. Keep the existing tools and evidence for requested historical analysis.
+The [observations guide](LOOM_DELEGATION_OBSERVATIONS.md#status-scoring-paused-owner-direction-2026-09-15)
+defines the pause; ordinary artifact checks and compiler gates are unaffected.
+The collection workflow below is dormant, not an instruction to resume it.
+
 Use a small local evidence system, not a single “agent quality” number. Keep the
 subagent-only append-only event log and explicit rubric versions. Primary-agent
 failures, grades, model/effort and attempts are outside this metrics dataset.

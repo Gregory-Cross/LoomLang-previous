@@ -23,6 +23,28 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod usage_linearity_handoff_v5;
 
+// Test-only projection; absent from normal library builds.
+#[cfg(test)]
+pub(crate) fn review_probe_logical_parameters(
+    module: &MonoCatModule,
+    definition: DefId,
+) -> Result<Vec<crate::pcg::ids::SemanticObjectId>, String> {
+    usage_linearity_handoff_v5::review_probe_logical_parameters(module, definition)
+}
+
+#[cfg(test)]
+pub(crate) fn review_probe_initializer_entry_predecessors(
+    module: &MonoCatModule,
+    initializer: DefId,
+    helper: Option<DefId>,
+) -> Result<(), String> {
+    usage_linearity_handoff_v5::review_probe_initializer_entry_predecessors(
+        module,
+        initializer,
+        helper,
+    )
+}
+
 #[cfg(test)]
 pub(crate) fn validate_private_v5_usage_authority_shadow(
     program: &CallableMaterializedMonoCatProgram,

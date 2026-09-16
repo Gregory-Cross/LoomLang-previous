@@ -244,3 +244,61 @@ negative sortedness annotation as permission to return 0.
 The [research experiment](../../../../research/recovery/consumer-relative-abstractions-and-plans.md#3-discover-a-compositional-representation-not-just-an-operator-name)
 explores discovery and cost comparisons. This walkthrough is documentary, not
 an executed update, a selected public interface or new compiler support.
+
+## 7. Retain alternative evidence without making truth mutable
+
+The September 12 Draft10 continuation supplies RC-506: a small portfolio for one
+exact claim can retain accepted supports with different availability and cost.
+Suppose e1 uses premise a, while e2 uses b and c. Losing access to a does not
+falsify the proposition; e2 may still support a fresh request if its claim,
+interpretation, method and assumptions meet that consumer's policy. A policy
+excluding c cannot be widened because e2 is convenient, and a proof about another
+model is ineligible despite an equal printed conclusion.
+
+Retained bytes, retrieval delay, checking work and resilience to unavailable
+sources need not have one best representative. Compare a declared objective or
+retain selected nondominated alternatives; shared preparation prevents blindly
+adding per-proof costs. Keep evidence and its support immutable, while recording
+current availability and the request separately. Ordinary finite derivation DAGs
+need grounded support: `p because q; q because p` supplies none. A separately
+checked cyclic proof system with a progress condition would be a different method.
+
+RC-503 offers a related but distinct operation: replacing evidence for the same
+fixed claim. A candidate is independently rechecked, or an admitted transform
+rule establishes it compositionally when the policy allows. This does not waive
+the retained whole-obligation or fresh-reconstruction requirements. Optional
+simplification keeps already accepted evidence usable until a replacement is
+accepted; search failure loses the hoped-for improvement, not the original fact.
+A dependency index remains an auxiliary query product, not replacement evidence.
+
+Disposable cache state also differs from the sole unpublished copy of a newly
+established result. Its retention/publication policy must account for loss of
+future access. A checked conclusion may survive a cold proof body only under
+the particular consumer's admission policy. No universal truth database, fourth
+graph tier or mandatory proof reload follows from this example.
+
+## 8. Know when a finite grouping is strong enough
+
+RC-505 supplies a bounded exact alternative to empirical similarity: on a closed
+finite deterministic machine, partition states by observations and refine until
+every action sends class members into the same successor class. Independently
+check the complete state/action table and its selected observations. Induction
+over action words justifies future observation equality; grouping by today's
+output alone does not. The [complete four-state example](../../../../research/recovery/lean-import-and-memory-contracts.md#representation-relations)
+rejects an initially plausible grouping and a changed-transition reuse.
+Failure, enabled actions, termination and resource observations need explicit
+modeling when required. An exploration timeout cannot supply a finite subject.
+The quotient identifier is local to the exact machine, not an algorithm hash.
+
+The same source-specific discipline applies to a resource certificate. For the
+particular copy-left union account, `ΔM=|A|+|B\A|=|A∪B|` and `ΔU=|B|`, so
+`ΔU≤ΔM`, including duplicate-free successful right-input prefixes. Starting
+from zero, cumulative no-refund charging and immediate failure propagation
+can then establish that
+a larger U ceiling cannot reject first while the smaller M ceiling is satisfied.
+Mutating and reusing a left set without charging its copy breaks that argument:
+duplicate-only unions can add attempts but no memberships. This conditional
+mathematical example is not a current source audit, a new budget policy, or a
+waiver of injected-guard, matrix or reconstruction checks. A useful certificate
+answers a selected question under an exact construction, not every question
+about the mathematical set union.

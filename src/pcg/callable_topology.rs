@@ -83,6 +83,14 @@ impl StructuralOccurrenceIndex {
     pub fn at(&self, owner: DefId, node: MonoCatId) -> Option<&StructuralOccurrenceSet> {
         self.by_node.get(&(owner, node))
     }
+
+    /// EI25 borrows definition-relative occurrence lists; it must count each
+    /// path, not merely each key. No identities or paths are copied here.
+    pub(crate) fn acquisition_rows(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (&(DefId, MonoCatId), &StructuralOccurrenceSet)> {
+        self.by_node.iter()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -264,6 +272,111 @@ pub struct CallableTopology {
 }
 
 impl CallableTopology {
+    /// Private reservation borrowed extent query. q,d,p,k,c,i,v,w,s,h,a,m,j,z,
+    /// structural occurrence-list entries, structural by-node keys. Scalar path
+    /// components are an explicit conservative allowance, not canonical records.
+    /// Every inspected slot/path is authorized before reading; no topology clone.
+    pub(crate) fn acquisition_extents<E>(
+        &self,
+        reverse: bool,
+        charge: &mut impl FnMut(usize) -> Result<(), E>,
+        overflow: impl Fn() -> E,
+    ) -> Result<[usize; 16], E> {
+        // Exhaustive owning-field classification: a schema addition requires
+        // an explicit accounting decision. This is a tripwire, not a proof of
+        // the decisions or an independent second census.
+        let Self {
+            protocol_requirements: _,           // q
+            canonical_definition_identities: _, // d
+            canonical_protocol_identities: _,   // p
+            constructions: _,                   // k plus captures h
+            call_sites: _,                      // c plus ordinary candidate slots a
+            iterations: _,                      // i
+            traversal_invocations: _,           // 2v plus traversal candidate slots a
+            values: _,                          // w
+            recursion_sccs: _,                  // s plus member slots m
+            scc_by_definition: _,               // j, occupied slots only
+            construction_by_site: _,            // j
+            call_by_site: _,                    // j
+            iteration_by_site: _,               // j
+            structural_occurrences: _,          // second aggregate, j and conservative z
+            canonical_bytes: _,                 // bytes, not typed logical authority records
+            fingerprint: _,                     // scalar embedded hint, not another record
+        } = self;
+        let mut out = [0usize; 16];
+        macro_rules! add {
+            ($slot:expr, $value:expr) => {
+                out[$slot] = out[$slot].checked_add($value).ok_or_else(&overflow)?;
+            };
+        }
+        macro_rules! slots {
+            ($iter:expr, $slot:expr) => {
+                if reverse {
+                    for (_, value) in $iter.rev() {
+                        charge(1)?;
+                        add!($slot, usize::from(value.is_some()));
+                    }
+                } else {
+                    for (_, value) in $iter {
+                        charge(1)?;
+                        add!($slot, usize::from(value.is_some()));
+                    }
+                }
+            };
+        }
+        charge(1)?;
+        slots!(self.protocol_requirements.iter(), 0);
+        slots!(self.canonical_definition_identities.iter(), 1);
+        slots!(self.canonical_protocol_identities.iter(), 2);
+        slots!(self.scc_by_definition.iter(), 12);
+        out[3] = self.constructions.len();
+        out[4] = self.call_sites.len();
+        out[5] = self.iterations.len();
+        out[6] = self.traversal_invocations.len();
+        out[7] = self.values.len();
+        out[8] = self.recursion_sccs.len();
+        add!(12, self.construction_by_site.len());
+        add!(12, self.call_by_site.len());
+        add!(12, self.iteration_by_site.len());
+        add!(12, self.structural_occurrences.by_node.len());
+        out[15] = self.structural_occurrences.by_node.len();
+        // These folds inspect different stored populations; neither relies on
+        // source correspondence of an arbitrary separately retained topology.
+        for (_, record) in self.constructions.iter() {
+            charge(1)?;
+            add!(9, record.ordered_logical_captures.len());
+        }
+        for (_, record) in self.call_sites.iter() {
+            charge(1)?;
+            if let CallableEdge::Indirect {
+                closed_candidates: Some(values),
+                ..
+            } = &record.edge
+            {
+                add!(10, values.len());
+            }
+        }
+        for record in &self.traversal_invocations {
+            charge(1)?;
+            if let CallableCandidateKnowledge::Closed { candidates } = &record.candidates {
+                add!(10, candidates.len());
+            }
+        }
+        for (_, record) in self.recursion_sccs.iter() {
+            charge(1)?;
+            add!(11, record.members.len());
+        }
+        for paths in self.structural_occurrences.by_node.values() {
+            charge(1)?;
+            add!(14, paths.len());
+            for path in paths.iter() {
+                charge(1)?;
+                add!(13, path.len());
+            }
+        }
+        Ok(out)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         protocol_requirements: SecondaryMap<

@@ -1,0 +1,508 @@
+//! Selected private baseline acquisition and reservation (EI32/EI33).
+//! This does not publish a production V5 caller or add a constructor limit.
+use super::*;
+
+#[path = "i2p_reservation_catalogue.rs"]
+mod catalogue;
+#[path = "i2p_reservation_interval.rs"]
+mod reservation_interval;
+
+/// Historical formula control only; no prepare route calls this estimator.
+#[cfg(test)]
+pub(in super::super) fn legacy_reservation(source_records: usize) -> Result<usize, I2paErrorV1> {
+    let first = predecessor_stage_peak_upper_bound(source_records)?;
+    let second = independently_reconstruct_predecessor_stage_peak(source_records)?;
+    if first != second {
+        return Err(I2paErrorV1::ReadinessMismatch);
+    }
+    Ok(first)
+}
+
+/// Scalar selection only. The allocating registry is materialized at the
+/// existing D entry, not retained alongside acquisition or F's inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in super::super) struct Baseline {
+    direct: [DirectProducerSpecV1; 4],
+    adapters: usize,
+    matching: u32,
+    eligibility: EligibilitySpecV1,
+    limits: I2bDTopologyLimits,
+}
+
+impl Default for Baseline {
+    fn default() -> Self {
+        Self {
+            direct: [
+                DirectProducerSpecV1 {
+                    class: DirectRuleClassV1::StaticDefinitionApplication,
+                    stable_seed: 1,
+                },
+                DirectProducerSpecV1 {
+                    class: DirectRuleClassV1::TailDefinitionApplication,
+                    stable_seed: 2,
+                },
+                DirectProducerSpecV1 {
+                    class: DirectRuleClassV1::TailSelfRecurrence,
+                    stable_seed: 3,
+                },
+                DirectProducerSpecV1 {
+                    class: DirectRuleClassV1::CurrentClosureInvocation,
+                    stable_seed: 4,
+                },
+            ],
+            adapters: 0,
+            matching: 1,
+            eligibility: EligibilitySpecV1 {
+                policy_version: 1,
+                blocker_profile_version: 1,
+                block_rule_unavailable: true,
+                block_no_common: true,
+                block_unsupported: true,
+                block_unadmitted_open: true,
+            },
+            limits: I2bDTopologyLimits::default(),
+        }
+    }
+}
+
+impl Baseline {
+    fn check(&self, observer: &AuthorityObservationV1) -> Result<(), I2paErrorV1> {
+        observer
+            .charge(AuthorityWorkV1::Operation, 1)
+            .map_err(|e| observed_i2pa_error(observer, e.into()))?;
+        // Exact field equality (including every family-work lane), not entry
+        // count equality. Baseline and caller-selected P limits are separate.
+        if self != &Self::default() {
+            return Err(I2paErrorV1::AcquisitionCandidate(
+                FailureKind::ProfileMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    fn registry(&self) -> RegistrySpecV1 {
+        RegistrySpecV1 {
+            direct_producers: Box::new(self.direct),
+            adapter_producers: Box::new([]),
+            matching_semantics_version: self.matching,
+        }
+    }
+}
+
+/// Fixed requested-payload acquisition policy, distinct from P/D limits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in super::super) struct EntryV1 {
+    base: Baseline,
+    initializer_producers: [InitializerProducerSpecV1; 3],
+    initializer_matching: u32,
+    eligibility: EligibilitySpecV1,
+}
+
+impl Default for EntryV1 {
+    fn default() -> Self {
+        Self {
+            base: Baseline::default(),
+            initializer_producers: [
+                InitializerProducerSpecV1 {
+                    class: InitializerRuleClassV1::Static,
+                    stable_seed: 1,
+                },
+                InitializerProducerSpecV1 {
+                    class: InitializerRuleClassV1::TailDefinition,
+                    stable_seed: 1,
+                },
+                InitializerProducerSpecV1 {
+                    class: InitializerRuleClassV1::SelfTail,
+                    stable_seed: 1,
+                },
+            ],
+            initializer_matching: 1,
+            eligibility: EligibilitySpecV1 {
+                policy_version: 1,
+                blocker_profile_version: 2,
+                block_rule_unavailable: true,
+                block_no_common: true,
+                block_unsupported: true,
+                block_unadmitted_open: true,
+            },
+        }
+    }
+}
+
+impl EntryV1 {
+    fn check(&self, observer: &AuthorityObservationV1) -> Result<(), I2paErrorV1> {
+        observer
+            .charge(AuthorityWorkV1::Operation, 1)
+            .map_err(|e| observed_i2pa_error(observer, e.into()))?;
+        // Includes B0's exact fields/limits, each initializer class/seed and
+        // matching field, and every selected eligibility field. Counts alone
+        // never establish applicability to the Entry interval derivation.
+        if self != &Self::default() {
+            return Err(I2paErrorV1::AcquisitionCandidate(
+                FailureKind::ProfileMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    fn initializer_registry(&self) -> InitializerRegistrySpecV1 {
+        InitializerRegistrySpecV1 {
+            producers: Box::new(self.initializer_producers),
+            matching_semantics_version: self.initializer_matching,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in super::super) enum SelectedProfile {
+    Baseline(Baseline),
+    EntryV1(EntryV1),
+}
+
+impl Default for SelectedProfile {
+    fn default() -> Self {
+        Self::Baseline(Baseline::default())
+    }
+}
+
+impl SelectedProfile {
+    pub(in super::super) fn entry() -> Self {
+        Self::EntryV1(EntryV1::default())
+    }
+
+    pub(in super::super) fn mode(&self) -> EntryDerivationModeV1 {
+        match self {
+            Self::Baseline(_) => EntryDerivationModeV1::Baseline,
+            Self::EntryV1(_) => EntryDerivationModeV1::EntryV1,
+        }
+    }
+
+    fn check(&self, observer: &AuthorityObservationV1) -> Result<(), I2paErrorV1> {
+        match self {
+            Self::Baseline(value) => value.check(observer),
+            Self::EntryV1(value) => value.check(observer),
+        }
+    }
+
+    fn base(&self) -> &Baseline {
+        match self {
+            Self::Baseline(value) => value,
+            Self::EntryV1(value) => &value.base,
+        }
+    }
+
+    fn registry(&self) -> RegistrySpecV1 {
+        self.base().registry()
+    }
+
+    fn initializer_registry(&self) -> Option<InitializerRegistrySpecV1> {
+        match self {
+            Self::Baseline(_) => None,
+            Self::EntryV1(value) => Some(value.initializer_registry()),
+        }
+    }
+
+    fn eligibility(&self) -> &EligibilitySpecV1 {
+        match self {
+            Self::Baseline(value) => &value.eligibility,
+            Self::EntryV1(value) => &value.eligibility,
+        }
+    }
+
+    fn limits(&self) -> I2bDTopologyLimits {
+        self.base().limits
+    }
+}
+
+pub(in super::super) struct Policy {
+    profile: SelectedProfile,
+    selected_mode: EntryDerivationModeV1,
+    scratch_bytes: usize,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            profile: SelectedProfile::default(),
+            selected_mode: EntryDerivationModeV1::Baseline,
+            scratch_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Policy {
+    pub(in super::super) fn for_test(
+        options: &Options,
+        selected_mode: EntryDerivationModeV1,
+    ) -> Self {
+        Self {
+            profile: options.profile.clone(),
+            selected_mode,
+            scratch_bytes: options.scratch_bytes,
+        }
+    }
+}
+
+impl Policy {
+    pub(in super::super) fn selected(profile: SelectedProfile) -> Self {
+        Self {
+            selected_mode: profile.mode(),
+            profile,
+            scratch_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in super::super) enum Mutation {
+    #[default]
+    None,
+    /// Deliberately corrupt an acquired keyed row before its source check.
+    WrongAssociation,
+    DuplicateDirectForward,
+    DuplicateUseForward,
+    /// Numeric evaluation exists, but required final checking must still fail.
+    LateCheck,
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug, Default)]
+pub(in super::super) struct Trace {
+    pub(in super::super) computed: Option<usize>,
+    pub(in super::super) checked: bool,
+    pub(in super::super) authorizer_operand: Option<usize>,
+    pub(in super::super) protected_entered: bool,
+    pub(in super::super) frozen_inputs_derived: bool,
+    pub(in super::super) frozen_inputs_validated: bool,
+    pub(in super::super) prospective_derived: bool,
+    pub(in super::super) derive_profile: Option<SelectedProfile>,
+    pub(in super::super) post_d_operand: Option<usize>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(in super::super) struct Options {
+    pub(in super::super) profile: SelectedProfile,
+    pub(in super::super) scratch_bytes: usize,
+    pub(in super::super) mutation: Mutation,
+    pub(in super::super) trace: Rc<RefCell<Trace>>,
+}
+
+#[cfg(test)]
+impl Default for Options {
+    fn default() -> Self {
+        let policy = Policy::default();
+        Self {
+            profile: policy.profile,
+            // Same fixed policy as ordinary private entry. These test-only
+            // controls can vary it without selecting another prepare route.
+            scratch_bytes: policy.scratch_bytes,
+            mutation: Mutation::None,
+            trace: Rc::new(RefCell::new(Trace::default())),
+        }
+    }
+}
+
+/// No public constructor; only completed acquisition can produce this value.
+/// The original/fresh/source-mode/profile borrows preserve the exact subject
+/// until the real constructors consume it. No acquisition tables survive.
+pub(in super::super) struct CheckedReservation<'a> {
+    module: &'a MonoCatModule,
+    _original: Option<&'a CallableTopology>,
+    _mode: &'a PrivateI2paSourceModeV1,
+    profile: &'a SelectedProfile,
+    value: usize,
+    #[cfg(test)]
+    trace: &'a Rc<RefCell<Trace>>,
+}
+
+fn error(error: Error, scratch_bytes: usize) -> I2paErrorV1 {
+    let kind = match error {
+        Error::Observed(error) => return error,
+        Error::ScratchAllowance => {
+            return I2paErrorV1::ResourceLimitExceeded {
+                resource: "EI25 preparatory scalar storage",
+                limit: scratch_bytes,
+            };
+        }
+        Error::Arithmetic => FailureKind::ArithmeticUnavailable,
+        Error::AllocationInterrupted => FailureKind::AllocationInterrupted,
+        Error::MissingObject => FailureKind::MissingObject,
+        Error::Cycle => FailureKind::ConsultedCycle,
+        Error::SummaryMismatch => FailureKind::SummaryMismatch,
+        Error::ExtentMismatch => FailureKind::ExtentMismatch,
+    };
+    I2paErrorV1::AcquisitionCandidate(kind)
+}
+
+/// Separate diagnostic invocation, not called by the selected prepare
+/// branch. All source copies and JSON are dropped before real preparation.
+#[cfg(test)]
+pub(in super::super) fn export_oracle_before_prepare(
+    source: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+) -> usize {
+    let mut module = source.clone();
+    let original = module.callable_topology.take();
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let observer = AuthorityObservationV1::disabled();
+    let allowance = Allowance {
+        scratch_bytes: Options::default().scratch_bytes,
+    };
+    let acquired = acquire(&module, original.as_ref(), mode, &observer, allowance).unwrap();
+    let catalogue = catalogue::read_checked(&acquired, &observer, allowance).unwrap();
+    let evaluated = catalogue.evaluate(&observer, allowance).unwrap();
+    println!("EI25_ORACLE {}", catalogue.oracle_json(&evaluated).unwrap());
+    usize::try_from(catalogue::Catalogue::reservation_value(&evaluated).unwrap()).unwrap()
+}
+
+pub(in super::super) fn acquire_checked<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    policy: &'a Policy,
+    #[cfg(test)] options: &'a Options,
+) -> Result<CheckedReservation<'a>, I2paErrorV1> {
+    policy.profile.check(observer)?;
+    observer
+        .charge(AuthorityWorkV1::Operation, 1)
+        .map_err(|e| observed_i2pa_error(observer, e.into()))?;
+    if policy.profile.mode() != policy.selected_mode {
+        return Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ProfileMismatch,
+        ));
+    }
+    let allowance = Allowance {
+        scratch_bytes: policy.scratch_bytes,
+    };
+    let result = (|| {
+        let acquired = acquire(module, original, mode, observer, allowance)?;
+        #[cfg(test)]
+        let mut acquired = acquired;
+        // The checked leaf table was released by acquire. Only its scalar
+        // maximum overlaps the following source catalogues.
+        let catalogue = catalogue::read_unchecked(&acquired, observer, allowance)?;
+        #[cfg(test)]
+        let mut catalogue = catalogue;
+        #[cfg(test)]
+        if options.mutation == Mutation::WrongAssociation
+            && !catalogue.swap_origin_catalogues_for_test(DefId::new(0), DefId::new(1))
+        {
+            return Err(Error::ExtentMismatch);
+        }
+        #[cfg(test)]
+        if matches!(
+            options.mutation,
+            Mutation::DuplicateDirectForward | Mutation::DuplicateUseForward
+        ) && !catalogue
+            .duplicate_forward_row_for_test(options.mutation == Mutation::DuplicateDirectForward)
+        {
+            return Err(Error::ExtentMismatch);
+        }
+        let evaluated = catalogue.evaluate_selected(policy.profile.mode(), observer, allowance)?;
+        operation(observer, evaluated.named_values().len())?;
+        let value = usize::try_from(catalogue::Catalogue::reservation_value(&evaluated)?)
+            .map_err(|_| Error::Arithmetic)?;
+        #[cfg(test)]
+        {
+            options.trace.borrow_mut().computed = Some(value);
+        }
+        // Sequential peaks: evaluator output dies before the reverse source
+        // checker allocates. No large evaluation/catalogue product crosses F.
+        drop(evaluated);
+        #[cfg(test)]
+        if options.mutation == Mutation::LateCheck {
+            acquired.extents.fresh[11] = add(acquired.extents.fresh[11], 1)?;
+        }
+        catalogue::check(&catalogue, &acquired, observer, allowance)?;
+        drop(catalogue);
+        #[cfg(test)]
+        {
+            options.trace.borrow_mut().checked = true;
+        }
+        Ok(value)
+    })();
+    let value = result.map_err(|e| error(e, policy.scratch_bytes))?;
+    Ok(CheckedReservation {
+        module,
+        _original: original,
+        _mode: mode,
+        profile: &policy.profile,
+        value,
+        #[cfg(test)]
+        trace: &options.trace,
+    })
+}
+
+impl CheckedReservation<'_> {
+    pub(in super::super) fn mode(&self) -> EntryDerivationModeV1 {
+        self.profile.mode()
+    }
+
+    pub(in super::super) fn value(&self) -> usize {
+        self.value
+    }
+
+    pub(in super::super) fn derive(
+        &self,
+        inputs: &FrozenI2paSourceInputsV1,
+        observer: &AuthorityObservationV1,
+    ) -> Result<PrivateProspectiveCallableTopologyV5Outcome, I2bDTopologyError> {
+        #[cfg(test)]
+        {
+            self.trace.borrow_mut().derive_profile = Some(self.profile.clone());
+        }
+        // Identical wrapper charge and real D implementation. The selected
+        // descriptor supplies both the theorem assumptions and this registry.
+        observer.charge(AuthorityWorkV1::Operation, 1)?;
+        derive_with_order_selected_observed(
+            self.profile.mode(),
+            self.profile.initializer_registry().as_ref(),
+            self.module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            &inputs.meets,
+            &self.profile.registry(),
+            self.profile.eligibility(),
+            self.profile.limits(),
+            TraversalOrder::Forward,
+            true,
+            observer,
+        )
+    }
+}
+
+#[test]
+fn i2pa_complete_baseline_matches_existing_profile_and_rejects_same_size_changes() {
+    let baseline = Baseline::default();
+    assert_eq!(baseline.registry(), RegistrySpecV1::default());
+    assert_eq!(baseline.eligibility, EligibilitySpecV1::default());
+    let observer = AuthorityObservationV1::disabled();
+    assert!(baseline.check(&observer).is_ok());
+    let mut changed = baseline.clone();
+    changed.direct[0].stable_seed += 1;
+    assert_eq!(
+        changed.check(&observer),
+        Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ProfileMismatch
+        ))
+    );
+    changed = baseline.clone();
+    changed.direct.swap(0, 1);
+    assert!(changed.check(&observer).is_err());
+    changed = baseline.clone();
+    changed.eligibility.block_unadmitted_open = false;
+    assert!(changed.check(&observer).is_err());
+    changed = baseline;
+    changed.limits.aggregate_work -= 1;
+    assert!(changed.check(&observer).is_err());
+}
+
+#[cfg(test)]
+#[path = "i2p_complete_reservation_tests.rs"]
+mod tests;
