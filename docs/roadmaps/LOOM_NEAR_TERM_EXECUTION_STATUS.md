@@ -1,6 +1,6 @@
 # Loom implementation roadmap — current working plan
 
-Updated 2026-09-16 for `Loom-release-repair`. Exact implementation subjects and
+Updated 2026-09-20 for `Loom-release-repair`. Exact implementation subjects and
 execution evidence live in the named audit receipts; Git HEAD alone is not a
 complete source identity. This page does not predict a later checkpoint hash.
 
@@ -22,13 +22,60 @@ complete a gate.
 | W1-SIG/Q2 → W1-CM → W1-EA | Original production-V4 CM completion remains owner-accepted. [EI22 W1-EA completion is now owner-selected and recorded](../audits/LOOM_EI22_CALLER_AND_EA_DISPOSITION.md#owner-completion-recorded-with-ei33), on its exact reviewed source/procedure/result | Preserve legacy exit 1/checkpoint whitespace exit 2 as separately accepted nonzero dispositions; reuse the [single EA/I3 consumption map](../audits/LOOM_EI20_EA_I3_CONSUMPTION_MAP.md) and assess later-source applicability where needed | No owner act or repeated review remains pending for EI22 itself. Neither acceptance nor its full matrix transfers automatically to newer source, capacity or cutover |
 | Capacity disposition | Owner selected the reviewed finite private-entry corpus under all sixteen unchanged constructor limits | Apply the [bound selection](../audits/LOOM_INDEX_CAPACITY_ATTRIBUTION_2026-09-12.md#owner-selected-private-entry-corpus), retain unresolved source cases, and pin each relying slice's exact coverage | Entry selection is not completed V5-to-EA capacity acceptance. Admission brackets are source-bound observations, not permanent failure requirements; physical/public/cold bounds remain separate |
 | Foundation source preparation | FND-SOURCE-01 through [EI18](../audits/LOOM_EI18_OWNERSHIP_AND_RETAINED_AUDIT.md): ten actual-source/public-API tests, including repeated success/rejection/success and same-callable carrier distinctions; all ten rerun in EI20 | Retain complete EA payload/census continuity and exact LIR/backend/JIT cutoff checks; replace stop expectations only when the genuine next production transition is implemented | Preparatory coverage, not W1-EA acceptance, completed execution or permission to bypass UsageLinearity |
-| P/D baseline and Entry successor | [EI33's installation is accepted](../audits/LOOM_EI33_BASELINE_RESERVATION_INSTALLATION.md) on its exact subject. [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) implements the selected private EntryV1 profile/consumer/resource successor: three source cases prepare; two expose a later A ordinary closure-body flow blocker | Review the Entry patch and its exact bound/verification evidence. Then address checked closure-body/capture flow authority separately; do not conflate invocation domain with helper-body input | EI35 implementation is not acceptance. Fixed 8 MiB acquisition and all sixteen constructor limits remain; no completed V5-to-EA capacity or public V5/UsageLinearity cutover |
-| Bounded verification portfolio | EI33 and EI31 receipts remain historical at their accepted scopes; EI35 carries its own selected controls, fixed eight-source census and final owning-profile receipts | Review the actual EI35 command outcomes and nonzero dispositions; do not transfer precursor or baseline passes to changed source. Chain 14/15 and cycle 13/14 remain observations, not required maxima | Manual/benchmark ignores and legacy manifest/HEAD whitespace exits 1/2 remain explicit, not passes or new waivers. No new Kani/Verus or physical-performance claim. Admission, lifecycle census, scratch payload and byte/work counters remain different measures |
+| P/D baseline and finite private I3-A | [EI40 is accepted](../audits/LOOM_EI40_CHECKED_D_RESULT_HANDOFF.md); byte denial closes at complete sealed Blocked. [EI41 readiness is closed](../audits/LOOM_EI41_PRIVATE_ENTRY_READINESS.md). [EI44 is accepted](../audits/LOOM_EI44_ROOT_ACCOUNTING_AND_CUSTODY.md) on inventory `9cfd05eb5c62e5d35fa55eece282d1d7843929080ff2fbe3a89d7b24f59cdcf5`, resolving both EI43 holds | Preserve accepted root accounting, inherited tuple-to-identity custody and fresh V3 checks; consume real valid candidates through this interface for private I3-B | [EI54's explicit owning lifecycle disposition](../audits/LOOM_EI54_PRIVATE_I3B_LIFECYCLE_DISPOSITION.md) moves the incomplete large-route prerequisite to I3-E. Finite acceptance is still not unqualified I3-A completion, Open admission or completed capacity |
+| Private I3-B — source review and retained coverage hold | [EI58 connects and verifies EA-3D controls and conservative production V1 endpoints](../audits/LOOM_EI58_CONTROL_AND_ENDPOINT_INTERPRETATION.md) on the owning P / I3-A / EA-2 chain. Exact control equations, dual completeness requirements, occurrence/outcome facts, actual-use reconstruction and spent-account recovery are retained | Review the connected admitted-source implementation. Retain the actual two-candidate `ClosedUseNoCommonProtocol` hold: owner-bound parameter profiles differ under the existing exact meet. A separate compatibility-contract decision is needed for that positive end-to-end discriminator; shared-kernel evidence does not replace it | Stop before I3-C / EA-4. No unqualified I3-B completion, positive production endpoint witnesses, Open admission or public cutover. EI53 and both real large routes remain open and required before I3-E |
+| Large I3 helper lifecycle | [EI46 accepted](../audits/LOOM_EI46_I3_LOCAL_RECORD_SORTING.md) on inventory `6591c57044e99bed900a01c7ef777681db28f4faeb42ca1dca10588f420b4159`; both original 16,384 helpers complete A/I, exact late rejection and cleanup on 512 KiB under unchanged limits | Sorting hold closed; preserve whole-record association, denial custody and guarded workspace | Helper success is not real P admission or a whole-route completion waiver. Added workspace may reject lowered-storage settings formerly admitted by heapsort. Private B permission comes from EI54, not helper success |
+| Real large-source P admission — separate scalability workstream | [EI49 accepted](../audits/LOOM_EI49_CHECKED_DECLARATION_LOOKUP.md) on inventory `1d989326e9a88d53b0fb2970d0595c9ae31c26a261a42c3e03cf679d18d5f476`; lookup closed. EI53's expanded representation/resource work remains unfinished | Preserve [EI53's projection-table contract](../audits/LOOM_EI53_PROJECTION_TABLE_CONTRACT.md) and outstanding production mapping, closure, complete accounting and pre-F reservation screen. Resume separately without changing the private B predecessor concurrently | Both unchanged real 16,384-owner routes remain incomplete and required before I3-E; F has not returned and D/P/I3 are unreached there. No quota/session-policy change, reduced source or capacity acceptance; no longer an automatic private B stop |
+| Bounded verification portfolio | [EI58](../audits/LOOM_EI58_CONTROL_AND_ENDPOINT_INTERPRETATION.md): 1,660 default / 2,075 all-feature passes, including eleven new tests and eleven all-feature doctests. Exact source and overlapping selections are separately bound | Preserve tested executable bytes across the final documentary update and verify the review archive. The failed opt0 512 KiB probe remains a nonpass; successful opt1 matrices do not establish general opt0 stack safety | Legacy manifest exit 1 and HEAD-whitespace exit 2 remain nonpasses. No new Kani/Verus or physical-performance claim. Large whole routes, manual optimizer benchmark and positive distinct-owner two-candidate endpoint coverage remain uncompleted |
 
 The registered join is `R1-CLOSE + W1-EA + applicable A0-CAPACITY` before the
 separately authorized `W1-CM-V5` cutover. CM's own completion remains a real
 boundary on that path. A missing compatibility check blocks claims that require
 it, not every unrelated task.
+
+EI49 establishes B's sorted-unique declaration premise once per invocation,
+then uses fallible complete-byte search without changing owner/protocol meaning.
+The source-read ceiling is no longer the observed large-route refusal: both
+sources now stop at canonical output, with exact restoration. Keep the precise
+source-bound endpoint; a later denial is not a completed lifecycle.
+
+[EI54's dated lifecycle disposition](../audits/LOOM_EI54_PRIVATE_I3B_LIFECYCLE_DISPOSITION.md)
+now separates private downstream progress from full-scale migration readiness.
+The next active consumer work is private I3-B. The representation investigation
+below remains valid, but completing it is no longer an unconditional prerequisite
+to that finite private work. No prediction that the next EI checkpoint finishes
+the representation change or achieves Foundation release follows.
+
+The [canonical materialization assessment](../audits/LOOM_EI49_CANONICAL_MATERIALIZATION_ASSESSMENT.md)
+rules out not only isolated sorting-copy deletion but also the assessed
+collision-sharing/borrowed-sorting/streamed-shadow-validation combination as a
+complete capacity repair: unchanged B writes leave a selected conditional floor
+of 186,319,802. EI49's source-bound acceptance closes the lookup task, not this
+capacity hold. [EI50](../audits/LOOM_EI50_I1_B_MATERIALIZATION_SUCCESSOR_PROPOSAL.md)
+now specifies a single-emission I1/B candidate including B's two distinct copy
+remedies and full nonmaterializing root checks. Even after generously removing
+all ordinary typed clones, two fresh flat shadow/B constructions retain a
+selected 137,855,492 output subtotal, exceeding 134,217,728 before D/P.
+The later EI50 review also establishes that the cycle's repeated full SCC index
+cannot satisfy the unchanged expanded-length limits and that old fresh minting
+exceeds the source-read limit before D/P. [EI51](../audits/LOOM_EI51_NORMALIZED_INDEX_AND_VALIDATION_SUCCESSOR.md)
+therefore supersedes the storage-only recommendation with a concrete versioned
+D/P index and checked validation-lifecycle proposal. It binds complete SCC
+authority, canonical table ordinals, C/D family consumers and I3-A entry checks;
+graph/SCC meaning remains fixed. The EI51 reviews require direct-authority
+mint/cross-relation/core revisions too. [EI52](../audits/LOOM_EI52_DIRECT_EVIDENCE_AND_SEALING_SCOPE.md)
+goes one necessary step further: even granting direct evidence zero cost,
+unchanged graph/SCC and predecessor mints contribute at least 72,415,655 chain /
+68,321,280 cycle bytes in one D I1 session, over its 67,108,864 allowance.
+The EI52 reviews now select the aggregate-sealing scope for concrete finalization;
+no additional owner act is needed merely to repeat that selection.
+[EI53](../audits/LOOM_EI53_PROJECTION_TABLE_CONTRACT.md) adds an executable finite
+sharing/reference prototype and concrete consumer/accounting obligations. Finish
+the complete positive screen before a Rust feasibility build. Preserve graph
+identity bytes where possible, all limits and both required large subjects; no silent session split,
+counter reset or source reduction. Root correspondence, expected producer
+readiness and exact ownership horizons are now explicit checker obligations.
+These reference lower bounds do not establish a complete successor or headroom.
 
 The first post-acceptance [V4 EA revalidation](../audits/LOOM_V4_EA_REVALIDATION_2026-09-12.md)
 passed 75 focused library tests and all seven public-source integration tests
@@ -75,8 +122,9 @@ baseline reservation installation. [EI34](../audits/LOOM_EI34_INITIALIZER_PROFIL
 now routes the initializer additions through that component composition, with
 explicitly bound acquisition and unconditional profile overhead. The supplied
 EI34 reviews select that coupled profile/resource scope; EI35 implements it with
-changed returned/peak leaves and witness/readiness costs, subject to separate
-source-bound review. Its exact current record preserves both later A blockers.
+changed returned/peak leaves and witness/readiness costs and is now accepted.
+EI36 separately addresses its two later A body-shape blockers; the first exact
+continuation reaches private preparation / a later source-canonical-byte limit.
 Do not restart the unchanged-collection baseline investigation.
 
 The parallel [Verus charge pilot](../audits/LOOM_VERUS_CHARGE_PILOT_2026-09-12.md)
@@ -212,9 +260,9 @@ are preparation, not implementation authorization or new gates.
 |---|---|---|
 | **Completed preparation: FND-SOURCE-01, extended EI17** | One external integration harness uses ordinary `Linker` and `CompilerPipeline` APIs on scalar/composition, direct-call and captured-callable source fixtures. Complete EA identity/evidence/census comparisons cover consuming entry points; LIR/backend/JIT requests retain the exact UL cutoff. Distinct unconstrained-signature and malformed-source negatives reject earlier. Same-process repeated use checks rejection and authority/context drop. No production edits or fixture authority constructor in this track. | Nine parent-verified tests pass. A reached cutoff is current-boundary evidence, never an executed Foundation example. The next phase still needs its actual prerequisite/contract disposition. |
 | **CM accepted -> W1-EA** | Original CM and [EI22's exact W1-EA completion](../audits/LOOM_EI22_CALLER_AND_EA_DISPOSITION.md#owner-completion-recorded-with-ei33) are owner-selected/accepted. Assess delta applicability separately for newer relying source; repair only demonstrated gaps. | No pending owner act on EI22 itself. Preserve legacy exit 1, checkpoint whitespace exit 2 and predecessor records; neither acceptance nor matrix evidence transfers automatically to newer source. |
-| **Migration eligibility preparation** | [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) implements the selected EntryV1 I1/B/C/D/P successor. `compose_order`, `compose_reversed` and scalar prepare privately; `forward_call`/`make_adder` retain A ordinary shape rejection; three distinct ingress negatives remain. Direct/tail/self-tail components use the real semantic producer. | Review the bounded Entry patch, then select a checked helper-body/capture-flow handoff for A. Keep invocation domain environment-free and Open origins unclosed without evidence. Preserve the entire corpus, exact limits, restoration, combined ceilings and version checks. No helper/callable-map substitution, filtered-success corpus, weakened blocker or production V5 API. |
+| **Migration eligibility preparation** | [EI40](../audits/LOOM_EI40_CHECKED_D_RESULT_HANDOFF.md) completes `make_adder` validation and returns the sealed `BlockedSource` under unchanged limits. Four EntryV1 sources prepare; `identity` and malformed retain their earlier-negative roles, while `concrete_identity` remains unresolved ingress coverage | Open admission remains unselected; broader migration applicability remains separate. Use [EI41](../audits/LOOM_EI41_PRIVATE_ENTRY_READINESS.md) for actual owning Eligible predecessors and the private I3-A contract boundary. Preserve EI37's historical interruption evidence; do not reclassify the Open case as an ordinary negative or infer completed-route capacity |
 | **Applicable A0-CAPACITY, parallel** | Owner selected the named finite private-entry workload under unchanged sixteen-coordinate constructor limits. Preserve unresolved source cases and bind each relying slice's exact structural/control inventory. Before I3-E, assess the completed private V5-to-EffectAudited route, including validation, failure and cleanup. | Entry selection is not final capacity acceptance. Mandatory internal V4 report/witness validation remains candidate cost; only additional two-route/projection/comparison assessment is separate. Admission-bracket observations may improve under an authorized change; strict budget rules remain. No quota or guessed optimization authority. |
-| **Private I3-A / I3-B** | After the required predecessor review and narrow slice contract/authorization, implement the consuming V5 adapter and behavior-pure local SCC authority, then fresh EA-1 through EA-3E records through one retained semantic kernel behind the private version adapters. Retain the sole owning typed V5 source and exact requirements; identity bytes are not a substitute for typed UL queries. Begin controlled owner/occurrence/relation/SCC projections in I3-A and extend equations/endpoints in I3-B. | Each slice stops for its source-bound review under the [atomic cutover contract](../compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md#19-development-sequence-and-next-authorization). No production consumer, copied V4/V5 semantic implementations, retagging or second authoritative derivation. Independent outcomes/mutations remain necessary even with a shared kernel. |
+| **Private I3-A / I3-B** | Finite I3-A and the large helper lifecycles are accepted at their exact scopes. [EI54](../audits/LOOM_EI54_PRIVATE_I3B_LIFECYCLE_DISPOSITION.md) authorizes private B on real committed predecessors, preserving both large-source obligations for I3-E. [EI55](../audits/LOOM_EI55_PRIVATE_EA_INPUT_ADAPTER.md) installs the shared structural planner and first owning input adapter; next connect fresh sealed EA preparation and EA-2 through EA-3E with concrete resource/canonical contracts. | Source-bound I3-B review remains required under the [atomic cutover contract](../compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md#19-development-sequence-and-next-authorization), without inserting a new gate for every internal edit. No production consumer, copied rule kernel, retagging, second authoritative derivation or unqualified I3-A/B completion. Independent outcomes/mutations remain necessary even with a shared kernel. |
 | **Private I3-C / I3-D -> I3-E / W1-CM-V5** | Add finalization/result bindings in I3-C; I3-D closes full bidirectional operational coverage and mutations, including usage/provenance-only versus behavior changes, disconnected stability, SCC closure, adjunct corruption and consuming failures. Final capacity evidence covers the completed private source-to-EA path, not constructors alone. Only after R1-CLOSE + W1-EA + applicable capacity and the slice decisions, switch publication and EA consumption together. | Reviewed comparison and separately authorized atomic cutover. No mixed V4/V5 state or selectable modes; keep V4 regression evidence. Operational equivalence does not establish usage permission; the UL cutoff remains until genuine UL exists. |
 | **W1-UL, after V5** | Three increments: (1) exact pre-UL callable/capture/argument/result-borrow/invocation inputs, capability/lineage schemas and private obligation construction, with smallest real transfers; (2) correlated region/join/exit/borrow/finite-recurrence states and genuine call/capture transfers; (3) construction-specific intrinsic capability, protocol fulfillment, complete obligation traceability/validation and sealed publication. Check declared guarantees first, not maximally permissive inferred contracts. | No placeholder consumers/discharge paths in published obligations; capture-derived results cannot authorize their predecessor. General recursive-datatype solving remains deferred. Close the [full enabled-path exit](../compiler/USAGE_LINEARITY_AUDIT_CONTRACT.md#exit-gate), not a scalar subset. Any admission narrowing needs explicit disposition and an actual fail-closed boundary. |
 | **W1-TARGET -> W1-O0** | With W1-UL and applicable W0-RT0 evidence, consume audited authority into the exact preselected target/runtime/semantic policy. Implement checked `OriginalRetained` at the canonical optimizer boundary, preserving source/target binding and audit reports without a fictional transformation proof. Reuse existing target/configuration support where its contract fits. | Wrong target/policy/subject rejects; no target substitution, optional-search requirement or unchecked optimizer entry. Follow the [optimizer phase contract](../compiler/CERTIFIED_OPTIMIZER_PHASE_CONTRACT.md). Rust build mode and native optimization settings remain separate from Loom's semantic O0 disposition. |
@@ -234,11 +282,12 @@ conformance preparation, consumer tracing or a demonstrated current-source fix.
 corpus/limits are selected; exact-subject EI22 V4 EA owner completion is recorded.
 EI33's reservation installation is source-bound accepted;
 [EI34's bounded definition-entry profile/resource successor](../audits/LOOM_EI34_INITIALIZER_PROFILE_RESOURCE_REBASE.md#subsequent-selection-ei35-implementation-underway)
-is selected and [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) implements
-it for review. The three prepared cases, two A blockers and three ingress
-negatives remain separately recorded. Consult the package's exact final command
-receipts rather than treating intermediate precursor checks as whole-route
-admission or acceptance. The A body-flow repair remains a separate next decision.
+is selected and [EI35](../audits/LOOM_EI35_INITIALIZER_ENTRY_SUCCESSOR.md) is accepted
+at its reviewed private scope. [EI36](../audits/LOOM_EI36_PROJECTION_BODY_HANDOFF.md)
+is accepted on its exact projection-body connection subject. Its final matrix
+receipts remain separate from the newer [EI37 diagnostic](../audits/LOOM_EI37_MAKE_ADDER_BYTE_DIAGNOSTIC.md).
+Consult each subject's exact command receipts rather than treating precursor
+checks or a native blocker observation as whole-route admission or acceptance.
 Establish delta applicability for
 newer relying source separately; do not repeat EI22's completed review. Do not reopen
 this entire plan or implement unselected signature changes. Prepare the Foundation syntax/composition,

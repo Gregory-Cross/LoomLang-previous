@@ -48,10 +48,23 @@ fn published(kind: DefinitionKind, parameters: Vec<SemanticType>) -> (MonoCatMod
         parameter_tuple(parameters)
     };
     // Exercise the actual producer. Never insert the expected signature/table.
-    let (table, nodes) =
-        build_callable_signatures(&module, &[(definition, input, SemanticType::I64)], &[]).unwrap();
+    let root = module.definitions[definition].root;
+    let node_types = [(
+        root,
+        DefinitionTypes {
+            input: input.clone(),
+            output: SemanticType::I64,
+        },
+    )];
+    let (table, nodes, bodies) = build_callable_signatures(
+        &module,
+        &[(definition, input, SemanticType::I64)],
+        &node_types,
+    )
+    .unwrap();
     module.callable_signatures = table;
     module.node_semantic_signatures = nodes;
+    module.projection_bodies = bodies;
     (module, definition)
 }
 
@@ -77,6 +90,174 @@ fn decoded(
             }
         }
     }
+}
+
+#[test]
+fn projection_body_packing_preserves_whole_arguments_and_scalar_scaffold() {
+    for parameters in [
+        vec![],
+        vec![nested()],
+        vec![SemanticType::I64, SemanticType::Bool],
+    ] {
+        let expected = parameter_tuple(
+            std::iter::once(SemanticType::Unit)
+                .chain(parameters.clone())
+                .collect(),
+        );
+        let (module, owner) = published(DefinitionKind::Closure, parameters.clone());
+        let body = module
+            .projection_bodies
+            .body(&module, owner)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decoded(&module.callable_signatures, body.input()), expected);
+        let invocation = module
+            .callable_signatures
+            .semantic(module.callable_signatures.by_definition[owner].unwrap())
+            .unwrap();
+        assert_eq!(
+            decoded(&module.callable_signatures, invocation.domain),
+            parameter_tuple(parameters)
+        );
+        assert_eq!(
+            decoded(
+                &module.callable_signatures,
+                body.result(body.root()).unwrap()
+            ),
+            SemanticType::I64
+        );
+        assert!(
+            module
+                .node_semantic_signatures
+                .get(body.root())
+                .and_then(Option::as_ref)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn projection_body_nested_payload_keeps_the_lexical_projection_path() {
+    let x = SemanticType::Callable {
+        domain: Box::new(SemanticType::I64),
+        codomain: Box::new(SemanticType::Bool),
+    };
+    let (mut module, owner) = bare(DefinitionKind::Closure, 1);
+    let input = product(
+        SemanticType::Environment(Box::new(product(
+            SemanticType::Environment(Box::new(SemanticType::Unit)),
+            x.clone(),
+        ))),
+        SemanticType::I64,
+    );
+    let fst = module
+        .graph
+        .add_node(MonoCatNode::CatFst, SourceAnchor::Synthetic);
+    let snd = module
+        .graph
+        .add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
+    let root = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            inner: fst,
+            outer: snd,
+        },
+        SourceAnchor::Synthetic,
+    );
+    module.definitions[owner].root = root;
+    // Supply the lexical input constraint, then let the actual inference rules
+    // establish both projections and their callable result before publication.
+    let structures = StructureGraph::new();
+    let mut derivation = Derivation::new(&module, &structures).unwrap();
+    let inferred_input = derivation.definition_types(owner).unwrap().input;
+    derivation.solver.unify(inferred_input, input).unwrap();
+    let (definitions, nodes) = derivation.derive_all().unwrap();
+    let (table, signatures, bodies) =
+        build_callable_signatures(&module, &definitions, &nodes).unwrap();
+    module.callable_signatures = table;
+    module.node_semantic_signatures = signatures;
+    module.projection_bodies = bodies;
+    let body = module
+        .projection_bodies
+        .body(&module, owner)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        decoded(&module.callable_signatures, body.input()),
+        product(product(SemanticType::Unit, x.clone()), SemanticType::I64)
+    );
+    let SemanticObject::Product(fields) = &module.callable_signatures.objects[body.input()] else {
+        panic!("outer product")
+    };
+    let SemanticObject::Product(captures) = &module.callable_signatures.objects[fields[0]] else {
+        panic!("lexical product")
+    };
+    let SemanticObject::Callable(captured_protocol) =
+        module.callable_signatures.objects[captures[1]]
+    else {
+        panic!("whole callable x")
+    };
+    let SemanticObject::Callable(result_protocol) =
+        module.callable_signatures.objects[body.result(root).unwrap()]
+    else {
+        panic!("independent callable result")
+    };
+    let SemanticObject::Callable(published_protocol) = module.callable_signatures.objects
+        [module.callable_signatures.outputs_by_definition[owner].unwrap()]
+    else {
+        panic!("published callable")
+    };
+    assert_eq!(captured_protocol, published_protocol);
+    assert_eq!(result_protocol, published_protocol);
+    // A same-shaped protocol allocated elsewhere is not selected by shape lookup.
+    assert_eq!(decoded(&module.callable_signatures, captures[1]), x);
+    let mut foreign = module.clone();
+    let other = foreign.definitions.push(foreign.definitions[owner].clone());
+    foreign
+        .projection_bodies
+        .0
+        .insert(other, foreign.projection_bodies.0[&owner].clone());
+    // Same root and arity do not permit substitution for another definition.
+    assert!(foreign.projection_bodies.body(&foreign, other).is_err());
+    let mut wrong = module.clone();
+    wrong.definitions[owner].user_parameter_count = 2;
+    assert!(wrong.projection_bodies.body(&wrong, owner).is_err());
+    wrong.definitions[owner].user_parameter_count = 1;
+    wrong.definitions[owner].root = MonoCatId::from_u32(9999);
+    assert!(wrong.projection_bodies.body(&wrong, owner).is_err());
+}
+
+#[test]
+fn projection_body_does_not_certify_indexed_capture_from_a_solved_result() {
+    let (mut module, owner) = bare(DefinitionKind::Closure, 0);
+    let env = module.definitions[owner].root;
+    let root = module.graph.add_node(
+        MonoCatNode::CatCaptureAccess {
+            env,
+            capture_index: 99,
+        },
+        SourceAnchor::Synthetic,
+    );
+    module.definitions[owner].root = root;
+    let input = SemanticType::Environment(Box::new(product(SemanticType::I64, SemanticType::Bool)));
+    let nodes = [
+        (
+            root,
+            DefinitionTypes {
+                input: input.clone(),
+                output: SemanticType::I64,
+            },
+        ),
+        (
+            env,
+            DefinitionTypes {
+                input: input.clone(),
+                output: SemanticType::I64,
+            },
+        ),
+    ];
+    let (_, _, bodies) =
+        build_callable_signatures(&module, &[(owner, input, SemanticType::I64)], &nodes).unwrap();
+    assert!(bodies.body(&module, owner).unwrap().is_none());
 }
 
 fn domain(module: &MonoCatModule, definition: DefId) -> SemanticType {
@@ -250,10 +431,18 @@ fn entry_review_environment_removal_commutes_with_substitution() {
     derivation.solver.unify(env, SemanticType::Unit).unwrap();
     let resolved_before = derivation.solver.resolve(before);
     let resolved_input = derivation.solver.resolve(unresolved.input);
-    let (table, _) = build_callable_signatures(
+    let root = module.definitions[definition].root;
+    let solved_node = [(
+        root,
+        DefinitionTypes {
+            input: resolved_input.clone(),
+            output: SemanticType::I64,
+        },
+    )];
+    let (table, _, _) = build_callable_signatures(
         &module,
         &[(definition, resolved_input, SemanticType::I64)],
-        &[],
+        &solved_node,
     )
     .unwrap();
     let entry = table

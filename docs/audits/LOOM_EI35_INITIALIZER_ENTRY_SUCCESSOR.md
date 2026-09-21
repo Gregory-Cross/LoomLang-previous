@@ -1,8 +1,10 @@
 # EI35: private EntryV1 initializer successor
 
-Status: implemented for source-bound review, **not accepted**. The supplied
-EI34 reviews select the coupled private profile/resource/consumer increment.
-They do not approve this patch or completed capacity. EI33's accepted baseline,
+Status: **accepted at the reviewed private EntryV1 scope**, source inventory
+`829e5343d19b12bd7d4e31c8bbe7cf34b33a89d5167bbe31beb681206f1483bd`.
+The supplied EI35 reviews accept this increment, not complete closure support
+or completed capacity. The two ordinary-body failures continue separately in
+[EI36](LOOM_EI36_PROJECTION_BODY_HANDOFF.md). EI33's accepted baseline,
 EI22's V4-bound EA completion, the public V4/UsageLinearity cutoff, and all
 sixteen P constructor limits remain unchanged. No production V5 publication,
 new ordinary-origin semantics, quota increase, or initialization-timing change.

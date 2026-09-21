@@ -13,12 +13,78 @@ use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph}
 use anyhow::{Result, anyhow, bail};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 
 #[cfg(test)]
 #[path = "semantic_entry_review_probes.rs"]
 mod entry_review_probes;
+
+/// Constructed only by this semantic producer and retained with the exact
+/// sealed/opened module. A projection interpretation, never a callable domain.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProjectionBodies(BTreeMap<DefId, ProjectionBody>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectionBody {
+    definition: DefId,
+    root: MonoCatId,
+    parameters: u16,
+    input: SemanticObjectId,
+    results: BTreeMap<MonoCatId, SemanticObjectId>,
+}
+
+impl ProjectionBodies {
+    pub(crate) fn roots(&self) -> impl Iterator<Item = SemanticObjectId> + '_ {
+        self.0
+            .values()
+            .flat_map(|body| std::iter::once(body.input).chain(body.results.values().copied()))
+    }
+    pub(crate) fn records(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.0.values().map(|body| body.results.len())
+    }
+
+    pub(crate) fn lookup_work(&self) -> usize {
+        self.0.len().saturating_add(1)
+    }
+
+    pub(crate) fn body<'a>(
+        &'a self,
+        module: &MonoCatModule,
+        definition: DefId,
+    ) -> Result<Option<&'a ProjectionBody>> {
+        let Some(body) = self.0.get(&definition) else {
+            return Ok(None);
+        };
+        let owner = module
+            .definitions
+            .get(definition)
+            .ok_or_else(|| anyhow!("projection body owner is absent"))?;
+        if body.definition != definition
+            || owner.kind != DefinitionKind::Closure
+            || owner.root != body.root
+            || owner.user_parameter_count != body.parameters
+        {
+            bail!("projection body owner/root/convention mismatch");
+        }
+        Ok(Some(body))
+    }
+}
+
+impl ProjectionBody {
+    pub(crate) fn input(&self) -> SemanticObjectId {
+        self.input
+    }
+    pub(crate) fn root(&self) -> MonoCatId {
+        self.root
+    }
+    pub(crate) fn result_lookup_work(&self) -> usize {
+        self.results.len().saturating_add(1)
+    }
+    pub(crate) fn result(&self, node: MonoCatId) -> Option<SemanticObjectId> {
+        self.results.get(&node).copied()
+    }
+}
 
 #[cfg(test)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -766,10 +832,11 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
         derivation.derive_all()?
     };
 
-    let (callable_signatures, node_semantic_signatures) =
+    let (callable_signatures, node_semantic_signatures, projection_bodies) =
         build_callable_signatures(&module, &signatures, &node_types)?;
     module.callable_signatures = callable_signatures;
     module.node_semantic_signatures = node_semantic_signatures;
+    module.projection_bodies = projection_bodies;
     if !module.callable_signatures.entries.is_empty()
         && !structures
             .nodes
@@ -1902,6 +1969,7 @@ fn build_callable_signatures(
 ) -> Result<(
     CallableSignatureTable,
     SecondaryMap<MonoCatId, Option<SemanticMorphismSignature>>,
+    ProjectionBodies,
 )> {
     let mut table = CallableSignatureTable::new();
     let mut callable_interner = HashMap::new();
@@ -1949,7 +2017,93 @@ fn build_callable_signatures(
             materialize_semantic_object(&mut table, types.output.clone(), &mut callable_interner)?;
         node_signatures[*node] = Some(SemanticMorphismSignature { source, target });
     }
-    Ok((table, node_signatures))
+    // Append after legacy publication so existing protocol coordinates and
+    // source-visible signatures retain their meaning. Reuse its interner.
+    let solved: HashMap<_, _> = node_types.iter().map(|(id, types)| (*id, types)).collect();
+    let mut bodies = ProjectionBodies::default();
+    for (definition, input, _) in signatures {
+        let owner = &module.definitions[*definition];
+        if owner.kind != DefinitionKind::Closure {
+            continue;
+        }
+        // Recheck the declared spine, preserving each whole argument.
+        closure_body_parameters(input.clone(), usize::from(owner.user_parameter_count))?;
+        let mut reachable = std::collections::BTreeSet::new();
+        let mut pending = vec![owner.root];
+        let mut indexed_capture = false;
+        while let Some(node) = pending.pop() {
+            if !reachable.insert(node) {
+                continue;
+            }
+            let value = module
+                .graph
+                .get_node(node)
+                .ok_or_else(|| anyhow!("missing projection-body node {node:?}"))?;
+            indexed_capture |= matches!(value, MonoCatNode::CatCaptureAccess { .. });
+            value.visit_children(|child| pending.push(child));
+        }
+        // A fresh capture-access inference variable is not checked selection
+        // authority. Such a body retains its existing unsupported boundary.
+        if indexed_capture {
+            continue;
+        }
+        let input = materialize_semantic_object(
+            &mut table,
+            projection_type(input.clone()),
+            &mut callable_interner,
+        )?;
+        let mut results = BTreeMap::new();
+        for node in reachable {
+            let types = solved
+                .get(&node)
+                .ok_or_else(|| anyhow!("unsolved projection-body node {node:?}"))?;
+            // Reuse exact published results. Definition inference has already
+            // unified the root result with the definition output. Only the
+            // omitted intermediate results need new projection objects.
+            let published = if node == owner.root {
+                table.outputs_by_definition[*definition]
+            } else {
+                node_signatures
+                    .get(node)
+                    .and_then(Option::as_ref)
+                    .map(|s| s.target)
+            };
+            let target = match published {
+                Some(object) => object,
+                None => materialize_semantic_object(
+                    &mut table,
+                    projection_type(types.output.clone()),
+                    &mut callable_interner,
+                )?,
+            };
+            results.insert(node, target);
+        }
+        bodies.0.insert(
+            *definition,
+            ProjectionBody {
+                definition: *definition,
+                root: owner.root,
+                parameters: owner.user_parameter_count,
+                input,
+                results,
+            },
+        );
+    }
+    Ok((table, node_signatures, bodies))
+}
+
+fn projection_type(semantic: SemanticType) -> SemanticType {
+    match semantic {
+        SemanticType::Environment(payload) => projection_type(*payload),
+        SemanticType::Product(fields) => {
+            SemanticType::Product(fields.into_iter().map(projection_type).collect())
+        }
+        SemanticType::Sum(fields) => {
+            SemanticType::Sum(fields.into_iter().map(projection_type).collect())
+        }
+        // Never erase an environment inside a callable's invocation protocol.
+        other => other,
+    }
 }
 
 fn contains_environment(semantic: &SemanticType) -> bool {

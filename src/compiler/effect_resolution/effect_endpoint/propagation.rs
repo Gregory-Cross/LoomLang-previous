@@ -1322,14 +1322,7 @@ fn initialize_facts(
                 }
             }
             PropagatedLocalAnchor::ControlOutcome { outcome, .. }
-                if matches!(
-                    outcome,
-                    StableControlOutcomeKind::OptionNone
-                        | StableControlOutcomeKind::VectorExhaustedSuccess
-                        | StableControlOutcomeKind::VectorCallbackSuccess
-                        | StableControlOutcomeKind::VectorPublication
-                        | StableControlOutcomeKind::IterateLeftExit
-                ) =>
+                if rules::normal_control_continuation(outcome.tag()) =>
             {
                 if !witnessed_no_continuation.contains(&coordinate.stable) {
                     set_continuation(&mut facts[id], PropagatedContinuation::MayContinue)?;
@@ -1395,17 +1388,15 @@ fn propagate_facts(
         for relation in topology.predecessors.iter() {
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             let predecessor = &facts[relation.predecessor.index()];
-            let next = match (&predecessor.reachability, &predecessor.continuation) {
-                (PropagatedReachability::MayExecute, PropagatedContinuation::MayContinue)
-                    if relation.requires_continuation =>
-                {
-                    Some(PropagatedReachability::MayExecute)
-                }
-                (PropagatedReachability::MayExecute, _) if !relation.requires_continuation => {
-                    Some(PropagatedReachability::MayExecute)
-                }
-                _ => None,
-            };
+            let next = rules::predecessor(
+                matches!(predecessor.reachability, PropagatedReachability::MayExecute),
+                matches!(
+                    predecessor.continuation,
+                    PropagatedContinuation::MayContinue
+                ),
+                relation.requires_continuation,
+            )
+            .then_some(PropagatedReachability::MayExecute);
             if let Some(next) = next {
                 if !matches!(
                     facts[relation.successor.index()].reachability,
@@ -1522,7 +1513,17 @@ fn propagate_facts(
                     )
                 })
                 .collect::<Vec<_>>();
-            if remaining.is_empty() && !choice.ordered_bodies.is_empty() {
+            let decision =
+                rules::choice(remaining.iter().map(
+                    |body| match facts[body.index()].continuation {
+                        PropagatedContinuation::MayContinue => rules::Continuation::May,
+                        PropagatedContinuation::Unknown => rules::Continuation::Unknown,
+                        PropagatedContinuation::ProvenNoContinuation(_) => {
+                            rules::Continuation::ProvenNo
+                        }
+                    },
+                ));
+            if decision == rules::Choice::NoRemaining && !choice.ordered_bodies.is_empty() {
                 let premises = choice
                     .ordered_bodies
                     .iter()
@@ -1552,12 +1553,7 @@ fn propagate_facts(
                         premises: premises.into_boxed_slice(),
                     },
                 );
-            } else if remaining.iter().any(|body| {
-                matches!(
-                    facts[body.index()].continuation,
-                    PropagatedContinuation::MayContinue
-                )
-            }) {
+            } else if decision == rules::Choice::May {
                 if set_continuation(
                     &mut facts[choice.region.index()],
                     PropagatedContinuation::MayContinue,
@@ -1565,14 +1561,7 @@ fn propagate_facts(
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
-            } else if !remaining.is_empty()
-                && remaining.iter().all(|body| {
-                    matches!(
-                        facts[body.index()].continuation,
-                        PropagatedContinuation::ProvenNoContinuation(_)
-                    )
-                })
-            {
+            } else if decision == rules::Choice::RequiresProof {
                 let premises = remaining
                     .iter()
                     .map(|body| match &facts[body.index()].continuation {
@@ -1803,20 +1792,13 @@ fn build_outcome_projection(
                     outcomes.push(PropagatedEndpointOutcome::Unknown);
                 }
             }
-            PropagatedLocalAnchor::ControlOutcome { outcome, .. } => match outcome {
-                StableControlOutcomeKind::VectorAllocationFailure
-                | StableControlOutcomeKind::VectorCallbackRecoverableFailure => {
-                    // Exact failure identities remain sourced from EA-3D's
-                    // ordered control projection, not recreated from names.
-                    outcomes.push(PropagatedEndpointOutcome::Unknown);
-                }
-                StableControlOutcomeKind::VectorCallbackNonreturn
-                | StableControlOutcomeKind::IterateRightRecurrence
-                | StableControlOutcomeKind::IterateStep => {
-                    outcomes.push(PropagatedEndpointOutcome::Unknown)
-                }
-                _ => outcomes.push(PropagatedEndpointOutcome::NormalReturn),
-            },
+            PropagatedLocalAnchor::ControlOutcome { outcome, .. } => {
+                outcomes.push(if rules::normal_control_outcome(outcome.tag()) {
+                    PropagatedEndpointOutcome::NormalReturn
+                } else {
+                    PropagatedEndpointOutcome::Unknown
+                });
+            }
             _ => {}
         }
         for witness_id in witnesses.canonical_order.iter().copied() {
@@ -2669,7 +2651,7 @@ fn validate_reconstructed_facts(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum PropagationResource {
+pub(crate) enum PropagationResource {
     CoordinateInventory,
     EndpointCoordinates,
     PredecessorEdges,
@@ -2694,7 +2676,7 @@ enum PropagationResource {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PropagationBudgets {
+pub(super) struct PropagationBudgets {
     coordinate_inventory: usize,
     endpoint_coordinates: usize,
     predecessor_edges: usize,
@@ -2747,7 +2729,7 @@ impl Default for PropagationBudgets {
 }
 
 impl PropagationBudgets {
-    fn limit(self, resource: PropagationResource) -> usize {
+    pub(super) fn limit(self, resource: PropagationResource) -> usize {
         match resource {
             PropagationResource::CoordinateInventory => self.coordinate_inventory,
             PropagationResource::EndpointCoordinates => self.endpoint_coordinates,

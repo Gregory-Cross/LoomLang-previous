@@ -22,6 +22,9 @@ use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::SecondaryMap;
 
+#[path = "effect_structure_plan.rs"]
+pub(crate) mod plan;
+
 const MAX_OPERATIONAL_OCCURRENCES: usize = 65_536;
 const MAX_EA2_RECURSIVE_LIFECYCLE_DEPTH: usize = 64;
 
@@ -553,223 +556,60 @@ fn plan_occurrence(
     occurrence: &OperationalOccurrenceKey,
 ) -> Result<(PendingOperationalStructure, Box<[OperationalChildSpec]>), StructuralOperationalError>
 {
-    let child = |node, edge| OperationalChildSpec { node, edge };
-    let planned: (PendingOperationalStructure, Box<[OperationalChildSpec]>) = match value {
-        MonoCatNode::CatIdentity
-        | MonoCatNode::CatFst
-        | MonoCatNode::CatSnd
-        | MonoCatNode::CatUnit
-        | MonoCatNode::CatInl
-        | MonoCatNode::CatInr
-        | MonoCatNode::CatConstant(_)
-        | MonoCatNode::CatCurrentClosure => {
-            require_composition(node, local.composition, OperationalComposition::Leaf)?;
-            (PendingOperationalStructure::Leaf, Box::new([]))
-        }
-        MonoCatNode::CatPrimitive { primitive, .. }
-            if matches!(primitive, PrimitiveId::OptionMap | PrimitiveId::VectorMap) =>
-        {
-            let OperationalStructureExpr::Traversal(structure) =
-                traversal_structure(topology, definition, node, occurrence, *primitive, local)?
-            else {
-                unreachable!("traversal helper returns traversal structure")
-            };
-            (
-                PendingOperationalStructure::Traversal(structure),
-                Box::new([]),
-            )
-        }
-        MonoCatNode::CatPrimitive { .. } => {
-            require_composition(node, local.composition, OperationalComposition::Leaf)?;
-            (PendingOperationalStructure::Leaf, Box::new([]))
-        }
-        MonoCatNode::CatCompose { outer, inner } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::InnerThenOuter,
-            )?;
-            (
-                PendingOperationalStructure::Seq,
-                Box::new([child(*inner, 1), child(*outer, 0)]),
-            )
-        }
-        MonoCatNode::CatFanout { left, right } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::LeftThenRight,
-            )?;
-            (
-                PendingOperationalStructure::Seq,
-                Box::new([child(*left, 0), child(*right, 1)]),
-            )
-        }
-        MonoCatNode::CatCase { left, right } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::SelectedBranch,
-            )?;
-            (
-                PendingOperationalStructure::Choice {
-                    region: region(occurrence, StructuralRegionKind::Case),
-                    arms: Box::new([
-                        OperationalArmIdentity::CaseLeft,
-                        OperationalArmIdentity::CaseRight,
-                    ]),
-                },
-                Box::new([child(*left, 0), child(*right, 1)]),
-            )
-        }
-        MonoCatNode::CatSelect {
-            cond,
-            then_branch,
-            else_branch,
-        }
-        | MonoCatNode::CatIf {
-            cond,
-            then_branch,
-            else_branch,
-        } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::ConditionThenSelectedBranch,
-            )?;
-            (
-                PendingOperationalStructure::ConditionThenChoice {
-                    region: region(occurrence, StructuralRegionKind::Decision),
-                    arms: Box::new([
-                        OperationalArmIdentity::DecisionTrue,
-                        OperationalArmIdentity::DecisionFalse,
-                    ]),
-                },
-                Box::new([
-                    child(*cond, 0),
-                    child(*then_branch, 1),
-                    child(*else_branch, 2),
-                ]),
-            )
-        }
-        MonoCatNode::CatEvidenceOperation { .. } => unreachable!("EA-1 rejects static evidence"),
-        MonoCatNode::CatCurry { .. } | MonoCatNode::CatUncurry { .. } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::CallableConstruction,
-            )?;
-            (PendingOperationalStructure::Leaf, Box::new([]))
-        }
-        MonoCatNode::CatFix { .. } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::RecursiveCallableConstruction,
-            )?;
-            (PendingOperationalStructure::Leaf, Box::new([]))
-        }
-        MonoCatNode::CatEval { closure, arguments } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::EvaluateClosureAndArgumentsThenIndirectCall,
-            )?;
-            let mut children = vec![child(*closure, 0)];
-            for (index, argument) in arguments.iter().enumerate() {
-                let edge = u16::try_from(index + 1)
-                    .map_err(|_| StructuralOperationalError::MalformedBranchOccurrence { node })?;
-                children.push(child(*argument, edge));
+    let plan = plan::Plan::new(node, value)?;
+    plan.check_composition(node, local.composition)?;
+    let structure = match plan.kind {
+        plan::Kind::Leaf => PendingOperationalStructure::Leaf,
+        plan::Kind::Seq => PendingOperationalStructure::Seq,
+        plan::Kind::Choice { region: kind, arms } => PendingOperationalStructure::Choice {
+            region: region(occurrence, kind),
+            arms: Box::new(arms),
+        },
+        plan::Kind::Decision { region: kind, arms } => {
+            PendingOperationalStructure::ConditionThenChoice {
+                region: region(occurrence, kind),
+                arms: Box::new(arms),
             }
-            (
-                PendingOperationalStructure::EvaluateThenCall {
-                    call: symbolic_call(topology, definition, node, occurrence)?,
-                },
-                children.into_boxed_slice(),
-            )
         }
-        MonoCatNode::CatApplyStatic { args, .. } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::EvaluateArgumentsThenDirectCall,
-            )?;
-            (
-                PendingOperationalStructure::EvaluateThenCall {
-                    call: symbolic_call(topology, definition, node, occurrence)?,
-                },
-                Box::new([child(*args, 0)]),
-            )
-        }
-        MonoCatNode::CatTailRec { .. } => {
-            require_composition(node, local.composition, OperationalComposition::TailCall)?;
-            (
-                PendingOperationalStructure::EvaluateThenCall {
-                    call: symbolic_call(topology, definition, node, occurrence)?,
-                },
-                Box::new([]),
-            )
-        }
-        MonoCatNode::CatIterate {
+        plan::Kind::Call(_) => PendingOperationalStructure::EvaluateThenCall {
+            call: symbolic_call(topology, definition, node, occurrence)?,
+        },
+        plan::Kind::Traversal(rules) => PendingOperationalStructure::Traversal(
+            traversal_structure(topology, definition, node, occurrence, rules)?,
+        ),
+        plan::Kind::Iterate {
             step,
             capture_components,
         } => {
-            require_composition(node, local.composition, OperationalComposition::RepeatStep)?;
             let iteration = topology
                 .iteration_at(definition, node)
                 .ok_or(StructuralOperationalError::IterationOccurrenceMismatch { node })?;
             let authority = &topology.iterations()[iteration];
             if authority.owner_definition != definition
                 || authority.node != node
-                || authority.step != *step
-                || authority.capture_components != *capture_components
+                || authority.step != step
+                || authority.capture_components != capture_components
             {
                 return Err(StructuralOperationalError::IterationOccurrenceMismatch { node });
             }
-            (
-                PendingOperationalStructure::Iterate {
-                    occurrence: occurrence.clone(),
-                    iteration,
-                },
-                Box::new([child(*step, 0)]),
-            )
-        }
-        MonoCatNode::CatCaptureAccess { env, .. } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::TransparentChild,
-            )?;
-            (PendingOperationalStructure::Seq, Box::new([child(*env, 0)]))
-        }
-        MonoCatNode::Metadata { target, .. } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::TransparentChild,
-            )?;
-            (
-                PendingOperationalStructure::Seq,
-                Box::new([child(*target, 0)]),
-            )
-        }
-        MonoCatNode::Drop { value, cascade } | MonoCatNode::RcInc { value, cascade } => {
-            require_composition(
-                node,
-                local.composition,
-                OperationalComposition::OwnershipBookkeeping,
-            )?;
-            let mut children = vec![child(*value, 0)];
-            if let Some(cascade) = cascade {
-                children.push(child(*cascade, 1));
+            PendingOperationalStructure::Iterate {
+                occurrence: occurrence.clone(),
+                iteration,
             }
-            (
-                PendingOperationalStructure::Seq,
-                children.into_boxed_slice(),
-            )
         }
     };
-    Ok(planned)
+    let children = (0..plan.len())
+        .map(|position| {
+            let child = plan
+                .at(position)
+                .expect("shared plan has contiguous children");
+            OperationalChildSpec {
+                node: child.node,
+                edge: child.edge,
+            }
+        })
+        .collect();
+    Ok((structure, children))
 }
 
 fn finish_occurrence_structure(
@@ -924,20 +764,9 @@ fn traversal_structure(
     definition: DefId,
     node: MonoCatId,
     occurrence: &OperationalOccurrenceKey,
-    primitive: PrimitiveId,
-    local: &LocalOperationalFacts,
-) -> Result<OperationalStructureExpr, StructuralOperationalError> {
-    let expected = match primitive {
-        PrimitiveId::OptionMap => OperationalComposition::OptionTraversal,
-        PrimitiveId::VectorMap => OperationalComposition::VectorTraversal,
-        _ => {
-            return Err(StructuralOperationalError::TraversalOccurrenceMismatch {
-                node,
-                path: occurrence.structural_path.clone(),
-            });
-        }
-    };
-    require_composition(node, local.composition, expected)?;
+    rules: plan::TraversalPlan,
+) -> Result<TraversalStructure, StructuralOperationalError> {
+    let primitive = rules.primitive();
     let mut matches = topology.traversal_invocations().iter().filter(|authority| {
         authority.owner_definition == definition
             && authority.primitive_node == node
@@ -953,34 +782,39 @@ fn traversal_structure(
         });
     }
     let callback = traversal_call(occurrence, authority);
-    let structure = match primitive {
-        PrimitiveId::OptionMap => {
-            let region = region(occurrence, StructuralRegionKind::OptionTraversal);
-            TraversalStructure::OptionMap {
-                region,
-                none_arm: OperationalArmIdentity::OptionNone,
-                some_arm: OperationalArmIdentity::OptionSome,
-                callback,
-                callback_cardinality: CallbackCardinality::AtMostOnce,
-            }
-        }
-        PrimitiveId::VectorMap => {
-            let region = region(occurrence, StructuralRegionKind::VectorTraversal);
+    Ok(match rules {
+        plan::TraversalPlan::Option {
+            region: kind,
+            arms,
+            cardinality,
+        } => TraversalStructure::OptionMap {
+            region: region(occurrence, kind),
+            none_arm: arms[0],
+            some_arm: arms[1],
+            callback,
+            callback_cardinality: cardinality,
+        },
+        plan::TraversalPlan::Vector {
+            region: kind,
+            outcomes,
+            cardinality,
+            rollback,
+            publication,
+        } => {
+            let region = region(occurrence, kind);
             TraversalStructure::VectorMap {
-                allocation_failure: outcome(&region, TraversalOutcomeKind::AllocationFailure),
-                allocation_success: outcome(&region, TraversalOutcomeKind::AllocationSuccess),
-                callback_failure: outcome(&region, TraversalOutcomeKind::CallbackFailure),
-                callback_success: outcome(&region, TraversalOutcomeKind::CallbackSuccess),
+                allocation_failure: outcome(&region, outcomes[0]),
+                allocation_success: outcome(&region, outcomes[1]),
+                callback_failure: outcome(&region, outcomes[2]),
+                callback_success: outcome(&region, outcomes[3]),
                 region,
                 callback,
-                callback_cardinality: CallbackCardinality::RepeatZeroOrMore,
-                rollback_on_callback_failure: ResourceObservation::InitializedPrefixRollback,
-                publication_on_success: ResourceObservation::ResultPublication,
+                callback_cardinality: cardinality,
+                rollback_on_callback_failure: rollback,
+                publication_on_success: publication,
             }
         }
-        _ => unreachable!("traversal primitive checked above"),
-    };
-    Ok(OperationalStructureExpr::Traversal(structure))
+    })
 }
 
 fn traversal_call(

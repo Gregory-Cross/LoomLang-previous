@@ -44,6 +44,10 @@ pub struct MonoCatModule {
     pub node_semantic_signatures:
         SecondaryMap<MonoCatId, Option<crate::pcg::callable_signature::SemanticMorphismSignature>>,
 
+    /// Sealed semantic producer facts for private projection-body replay only.
+    /// These are not source-visible invocation signatures or capture-slot authority.
+    pub(crate) projection_bodies: crate::compiler::semantic_signature::ProjectionBodies,
+
     /// Compile-time-only identity of a statically selected algebraic operation.
     /// This side table authorizes semantic optimization but never becomes a
     /// graph value, representation component, ownership atom, or ABI field.
@@ -89,6 +93,7 @@ impl MonoCatModule {
             dictionary_schemas: DictionarySchemaTable::default(),
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),
+            projection_bodies: Default::default(),
             static_operation_evidence: SecondaryMap::new(),
             static_definition_targets: SecondaryMap::new(),
             capture_source_authorities: BTreeMap::new(),

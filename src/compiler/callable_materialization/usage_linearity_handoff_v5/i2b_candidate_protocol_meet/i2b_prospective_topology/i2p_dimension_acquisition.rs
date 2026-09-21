@@ -19,6 +19,7 @@ enum Error {
     Arithmetic,
     ScratchAllowance,
     AllocationInterrupted,
+    ProjectionDepth,
     Observed(I2paErrorV1),
 }
 
@@ -32,6 +33,7 @@ pub(in super::super) enum FailureKind {
     ExtentMismatch,
     ArithmeticUnavailable,
     AllocationInterrupted,
+    ProjectionDepth,
 }
 
 fn add(a: usize, b: usize) -> Result<usize, Error> {
@@ -63,6 +65,35 @@ struct Summary {
     values: Vec<usize>,
     rank: Vec<usize>,
     order: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum Measure {
+    CallableLeaves,
+    ProjectionNodes,
+    ProjectionDepth,
+}
+
+fn combine(measure: Measure, sum: usize, child: usize) -> Result<usize, Error> {
+    match measure {
+        Measure::ProjectionDepth => Ok(sum.max(child)),
+        _ => add(sum, child),
+    }
+}
+
+fn measured_value(
+    measure: Measure,
+    object: &SemanticObject,
+    children: usize,
+) -> Result<usize, Error> {
+    match measure {
+        Measure::CallableLeaves => Ok(match object {
+            SemanticObject::Callable(_) => 1,
+            SemanticObject::Product(_) | SemanticObject::Sum(_) => children,
+            _ => 0,
+        }),
+        _ => add(1, children),
+    }
 }
 
 fn children(object: &SemanticObject) -> &[SemanticObjectId] {
@@ -99,6 +130,16 @@ fn summarize(
     roots: impl Iterator<Item = SemanticObjectId>,
     observer: &AuthorityObservationV1,
     allowance: Allowance,
+) -> Result<Summary, Error> {
+    summarize_measured(module, roots, observer, allowance, Measure::CallableLeaves)
+}
+
+fn summarize_measured(
+    module: &MonoCatModule,
+    roots: impl Iterator<Item = SemanticObjectId>,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+    measure: Measure,
 ) -> Result<Summary, Error> {
     operation(observer, 1)?;
     let n = module.callable_signatures.objects.len();
@@ -150,18 +191,14 @@ fn summarize(
                     }
                     1 => return Err(Error::Cycle),
                     2 => {
-                        frame.sum = add(frame.sum, values[child])?;
+                        frame.sum = combine(measure, frame.sum, values[child])?;
                         frame.next_port += 1;
                     }
                     _ => return Err(Error::SummaryMismatch),
                 }
             } else {
                 let frame = stack.pop().ok_or(Error::SummaryMismatch)?;
-                values[frame.object] = match object {
-                    SemanticObject::Callable(_) => 1,
-                    SemanticObject::Product(_) | SemanticObject::Sum(_) => frame.sum,
-                    _ => 0,
-                };
+                values[frame.object] = measured_value(measure, object, frame.sum)?;
                 state[frame.object] = 2;
                 rank[frame.object] = order.len();
                 order.push(frame.object);
@@ -183,6 +220,16 @@ fn check_summary(
     summary: &Summary,
     observer: &AuthorityObservationV1,
 ) -> Result<usize, Error> {
+    check_summary_measured(module, roots, summary, observer, Measure::CallableLeaves)
+}
+
+fn check_summary_measured(
+    module: &MonoCatModule,
+    roots: impl Iterator<Item = SemanticObjectId>,
+    summary: &Summary,
+    observer: &AuthorityObservationV1,
+    measure: Measure,
+) -> Result<usize, Error> {
     operation(observer, 1)?;
     let n = module.callable_signatures.objects.len();
     if summary.values.len() != n || summary.rank.len() != n || summary.order.len() > n {
@@ -194,9 +241,11 @@ fn check_summary(
         if summary.rank[index] != position {
             return Err(Error::SummaryMismatch);
         }
-        let expected = match object {
-            SemanticObject::Callable(_) => 1,
-            SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool => 0,
+        let child_value = match object {
+            SemanticObject::Callable(_)
+            | SemanticObject::Unit
+            | SemanticObject::I64
+            | SemanticObject::Bool => 0,
             SemanticObject::Product(ports) | SemanticObject::Sum(ports) => {
                 let mut sum = 0usize;
                 // Independent forward recurrence over actual source ports.
@@ -208,10 +257,24 @@ fn check_summary(
                     if child_rank >= position || summary.order.get(child_rank) != Some(&child) {
                         return Err(Error::SummaryMismatch);
                     }
-                    sum = add(sum, summary.values[child])?;
+                    // Reconstruct from each actual source port, including
+                    // repeated ports; no unique-object count substitutes.
+                    sum = match measure {
+                        Measure::ProjectionDepth => sum.max(summary.values[child]),
+                        _ => sum
+                            .checked_add(summary.values[child])
+                            .ok_or(Error::Arithmetic)?,
+                    };
                 }
                 sum
             }
+        };
+        let expected = match measure {
+            Measure::CallableLeaves => match object {
+                SemanticObject::Callable(_) => 1,
+                _ => child_value,
+            },
+            _ => child_value.checked_add(1).ok_or(Error::Arithmetic)?,
         };
         if summary.values[index] != expected {
             return Err(Error::SummaryMismatch);
@@ -245,6 +308,7 @@ struct Extents {
     old: Option<[usize; 16]>,
     fresh: [usize; 16],
     consulted_leaf_maximum: usize,
+    projection_seed_nodes: usize,
 }
 
 struct Acquired<'a> {
@@ -291,6 +355,10 @@ fn query_source(
         operation(observer, 1)?;
         total = add(total, usize::from(slot.is_some()))?;
     }
+    for results in module.projection_bodies.records() {
+        operation(observer, 1)?;
+        total = add(total, add(1, results)?)?;
+    }
     for (_, slot) in module.callable_signatures.by_definition.iter() {
         operation(observer, 1)?;
         total = add(total, usize::from(slot.is_some()))?;
@@ -318,6 +386,17 @@ fn acquire<'a>(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
 ) -> Result<Acquired<'a>, Error> {
+    acquire_selected(module, original, mode, observer, allowance, false)
+}
+
+fn acquire_selected<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+    projection_enabled: bool,
+) -> Result<Acquired<'a>, Error> {
     let (source_records, source_context, fixture_ordinals) = query_source(module, mode, observer)?;
     let old = original
         .map(|v| topology_extents(v, false, observer))
@@ -333,6 +412,38 @@ fn acquire<'a>(
     let summary = summarize(module, roots(module), observer, allowance)?;
     let consulted_leaf_maximum = check_summary(module, roots(module), &summary, observer)?;
     drop(summary); // no summary table crosses into protected construction
+    // Sequential summaries reuse the same fixed scratch policy. Only actual
+    // new projection roots require scaffold/depth expansion; no old unrelated
+    // root acquires a new depth obligation.
+    let mut projection_seed_nodes = 0;
+    if projection_enabled && module.projection_bodies.roots().next().is_some() {
+        for measure in [Measure::ProjectionNodes, Measure::ProjectionDepth] {
+            let summary = summarize_measured(
+                module,
+                module.projection_bodies.roots(),
+                observer,
+                allowance,
+                measure,
+            )?;
+            let value = check_summary_measured(
+                module,
+                module.projection_bodies.roots(),
+                &summary,
+                observer,
+                measure,
+            )?;
+            match measure {
+                Measure::ProjectionNodes => projection_seed_nodes = value,
+                Measure::ProjectionDepth => {
+                    // Flow materialization numbers the root at depth zero.
+                    if value > MAX_FLOW_TREE_LIFECYCLE_DEPTH + 1 {
+                        return Err(Error::ProjectionDepth);
+                    }
+                }
+                Measure::CallableLeaves => unreachable!(),
+            }
+        }
+    }
     Ok(Acquired {
         module,
         original,
@@ -344,6 +455,7 @@ fn acquire<'a>(
             old,
             fresh,
             consulted_leaf_maximum,
+            projection_seed_nodes,
         },
     })
 }
@@ -439,6 +551,9 @@ pub(super) fn run_probe(
         Err(Error::AllocationInterrupted) => Err(I2paErrorV1::AcquisitionCandidate(
             FailureKind::AllocationInterrupted,
         )),
+        Err(Error::ProjectionDepth) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ProjectionDepth,
+        )),
         Err(Error::ScratchAllowance) => Err(I2paErrorV1::ResourceLimitExceeded {
             resource: "EI24 preparatory scalar storage",
             limit: probe.scratch_bytes,
@@ -456,6 +571,143 @@ pub(super) fn run_probe(
             FailureKind::ExtentMismatch,
         )),
     }
+}
+
+#[test]
+fn i2pa_projection_scaffold_counts_repeated_ports_and_zero_callable_products() {
+    use crate::pcg::arena::MonoCatGraph;
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let unit = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Unit);
+    let protocol = module.callable_signatures.reserve_anonymous();
+    module
+        .callable_signatures
+        .declare_reserved(
+            protocol,
+            crate::pcg::callable_signature::CallableEntrySignature {
+                domain: unit,
+                codomain: unit,
+                parameter_ownership: crate::pcg::callable_signature::OwnershipConvention::Trivial,
+                result_ownership: crate::pcg::callable_signature::OwnershipConvention::Trivial,
+                effects: module.callable_signatures.pure_effects,
+            },
+        )
+        .unwrap();
+    let callable = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(protocol));
+    let pair = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![
+            callable, callable
+        ]));
+    let triple = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![pair, callable]));
+    let scalars = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![unit, unit]));
+    let observer = AuthorityObservationV1::disabled();
+    let allowance = Allowance {
+        scratch_bytes: 4096,
+    };
+    for (root, leaves, nodes, depth) in [(triple, 3, 5, 3), (scalars, 0, 3, 2)] {
+        for (measure, expected) in [
+            (Measure::CallableLeaves, leaves),
+            (Measure::ProjectionNodes, nodes),
+            (Measure::ProjectionDepth, depth),
+        ] {
+            let mut summary =
+                summarize_measured(&module, [root].into_iter(), &observer, allowance, measure)
+                    .unwrap();
+            assert_eq!(
+                check_summary_measured(&module, [root].into_iter(), &summary, &observer, measure)
+                    .unwrap(),
+                expected
+            );
+            summary.values[root.index()] = expected - usize::from(expected > 0);
+            if expected > 0 {
+                assert_eq!(
+                    check_summary_measured(
+                        &module,
+                        [root].into_iter(),
+                        &summary,
+                        &observer,
+                        measure
+                    ),
+                    Err(Error::SummaryMismatch)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn i2pa_projection_scaffold_depth_and_expansion_overflow_are_distinct() {
+    use crate::pcg::arena::MonoCatGraph;
+    let mut module = MonoCatModule::new(MonoCatGraph::new());
+    let unit = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Unit);
+    let mut shared = unit;
+    for _ in 0..usize::BITS {
+        shared = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![shared, shared]));
+    }
+    let observer = AuthorityObservationV1::disabled();
+    let allowance = Allowance {
+        scratch_bytes: 65536,
+    };
+    let leaves = summarize(&module, [shared].into_iter(), &observer, allowance).unwrap();
+    assert_eq!(
+        check_summary(&module, [shared].into_iter(), &leaves, &observer).unwrap(),
+        0
+    );
+    assert!(matches!(
+        summarize_measured(
+            &module,
+            [shared].into_iter(),
+            &observer,
+            allowance,
+            Measure::ProjectionNodes
+        ),
+        Err(Error::Arithmetic)
+    ));
+    let mut deep = unit;
+    for _ in 0..=MAX_FLOW_TREE_LIFECYCLE_DEPTH {
+        deep = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![deep]));
+    }
+    let depth = summarize_measured(
+        &module,
+        [deep].into_iter(),
+        &observer,
+        allowance,
+        Measure::ProjectionDepth,
+    )
+    .unwrap();
+    assert_eq!(
+        check_summary_measured(
+            &module,
+            [deep].into_iter(),
+            &depth,
+            &observer,
+            Measure::ProjectionDepth
+        )
+        .unwrap(),
+        MAX_FLOW_TREE_LIFECYCLE_DEPTH + 2
+    );
 }
 
 #[test]
@@ -628,7 +880,7 @@ fn i2pa_acquisition_common_restoration_after_preparatory_denial() {
 // Reuse the existing test-only original-source restoration path. This neither
 // validates a topology by type nor substitutes it for fresh CM construction.
 #[cfg(test)]
-fn typed_preserving_original(module: MonoCatModule) -> SemanticallyTypedMonoCatProgram {
+pub(super) fn typed_preserving_original(module: MonoCatModule) -> SemanticallyTypedMonoCatProgram {
     let original = module.callable_topology.clone();
     let source = semantically_typed_fixture(module);
     let (mut raw, structures) = source.open_for_callable_materialization(

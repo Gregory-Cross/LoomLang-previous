@@ -14548,6 +14548,8 @@ fn derive_with_order_selected_observed(
     )?;
     // V4 is a terminal shadow comparison only. The native eligible/blocked
     // identity above is complete and immutable before this call begins.
+    #[cfg(test)]
+    authority_observer.operation_boundary("D initial V4 correspondence", false);
     let v4_correspondence = compare_native_i2b_d_with_v4_selected_observed(
         mode,
         module,
@@ -14555,6 +14557,8 @@ fn derive_with_order_selected_observed(
         limits,
         authority_observer,
     )?;
+    #[cfg(test)]
+    authority_observer.operation_boundary("D initial V4 correspondence", true);
     Ok(PrivateProspectiveCallableTopologyV5Outcome {
         native,
         reconstruction,
@@ -14689,6 +14693,20 @@ fn independently_reconstruct_private_prospective_topology_selected_observed(
     // ignores. Native equality alone is not the local-binding proof. Registry
     // and eligibility validation remain in the native validator, including
     // actual nondefault profiles; all terminal identity checks remain below.
+    validate_private_prospective_topology_terminal_observed(mode, stored, authority_observer)
+}
+
+/// Shared final integrity/mode checks, not a general supplied-wrapper validator.
+/// The ordinary entrance above first reconstructs and compares the full reports.
+/// EI40's private producer-bound handoff instead preserves those exact completed
+/// N/V/T outputs; neither entrance may omit this tail.
+fn validate_private_prospective_topology_terminal_observed(
+    mode: EntryDerivationModeV1,
+    stored: &PrivateProspectiveCallableTopologyV5Outcome,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bDTopologyError> {
+    #[cfg(test)]
+    authority_observer.operation_boundary("D terminal identity tail", false);
     stored
         .core()
         .identity
@@ -14717,9 +14735,12 @@ fn independently_reconstruct_private_prospective_topology_selected_observed(
         .predecessor
         .identity
         .validate_for_observed(mode, authority_observer)?;
-    stored_v4
+    stored
+        .v4_correspondence
         .identity
         .validate_for_observed(mode, authority_observer)?;
+    #[cfg(test)]
+    authority_observer.operation_boundary("D terminal identity tail", true);
     Ok(())
 }
 
@@ -15416,7 +15437,7 @@ mod tests {
         (module, ordinals)
     }
 
-    fn current_closure_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
+    pub(super) fn current_closure_fixture() -> (MonoCatModule, Vec<(DefId, u32)>) {
         let mut graph = MonoCatGraph::new();
         let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
         let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);
@@ -21948,6 +21969,22 @@ mod tests {
         calls: usize,
         unit_argument: bool,
     ) -> (MonoCatModule, Vec<(DefId, u32)>, DefId, DefId) {
+        let (source, ordinals, initializer, helper) =
+            entry_v1_real_direct_source(calls, unit_argument);
+        let mut module = source.module().clone();
+        publish_v4(&mut module);
+        (module, ordinals, initializer, helper)
+    }
+
+    pub(super) fn entry_v1_real_direct_source(
+        calls: usize,
+        unit_argument: bool,
+    ) -> (
+        crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
+        Vec<(DefId, u32)>,
+        DefId,
+        DefId,
+    ) {
         use crate::compiler::mono_cat_phase::{
             EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
         };
@@ -22032,11 +22069,9 @@ mod tests {
             .unwrap(),
         )
         .expect("real inference and callable-signature producer");
-        let mut module = source.module().clone();
-        assert!(module.callable_signatures.by_definition[initializer].is_none());
-        assert!(module.callable_signatures.by_definition[foreign].is_none());
-        publish_v4(&mut module);
-        (module, ordinals, initializer, helper)
+        assert!(source.module().callable_signatures.by_definition[initializer].is_none());
+        assert!(source.module().callable_signatures.by_definition[foreign].is_none());
+        (source, ordinals, initializer, helper)
     }
 
     fn entry_v1_inputs(module: &MonoCatModule, ordinals: &[(DefId, u32)]) -> PrivateInputs {

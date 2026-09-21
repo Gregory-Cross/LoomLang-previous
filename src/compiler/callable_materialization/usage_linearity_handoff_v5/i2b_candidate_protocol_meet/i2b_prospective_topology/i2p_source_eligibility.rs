@@ -255,6 +255,19 @@ fn typed_source(
     Ok(typed)
 }
 
+pub(super) fn typed_positive_for_i3a(name: &str) -> SemanticallyTypedMonoCatProgram {
+    assert!(matches!(
+        name,
+        "textual_source_scalar" | "compose_order" | "forward_call"
+    ));
+    let case = CORPUS
+        .iter()
+        .find(|case| case.name == name)
+        .expect("fixed I3-A case");
+    let path = pinned_path(case);
+    typed_source(case, path.to_str().unwrap()).expect("selected typed positive")
+}
+
 fn assert_source_context(module: &MonoCatModule) {
     assert!(module.has_source_declaration_authority());
     // Structural equality, not digest-only comparison or a formatted payload.
@@ -995,6 +1008,336 @@ enum EntrySourceLaterObservation {
     },
 }
 
+fn assert_make_adder_blocked_chain(
+    source: &SemanticallyTypedMonoCatProgram,
+    blocked: &SealedBlockedCallableTopologyV5AuthorityV1,
+) {
+    // Separate, source-derived expectation after the measured transaction. No
+    // stored post-D diagnostic or observed blocker list supplies this oracle.
+    let mode = EntryDerivationModeV1::EntryV1;
+    let observer = AuthorityObservationV1::disabled();
+    let mut module = source.module().clone();
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let inputs = derive_frozen_source_inputs_selected_observed(
+        mode,
+        &module,
+        &PrivateI2paSourceModeV1::Production,
+        &observer,
+    )
+    .unwrap();
+    independently_validate_frozen_source_inputs_selected_observed(
+        mode, &module, &inputs, &observer,
+    )
+    .unwrap();
+    // main invokes make_adder and apply through known constructions; apply's
+    // invocation of its callable parameter is the one Open use.
+    assert_eq!(inputs.ordinary.invocations.len(), 3);
+    assert!(inputs.traversal.invocations.is_empty());
+    assert_eq!(inputs.meets.ordinary.len(), 3);
+    assert!(inputs.meets.traversal.is_empty());
+    let open_invocations = inputs
+        .ordinary
+        .invocations
+        .iter()
+        .filter(|v| {
+            matches!(
+                v.candidates,
+                i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(open_invocations.len(), 1);
+    let invocation = open_invocations[0];
+    assert_eq!(
+        invocation.protocol_use_declaration,
+        i2b_candidate_origin::OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
+    );
+    assert!(matches!(
+        invocation.candidates,
+        i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
+    ));
+    let open_uses = inputs
+        .meets
+        .ordinary
+        .iter()
+        .filter(|v| matches!(v.outcome, ProspectiveUseOutcomeV1::Open { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(open_uses.len(), 1);
+    let expected_use = open_uses[0];
+    assert_eq!(
+        expected_use.site.owner,
+        inputs.shadow.owners[&invocation.owner_definition]
+    );
+    assert_eq!(
+        expected_use.site.structural_occurrence,
+        invocation.structural_occurrence
+    );
+    let ProspectiveUseOutcomeV1::Open { relation, .. } = &expected_use.outcome else {
+        panic!("source requires Open")
+    };
+    let PrivateCallableProtocolUseRelationV1::OpenUnresolved {
+        local_lookup_coordinate,
+        use_site,
+        semantic_protocol,
+        identity: relation_identity,
+    } = relation
+    else {
+        panic!("no closed admission is manufactured")
+    };
+    assert_eq!(*local_lookup_coordinate, invocation.local_protocol);
+    assert_eq!(semantic_protocol, &invocation.semantic_protocol);
+    assert_eq!(use_site, &expected_use.site.identity);
+    let core = &blocked.core;
+    assert_eq!(core.predecessor.ordinary, *inputs.ordinary);
+    for (stored, expected) in core
+        .predecessor
+        .ordinary
+        .invocations
+        .iter()
+        .zip(inputs.ordinary.invocations.iter())
+    {
+        assert_eq!(stored.local_protocol, expected.local_protocol);
+    }
+    assert_eq!(core.predecessor.meets, *inputs.meets);
+    let occurrences = core
+        .occurrences
+        .iter()
+        .filter(|v| v.kind == CallableLanguageCallSiteKindV5::OrdinaryIndirectEval)
+        .collect::<Vec<_>>();
+    assert_eq!(occurrences.len(), 3);
+    let open_occurrences = occurrences
+        .into_iter()
+        .filter(|v| {
+            v.source_definition == invocation.owner_definition
+                && v.structural_path == invocation.structural_occurrence
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(open_occurrences.len(), 1);
+    let occurrence = open_occurrences[0];
+    assert_eq!(occurrence.source_definition, invocation.owner_definition);
+    assert_eq!(occurrence.source_owner, expected_use.site.owner);
+    assert_eq!(occurrence.structural_path, invocation.structural_occurrence);
+    assert!(occurrence.callback_component_path.is_none());
+    occurrence.identity.validate().unwrap();
+    assert_eq!(core.open_dependencies.len(), 1);
+    let dependency = &core.open_dependencies[0];
+    assert_eq!(dependency.occurrence, occurrence.identity);
+    assert_eq!(dependency.source_owner, occurrence.source_owner);
+    assert_eq!(dependency.kind, occurrence.kind);
+    assert_eq!(dependency.semantic_protocol, invocation.semantic_protocol);
+    dependency.identity.validate().unwrap();
+    let cross = core
+        .cross_relations
+        .iter()
+        .filter_map(|v| match v {
+            BehaviorCrossRelationV1::Open {
+                dependency,
+                relation,
+                identity,
+            } => Some((dependency, relation, identity)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cross.len(), 1);
+    assert_eq!(cross[0].0, &dependency.identity);
+    assert_eq!(cross[0].1, relation_identity);
+    cross[0].2.validate_observed(&observer).unwrap();
+    let scc_open = core
+        .scc_authority
+        .records
+        .iter()
+        .flat_map(|scc| scc.open_references.iter().map(move |r| (scc, r)))
+        .collect::<Vec<_>>();
+    assert_eq!(scc_open.len(), 1);
+    assert_eq!(scc_open[0].1.dependency, dependency.identity);
+    assert_eq!(
+        scc_open[0].0.members[scc_open[0].1.source_member as usize],
+        occurrence.source_owner
+    );
+    scc_open[0].0.identity.validate().unwrap();
+    assert_eq!(
+        blocked.blockers.len(),
+        1,
+        "complete multiplicity, not a kind set"
+    );
+    let CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
+        dependency: b_dependency,
+        relation: b_relation,
+        identity: b_identity,
+    } = &blocked.blockers[0]
+    else {
+        panic!("wrong blocker")
+    };
+    assert_eq!(b_dependency, &dependency.identity);
+    assert_eq!(b_relation, relation_identity);
+    fn frame(bytes: &mut Vec<u8>, child: &[u8]) {
+        bytes.extend_from_slice(&(child.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(child);
+    }
+    // Independently spell the complete blocker grammar instead of calling its
+    // producer or copying a previously observed blocker as the expected value.
+    let mut expected_blocker = TopologyBlockerIdentityV1::DOMAIN.to_vec();
+    expected_blocker.push(3);
+    frame(&mut expected_blocker, dependency.identity.canonical_bytes());
+    frame(&mut expected_blocker, relation_identity.canonical_bytes());
+    assert_eq!(b_identity.canonical_bytes(), expected_blocker);
+    b_identity.validate_observed(&observer).unwrap();
+    blocked
+        .identity
+        .validate_for_observed(mode, &observer)
+        .unwrap();
+    let witness = &blocked.reconstruction.witness;
+    assert_eq!(witness.predecessor, core.predecessor.identity);
+    assert_eq!(witness.core, core.identity);
+    assert_eq!(witness.graph, core.graph_identity);
+    assert_eq!(witness.scc, core.scc_authority.identity);
+    assert_eq!(
+        witness.derived_indexes,
+        blocked.frozen_adjuncts.derived_indexes.identity
+    );
+    assert_eq!(
+        witness.blocker_identities.as_ref(),
+        std::slice::from_ref(b_identity)
+    );
+    assert_eq!(witness.family_payloads.len(), 19);
+    for (i, family) in witness.family_payloads.iter().enumerate() {
+        assert_eq!(family[0], (i + 1) as u8);
+    }
+    assert_eq!(blocked.reconstruction.work, witness.work);
+    assert!(witness.work > 0);
+    let mut witness_payload = vec![2];
+    for bytes in [
+        witness.predecessor.canonical_bytes(),
+        witness.core.canonical_bytes(),
+        witness.derived_indexes.canonical_bytes(),
+        witness.graph.canonical_bytes(),
+        witness.scc.canonical_bytes(),
+    ] {
+        frame(&mut witness_payload, bytes);
+    }
+    witness_payload.extend_from_slice(&19u64.to_le_bytes());
+    for family in witness.family_payloads.iter() {
+        frame(&mut witness_payload, family);
+    }
+    witness_payload.extend_from_slice(&1u64.to_le_bytes());
+    frame(&mut witness_payload, &expected_blocker);
+    witness_payload.extend_from_slice(&(witness.work as u64).to_le_bytes());
+    assert_eq!(witness.canonical_bytes.as_ref(), witness_payload);
+    let mut witness_identity = ReconstructionWitnessRootV1::domain(mode).to_vec();
+    witness_identity.extend_from_slice(&witness_payload);
+    assert_eq!(witness.identity.canonical_bytes(), witness_identity);
+    witness
+        .identity
+        .validate_for_observed(mode, &observer)
+        .unwrap();
+    blocked
+        .frozen_adjuncts
+        .derived_indexes
+        .identity
+        .validate_for_observed(mode, &observer)
+        .unwrap();
+    blocked
+        .frozen_adjuncts
+        .readiness
+        .identity
+        .validate()
+        .unwrap();
+    // Source-side V4 projection, not a second whole native validation route.
+    let mut budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+    let projection =
+        project_v4_executable_topology_observed(&module, &inputs.shadow, &mut budget, &observer)
+            .unwrap();
+    let projection_bytes = encode_projection_observed(&projection, &mut budget, &observer).unwrap();
+    let mut v4_identity = V4CorrespondenceRootV1::domain(mode).to_vec();
+    v4_identity.push(2);
+    frame(&mut v4_identity, blocked.identity.canonical_bytes());
+    frame(&mut v4_identity, &projection_bytes);
+    frame(
+        &mut v4_identity,
+        module.callable_topology.as_ref().unwrap().canonical_bytes(),
+    );
+    assert_eq!(
+        blocked.v4_correspondence.identity.canonical_bytes(),
+        v4_identity
+    );
+    blocked
+        .v4_correspondence
+        .identity
+        .validate_for_observed(mode, &observer)
+        .unwrap();
+    assert!(blocked.v4_correspondence.comparison_work > 0);
+    println!(
+        "EI40_BLOCKED_ORACLE ordinary=3 open_ordinary=1 dependencies=1 cross_relations=1 scc_open=1 blockers=1 reconstruction_work={} v4_comparison_work={} complete_blocker_bytes={}",
+        blocked.reconstruction.work,
+        blocked.v4_correspondence.comparison_work,
+        expected_blocker.len()
+    );
+}
+
+#[test]
+fn i2pa_entry_make_adder_checked_handoff_returns_complete_blocked() {
+    let case = &CORPUS[3];
+    assert_eq!(case.name, "make_adder");
+    let path = pinned_path(case);
+    let source = typed_source(case, path.to_str().unwrap()).unwrap();
+    let mut counters = Vec::new();
+    println!(
+        "EI37_PROJECTION_POPULATION objects={} result_records={}",
+        source.module().callable_signatures.objects.len(),
+        source.module().projection_bodies.records().sum::<usize>()
+    );
+    for traced in [false, true] {
+        let mut session = PrivateI2paConstructionSessionV1::entry(source.clone());
+        assert_eq!(session.limits, I2paLimitsV1::default());
+        assert!(session.reservation.is_none());
+        let terminal = Rc::new(RefCell::new(None));
+        session.terminal = Some(Rc::clone(&terminal));
+        let diagnostic = Rc::new(RefCell::new(
+            capacity_diagnostic::PrepareDiagnosticV1::default(),
+        ));
+        if traced {
+            session.diagnostic = Some(Rc::clone(&diagnostic));
+        }
+        let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("unchanged make_adder must not obtain admission");
+        };
+        assert!(semantic_authority_preserved_for_test(
+            &source,
+            &failure.source
+        ));
+        assert_source_context(failure.source.module());
+        assert!(failure.source.module().callable_topology.is_none());
+        assert_eq!(failure.stage, I2paFailureStageV1::EligibilityValidation);
+        assert_eq!(failure.error, I2paErrorV1::BlockedSource);
+        assert_make_adder_blocked_chain(
+            &source,
+            failure.blocked.as_ref().expect("complete sealed result"),
+        );
+        let terminal = terminal.borrow().expect("terminal meter");
+        counters.push(terminal);
+        if traced {
+            diagnostic.borrow().assert_make_adder_native_blocker();
+            let entry = diagnostic.borrow().assert_checked_handoff(true);
+            assert_eq!(
+                entry.source_canonical_bytes, 105_615_241,
+                "EI49 checked declaration-lookup prefix; unchanged D construction"
+            );
+        }
+        assert!(
+            terminal.source_canonical_bytes <= 129_233_074,
+            "EI39 conservative bound"
+        );
+        assert!(terminal.aggregate_work <= 267_587_679);
+        println!(
+            "EI40_SOURCE_BLOCKED traced={traced} restored=true sealed_blocked=true terminal={terminal:?}"
+        );
+    }
+    assert_eq!(
+        counters[0], counters[1],
+        "tracing preserves the full terminal vector"
+    );
+}
+
 fn observe_entry_source_after_typing(
     case: &SourceCase,
     source: SemanticallyTypedMonoCatProgram,
@@ -1121,8 +1464,8 @@ fn observe_entry_source_after_typing(
 }
 
 // These are observed private-entry boundaries, not eligibility waivers or a
-// capacity acceptance. The two ordinary-origin failures are independently
-// localized by the closure-body flow regression below.
+// capacity acceptance. EI40's checked handoff returns the complete make_adder
+// Blocked result; Open admission, limits and the source inputs are unchanged.
 #[test]
 fn i2pa_entry_source_fixed_corpus_review_control() {
     const REVIEW_ORDER: [usize; 8] = [2, 1, 3, 6, 0, 4, 5, 7];
@@ -1177,17 +1520,19 @@ fn i2pa_entry_source_fixed_corpus_review_control() {
             }
         }
     }
-    let ordinary_origin_failure = || EntrySourceLaterObservation::Rejected {
-        stage: I2paFailureStageV1::FrozenSourceDerivation,
-        error: "FrozenSourceFailure".into(),
-        blocked: false,
-    };
     assert_eq!(
         observations,
         vec![
             ("compose_order", EntrySourceLaterObservation::Prepared),
-            ("forward_call", ordinary_origin_failure()),
-            ("make_adder", ordinary_origin_failure()),
+            ("forward_call", EntrySourceLaterObservation::Prepared),
+            (
+                "make_adder",
+                EntrySourceLaterObservation::Rejected {
+                    stage: I2paFailureStageV1::EligibilityValidation,
+                    error: "BlockedSource".into(),
+                    blocked: true,
+                }
+            ),
             ("compose_reversed", EntrySourceLaterObservation::Prepared),
             (
                 "textual_source_scalar",
@@ -1261,7 +1606,7 @@ fn i2pa_source_eligibility_resource_denial_is_not_an_eligibility_blocker() {
 }
 
 #[test]
-fn i2pa_entry_source_ordinary_closure_body_fallback_is_not_invocation_input() {
+fn i2pa_entry_source_projection_body_handoff_preserves_invocation_input() {
     use crate::compiler::callable_materialization::{CandidateFlowTree, candidate_source_flow};
     use crate::structure_graph::ConcreteStructure;
 
@@ -1333,8 +1678,30 @@ fn i2pa_entry_source_ordinary_closure_body_fallback_is_not_invocation_input() {
         ));
         let fallback = candidate_source_flow(&module, owner, body.root).unwrap();
         assert!(matches!(fallback, CandidateFlowTree::NonCallable));
-        // A's identical fallback cannot supply the product required by Snd.
-        // This is not permission to fabricate an environment or close Open.
+        // The production V4 helper deliberately still sees its legacy
+        // invocation fallback. The private Entry A path uses the body fact.
+        let body_fact = module
+            .projection_bodies
+            .body(&module, owner)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            CandidateFlowTree::from_object_open(&module, body_fact.input()).unwrap(),
+            CandidateFlowTree::Product(_)
+        ));
+        let open_leaves = i2b_candidate_origin::projection_open_protocols_for_test(&module);
+        if case.name == "make_adder" {
+            assert!(open_leaves > 0);
+        }
+        // Compare exact authority parts, not merely catalogue cardinalities.
+        let mut missing_module = source.module().clone();
+        missing_module.projection_bodies = Default::default();
+        assert!(!semantic_authority_parts_preserved_for_test(
+            source.module(),
+            source.structures(),
+            &missing_module,
+            source.structures()
+        ));
 
         module.callable_topology = Some(build_topology(&module).unwrap());
         let occurrences = module
@@ -1364,20 +1731,61 @@ fn i2pa_entry_source_ordinary_closure_body_fallback_is_not_invocation_input() {
         .unwrap();
         assert_eq!(shadow.root.mode(), EntryDerivationModeV1::EntryV1);
         assert!(shadow.initializer_entries.is_some());
-        // I1 Entry and A traversal succeed; only ordinary activation enters
-        // the helper-body flow whose input shape is unavailable to A.
+        // I1 Entry and both A modes complete. Ordinary activation now uses
+        // the producer's body shape rather than the invocation fallback.
         i2b_candidate_origin::derive_origin_replay_observed(&module, &shadow, &observer).unwrap();
-        assert!(
-            matches!(
-                i2b_candidate_origin::derive_ordinary_origin_replay_observed(
-                    &module, &shadow, &observer,
-                ),
-                Err(i2b_candidate_origin::I2bOriginError::CandidateFlowShapeMismatch)
+        let mut missing = module.clone();
+        missing.projection_bodies = Default::default();
+        assert!(matches!(
+            i2b_candidate_origin::derive_ordinary_origin_replay_observed(
+                &missing, &shadow, &observer,
             ),
-            "{}: preserve the exact later A boundary",
+            Err(i2b_candidate_origin::I2bOriginError::UnsupportedProjectionBody)
+        ));
+        let ordinary = i2b_candidate_origin::derive_ordinary_origin_replay_observed(
+            &module, &shadow, &observer,
+        );
+        assert!(
+            ordinary.is_ok(),
+            "{}: exact A continuation: {:?}",
+            case.name,
+            ordinary.as_ref().err()
+        );
+        println!(
+            "EI36_PROJECTION_CONTINUATION case={} ordinary_replay=complete open_callable_shape_leaves={open_leaves}",
             case.name
         );
         assert!(source.module().callable_topology.is_none());
         assert_source_context(source.module());
+    }
+}
+
+#[test]
+fn i2pa_projection_source_component_oracle() {
+    for index in [1usize, 3] {
+        let case = &CORPUS[index];
+        let path = pinned_path(case);
+        let source = typed_source(case, path.to_str().unwrap()).unwrap();
+        let before = source.clone();
+        if index == 1 {
+            // Same new source facts, but baseline must not acquire or consume
+            // the new scaffold/depth dimensions.
+            dimension_acquisition::complete::export_oracle_before_prepare_selected(
+                source.module(),
+                &PrivateI2paSourceModeV1::Production,
+                EntryDerivationModeV1::Baseline,
+            );
+        }
+        let reservation = dimension_acquisition::complete::export_oracle_before_prepare_selected(
+            source.module(),
+            &PrivateI2paSourceModeV1::Production,
+            EntryDerivationModeV1::EntryV1,
+        );
+        assert!(reservation > 0);
+        assert!(semantic_authority_preserved_for_test(&before, &source));
+        println!(
+            "EI36_PROJECTION_RESERVATION case={} value={reservation}",
+            case.name
+        );
     }
 }

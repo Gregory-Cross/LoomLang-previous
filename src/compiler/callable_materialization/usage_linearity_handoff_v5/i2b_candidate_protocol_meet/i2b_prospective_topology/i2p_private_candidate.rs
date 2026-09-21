@@ -16,6 +16,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+#[path = "i3a_private_adapter.rs"]
+mod i3a_private_adapter;
+
 #[cfg(test)]
 #[path = "i2p_capacity_diagnostic.rs"]
 mod capacity_diagnostic;
@@ -2644,6 +2647,13 @@ fn source_record_census(module: &MonoCatModule) -> Result<usize, I2paErrorV1> {
     checked_sum(
         "I2-P-A source records",
         [
+            checked_sum(
+                "projection body records",
+                module
+                    .projection_bodies
+                    .records()
+                    .flat_map(|results| [1, results]),
+            )?,
             module.definitions.len(),
             module.graph.nodes.len(),
             module.callable_signatures.objects.len(),
@@ -2721,6 +2731,14 @@ fn source_canonical_census(
 
 fn independently_count_source_records(module: &MonoCatModule) -> Result<usize, I2paErrorV1> {
     let mut count = 0usize;
+    for results in module.projection_bodies.records().rev() {
+        count = count
+            .checked_add(results)
+            .and_then(|n| n.checked_add(1))
+            .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                "I2-P-A source records",
+            ))?;
+    }
     for amount in [
         module
             .callable_signatures
@@ -5987,47 +6005,23 @@ impl PrivateI2paConstructionSessionV1 {
                     {
                         options.trace.borrow_mut().protected_entered = true;
                     }
-                    let inputs = frozen_try!(derive_frozen_source_inputs_selected_observed(
-                        checked_reservation.mode(),
-                        &module,
-                        &source_mode,
+                    // EI40: bind F's producer (including production/fixture
+                    // source mode), not just its internal-consistency validator.
+                    // The same observing invocation pays for this entire path.
+                    let inputs = frozen_try!(checked_reservation.produce_authenticated_inputs(
                         &authority_observer,
+                        #[cfg(test)]
+                        diagnostic.as_ref(),
                     ));
-                    #[cfg(test)]
-                    {
-                        options.trace.borrow_mut().frozen_inputs_derived = true;
-                    }
-                    #[cfg(test)]
-                    let inputs = {
-                        let mut inputs = inputs;
-                        inputs.drop_sentinel = capacity_diagnostic::FrozenInputsDropSentinelV1::new(
-                            diagnostic.as_ref(),
-                        );
-                        inputs
-                    };
-                    frozen_try!(
-                        independently_validate_frozen_source_inputs_selected_observed(
-                            checked_reservation.mode(),
-                            &module,
-                            &inputs,
-                            &authority_observer,
-                        )
-                    );
-                    #[cfg(test)]
-                    {
-                        options.trace.borrow_mut().frozen_inputs_validated = true;
-                    }
                     #[cfg(test)]
                     authority_observer
                         .diagnostic(AuthorityDiagnosticEventV1::PhaseEntered("D derivation"));
-                    let derived = checked_reservation
-                        .derive(&inputs, &authority_observer)
-                        .map_err(|error| {
-                            observed_i2pa_error(
-                                &authority_observer,
-                                I2paErrorV1::ProspectiveTopology(error),
-                            )
-                        });
+                    let derived = inputs.derive(&authority_observer).map_err(|error| {
+                        observed_i2pa_error(
+                            &authority_observer,
+                            I2paErrorV1::ProspectiveTopology(error),
+                        )
+                    });
                     #[cfg(test)]
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseExited(
                         "D derivation",
@@ -6036,6 +6030,9 @@ impl PrivateI2paConstructionSessionV1 {
                     let frozen = frozen_try!(derived);
                     #[cfg(test)]
                     {
+                        if let Some(diagnostic) = &diagnostic {
+                            diagnostic.borrow_mut().native_disposition(frozen.native());
+                        }
                         options.trace.borrow_mut().prospective_derived = true;
                     }
                     let actual_predecessor_peak = frozen_try!(
@@ -6076,21 +6073,16 @@ impl PrivateI2paConstructionSessionV1 {
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseEntered(
                         "source revalidation",
                     ));
-                    let validated = validate_frozen_candidate_source_selected_observed(
-                        checked_reservation.mode(),
-                        &module,
-                        &frozen,
-                        injected_failure,
-                        &authority_observer,
-                    );
+                    let validated = frozen.consume(injected_failure, &authority_observer);
                     #[cfg(test)]
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseExited(
                         "source revalidation",
                         validated.is_ok(),
                     ));
-                    if let Err(rejected) = validated {
-                        break 'frozen Err(rejected);
-                    }
+                    let frozen = match validated {
+                        Ok(frozen) => frozen,
+                        Err(rejected) => break 'frozen Err(rejected),
+                    };
                     // None of the frozen semantic records retain the neutral
                     // observer. The transient input bundle is already gone;
                     // release the callback before reclaiming the sole meter.
@@ -6443,6 +6435,7 @@ fn semantic_authority_parts_preserved_for_test(
         dictionary_schemas,
         node_signatures,
         node_semantic_signatures,
+        projection_bodies,
         static_operation_evidence,
         static_definition_targets,
         capture_source_authorities,
@@ -6494,6 +6487,7 @@ fn semantic_authority_parts_preserved_for_test(
         && pure_effects == &b.callable_signatures.pure_effects
         && secondary_map_preserved_for_test(node_signatures, &b.node_signatures)
         && secondary_map_preserved_for_test(node_semantic_signatures, &b.node_semantic_signatures)
+        && projection_bodies == &b.projection_bodies
         && secondary_map_preserved_for_test(static_definition_targets, &b.static_definition_targets)
         && structures.iter().eq(after_structures.nodes.iter())
         && secondary_map_preserved_for_test(carrier_applications, &after_structures.carrier_applications)
@@ -9488,16 +9482,15 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 let empty = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
                 prepare_commit_and_drop(empty, &[], 0, 0, 0);
             }
-            // Retain the measured 14/15 chain and 13/14 SCC admission brackets.
-            // EI35's selected-mode input validation makes both one-over cases
-            // hit source bytes during revalidation, before EI31's output-byte
-            // denials. Neither receipt is a permanent required failure
-            // boundary. All limits are unchanged.
+            // EI40's controlled handoff measures 22/23 chain and 21/22 SCC
+            // brackets. Both next sizes reach IndependentReconstruction and
+            // exhaust output bytes. Historical brackets remain evidence for
+            // their own source, not permanent required failures. Limits remain.
             // Larger tiers also hit frozen predecessor limits. The separate
             // frozen 16,384-vertex SCC primitive test does not imply admission
             // of a full source/requirements/witness transaction at that size.
-            const ADVERSARIAL_CHAIN_MEMBERS: usize = 14;
-            const ADVERSARIAL_SCC_MEMBERS: usize = 13;
+            const ADVERSARIAL_CHAIN_MEMBERS: usize = 22;
+            const ADVERSARIAL_SCC_MEMBERS: usize = 21;
             {
                 let (acyclic, ordinals) = acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS);
                 prepare_commit_and_drop(
@@ -9522,8 +9515,8 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 prepare_boundary_rejection(
                     rejected,
                     &rejected_ordinals,
-                    I2paFailureStageV1::SuccessfulSourceValidation,
-                    "I2-P-A source canonical bytes",
+                    I2paFailureStageV1::IndependentReconstruction,
+                    "I2-P-A canonical output bytes",
                 );
             }
             {
@@ -9550,8 +9543,8 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 prepare_boundary_rejection(
                     rejected,
                     &rejected_ordinals,
-                    I2paFailureStageV1::SuccessfulSourceValidation,
-                    "I2-P-A source canonical bytes",
+                    I2paFailureStageV1::IndependentReconstruction,
+                    "I2-P-A canonical output bytes",
                 );
             }
 

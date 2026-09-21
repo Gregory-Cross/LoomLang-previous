@@ -47,6 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[allow(dead_code)]
 mod effect_endpoint;
+pub(crate) use effect_endpoint::rules as endpoint_rules;
 
 // EA-3E publishes this provisional authority for EA-4; no downstream consumer
 // is permitted until that separately reviewed transition exists.
@@ -3930,23 +3931,7 @@ impl Resolver<'_> {
             .and_then(|entry| *entry)
             .ok_or(CallableResolutionError::RecursiveEquationSetIncomplete)?;
         Ok(OperationalProjection {
-            summary: OperationalSummary {
-                effects: SemanticEffectExpr::RecursiveScc {
-                    scc: record.fingerprint,
-                    body: Box::new(SemanticEffectExpr::Empty),
-                },
-                failure: FailureAndTotalitySummary {
-                    totality: Totality::GeneralRecursive,
-                    ordered_failures: OrderedFailureExpr::RecursiveScc {
-                        scc: record.fingerprint,
-                        body: Box::new(OrderedFailureExpr::Empty),
-                    },
-                },
-                resources: ResourceObservationExpr::RecursiveScc {
-                    scc: record.fingerprint,
-                    body: Box::new(ResourceObservationExpr::Empty),
-                },
-            },
+            summary: recursive_projection(record.fingerprint),
             completeness: OperationalProjectionCompleteness::RecursiveEquationBacked {
                 required_entries: Box::new([OperationalEquationEntry {
                     equation_set,
@@ -4046,7 +4031,7 @@ fn is_empty_summary(summary: &OperationalSummary) -> bool {
     summary == &OperationalSummary::total_and_observation_free()
 }
 
-fn unknown_summary() -> OperationalSummary {
+pub(crate) fn unknown_summary() -> OperationalSummary {
     OperationalSummary {
         effects: SemanticEffectExpr::UnknownOrdered,
         failure: FailureAndTotalitySummary {
@@ -4065,40 +4050,69 @@ fn is_maximal_unknown_summary(summary: &OperationalSummary) -> bool {
 }
 
 fn sequence_summaries(summaries: &[OperationalSummary]) -> OperationalSummary {
-    OperationalSummary {
-        effects: sequence_effects(summaries.iter().map(|summary| summary.effects.clone())),
-        failure: FailureAndTotalitySummary {
-            totality: summaries
-                .iter()
-                .fold(Totality::ProvenTotal, |totality, summary| {
-                    join_totality(totality, summary.failure.totality)
-                }),
-            ordered_failures: sequence_failures(
-                summaries
-                    .iter()
-                    .map(|summary| summary.failure.ordered_failures.clone()),
-            ),
-        },
-        resources: sequence_resources(summaries.iter().map(|summary| summary.resources.clone())),
-    }
+    combine_summaries(summaries.iter(), false)
 }
 
 fn choice_summaries(summaries: &[OperationalSummary]) -> OperationalSummary {
+    combine_summaries(summaries.iter(), true)
+}
+
+/// Shared semantic composition, independent of a V4/V5 owning adapter or its
+/// calculation schedule. The iterator is always in *execution* order.
+pub(crate) fn combine_summaries<'a>(
+    summaries: impl Iterator<Item = &'a OperationalSummary> + Clone,
+    choice: bool,
+) -> OperationalSummary {
+    let effects = summaries.clone().map(|summary| summary.effects.clone());
+    let failures = summaries
+        .clone()
+        .map(|summary| summary.failure.ordered_failures.clone());
+    let resources = summaries.clone().map(|summary| summary.resources.clone());
     OperationalSummary {
-        effects: choice_effects(summaries.iter().map(|summary| summary.effects.clone())),
-        failure: FailureAndTotalitySummary {
-            totality: summaries
-                .iter()
-                .fold(Totality::ProvenTotal, |totality, summary| {
-                    join_totality(totality, summary.failure.totality)
-                }),
-            ordered_failures: choice_failures(
-                summaries
-                    .iter()
-                    .map(|summary| summary.failure.ordered_failures.clone()),
-            ),
+        effects: if choice {
+            choice_effects(effects)
+        } else {
+            sequence_effects(effects)
         },
-        resources: choice_resources(summaries.iter().map(|summary| summary.resources.clone())),
+        failure: FailureAndTotalitySummary {
+            totality: summaries.fold(Totality::ProvenTotal, |totality, summary| {
+                join_totality(totality, summary.failure.totality)
+            }),
+            ordered_failures: if choice {
+                choice_failures(failures)
+            } else {
+                sequence_failures(failures)
+            },
+        },
+        resources: if choice {
+            choice_resources(resources)
+        } else {
+            sequence_resources(resources)
+        },
+    }
+}
+
+/// This is an equation-backed projection, never a termination certificate.
+/// Callers must retain the checked complete SCC identity and member equation.
+pub(crate) fn recursive_projection(
+    scc: crate::compiler::effect_audit::OperationalSccFingerprint,
+) -> OperationalSummary {
+    OperationalSummary {
+        effects: SemanticEffectExpr::RecursiveScc {
+            scc,
+            body: Box::new(SemanticEffectExpr::Empty),
+        },
+        failure: FailureAndTotalitySummary {
+            totality: Totality::GeneralRecursive,
+            ordered_failures: OrderedFailureExpr::RecursiveScc {
+                scc,
+                body: Box::new(OrderedFailureExpr::Empty),
+            },
+        },
+        resources: ResourceObservationExpr::RecursiveScc {
+            scc,
+            body: Box::new(ResourceObservationExpr::Empty),
+        },
     }
 }
 

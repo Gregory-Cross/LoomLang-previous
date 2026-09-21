@@ -311,7 +311,7 @@ impl Default for Options {
 pub(in super::super) struct CheckedReservation<'a> {
     module: &'a MonoCatModule,
     _original: Option<&'a CallableTopology>,
-    _mode: &'a PrivateI2paSourceModeV1,
+    source_mode: &'a PrivateI2paSourceModeV1,
     profile: &'a SelectedProfile,
     value: usize,
     #[cfg(test)]
@@ -329,6 +329,7 @@ fn error(error: Error, scratch_bytes: usize) -> I2paErrorV1 {
         }
         Error::Arithmetic => FailureKind::ArithmeticUnavailable,
         Error::AllocationInterrupted => FailureKind::AllocationInterrupted,
+        Error::ProjectionDepth => FailureKind::ProjectionDepth,
         Error::MissingObject => FailureKind::MissingObject,
         Error::Cycle => FailureKind::ConsultedCycle,
         Error::SummaryMismatch => FailureKind::SummaryMismatch,
@@ -344,6 +345,15 @@ pub(in super::super) fn export_oracle_before_prepare(
     source: &MonoCatModule,
     mode: &PrivateI2paSourceModeV1,
 ) -> usize {
+    export_oracle_before_prepare_selected(source, mode, EntryDerivationModeV1::Baseline)
+}
+
+#[cfg(test)]
+pub(in super::super) fn export_oracle_before_prepare_selected(
+    source: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+    selected: EntryDerivationModeV1,
+) -> usize {
     let mut module = source.clone();
     let original = module.callable_topology.take();
     module.callable_topology = Some(build_topology(&module).unwrap());
@@ -351,10 +361,30 @@ pub(in super::super) fn export_oracle_before_prepare(
     let allowance = Allowance {
         scratch_bytes: Options::default().scratch_bytes,
     };
-    let acquired = acquire(&module, original.as_ref(), mode, &observer, allowance).unwrap();
+    let acquired = acquire_selected(
+        &module,
+        original.as_ref(),
+        mode,
+        &observer,
+        allowance,
+        selected == EntryDerivationModeV1::EntryV1,
+    )
+    .unwrap();
+    if selected == EntryDerivationModeV1::Baseline {
+        assert_eq!(acquired.extents.projection_seed_nodes, 0);
+    } else if module.projection_bodies.roots().next().is_some() {
+        assert!(acquired.extents.projection_seed_nodes > 0);
+    }
     let catalogue = catalogue::read_checked(&acquired, &observer, allowance).unwrap();
-    let evaluated = catalogue.evaluate(&observer, allowance).unwrap();
-    println!("EI25_ORACLE {}", catalogue.oracle_json(&evaluated).unwrap());
+    let evaluated = catalogue
+        .evaluate_selected(selected, &observer, allowance)
+        .unwrap();
+    println!(
+        "EI25_ORACLE {}",
+        catalogue
+            .oracle_json_selected(selected, &evaluated)
+            .unwrap()
+    );
     usize::try_from(catalogue::Catalogue::reservation_value(&evaluated).unwrap()).unwrap()
 }
 
@@ -379,7 +409,14 @@ pub(in super::super) fn acquire_checked<'a>(
         scratch_bytes: policy.scratch_bytes,
     };
     let result = (|| {
-        let acquired = acquire(module, original, mode, observer, allowance)?;
+        let acquired = acquire_selected(
+            module,
+            original,
+            mode,
+            observer,
+            allowance,
+            policy.selected_mode == EntryDerivationModeV1::EntryV1,
+        )?;
         #[cfg(test)]
         let mut acquired = acquired;
         // The checked leaf table was released by acquire. Only its scalar
@@ -403,7 +440,9 @@ pub(in super::super) fn acquire_checked<'a>(
             return Err(Error::ExtentMismatch);
         }
         let evaluated = catalogue.evaluate_selected(policy.profile.mode(), observer, allowance)?;
-        operation(observer, evaluated.named_values().len())?;
+        // Compact evaluation retains only scalar results; consuming the
+        // interval is one operation, not diagnostic-name formatting work.
+        operation(observer, 1)?;
         let value = usize::try_from(catalogue::Catalogue::reservation_value(&evaluated)?)
             .map_err(|_| Error::Arithmetic)?;
         #[cfg(test)]
@@ -429,7 +468,7 @@ pub(in super::super) fn acquire_checked<'a>(
     Ok(CheckedReservation {
         module,
         _original: original,
-        _mode: mode,
+        source_mode: mode,
         profile: &policy.profile,
         value,
         #[cfg(test)]
@@ -437,7 +476,7 @@ pub(in super::super) fn acquire_checked<'a>(
     })
 }
 
-impl CheckedReservation<'_> {
+impl<'source> CheckedReservation<'source> {
     pub(in super::super) fn mode(&self) -> EntryDerivationModeV1 {
         self.profile.mode()
     }
@@ -446,7 +485,50 @@ impl CheckedReservation<'_> {
         self.value
     }
 
-    pub(in super::super) fn derive(
+    /// F provenance comes from this producer, not merely F's consistency check.
+    /// No arbitrary raw-F argument can enter the checked-result issuing route.
+    /// P calls this only after reservation authorization, using its one observer
+    /// for production, validation, D, censuses and terminal consumption.
+    pub(in super::super) fn produce_authenticated_inputs<'context>(
+        &'context self,
+        observer: &AuthorityObservationV1,
+        #[cfg(test)] diagnostic: Option<&Rc<RefCell<capacity_diagnostic::PrepareDiagnosticV1>>>,
+    ) -> Result<AuthenticatedFrozenInputs<'context, 'source>, I2paErrorV1> {
+        let inputs = derive_frozen_source_inputs_selected_observed(
+            self.mode(),
+            self.module,
+            self.source_mode,
+            observer,
+        )?;
+        #[cfg(test)]
+        let inputs = {
+            self.trace.borrow_mut().frozen_inputs_derived = true;
+            let mut inputs = inputs;
+            inputs.drop_sentinel = capacity_diagnostic::FrozenInputsDropSentinelV1::new(diagnostic);
+            inputs
+        };
+        #[cfg(test)]
+        observer.operation_boundary("P F authentication", false);
+        independently_validate_frozen_source_inputs_selected_observed(
+            self.mode(),
+            self.module,
+            &inputs,
+            observer,
+        )?;
+        #[cfg(test)]
+        {
+            observer.operation_boundary("P F authentication", true);
+            self.trace.borrow_mut().frozen_inputs_validated = true;
+        }
+        Ok(AuthenticatedFrozenInputs {
+            reservation: self,
+            inputs,
+        })
+    }
+
+    // Raw construction is not an issuing interface; only the authenticated
+    // producer-bound inputs below can expose the stronger checked result.
+    fn derive(
         &self,
         inputs: &FrozenI2paSourceInputsV1,
         observer: &AuthorityObservationV1,
@@ -474,6 +556,79 @@ impl CheckedReservation<'_> {
             true,
             observer,
         )
+    }
+}
+
+/// Owns the original F bundle until P's existing post-D drop point. This is
+/// produced and independently checked in the selected source context; it is
+/// deliberately not constructible from a caller-supplied, self-consistent F.
+pub(in super::super) struct AuthenticatedFrozenInputs<'context, 'source> {
+    reservation: &'context CheckedReservation<'source>,
+    inputs: Box<FrozenI2paSourceInputsV1>,
+}
+
+impl<'context, 'source> AuthenticatedFrozenInputs<'context, 'source> {
+    pub(in super::super) fn derive(
+        &self,
+        observer: &AuthorityObservationV1,
+    ) -> Result<CheckedDResult<'context, 'source>, I2bDTopologyError> {
+        // The returned borrow is of the context, not this F owner's lifetime.
+        // All N/V/T work must complete before a checked result exists.
+        let frozen = self.reservation.derive(&self.inputs, observer)?;
+        Ok(CheckedDResult {
+            reservation: self.reservation,
+            frozen,
+        })
+    }
+}
+
+/// Exact completed N/V/T products in the fresh-topology context, NOT final P
+/// publication authority. No Clone, mutable/raw accessor or unchecked unwrap.
+/// Carries no F borrow, observer handle, old session or duplicate native owner.
+pub(in super::super) struct CheckedDResult<'context, 'source> {
+    reservation: &'context CheckedReservation<'source>,
+    frozen: PrivateProspectiveCallableTopologyV5Outcome,
+}
+
+impl CheckedDResult<'_, '_> {
+    pub(in super::super) fn core(&self) -> &PrivateCallableTopologyV5AssemblyCore {
+        self.frozen.core()
+    }
+
+    #[cfg(test)]
+    pub(in super::super) fn native(&self) -> &NativeProspectiveCallableTopologyV5Outcome {
+        &self.frozen.native
+    }
+
+    /// Only successful terminal checking AND both retained injections release
+    /// raw ownership. Consume before P restores the module's original topology.
+    pub(in super::super) fn consume(
+        self,
+        requested_failure: Option<I2paFailureStageV1>,
+        observer: &AuthorityObservationV1,
+    ) -> Result<PrivateProspectiveCallableTopologyV5Outcome, RejectedAuthorityWithoutSourceV1> {
+        injected(requested_failure, I2paFailureStageV1::EligibilityValidation)?;
+        let validated = (|| -> Result<(), I2bDTopologyError> {
+            // Same entrance operation as the general validator. No charge is
+            // refunded or discounted for work that actually executes.
+            observer.charge(AuthorityWorkV1::Operation, 1)?;
+            validate_private_prospective_topology_terminal_observed(
+                self.reservation.mode(),
+                &self.frozen,
+                observer,
+            )
+        })();
+        validated.map_err(|error| {
+            reject(
+                I2paFailureStageV1::SuccessfulSourceValidation,
+                observed_i2pa_error(observer, I2paErrorV1::ProspectiveTopology(error)),
+            )
+        })?;
+        injected(
+            requested_failure,
+            I2paFailureStageV1::SuccessfulSourceValidation,
+        )?;
+        Ok(self.frozen)
     }
 }
 
@@ -506,3 +661,7 @@ fn i2pa_complete_baseline_matches_existing_profile_and_rejects_same_size_changes
 #[cfg(test)]
 #[path = "i2p_complete_reservation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "i2p_checked_handoff_tests.rs"]
+mod checked_handoff_tests;

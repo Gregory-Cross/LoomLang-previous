@@ -10,6 +10,9 @@ use super::*;
 use crate::pcg::primitive::PrimitiveId;
 use std::collections::VecDeque;
 
+#[cfg(test)]
+mod owner_range_tests;
+
 const MAX_ORIGIN_FLOW_COORDINATES: usize = 262_144;
 const MAX_ORIGIN_FLOW_WORK: usize = 1_048_576;
 const MAX_ORIGIN_MEMBERSHIPS: usize = 1_048_576;
@@ -21,6 +24,7 @@ const MAX_ORIGIN_CANONICAL_BYTES: usize = 67_108_864;
 pub(super) enum I2bOriginError {
     MissingTopology,
     PredecessorReplayFailure,
+    UnsupportedProjectionBody,
     MissingOccurrenceState,
     CandidateFlowShapeMismatch,
     CandidateFlowProtocolMismatch,
@@ -781,19 +785,110 @@ fn open_target_shape(
     module: &MonoCatModule,
     node: MonoCatId,
 ) -> Result<OriginFlowTree, I2bOriginError> {
-    open_target_shape_observed(module, node, &AuthorityObservationV1::disabled())
+    open_target_shape_observed(module, None, node, &AuthorityObservationV1::disabled())
 }
 
 fn open_target_shape_observed(
     module: &MonoCatModule,
+    projection_definition: Option<DefId>,
     node: MonoCatId,
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<OriginFlowTree, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    if let Some(definition) = projection_definition {
+        if let Some(shape) =
+            projection_shape_observed(module, definition, node, false, authority_observer)?
+        {
+            return Ok(shape);
+        }
+    }
     candidate_target_flow(module, node)
         .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
         .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+}
+
+fn projection_shape_observed(
+    module: &MonoCatModule,
+    definition: DefId,
+    node: MonoCatId,
+    input: bool,
+    observer: &AuthorityObservationV1,
+) -> Result<Option<OriginFlowTree>, I2bOriginError> {
+    observer.charge(
+        AuthorityWorkV1::Operation,
+        module.projection_bodies.lookup_work(),
+    )?;
+    let body = module
+        .projection_bodies
+        .body(module, definition)
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+    let Some(body) = body else { return Ok(None) };
+    let object = if input {
+        if node != body.root() {
+            return Err(I2bOriginError::PredecessorReplayFailure);
+        }
+        body.input()
+    } else {
+        observer.charge(AuthorityWorkV1::Operation, body.result_lookup_work())?;
+        body.result(node)
+            .ok_or(I2bOriginError::PredecessorReplayFailure)?
+    };
+    CandidateFlowTree::from_object_open(module, object)
+        .map(|shape| Some(OriginFlowTree::from_predecessor_shape(&shape)))
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+}
+
+#[cfg(test)]
+pub(super) fn projection_open_protocols_for_test(module: &MonoCatModule) -> usize {
+    fn check(module: &MonoCatModule, object: SemanticObjectId, flow: &OriginFlowTree) -> usize {
+        match (&module.callable_signatures.objects[object], flow) {
+            (
+                SemanticObject::Callable(expected),
+                OriginFlowTree::Callable {
+                    protocol,
+                    knowledge,
+                },
+            ) => {
+                assert_eq!(protocol, expected);
+                assert_eq!(knowledge, &OriginKnowledgeState::Open);
+                1
+            }
+            (SemanticObject::Product(objects), OriginFlowTree::Product(flows))
+            | (SemanticObject::Sum(objects), OriginFlowTree::Sum(flows)) => {
+                assert_eq!(objects.len(), flows.len());
+                objects
+                    .iter()
+                    .zip(flows.iter())
+                    .map(|(o, f)| check(module, *o, f))
+                    .sum()
+            }
+            (
+                SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool,
+                OriginFlowTree::NonCallable,
+            ) => 0,
+            _ => panic!("projection scaffold/protocol mismatch"),
+        }
+    }
+    let observer = AuthorityObservationV1::disabled();
+    let mut callable_leaves = 0;
+    for (definition, _) in module.definitions.iter() {
+        if let Some(body) = module.projection_bodies.body(module, definition).unwrap() {
+            for input in [true, false] {
+                let object = if input {
+                    body.input()
+                } else {
+                    body.result(body.root()).unwrap()
+                };
+                let flow =
+                    projection_shape_observed(module, definition, body.root(), input, &observer)
+                        .unwrap()
+                        .unwrap();
+                callable_leaves += check(module, object, &flow);
+            }
+        }
+    }
+    callable_leaves
 }
 
 fn child_path(path: &[u16], ordinal: usize) -> Result<Vec<u16>, I2bOriginError> {
@@ -939,6 +1034,35 @@ fn validate_occurrence_index_observed(
     Ok(())
 }
 
+fn owner_nodes_by_path_observed(
+    occurrences: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
+    definition: DefId,
+    budget: &mut I2bOriginBudget,
+    observer: &AuthorityObservationV1,
+) -> Result<BTreeMap<Vec<u16>, MonoCatId>, I2bOriginError> {
+    // Operation is the existing logical bound for BTree lookup mechanics.
+    // Borrow the same independently collected map: no new index or V4 cache.
+    observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let first = (definition, MonoCatId::from_u32(0));
+    // Entity IDs reserve u32::MAX; MAX-1 is the largest valid node key.
+    let last = (definition, MonoCatId::from_u32(u32::MAX - 1));
+    let mut nodes = BTreeMap::new();
+    for ((_, node), paths) in occurrences.range(first..=last) {
+        observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        for path in paths {
+            observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            budget.coordinate()?;
+            // Preserve the complete indexed path corpus and its existing
+            // constant-factor replay-copy allowance, including inactive owners.
+            budget.path_ordinals(path.len())?;
+            if nodes.insert(path.to_vec(), *node).is_some() {
+                return Err(I2bOriginError::MissingOccurrenceState);
+            }
+        }
+    }
+    Ok(nodes)
+}
+
 fn replay_raw_origins(
     module: &MonoCatModule,
     topology: &CallableTopology,
@@ -981,25 +1105,12 @@ fn replay_raw_origins_observed(
     for definition in ordered(module.definitions.keys().collect(), order) {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let data = &module.definitions[definition];
-        let mut node_by_path = BTreeMap::<Vec<u16>, MonoCatId>::new();
-        for ((owner, node), paths) in &occurrence_paths {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            if *owner != definition {
-                continue;
-            }
-            for path in paths {
-                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-                budget.coordinate()?;
-                // Charge the complete indexed path corpus once. The replay's
-                // maps and worklist may hold constant-factor copies of these
-                // already bounded coordinates, but no uncharged longer path
-                // can enter the replay.
-                budget.path_ordinals(path.len())?;
-                if node_by_path.insert(path.to_vec(), *node).is_some() {
-                    return Err(I2bOriginError::MissingOccurrenceState);
-                }
-            }
-        }
+        let node_by_path = owner_nodes_by_path_observed(
+            &occurrence_paths,
+            definition,
+            budget,
+            authority_observer,
+        )?;
         let has_traversal = node_by_path.values().any(|node| {
             matches!(
                 module.graph.nodes[*node],
@@ -1022,8 +1133,20 @@ fn replay_raw_origins_observed(
             continue;
         }
         let root_path = Vec::new();
-        let root_input =
-            open_source_shape_observed(module, definition, data.root, authority_observer)?;
+        let projection_definition = (shadow.root.mode() == EntryDerivationModeV1::EntryV1
+            && data.kind == DefinitionKind::Closure
+            && module
+                .node_semantic_signatures
+                .get(data.root)
+                .and_then(Option::as_ref)
+                .is_none())
+        .then_some(definition);
+        let root_input = if projection_definition.is_some() {
+            projection_shape_observed(module, definition, data.root, true, authority_observer)?
+                .ok_or(I2bOriginError::UnsupportedProjectionBody)?
+        } else {
+            open_source_shape_observed(module, definition, data.root, authority_observer)?
+        };
         let root = node_by_path
             .contains_key(&root_path)
             .then_some(())
@@ -1163,8 +1286,12 @@ fn replay_raw_origins_observed(
                     ),
                     MonoCatNode::CatUnit => Some(OriginFlowTree::NonCallable),
                     MonoCatNode::CatInl | MonoCatNode::CatInr => {
-                        let mut target =
-                            open_target_shape_observed(module, node, authority_observer)?;
+                        let mut target = open_target_shape_observed(
+                            module,
+                            projection_definition,
+                            node,
+                            authority_observer,
+                        )?;
                         let OriginFlowTree::Sum(fields) = &mut target else {
                             return Err(I2bOriginError::CandidateFlowShapeMismatch);
                         };
@@ -1292,13 +1419,19 @@ fn replay_raw_origins_observed(
                         )?)?;
                         Some(open_target_shape_observed(
                             module,
+                            projection_definition,
                             node,
                             authority_observer,
                         )?)
                     }
-                    MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => Some(
-                        open_target_shape_observed(module, node, authority_observer)?,
-                    ),
+                    MonoCatNode::CatPrimitive { .. } | MonoCatNode::CatConstant(_) => {
+                        Some(open_target_shape_observed(
+                            module,
+                            projection_definition,
+                            node,
+                            authority_observer,
+                        )?)
+                    }
                     MonoCatNode::CatEvidenceOperation { .. } => {
                         return Err(I2bOriginError::PredecessorReplayFailure);
                     }
@@ -1363,6 +1496,7 @@ fn replay_raw_origins_observed(
                         // in current CM, so every callable leaf remains Open.
                         Some(open_target_shape_observed(
                             module,
+                            projection_definition,
                             node,
                             authority_observer,
                         )?)
@@ -1371,12 +1505,14 @@ fn replay_raw_origins_observed(
                         assign!(0, input.clone());
                         Some(open_target_shape_observed(
                             module,
+                            projection_definition,
                             node,
                             authority_observer,
                         )?)
                     }
                     MonoCatNode::CatTailRec { .. } => Some(open_target_shape_observed(
                         module,
+                        projection_definition,
                         node,
                         authority_observer,
                     )?),
@@ -1388,6 +1524,7 @@ fn replay_raw_origins_observed(
                         assign!(0, step_input);
                         Some(open_target_shape_observed(
                             module,
+                            projection_definition,
                             node,
                             authority_observer,
                         )?)
@@ -1416,6 +1553,7 @@ fn replay_raw_origins_observed(
                         }
                         Some(open_target_shape_observed(
                             module,
+                            projection_definition,
                             node,
                             authority_observer,
                         )?)

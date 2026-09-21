@@ -8,6 +8,8 @@
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod rules;
+
 pub(crate) use propagation::{
     Ea3eReadyOperationalProgram, EffectAuditFinalization, EffectAuditFinalizationError,
     EffectAuditedMonoCatProgram, resolve_ea3e,

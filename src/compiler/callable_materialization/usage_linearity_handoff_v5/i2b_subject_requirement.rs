@@ -283,15 +283,55 @@ pub(super) struct PrivateSubjectRequirementDerivationV1 {
     pub(super) readiness: I2bSubjectReadiness,
 }
 
-fn direct_protocol_ref<'a>(
-    shadow: &'a ShadowCallableUsageAuthorityV1,
-    definition: DefId,
-) -> Result<&'a TopologyBoundCallableProtocolRefV5, I2bSubjectError> {
-    direct_protocol_ref_observed(shadow, definition, &AuthorityObservationV1::disabled())
+/// Invocation-local evidence for this exact borrowed population, not a semantic
+/// identity or a caller-supplied assertion about a different shadow. Even raw
+/// internal entrances establish the I1 ordering/uniqueness premise here.
+struct OrderedDeclarationRefs<'a> {
+    references: &'a [TopologyBoundCallableProtocolRefV5],
+}
+
+impl<'a> OrderedDeclarationRefs<'a> {
+    fn checked(
+        references: &'a [TopologyBoundCallableProtocolRefV5],
+        observer: &AuthorityObservationV1,
+    ) -> Result<Self, I2bSubjectError> {
+        for pair in references.windows(2) {
+            observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            let left = pair[0].declaration.canonical_bytes();
+            let right = pair[1].declaration.canonical_bytes();
+            observer.precharge_canonical_ordering_comparison(left.len(), right.len())?;
+            if left >= right {
+                return Err(I2bSubjectError::MissingProtocolReference);
+            }
+        }
+        Ok(Self { references })
+    }
+
+    fn find(
+        &self,
+        expected: &[u8],
+        observer: &AuthorityObservationV1,
+    ) -> Result<&'a TopologyBoundCallableProtocolRefV5, I2bSubjectError> {
+        let (mut low, mut high) = (0, self.references.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            let reference = &self.references[mid];
+            let actual = reference.declaration.canonical_bytes();
+            observer.precharge_canonical_ordering_comparison(actual.len(), expected.len())?;
+            match actual.cmp(expected) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Ok(reference),
+            }
+        }
+        Err(I2bSubjectError::MissingProtocolReference)
+    }
 }
 
 fn direct_protocol_ref_observed<'a>(
-    shadow: &'a ShadowCallableUsageAuthorityV1,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    references: &OrderedDeclarationRefs<'a>,
     definition: DefId,
 
     authority_observer: &AuthorityObservationV1,
@@ -312,20 +352,7 @@ fn direct_protocol_ref_observed<'a>(
     write_bytes_observed(&mut payload, owner.canonical_bytes(), authority_observer)?;
     write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
     let expected = StableCallableProtocolDeclarationIdentity::mint(&mut identity_session, payload)?;
-    let mut value = None;
-    for reference in shadow.relations.references.iter() {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        if authority_observer.compare_bytes(
-            reference.declaration.canonical_bytes(),
-            expected.canonical_bytes(),
-        )? {
-            if value.is_some() {
-                return Err(I2bSubjectError::MissingProtocolReference);
-            }
-            value = Some(reference);
-        }
-    }
-    value.ok_or(I2bSubjectError::MissingProtocolReference)
+    references.find(expected.canonical_bytes(), authority_observer)
 }
 
 #[cfg(test)]
@@ -334,7 +361,9 @@ pub(super) fn direct_protocol_ref_observed_for_test(
     definition: DefId,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bSubjectError> {
-    direct_protocol_ref_observed(shadow, definition, authority_observer).map(|_| ())
+    let references =
+        OrderedDeclarationRefs::checked(&shadow.relations.references, authority_observer)?;
+    direct_protocol_ref_observed(shadow, &references, definition, authority_observer).map(|_| ())
 }
 
 fn usage_for_definition(
@@ -885,6 +914,10 @@ fn derive_requirements_selected_observed(
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Vec<CandidateSubjectRequirementV1>, I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    // One check per derivation, shared only across searches of this immutable
+    // population. Independent reverse derivation establishes its own view.
+    let references =
+        OrderedDeclarationRefs::checked(&shadow.relations.references, authority_observer)?;
     let mut requirements = Vec::new();
     for definition in ordered(module.definitions.keys().collect(), order) {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
@@ -900,7 +933,8 @@ fn derive_requirements_selected_observed(
             .get(definition)
             .and_then(|entry| *entry)
             .ok_or(I2bSubjectError::MissingProtocolReference)?;
-        let protocol = direct_protocol_ref_observed(shadow, definition, authority_observer)?;
+        let protocol =
+            direct_protocol_ref_observed(shadow, &references, definition, authority_observer)?;
         if protocol.local != local {
             return Err(I2bSubjectError::MissingProtocolReference);
         }
@@ -2019,6 +2053,9 @@ pub(super) fn independently_reconstruct_subject_requirements_selected_observed(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod declaration_lookup_tests;
 
 #[cfg(test)]
 pub(super) fn derive_with_limits_for_test(

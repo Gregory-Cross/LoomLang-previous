@@ -24,7 +24,7 @@ use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::EntityRef;
 use std::mem::size_of;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DirectKind {
     ApplyStatic,
     TailDefinition,
@@ -32,7 +32,7 @@ enum DirectKind {
     CurrentClosure,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DirectKey {
     owner: DefId,
     node: MonoCatId,
@@ -40,7 +40,7 @@ struct DirectKey {
     kind: DirectKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum UseKey {
     Ordinary {
         owner: DefId,
@@ -91,6 +91,96 @@ struct DScalars {
     index: IndexInput,
 }
 
+/// Exact stored row and arm populations measured before catalogue allocation.
+/// Ordinary counts are weighted by structural occurrence; traversal counts are
+/// per stored invocation. The work fields are bounds derived from those actual
+/// populations, not target capacities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Population {
+    direct: usize,
+    ordinary_open: usize,
+    ordinary_closed: usize,
+    ordinary_arms: usize,
+    traversal_open: usize,
+    traversal_closed: usize,
+    traversal_arms: usize,
+    arm_validation_work: usize,
+    traversal_correspondence_work: usize,
+}
+
+impl Population {
+    fn uses(self) -> Result<usize, Error> {
+        add_many([
+            self.ordinary_open,
+            self.ordinary_closed,
+            self.traversal_open,
+            self.traversal_closed,
+        ])
+    }
+
+    fn arms(self) -> Result<usize, Error> {
+        add(self.ordinary_arms, self.traversal_arms)
+    }
+
+    fn counts(self) -> PopulationCounts {
+        PopulationCounts {
+            direct: self.direct,
+            ordinary_open: self.ordinary_open,
+            ordinary_closed: self.ordinary_closed,
+            ordinary_arms: self.ordinary_arms,
+            traversal_open: self.traversal_open,
+            traversal_closed: self.traversal_closed,
+            traversal_arms: self.traversal_arms,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PopulationCounts {
+    direct: usize,
+    ordinary_open: usize,
+    ordinary_closed: usize,
+    ordinary_arms: usize,
+    traversal_open: usize,
+    traversal_closed: usize,
+    traversal_arms: usize,
+}
+
+impl PopulationCounts {
+    fn add_bounded(slot: &mut usize, amount: usize, expected: usize) -> Result<(), Error> {
+        let next = add(*slot, amount)?;
+        if next > expected {
+            return Err(Error::ExtentMismatch);
+        }
+        *slot = next;
+        Ok(())
+    }
+
+    fn direct(&mut self, expected: Population) -> Result<(), Error> {
+        Self::add_bounded(&mut self.direct, 1, expected.direct)
+    }
+
+    fn ordinary(&mut self, expected: Population, closed_arms: Option<usize>) -> Result<(), Error> {
+        match closed_arms {
+            None => Self::add_bounded(&mut self.ordinary_open, 1, expected.ordinary_open),
+            Some(arms) => {
+                Self::add_bounded(&mut self.ordinary_closed, 1, expected.ordinary_closed)?;
+                Self::add_bounded(&mut self.ordinary_arms, arms, expected.ordinary_arms)
+            }
+        }
+    }
+
+    fn traversal(&mut self, expected: Population, closed_arms: Option<usize>) -> Result<(), Error> {
+        match closed_arms {
+            None => Self::add_bounded(&mut self.traversal_open, 1, expected.traversal_open),
+            Some(arms) => {
+                Self::add_bounded(&mut self.traversal_closed, 1, expected.traversal_closed)?;
+                Self::add_bounded(&mut self.traversal_arms, arms, expected.traversal_arms)
+            }
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Catalogue {
     source: SourceInput,
@@ -104,6 +194,7 @@ pub(super) struct Catalogue {
     original_v4: Option<V4ResidentFields>,
     fresh_v4: V4ResidentFields,
     fixture_ordinals: u64,
+    population: Population,
     /// Conservative payload bound that remains live while the evaluator runs.
     retained_scratch_bytes: usize,
 }
@@ -183,28 +274,127 @@ fn resident_fields(extents: &[usize; 16]) -> Result<V4ResidentFields, Error> {
     })
 }
 
-/// Conservative payload retained by one catalogue scan. These are uncapped
-/// source cardinalities; overflow is rejection, never saturation.
-fn scan_storage_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
+/// Work needed to read all top-level stored population descriptors. This is
+/// charged before classification, so malformed prefixes cannot consume
+/// unbounded unaccounted measurement work. Candidate/path payloads are not
+/// traversed here: their stored lengths are read before validity is assumed.
+fn measurement_work_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
+    let topology = acquired
+        .module
+        .callable_topology
+        .as_ref()
+        .ok_or(Error::ExtentMismatch)?;
+    add_many([
+        16,
+        mul(8, topology.call_sites().len())?,
+        mul(4, topology.traversal_invocations().len())?,
+    ])
+}
+
+fn measure_ordinary_population(
+    measured: &mut Population,
+    occurrences: usize,
+    closed_candidates: Option<usize>,
+) -> Result<(), Error> {
+    match closed_candidates {
+        None => measured.ordinary_open = add(measured.ordinary_open, occurrences)?,
+        Some(candidates) => {
+            // The stored extent is weighted before checked_arms assumes the
+            // list is nonempty, in range or unique.
+            measured.ordinary_closed = add(measured.ordinary_closed, occurrences)?;
+            measured.ordinary_arms = add(measured.ordinary_arms, mul(occurrences, candidates)?)?;
+            measured.arm_validation_work = add(
+                measured.arm_validation_work,
+                mul(occurrences, mul(candidates, candidates)?)?,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn measure_population(acquired: &Acquired<'_>) -> Result<Population, Error> {
+    let module = acquired.module;
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(Error::ExtentMismatch)?;
+    let mut measured = Population::default();
+    for call in topology.call_sites().values() {
+        let paths = topology
+            .structural_occurrences()
+            .at(call.owner_definition, call.node)
+            .filter(|paths| !paths.is_empty())
+            .ok_or(Error::ExtentMismatch)?;
+        let occurrences = paths.len();
+        if classify_direct(module, call.owner_definition, call.node, &call.edge)?.is_some() {
+            measured.direct = add(measured.direct, occurrences)?;
+            continue;
+        }
+        let CallableEdge::Indirect {
+            closed_candidates, ..
+        } = &call.edge
+        else {
+            return Err(Error::ExtentMismatch);
+        };
+        measure_ordinary_population(
+            &mut measured,
+            occurrences,
+            closed_candidates
+                .as_ref()
+                .map(|candidates| candidates.len()),
+        )?;
+    }
+    for invocation in topology.traversal_invocations() {
+        match &invocation.candidates {
+            CallableCandidateKnowledge::Open => {
+                measured.traversal_open = add(measured.traversal_open, 1)?
+            }
+            CallableCandidateKnowledge::Closed { candidates } => {
+                // As above, stored length precedes ordinal/key validation.
+                measured.traversal_closed = add(measured.traversal_closed, 1)?;
+                measured.traversal_arms = add(measured.traversal_arms, candidates.len())?;
+                measured.arm_validation_work = add(
+                    measured.arm_validation_work,
+                    mul(candidates.len(), candidates.len())?,
+                )?;
+            }
+        }
+    }
+    measured.traversal_correspondence_work = mul(
+        topology.traversal_invocations().len(),
+        add(acquired.extents.fresh[14], acquired.extents.fresh[13])?,
+    )?;
+    Ok(measured)
+}
+
+fn measured_population(
+    acquired: &Acquired<'_>,
+    observer: &AuthorityObservationV1,
+) -> Result<Population, Error> {
+    // Even a missing topology is an observed attempted measurement.
+    operation(observer, 1)?;
+    operation(observer, measurement_work_bound(acquired)?)?;
+    measure_population(acquired)
+}
+
+/// Conservative payload retained by one catalogue scan, parameterized by the
+/// actual measured populations. Overflow is rejection, never saturation.
+fn scan_storage_bound(acquired: &Acquired<'_>, population: Population) -> Result<usize, Error> {
     let o = acquired.module.definitions.len();
-    let n = acquired.extents.fresh[14];
-    let use_upper = mul(2, n)?;
-    let arm_upper = mul(use_upper, o)?;
     add_many([
         size_of::<Catalogue>(),
         mul(o, size_of::<DefinitionInput>())?,
         mul(o, size_of::<u64>())?, // recursive-origin counts by DefId
-        mul(n, size_of::<DirectKey>())?,
-        mul(n, size_of::<DirectInput>())?,
-        mul(use_upper, size_of::<OwnedUse>())?,
-        mul(arm_upper, size_of::<ProtocolArmInput>())?,
+        mul(population.direct, size_of::<DirectKey>())?,
+        mul(population.direct, size_of::<DirectInput>())?,
+        mul(population.uses()?, size_of::<OwnedUse>())?,
+        mul(population.arms()?, size_of::<ProtocolArmInput>())?,
     ])
 }
 
-fn scan_work_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
+fn scan_work_bound(acquired: &Acquired<'_>, population: Population) -> Result<usize, Error> {
     let o = acquired.module.definitions.len();
     let n = acquired.extents.fresh[14];
-    let z = acquired.extents.fresh[13];
     let objects = acquired.module.callable_signatures.objects.len();
     let protocols = acquired.module.callable_signatures.entries.len();
     let topology_sites = add_many([
@@ -216,13 +406,10 @@ fn scan_work_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
         acquired.extents.fresh[6],
         acquired.extents.fresh[15],
     ])?;
-    let use_upper = mul(2, n)?;
-    let arm_upper = mul(use_upper, o)?;
-    // Duplicate-arm validation is quadratic in the largest (<=O) fresh arm
-    // list. Traversal/source-path correspondence may inspect every stored path
-    // and component for every traversal occurrence.
-    let arm_validation = mul(arm_upper, o)?;
-    let traversal_correspondence = mul(n, add(n, z)?)?;
+    // Measurement preserves each stored list length, including invalid lists,
+    // and weights ordinary lists by actual structural occurrence multiplicity.
+    let arm_validation = population.arm_validation_work;
+    let traversal_correspondence = population.traversal_correspondence_work;
     add_many([
         32,
         // Row initialization, recursive-count initialization, K<=c validation,
@@ -231,24 +418,41 @@ fn scan_work_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
         objects,
         protocols,
         topology_sites,
-        mul(4, n)?,  // call paths (<=N), ordinary-use fold (<=2N), spare N
+        mul(2, n)?,
+        population.direct,
+        population.uses()?,
+        population.arms()?,
         mul(32, n)?, // bounded zero-output witness queries, <=32 per fanout key
         arm_validation,
         traversal_correspondence,
     ])
 }
 
-fn comparison_work_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
-    let o = acquired.module.definitions.len();
-    let n = acquired.extents.fresh[14];
-    let uses = mul(2, n)?;
+fn comparison_work_bound(definition_count: usize, population: Population) -> Result<usize, Error> {
+    let uses = population.uses()?;
+    let direct_index = mul(
+        2,
+        reservation_interval::index_sort_work_bound(population.direct, 4).ok_or_else(arithmetic)?,
+    )?;
+    let use_index = mul(
+        2,
+        reservation_interval::index_sort_work_bound(uses, 4).ok_or_else(arithmetic)?,
+    )?;
     add_many([
-        o,
-        // Each forward prefix uniqueness scan is <= its full square;
-        // the reverse-key matching scan needs another full square.
-        mul(2, mul(n, n)?)?,
-        mul(2, mul(uses, uses)?)?,
-        mul(uses, o)?, // matched use-value arm comparisons
+        // Source(14), A(4), D(13), terminal(9), optional original(1+14),
+        // fresh(14), fixture(1), population(9): 79 scalar fields, plus
+        // aggregate/slice-length/discriminant checks. Do not treat an entire
+        // aggregate equality as one scalar operation.
+        128,
+        mul(16, definition_count)?, // complete ordered definition-row equality
+        direct_index,
+        use_index,
+        // Outside heapsort: construct both indexes, check uniqueness on both,
+        // merge keys, and compare each complete matched value. These constants
+        // count worst-case scalar key/value fields plus iterator bookkeeping.
+        mul(64, population.direct)?,
+        mul(64, uses)?,
+        mul(2, population.arms()?)?, // ordered matched-arm equality
     ])
 }
 
@@ -268,11 +472,12 @@ fn i2pa_complete_reader_work_names_both_construction_passes() {
         },
     )
     .unwrap();
-    let before = scan_work_bound(&acquired).unwrap();
+    let population = measure_population(&acquired).unwrap();
+    let before = scan_work_bound(&acquired, population).unwrap();
     // This is an arithmetic-dependence control, not a valid changed topology.
     // The mutated extents never reach scan(), checking or authorization.
     acquired.extents.fresh[3] += 1;
-    assert_eq!(scan_work_bound(&acquired).unwrap(), before + 2);
+    assert_eq!(scan_work_bound(&acquired, population).unwrap(), before + 2);
 }
 
 fn construction_matches_source(module: &MonoCatModule, value: &CallableConstruction) -> bool {
@@ -606,15 +811,21 @@ fn checked_traversal_arms(
 fn push_ordinary_use(
     definitions: &[DefinitionInput],
     uses: &mut Vec<OwnedUse>,
+    population: Population,
+    materialized: &mut PopulationCounts,
     key: UseKey,
     closed: &Option<Box<[DefId]>>,
 ) -> Result<u64, Error> {
     match closed {
         None => {
+            materialized.ordinary(population, None)?;
             uses.push(OwnedUse::Open { key });
             Ok(0)
         }
         Some(candidates) => {
+            // Reject an underestimated population before growing either the
+            // arm allocation or the owning use vector.
+            materialized.ordinary(population, Some(candidates.len()))?;
             let arms = checked_arms(definitions, candidates)?;
             let count = u64_from(arms.len())?;
             uses.push(OwnedUse::Closed { key, arms });
@@ -699,6 +910,8 @@ fn scan_calls<'a>(
     definitions: &mut [DefinitionInput],
     recursive_origins: &[u64],
     max_product_width: u64,
+    population: Population,
+    materialized: &mut PopulationCounts,
     uses: &mut Vec<OwnedUse>,
     direct_keys: &mut Vec<DirectKey>,
     direct: &mut Vec<DirectInput>,
@@ -731,6 +944,7 @@ fn scan_calls<'a>(
                 } else {
                     0
                 };
+                materialized.direct(population)?;
                 direct_keys.push(DirectKey {
                     owner: call.owner_definition,
                     node: call.node,
@@ -758,7 +972,14 @@ fn scan_calls<'a>(
                 node: call.node,
                 path_ordinal,
             };
-            let added = push_ordinary_use(definitions, uses, key, closed_candidates)?;
+            let added = push_ordinary_use(
+                definitions,
+                uses,
+                population,
+                materialized,
+                key,
+                closed_candidates,
+            )?;
             if closed_candidates.is_none() {
                 open_uses = open_uses.checked_add(1).ok_or_else(arithmetic)?;
             } else {
@@ -789,6 +1010,8 @@ fn scan_calls<'a>(
 fn scan_traversals(
     definitions: &[DefinitionInput],
     topology: &CallableTopology,
+    population: Population,
+    materialized: &mut PopulationCounts,
     uses: &mut Vec<OwnedUse>,
     reverse: bool,
 ) -> Result<(u64, u64), Error> {
@@ -811,10 +1034,12 @@ fn scan_traversals(
         let key = UseKey::Traversal { invocation_ordinal };
         match &invocation.candidates {
             CallableCandidateKnowledge::Open => {
+                materialized.traversal(population, None)?;
                 uses.push(OwnedUse::Open { key });
                 open = open.checked_add(1).ok_or_else(arithmetic)?;
             }
             CallableCandidateKnowledge::Closed { candidates: values } => {
+                materialized.traversal(population, Some(values.len()))?;
                 let arms = checked_traversal_arms(definitions, values)?;
                 candidates = candidates
                     .checked_add(u64_from(arms.len())?)
@@ -836,7 +1061,11 @@ fn scan_traversals(
     Ok((candidates, open))
 }
 
-fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
+fn scan(
+    acquired: &Acquired<'_>,
+    reverse: bool,
+    population: Population,
+) -> Result<Catalogue, Error> {
     let module = acquired.module;
     let topology = module
         .callable_topology
@@ -844,7 +1073,6 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
         .ok_or(Error::ExtentMismatch)?;
     let definition_count = module.definitions.len();
     let n = acquired.extents.fresh[14];
-    let use_upper = mul(2, n)?;
 
     let mut definitions = reserve(definition_count)?;
     for (definition, value) in module.definitions.iter() {
@@ -950,9 +1178,10 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
         }
     }
 
-    let mut uses = reserve(use_upper)?;
-    let mut direct_keys = reserve(n)?;
-    let mut direct = reserve(n)?;
+    let mut uses = reserve(population.uses()?)?;
+    let mut direct_keys = reserve(population.direct)?;
+    let mut direct = reserve(population.direct)?;
+    let mut materialized = PopulationCounts::default();
     let (direct_edges, ordinary_candidates, ordinary_open, call_paths, ordinary_max) = if reverse {
         scan_calls(
             module,
@@ -960,6 +1189,8 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
             &mut definitions,
             &recursive_origins,
             u64_from(max_product_width)?,
+            population,
+            &mut materialized,
             &mut uses,
             &mut direct_keys,
             &mut direct,
@@ -975,6 +1206,8 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
             &mut definitions,
             &recursive_origins,
             u64_from(max_product_width)?,
+            population,
+            &mut materialized,
             &mut uses,
             &mut direct_keys,
             &mut direct,
@@ -983,9 +1216,19 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
             false,
         )?
     };
-    let (traversal_candidates, traversal_open) =
-        scan_traversals(&definitions, topology, &mut uses, reverse)?;
-    if uses.len() > use_upper || direct.len() > n {
+    let (traversal_candidates, traversal_open) = scan_traversals(
+        &definitions,
+        topology,
+        population,
+        &mut materialized,
+        &mut uses,
+        reverse,
+    )?;
+    if materialized != population.counts()
+        || uses.len() != population.uses()?
+        || direct.len() != population.direct
+        || direct_keys.len() != population.direct
+    {
         return Err(Error::ExtentMismatch);
     }
     let candidate_edges = ordinary_candidates
@@ -1077,6 +1320,7 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
         topology_capture_paths: u64_from(acquired.extents.fresh[9])?,
         noncurrent_occurrence_paths: noncurrent_paths,
         occurrence_weighted_capture_paths: weighted_captures,
+        projection_seed_nodes: u64_from(acquired.extents.projection_seed_nodes)?,
     };
     let a = AInputs {
         traversal_invocations: u64_from(topology.traversal_invocations().len())?,
@@ -1140,33 +1384,66 @@ fn scan(acquired: &Acquired<'_>, reverse: bool) -> Result<Catalogue, Error> {
             .transpose()?,
         fresh_v4: resident_fields(&acquired.extents.fresh)?,
         fixture_ordinals: u64_from(acquired.extents.fixture_ordinals)?,
+        population,
         retained_scratch_bytes: 0,
     })
 }
 
-fn keyed_equal<T: PartialEq>(
+#[derive(Clone, Copy)]
+struct KeyedIndex<K> {
+    key: K,
+    row: usize,
+}
+
+fn comparison_storage_bound(population: Population) -> Result<usize, Error> {
+    let direct = mul(population.direct, size_of::<KeyedIndex<DirectKey>>())?;
+    let uses = mul(population.uses()?, size_of::<KeyedIndex<UseKey>>())?;
+    // Direct indexes are dropped before use indexes are built.
+    mul(2, direct.max(uses))
+}
+
+fn checked_key_index<K: Copy + Ord>(
+    keys: impl ExactSizeIterator<Item = K>,
+) -> Result<Vec<KeyedIndex<K>>, Error> {
+    let mut index = reserve(keys.len())?;
+    index.extend(keys.enumerate().map(|(row, key)| KeyedIndex { key, row }));
+    reservation_interval::sort_index_by_key(&mut index, |entry| entry.key);
+    if index.windows(2).any(|pair| pair[0].key == pair[1].key) {
+        return Err(Error::ExtentMismatch);
+    }
+    Ok(index)
+}
+
+fn keyed_equal_by<K: Copy + Ord>(
+    left_keys: impl ExactSizeIterator<Item = K>,
+    right_keys: impl ExactSizeIterator<Item = K>,
+    values_equal: impl Fn(usize, usize) -> bool,
+) -> Result<bool, Error> {
+    if left_keys.len() != right_keys.len() {
+        return Ok(false);
+    }
+    let left = checked_key_index(left_keys)?;
+    let right = checked_key_index(right_keys)?;
+    Ok(left
+        .iter()
+        .zip(&right)
+        .all(|(left, right)| left.key == right.key && values_equal(left.row, right.row)))
+}
+
+fn keyed_equal<T: Copy + Ord>(
     left_keys: &[T],
     left_values: &[DirectInput],
     right_keys: &[T],
     right_values: &[DirectInput],
-) -> bool {
-    left_keys.len() == left_values.len()
-        && right_keys.len() == right_values.len()
-        && left_keys.len() == right_keys.len()
-        && left_keys.iter().enumerate().all(|(index, key)| {
-            // Equal lengths and unique reverse matches do not by themselves
-            // prevent two forward rows from reusing the same reverse row.
-            if left_keys[..index].contains(key) {
-                return false;
-            }
-            let mut matches = right_keys
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| *candidate == key);
-            matches.next().is_some_and(|(right, _)| {
-                matches.next().is_none() && left_values[index] == right_values[right]
-            })
-        })
+) -> Result<bool, Error> {
+    if left_keys.len() != left_values.len() || right_keys.len() != right_values.len() {
+        return Ok(false);
+    }
+    keyed_equal_by(
+        left_keys.iter().copied(),
+        right_keys.iter().copied(),
+        |left, right| left_values[left] == right_values[right],
+    )
 }
 
 fn check_reverse_requery(forward: &Catalogue, reverse: &Catalogue) -> Result<(), Error> {
@@ -1177,29 +1454,19 @@ fn check_reverse_requery(forward: &Catalogue, reverse: &Catalogue) -> Result<(),
         && forward.terminal == reverse.terminal
         && forward.original_v4 == reverse.original_v4
         && forward.fresh_v4 == reverse.fresh_v4
-        && forward.fixture_ordinals == reverse.fixture_ordinals;
+        && forward.fixture_ordinals == reverse.fixture_ordinals
+        && forward.population == reverse.population;
     let direct_equal = keyed_equal(
         &forward.direct_keys,
         &forward.direct,
         &reverse.direct_keys,
         &reverse.direct,
-    );
-    let uses_equal = forward.uses.len() == reverse.uses.len()
-        && forward.uses.iter().enumerate().all(|(index, value)| {
-            if forward.uses[..index]
-                .iter()
-                .any(|prior| prior.key() == value.key())
-            {
-                return false;
-            }
-            let mut matches = reverse
-                .uses
-                .iter()
-                .filter(|candidate| candidate.key() == value.key());
-            matches
-                .next()
-                .is_some_and(|candidate| matches.next().is_none() && candidate == value)
-        });
+    )?;
+    let uses_equal = keyed_equal_by(
+        forward.uses.iter().map(OwnedUse::key),
+        reverse.uses.iter().map(OwnedUse::key),
+        |left, right| forward.uses[left] == reverse.uses[right],
+    )?;
     if scalar_equal && direct_equal && uses_equal {
         Ok(())
     } else {
@@ -1220,22 +1487,55 @@ fn i2pa_complete_direct_requery_requires_bijection_not_equal_lengths() {
         arguments: 3,
         ..low
     };
-    assert!(keyed_equal(&[0, 1], &[low, high], &[1, 0], &[high, low]));
-    assert!(!keyed_equal(&[0, 0], &[low, low], &[0, 1], &[low, high]));
-    assert!(!keyed_equal(&[0, 1], &[low, high], &[0, 0], &[low, low]));
-    assert!(!keyed_equal(&[0, 0], &[low, low], &[0, 0], &[low, low]));
-    assert!(!keyed_equal(&[0, 1], &[low, high], &[0, 1], &[low, low]));
-    assert!(!keyed_equal(&[0, 1], &[low], &[0, 1], &[low, high]));
-    assert!(keyed_equal::<u8>(&[], &[], &[], &[]));
+    assert!(keyed_equal(&[0, 1], &[low, high], &[1, 0], &[high, low]).unwrap());
+    assert!(keyed_equal(&[0, 0], &[low, low], &[0, 1], &[low, high]).is_err());
+    assert!(keyed_equal(&[0, 1], &[low, high], &[0, 0], &[low, low]).is_err());
+    assert!(keyed_equal(&[0, 0], &[low, low], &[0, 0], &[low, low]).is_err());
+    assert!(!keyed_equal(&[0, 1], &[low, high], &[0, 1], &[low, low]).unwrap());
+    assert!(!keyed_equal(&[0, 1], &[low], &[0, 1], &[low, high]).unwrap());
+    assert!(keyed_equal::<u8>(&[], &[], &[], &[]).unwrap());
     // The omitted row matters numerically; unchanged list length can lower D.
     let bundle =
         |v: DirectInput| 14 + 3 * v.profile_arity + 3 * v.arguments + 2 * v.inherited_current;
     assert_eq!(bundle(low) + bundle(high), 52);
     assert_eq!(2 * bundle(low), 40);
+
+    let ordered = OwnedUse::Closed {
+        key: UseKey::Traversal {
+            invocation_ordinal: 0,
+        },
+        arms: Box::new([
+            ProtocolArmInput { definition_key: 1 },
+            ProtocolArmInput { definition_key: 2 },
+        ]),
+    };
+    let reordered = OwnedUse::Closed {
+        key: ordered.key(),
+        arms: Box::new([
+            ProtocolArmInput { definition_key: 2 },
+            ProtocolArmInput { definition_key: 1 },
+        ]),
+    };
+    assert!(
+        !keyed_equal_by(
+            [ordered.key()].into_iter(),
+            [reordered.key()].into_iter(),
+            |_, _| ordered == reordered,
+        )
+        .unwrap()
+    );
 }
 
 #[test]
 fn i2pa_complete_requery_work_includes_forward_uniqueness() {
+    assert_eq!(
+        comparison_work_bound(0, Population::default()).unwrap(),
+        128
+    );
+    assert_eq!(
+        comparison_work_bound(3, Population::default()).unwrap(),
+        176
+    );
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::generated_owner_chain_fixture;
     let module = generated_owner_chain_fixture(true);
     let mode = PrivateI2paSourceModeV1::Fixture([(DefId::new(0), 1)].into_iter().collect());
@@ -1250,12 +1550,151 @@ fn i2pa_complete_requery_work_includes_forward_uniqueness() {
         },
     )
     .unwrap();
-    let n = acquired.extents.fresh[14];
-    let o = module.definitions.len();
-    let uses = 2 * n;
+    let population = measure_population(&acquired).unwrap();
+    assert_eq!(population.ordinary_arms + population.traversal_arms, 0);
+    assert!(
+        comparison_work_bound(module.definitions.len(), population).unwrap()
+            >= 2 * reservation_interval::index_sort_work_bound(population.direct, 4).unwrap()
+    );
+}
+
+#[test]
+fn i2pa_population_measurement_guards_growth_and_requires_exact_completion() {
+    use super::super::super::super::tests::acyclic_direct_chain_fixture;
+    let (module, ordinals) = acyclic_direct_chain_fixture(3);
+    let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
+    let observer = AuthorityObservationV1::disabled();
+    let acquired = super::super::acquire(
+        &module,
+        None,
+        &mode,
+        &observer,
+        Allowance {
+            scratch_bytes: 8 * 1024 * 1024,
+        },
+    )
+    .unwrap();
+    let measured = measure_population(&acquired).unwrap();
+    assert_eq!(measured.direct, 2);
     assert_eq!(
-        comparison_work_bound(&acquired).unwrap(),
-        o + 2 * n * n + 2 * uses * uses + uses * o
+        scan(&acquired, false, measured).unwrap().population,
+        measured
+    );
+
+    let mut under = measured;
+    under.direct -= 1;
+    assert_eq!(scan(&acquired, false, under), Err(Error::ExtentMismatch));
+
+    let mut over = measured;
+    over.direct += 1;
+    assert_eq!(scan(&acquired, false, over), Err(Error::ExtentMismatch));
+}
+
+#[test]
+fn i2pa_weighted_closed_population_guards_use_and_arm_growth() {
+    let mut measured = Population::default();
+    measure_ordinary_population(&mut measured, 3, Some(2)).unwrap();
+    assert_eq!(measured.ordinary_closed, 3);
+    assert_eq!(measured.ordinary_arms, 6);
+    assert_eq!(measured.arm_validation_work, 12);
+
+    let mut materialized = PopulationCounts::default();
+    for _ in 0..3 {
+        materialized.ordinary(measured, Some(2)).unwrap();
+    }
+    assert_eq!(materialized, measured.counts());
+
+    let mut arm_under = measured;
+    arm_under.ordinary_arms -= 1;
+    let mut materialized = PopulationCounts::default();
+    materialized.ordinary(arm_under, Some(2)).unwrap();
+    materialized.ordinary(arm_under, Some(2)).unwrap();
+    assert_eq!(
+        materialized.ordinary(arm_under, Some(2)),
+        Err(Error::ExtentMismatch)
+    );
+
+    let mut use_under = measured;
+    use_under.ordinary_closed -= 1;
+    let mut materialized = PopulationCounts::default();
+    materialized.ordinary(use_under, Some(2)).unwrap();
+    materialized.ordinary(use_under, Some(2)).unwrap();
+    assert_eq!(
+        materialized.ordinary(use_under, Some(2)),
+        Err(Error::ExtentMismatch)
+    );
+}
+
+#[test]
+fn i2pa_repeated_traversal_occurrences_measure_each_closed_arm_list() {
+    use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::occurrence_origin_fixture;
+    let (module, _) = occurrence_origin_fixture(0);
+    let mode = PrivateI2paSourceModeV1::Fixture(
+        module
+            .definitions
+            .keys()
+            .enumerate()
+            .map(|(ordinal, definition)| (definition, ordinal as u32))
+            .collect(),
+    );
+    let observer = AuthorityObservationV1::disabled();
+    let acquired = super::super::acquire(
+        &module,
+        None,
+        &mode,
+        &observer,
+        Allowance {
+            scratch_bytes: 8 * 1024 * 1024,
+        },
+    )
+    .unwrap();
+    let measured = measure_population(&acquired).unwrap();
+    let topology = module.callable_topology.as_ref().unwrap();
+    let expected_arms = topology
+        .traversal_invocations()
+        .iter()
+        .map(|invocation| match &invocation.candidates {
+            CallableCandidateKnowledge::Open => 0,
+            CallableCandidateKnowledge::Closed { candidates } => candidates.len(),
+        })
+        .sum::<usize>();
+    assert!(measured.traversal_closed > 1);
+    assert_eq!(measured.traversal_arms, expected_arms);
+    assert_eq!(
+        measured.traversal_open + measured.traversal_closed,
+        topology.traversal_invocations().len()
+    );
+}
+
+#[test]
+fn i2pa_malformed_closed_candidate_lists_remain_rejections() {
+    let row = |key| DefinitionInput {
+        key,
+        structural_occurrences: 0,
+        fanouts: 0,
+        amplifying_fanouts: 0,
+        injections: 0,
+        callable_leaf_max: 1,
+        origin_catalogue: 0,
+        max_origin_list: 0,
+        profile_arity: 0,
+        noncurrent_constructions: 0,
+        current_closures: 0,
+        traversal_active: false,
+        ordinary_active: false,
+    };
+    let definitions = [row(0), row(1)];
+    assert_eq!(
+        checked_arms(&definitions, &[DefId::new(0), DefId::new(0)]),
+        Err(Error::ExtentMismatch)
+    );
+    assert_eq!(
+        checked_arms(&definitions, &[DefId::new(2)]),
+        Err(Error::ExtentMismatch)
+    );
+    assert_eq!(
+        checked_arms(&definitions, &[DefId::new(0), DefId::new(1), DefId::new(0)]),
+        Err(Error::ExtentMismatch)
     );
 }
 
@@ -1266,12 +1705,13 @@ pub(super) fn read_unchecked(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
 ) -> Result<Catalogue, Error> {
-    let retained_scratch_bytes = scan_storage_bound(acquired)?;
+    let population = measured_population(acquired, observer)?;
+    let retained_scratch_bytes = scan_storage_bound(acquired, population)?;
     if retained_scratch_bytes > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
-    operation(observer, scan_work_bound(acquired)?)?;
-    let mut forward = scan(acquired, false)?;
+    operation(observer, scan_work_bound(acquired, population)?)?;
+    let mut forward = scan(acquired, false, population)?;
     forward.retained_scratch_bytes = retained_scratch_bytes;
     Ok(forward)
 }
@@ -1285,15 +1725,27 @@ pub(super) fn check(
     allowance: Allowance,
 ) -> Result<(), Error> {
     acquired.check_extents(observer)?;
-    let reverse_bytes = scan_storage_bound(acquired)?;
-    if add(catalogue.retained_scratch_bytes, reverse_bytes)? > allowance.scratch_bytes {
+    let population = measured_population(acquired, observer)?;
+    if population != catalogue.population {
+        return Err(Error::ExtentMismatch);
+    }
+    let reverse_bytes = scan_storage_bound(acquired, population)?;
+    let overlap = add_many([
+        catalogue.retained_scratch_bytes,
+        reverse_bytes,
+        comparison_storage_bound(population)?,
+    ])?;
+    if overlap > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
     operation(
         observer,
-        add(scan_work_bound(acquired)?, comparison_work_bound(acquired)?)?,
+        add(
+            scan_work_bound(acquired, population)?,
+            comparison_work_bound(acquired.module.definitions.len(), population)?,
+        )?,
     )?;
-    let reverse = scan(acquired, true)?;
+    let reverse = scan(acquired, true, population)?;
     check_reverse_requery(catalogue, &reverse)?;
     drop(reverse);
     Ok(())
@@ -1374,24 +1826,15 @@ impl Catalogue {
         operation(observer, add(self.uses.len(), 1)?)?;
         let use_inputs = self.use_inputs()?;
         let input = self.input(&use_inputs);
-        // The evaluator publishes its complete retained-output/scratch and work
-        // bounds.  Check their coexistence with this catalogue and its borrowed
-        // use-view before the first evaluator allocation or loop.
-        let o = self.definitions.len();
-        let n = self
-            .direct
-            .len()
-            .checked_add(self.uses.len())
-            .ok_or_else(arithmetic)?;
-        let bound_query_work = add_many([
-            16,
-            mul(o, o)?,
-            mul(n, o)?,
-            mul(8, self.uses.len())?, // evaluator shape-count passes
-        ])?;
+        // The compact evaluator publishes its retained index scratch and work
+        // bounds. Check their coexistence with this catalogue and its borrowed
+        // use-view before the first evaluator allocation or loop. Full named
+        // diagnostics are a separate test-only invocation after protection.
+        let bound_query_work = usize::try_from(
+            reservation_interval::bound_query_work(&input).map_err(evaluator_error)?,
+        )
+        .map_err(|_| Error::Arithmetic)?;
         operation(observer, bound_query_work)?;
-        let _named_values =
-            reservation_interval::named_value_count(&input).map_err(evaluator_error)?;
         let evaluator_scratch = usize::try_from(
             reservation_interval::scratch_bytes_bound(&input).map_err(evaluator_error)?,
         )
@@ -1417,10 +1860,14 @@ impl Catalogue {
     #[cfg(test)]
     pub(super) fn oracle_json(&self, evaluation: &Evaluation) -> Result<String, Error> {
         let use_inputs = self.use_inputs()?;
-        Ok(reservation_interval::oracle_json(
-            &self.input(&use_inputs),
+        let input = self.input(&use_inputs);
+        let diagnostic = reservation_interval::diagnostic_for_evaluation(
+            &input,
+            reservation_interval::DerivationProfile::Baseline,
             evaluation,
-        ))
+        )
+        .map_err(evaluator_error)?;
+        Ok(reservation_interval::oracle_json(&input, &diagnostic))
     }
 
     /// Diagnostic export paired with an explicitly selected evaluator profile.
@@ -1436,9 +1883,13 @@ impl Catalogue {
             EntryDerivationModeV1::EntryV1 => reservation_interval::DerivationProfile::EntryV1,
         };
         let use_inputs = self.use_inputs()?;
+        let input = self.input(&use_inputs);
+        let diagnostic =
+            reservation_interval::diagnostic_for_evaluation(&input, profile, evaluation)
+                .map_err(evaluator_error)?;
         Ok(reservation_interval::oracle_json_selected(
-            &self.input(&use_inputs),
-            evaluation,
+            &input,
+            &diagnostic,
             profile,
         ))
     }

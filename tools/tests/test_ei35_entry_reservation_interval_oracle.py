@@ -113,6 +113,21 @@ def input_record() -> dict[str, object]:
 
 
 class EntryOracleTests(unittest.TestCase):
+    def test_projection_scaffold_is_charged_without_known_origins(self) -> None:
+        data = input_record()
+        data["definitions"][0].update(structural_occurrences=3, fanouts=2,
+                                      injections=1, ordinary_active=True)
+        original = oracle.evaluate_input(data, oracle.PROFILE_ENTRY)
+        baseline = oracle.evaluate_input(data)
+        data["source"]["projection_seed_nodes"] = 3
+        projected = oracle.evaluate_input(data, oracle.PROFILE_ENTRY)
+        # Two state trees/occurrence, six temporaries, four seed workspaces.
+        expected = (2 * 3 + 6) * (3 + 2 * 3 + 1) * (1 + 1) * 2**2 + 4 * 3
+        for order in ("forward", "reverse"):
+            key = f"a.ordinary.{order}.W_raw"
+            self.assertEqual(projected[key] - original[key], expected)
+        self.assertEqual(oracle.evaluate_input(data), baseline)
+
     def test_entry_component_deltas_are_explicit(self) -> None:
         data = input_record()
         baseline = oracle.evaluate_input(data)

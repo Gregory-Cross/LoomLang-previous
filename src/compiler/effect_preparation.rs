@@ -33,10 +33,17 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "effect_control.rs"]
 pub(super) mod effect_control;
 
+#[path = "effect_private_v5_kernel.rs"]
+pub(crate) mod private_v5_kernel;
+
 const PRIMITIVE_REGISTRY_DOMAIN: &[u8] = b"loom.effect-audit.ea1.primitive-registry.v1";
 const NODE_PROFILE_DOMAIN: &[u8] = b"loom.effect-audit.ea1.node-profile.v1";
 const SUMMARY_SCHEMA_DOMAIN: &[u8] = b"loom.effect-audit.operational-summary-schema.v1";
 const CLAIM_ORIGIN_SCHEMA_DOMAIN: &[u8] = b"loom.effect-audit.bound-claim-origin-schema.v1";
+const SUMMARY_SCHEMA_PAYLOAD: &[u8] =
+    b"exact-tree-order;recursive-schema;explicit-no-recursive-scc";
+const CLAIM_ORIGIN_SCHEMA_PAYLOAD: &[u8] =
+    b"declared;verified-certificate;trusted-primitive;imported-verified;admission";
 const CLAIM_ORIGIN_DOMAIN: &[u8] = b"loom.effect-audit.bound-claim-origin.v1";
 const SEALED_BOUNDS_DOMAIN: &[u8] = b"loom.effect-audit.topology-bound-contracts.v1";
 const IDENTITY_VERSION: u16 = 1;
@@ -487,11 +494,12 @@ impl PrimitiveOperationalRegistryIdentity {
     }
 
     fn reconstruct_from(entries: &[PrimitiveId]) -> Result<Self, EffectPreparationError> {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut bytes = authority_header(PRIMITIVE_REGISTRY_DOMAIN);
+        // Fixed census construction needs no allocator-private tree nodes.
+        // Preserve first-duplicate/missing ordering and the exact old encoding.
+        let mut bytes = census_header(PRIMITIVE_REGISTRY_DOMAIN, entries.len(), 47)?;
         put_len(&mut bytes, entries.len());
-        for primitive in entries.iter().copied() {
-            if !seen.insert(primitive) {
+        for (index, primitive) in entries.iter().copied().enumerate() {
+            if entries[..index].contains(&primitive) {
                 return Err(EffectPreparationError::DuplicatePrimitive(primitive));
             }
             bytes.push(primitive_tag(primitive));
@@ -504,7 +512,7 @@ impl PrimitiveOperationalRegistryIdentity {
             encode_local_facts(&facts, &mut bytes, OperationalEncodingLimits::default())?;
         }
         for primitive in PrimitiveId::ALL {
-            if !seen.contains(primitive) {
+            if !entries.contains(primitive) {
                 return Err(EffectPreparationError::MissingPrimitive(*primitive));
             }
         }
@@ -537,17 +545,16 @@ impl LocalNodeSemanticsProfileIdentity {
     fn reconstruct_from(
         entries: &[LocalNodeSemanticsRule],
     ) -> Result<Self, EffectPreparationError> {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut bytes = authority_header(NODE_PROFILE_DOMAIN);
+        let mut bytes = census_header(NODE_PROFILE_DOMAIN, entries.len(), 5)?;
         put_len(&mut bytes, entries.len());
-        for rule in entries.iter().copied() {
-            if !seen.insert(rule) {
+        for (index, rule) in entries.iter().copied().enumerate() {
+            if entries[..index].contains(&rule) {
                 return Err(EffectPreparationError::DuplicateNodeRule(rule));
             }
             encode_node_rule(rule, &mut bytes);
         }
         for rule in LocalNodeSemanticsRule::ALL {
-            if !seen.contains(rule) {
+            if !entries.contains(rule) {
                 return Err(EffectPreparationError::MissingNodeRule(*rule));
             }
         }
@@ -575,7 +582,7 @@ impl LocalNodeSemanticsProfileIdentity {
 impl OperationalSummarySchemaIdentity {
     fn current() -> Self {
         let mut bytes = authority_header(SUMMARY_SCHEMA_DOMAIN);
-        bytes.extend_from_slice(b"exact-tree-order;recursive-schema;explicit-no-recursive-scc");
+        bytes.extend_from_slice(SUMMARY_SCHEMA_PAYLOAD);
         let canonical_bytes = bytes.into_boxed_slice();
         let fingerprint = stable_fingerprint(SUMMARY_SCHEMA_DOMAIN, &canonical_bytes);
         Self {
@@ -588,9 +595,7 @@ impl OperationalSummarySchemaIdentity {
 impl OperationalBoundClaimOriginSchemaIdentity {
     fn current() -> Self {
         let mut bytes = authority_header(CLAIM_ORIGIN_SCHEMA_DOMAIN);
-        bytes.extend_from_slice(
-            b"declared;verified-certificate;trusted-primitive;imported-verified;admission",
-        );
+        bytes.extend_from_slice(CLAIM_ORIGIN_SCHEMA_PAYLOAD);
         let canonical_bytes = bytes.into_boxed_slice();
         let fingerprint = stable_fingerprint(CLAIM_ORIGIN_SCHEMA_DOMAIN, &canonical_bytes);
         Self {
@@ -2430,6 +2435,22 @@ fn authority_header(domain: &[u8]) -> Vec<u8> {
     bytes
 }
 
+fn census_header(
+    domain: &[u8],
+    count: usize,
+    row_bound: usize,
+) -> Result<Vec<u8>, EffectPreparationError> {
+    let capacity = count
+        .checked_mul(row_bound)
+        .and_then(|n| n.checked_add(domain.len()))
+        .and_then(|n| n.checked_add(18))
+        .ok_or(EffectPreparationError::CanonicalByteBudgetExceeded { limit: usize::MAX })?;
+    let mut bytes = Vec::with_capacity(capacity);
+    put_bytes(&mut bytes, domain);
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    Ok(bytes)
+}
+
 fn validate_authority_header(
     bytes: &[u8],
     expected_domain: &[u8],
@@ -2592,7 +2613,8 @@ fn encode_effect_expr(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
-    let mut stack = vec![(root, 1usize)];
+    let mut stack = Vec::with_capacity(4);
+    stack.push((root, 1usize));
     let mut nodes = 0usize;
     while let Some((expr, depth)) = stack.pop() {
         check_node_budget(&mut nodes, depth, limits)?;
@@ -2633,7 +2655,8 @@ fn encode_failure_expr(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
-    let mut stack = vec![(root, 1usize)];
+    let mut stack = Vec::with_capacity(4);
+    stack.push((root, 1usize));
     let mut nodes = 0usize;
     while let Some((expr, depth)) = stack.pop() {
         check_node_budget(&mut nodes, depth, limits)?;
@@ -2681,7 +2704,8 @@ fn encode_resource_expr(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
-    let mut stack = vec![(root, 1usize)];
+    let mut stack = Vec::with_capacity(4);
+    stack.push((root, 1usize));
     let mut nodes = 0usize;
     while let Some((expr, depth)) = stack.pop() {
         check_node_budget(&mut nodes, depth, limits)?;

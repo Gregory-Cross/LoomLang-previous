@@ -70,6 +70,7 @@ review artifacts; packages never confer independent approval or freeze authority
 The active lane brief is repository evidence and may be dirty. Preserve its stop
 rules. Put logs, receipts, scratch repositories, and archives outside the source
 tree. Do not hide them through `.gitignore`. Keep private source local.
+All alternate-source builds use `docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`.
 
 Repository-local skills:
 

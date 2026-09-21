@@ -1,5 +1,7 @@
 """Tests for tools.codex.mutation_build (stdlib only, no bare assert)."""
 import os
+import hashlib
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,11 @@ class MutationBuildTests(unittest.TestCase):
         self.mutant = os.path.join(self.root, "mutant-target")
         os.mkdir(self.positive)
         os.mkdir(self.mutant)
+        self.source = os.path.join(self.root, "source")
+        os.mkdir(self.source)
+        Path(self.source, "Cargo.toml").write_text("fixture", encoding="utf-8")
+        self.inventory = {"Cargo.toml": hashlib.sha256(b"fixture").hexdigest()}
+        self.config = {"toolchain": "test-only compiler identity"}
         self.addCleanup(shutil.rmtree, self.root, True)
 
     def test_route_positive_selects_positive_target(self):
@@ -175,7 +182,8 @@ class MutationBuildTests(unittest.TestCase):
                       "--offline", "--locked", "-j", "2"]
         result = mutation_build.run_cargo_build(
             "positive", self.positive, self.mutant, cargo_argv,
-            cwd=self.root, base_env=base, runner=runner,
+            cwd=self.source, base_env=base, runner=runner,
+            source_files=self.inventory, configuration=self.config,
             stdout=None, stderr=None,
         )
         self.assertIs(result, completed)
@@ -183,9 +191,10 @@ class MutationBuildTests(unittest.TestCase):
         call_args, call_kwargs = runner.call_args
         sent_argv = call_args[0]
         self.assertEqual(sent_argv[: len(cargo_argv)], cargo_argv)
-        self.assertEqual(sent_argv[-2:], ["--target-dir", self.positive])
-        self.assertEqual(call_kwargs["cwd"], self.root)
-        self.assertEqual(call_kwargs["env"]["CARGO_TARGET_DIR"], self.positive)
+        selected = mutation_build._canonical(self.positive)
+        self.assertEqual(sent_argv[-2:], ["--target-dir", selected])
+        self.assertEqual(call_kwargs["cwd"], self.source)
+        self.assertEqual(call_kwargs["env"]["CARGO_TARGET_DIR"], selected)
         self.assertEqual(call_kwargs["env"]["KEEP"], "1")
         self.assertEqual(base["CARGO_TARGET_DIR"], "shared")
 
@@ -196,7 +205,8 @@ class MutationBuildTests(unittest.TestCase):
         runner = mock.Mock(return_value=completed)
         result = mutation_build.run_cargo_build(
             "mutant", self.positive, self.mutant, ["cargo", "test", "--no-run"],
-            cwd=self.root, base_env={}, runner=runner,
+            cwd=self.source, base_env={}, runner=runner,
+            source_files=self.inventory, configuration=self.config,
         )
         self.assertEqual(result.returncode, 101)
         self.assertEqual(result.stdout, "out")
@@ -224,6 +234,108 @@ class MutationBuildTests(unittest.TestCase):
                         ["cargo", "test", "--no-run"], base_env={},
                         runner=runner, **override)
                 runner.assert_not_called()
+
+    def launch(self, target=None, runner=None, **updates):
+        args = dict(cwd=self.source, source_files=self.inventory,
+                    configuration=self.config, base_env={}, runner=runner or mock.Mock())
+        args.update(updates)
+        return mutation_build.run_source_build(
+            target or self.positive, ["cargo", "test", "--no-run"], **args)
+
+    def test_any_source_subject_can_reuse_only_its_exact_claim(self):
+        runner = mock.Mock()
+        self.launch(runner=runner)
+        self.launch(runner=runner)
+        self.assertEqual(runner.call_count, 2)
+        self.assertTrue(Path(self.positive, mutation_build.SUBJECT_MARKER).is_file())
+        Path(self.source, "Cargo.toml").write_text("counterfactual", encoding="utf-8")
+        changed = {"Cargo.toml": hashlib.sha256(b"counterfactual").hexdigest()}
+        runner.reset_mock()
+        with self.assertRaises(IsolatedBuildError):
+            self.launch(runner=runner, source_files=changed)
+        runner.assert_not_called()
+
+    def test_changed_configuration_environment_or_cwd_rejects(self):
+        self.launch()
+        other = os.path.join(self.root, "scratch-source")
+        shutil.copytree(self.source, other)
+        for update in ({"configuration": {"toolchain": "different"}},
+                       {"base_env": {"RUSTFLAGS": "different"}}, {"cwd": other}):
+            with self.subTest(update=update):
+                runner = mock.Mock()
+                with self.assertRaises(IsolatedBuildError):
+                    self.launch(runner=runner, **update)
+                runner.assert_not_called()
+
+    def test_existing_unbound_target_rejects_without_deleting_artifacts(self):
+        retained = Path(self.positive, "old-executable")
+        retained.write_bytes(b"preserved")
+        runner = mock.Mock()
+        with self.assertRaises(IsolatedBuildError):
+            self.launch(runner=runner)
+        runner.assert_not_called()
+        self.assertEqual(retained.read_bytes(), b"preserved")
+
+    def test_stale_or_absent_inventory_rejects_before_claim_or_launch(self):
+        for inventory in (None, {}, {"Cargo.toml": "0" * 64}, {"absent": "0" * 64},
+                          {"../outside": "0" * 64}):
+            runner = mock.Mock()
+            with self.subTest(inventory=inventory):
+                with self.assertRaises(IsolatedBuildError):
+                    self.launch(runner=runner, source_files=inventory)
+                runner.assert_not_called()
+        self.assertFalse(Path(self.positive, mutation_build.SUBJECT_MARKER).exists())
+
+    def test_changed_source_during_build_rejects_the_result(self):
+        def alter(*args, **kwargs):
+            Path(self.source, "Cargo.toml").write_text("changed", encoding="utf-8")
+            return subprocess.CompletedProcess(args[0], 0)
+        with self.assertRaises(IsolatedBuildError):
+            self.launch(runner=alter)
+
+    def test_changed_configuration_during_build_rejects_the_result(self):
+        self.config['nested'] = {'features': ['default']}
+        def alter(*args, **kwargs):
+            self.config['nested']['features'].append('different')
+            return subprocess.CompletedProcess(args[0], 0)
+        with self.assertRaises(IsolatedBuildError):
+            self.launch(runner=alter)
+
+    def test_nested_claim_and_source_overlap_reject(self):
+        self.launch()
+        for path in (os.path.join(self.positive, "nested"), self.source):
+            runner = mock.Mock()
+            with self.assertRaises(IsolatedBuildError):
+                self.launch(path, runner=runner)
+            runner.assert_not_called()
+
+    def test_subject_selection_distinguishes_counterfactual_and_configuration(self):
+        common = dict(cwd=self.source, source_files=self.inventory,
+                      configuration=self.config, base_env={})
+        argv = ["cargo", "test", "--no-run"]
+        first = mutation_build.source_target_dir(self.root, argv, **common)
+        second = mutation_build.source_target_dir(self.root, argv, **common)
+        self.assertEqual(first, second)
+        self.assertFalse(Path(first).exists())
+        common['configuration'] = {"features": "all"}
+        self.assertNotEqual(first, mutation_build.source_target_dir(self.root, argv, **common))
+
+    def test_corrupted_marker_fails_closed(self):
+        self.launch()
+        Path(self.positive, mutation_build.SUBJECT_MARKER).write_text("partial", encoding="utf-8")
+        runner = mock.Mock()
+        with self.assertRaises(IsolatedBuildError):
+            self.launch(runner=runner)
+        runner.assert_not_called()
+
+    def test_alternate_manifest_cannot_escape_bound_cwd(self):
+        runner = mock.Mock()
+        with self.assertRaises(IsolatedBuildError):
+            mutation_build.run_source_build(self.positive,
+                ["cargo", "test", "--manifest-path=other/Cargo.toml"],
+                cwd=self.source, source_files=self.inventory, configuration=self.config,
+                base_env={}, runner=runner)
+        runner.assert_not_called()
 
 
 if __name__ == "__main__":

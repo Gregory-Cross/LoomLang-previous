@@ -70,6 +70,7 @@ def evaluate_a(
     reverse: bool,
     invocations: int,
     catalogue_union: int,
+    projection_seed_nodes: int = 0,
 ) -> dict[str, Any]:
     ordered = list(reversed(definitions)) if reverse else list(definitions)
     order_name = "reverse" if reverse else "forward"
@@ -137,7 +138,14 @@ def evaluate_a(
         ),
         default=0,
     )
-    raw_workspace = 4 * total_nodes + len(definitions) + 2 + current_max
+    projection_workspace = max((
+        (2 * d["structural_occurrences"] + 6)
+        * (projection_seed_nodes + 2 * d["structural_occurrences"] + 1)
+        * (d["injections"] + 1) * 2 ** d["fanouts"]
+        + 4 * projection_seed_nodes
+        for d in definitions if d[active_key] and projection_seed_nodes
+    ), default=0)
+    raw_workspace = 4 * total_nodes + len(definitions) + 2 + current_max + projection_workspace
     final_workspace = total_nodes + 4 * j + invocations + 12
     native_peak = 1 + collision + max(raw_workspace, final_workspace, returned)
     comparison = max(2 * j, j + 5)
@@ -286,6 +294,7 @@ def evaluate_input(
         False,
         a_input["traversal_invocations"],
         a_input["traversal_catalogue_union"],
+        source.get("projection_seed_nodes", 0) if entry else 0,
     )
     a_traversal_reverse = evaluate_a(
         values,
@@ -294,6 +303,7 @@ def evaluate_input(
         True,
         a_input["traversal_invocations"],
         a_input["traversal_catalogue_union"],
+        source.get("projection_seed_nodes", 0) if entry else 0,
     )
     a_ordinary_forward = evaluate_a(
         values,
@@ -302,6 +312,7 @@ def evaluate_input(
         False,
         a_input["ordinary_invocations"],
         a_input["ordinary_catalogue_union"],
+        source.get("projection_seed_nodes", 0) if entry else 0,
     )
     a_ordinary_reverse = evaluate_a(
         values,
@@ -310,6 +321,7 @@ def evaluate_input(
         True,
         a_input["ordinary_invocations"],
         a_input["ordinary_catalogue_union"],
+        source.get("projection_seed_nodes", 0) if entry else 0,
     )
 
     traversal_tail = a_traversal_reverse["native"].returned + 2 * a_input["traversal_invocations"]

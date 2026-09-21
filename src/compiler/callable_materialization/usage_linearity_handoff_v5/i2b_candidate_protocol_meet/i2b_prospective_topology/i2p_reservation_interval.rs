@@ -36,6 +36,9 @@ pub struct SourceInput {
     pub topology_capture_paths: u64,
     pub noncurrent_occurrence_paths: u64,
     pub occurrence_weighted_capture_paths: u64,
+    /// Independently checked maximum expanded new projection seed, including
+    /// scalar and product/sum scaffold nodes (not just callable leaves).
+    pub projection_seed_nodes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,6 +232,45 @@ impl ValueName {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EvaluationDetail {
+    Compact,
+    Diagnostic,
+}
+
+impl EvaluationDetail {
+    fn retains_diagnostics(self) -> bool {
+        self == Self::Diagnostic
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DefinitionIndexEntry {
+    key: u64,
+    position: usize,
+}
+
+struct DiagnosticValues {
+    retain: bool,
+    values: Vec<NamedValue>,
+}
+
+impl DiagnosticValues {
+    fn new(retain: bool, capacity: usize) -> Result<Self, InputError> {
+        let mut values = Vec::new();
+        if retain {
+            values
+                .try_reserve_exact(capacity)
+                .map_err(|_| InputError::AllocationInterrupted)?;
+        }
+        Ok(Self { retain, values })
+    }
+
+    fn into_values(self) -> Vec<NamedValue> {
+        self.values
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefinitionHistoryValue {
     pub key: u64,
@@ -277,7 +319,8 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    /// Stable, complete comparison surface for the Python oracle.
+    /// Stable, complete comparison surface for the diagnostic Python oracle.
+    /// Compact evaluations deliberately return an empty slice.
     pub fn named_values(&self) -> &[NamedValue] {
         &self.values
     }
@@ -392,7 +435,7 @@ fn oracle_json_with_profile(
             "\"semantic_objects\":{},\"protocol_entries\":{},\"semantic_links\":{},",
             "\"user_parameters\":{},\"topology_constructions\":{},",
             "\"topology_capture_paths\":{},\"noncurrent_occurrence_paths\":{},",
-            "\"occurrence_weighted_capture_paths\":{}}},\"definitions\":["
+            "\"occurrence_weighted_capture_paths\":{},\"projection_seed_nodes\":{}}},\"definitions\":["
         ),
         mode,
         input.source.source_records,
@@ -407,6 +450,7 @@ fn oracle_json_with_profile(
         input.source.topology_capture_paths,
         input.source.noncurrent_occurrence_paths,
         input.source.occurrence_weighted_capture_paths,
+        input.source.projection_seed_nodes,
     )
     .expect("writing to String cannot fail");
     for (ordinal, definition) in input.definitions.iter().enumerate() {
@@ -669,38 +713,105 @@ pub fn named_value_count(input: &ReservationInput<'_>) -> Result<u64, InputError
     )
 }
 
+fn ceil_log2(value: u64) -> u64 {
+    if value <= 1 {
+        0
+    } else {
+        u64::BITS as u64 - u64::from((value - 1).leading_zeros())
+    }
+}
+
+/// Conservative scalar-step bound for `sort_index_by_key`. Heap construction
+/// and extraction make fewer than 2n sift calls; each descends at most
+/// ceil(log2(n))+1 levels. A level performs at most two key comparisons plus
+/// fixed index/swap work. `key_words` bounds the scalar fields inspected by a
+/// worst-case key comparison (1 for definition keys, 4 for catalogue keys).
+pub(super) fn index_sort_work_bound(len: usize, key_words: usize) -> Option<usize> {
+    let levels = if len <= 1 {
+        1
+    } else {
+        (usize::BITS as usize - (len - 1).leading_zeros() as usize).checked_add(1)?
+    };
+    let per_level = key_words.max(1).checked_mul(16)?.checked_add(16)?;
+    len.checked_mul(levels)?.checked_mul(per_level)
+}
+
+/// Explicit allocation-free ascending heapsort used by both evaluator and
+/// catalogue indexes. The caller precharges `index_sort_work_bound` before the
+/// first comparison.
+pub(super) fn sort_index_by_key<T, K: Ord>(items: &mut [T], key: impl Fn(&T) -> K) {
+    fn sift<T, K: Ord>(items: &mut [T], mut root: usize, end: usize, key: &impl Fn(&T) -> K) {
+        loop {
+            let Some(mut child) = root.checked_mul(2).and_then(|value| value.checked_add(1)) else {
+                return;
+            };
+            if child >= end {
+                return;
+            }
+            if child + 1 < end && key(&items[child]) < key(&items[child + 1]) {
+                child += 1;
+            }
+            if key(&items[root]) >= key(&items[child]) {
+                return;
+            }
+            items.swap(root, child);
+            root = child;
+        }
+    }
+
+    for root in (0..items.len() / 2).rev() {
+        sift(items, root, items.len(), &key);
+    }
+    for end in (1..items.len()).rev() {
+        items.swap(0, end);
+        sift(items, 0, end, &key);
+    }
+}
+
+/// Work used only to obtain the compact scratch/evaluation bounds. It covers
+/// both shape-count passes before evaluator allocation; the evaluation bound
+/// below separately covers index construction, validation and keyed queries.
+pub fn bound_query_work(input: &ReservationInput<'_>) -> Result<u64, InputError> {
+    // This bound authorizes later shape-count scans, so obtaining it may only
+    // use constant-time stored slice lengths.
+    let uses = slice_len(input.c_uses)?;
+    checked_add_bound(
+        32,
+        checked_mul_bound(4, uses, "bound query work")?,
+        "bound query work",
+    )
+}
+
 /// Conservative Operation count for `evaluate`, available before evaluation.
 ///
-/// It covers the quadratic duplicate-key check, every C arm's linear keyed
-/// lookup, four A history/order passes, and eight capped pow2 invocations per
+/// It covers checked scalar-index construction, logarithmic keyed lookups,
+/// four A history/order folds, and eight capped pow2 invocations per
 /// definition. Each pow loop is bounded by 64 iterations although the present
-/// C/M thresholds stop after at most 24/20. JSON serialization is deliberately
-/// outside this bound and must run only after the protected acquisition scope.
+/// C/M thresholds stop after at most 24/20. Diagnostic name formatting is a
+/// separate test-only invocation outside the protected acquisition scope.
 pub fn evaluation_work_bound(input: &ReservationInput<'_>) -> Result<u64, InputError> {
     let (definitions, uses, arms, direct) = shape_counts(input)?;
-    let named = named_value_count(input)?;
-    let duplicate_checks = checked_mul_bound(definitions, definitions, "evaluation work")?;
-    let keyed_lookups = checked_mul_bound(arms, definitions, "evaluation work")?;
+    let lookup_depth = checked_add_bound(ceil_log2(definitions), 1, "evaluation work")?;
+    let index_work = u64::try_from(
+        index_sort_work_bound(input.definitions.len(), 1)
+            .ok_or(InputError::ResourceBoundOverflow("evaluation work"))?,
+    )
+    .map_err(|_| InputError::ResourceBoundOverflow("evaluation work"))?;
+    let keyed_lookups = checked_mul_bound(arms, lookup_depth, "evaluation work")?;
     let pow_iterations = checked_mul_bound(512, definitions, "evaluation work")?;
     let definition_work = checked_mul_bound(256, definitions, "evaluation work")?;
     let use_work = checked_mul_bound(128, uses, "evaluation work")?;
     let arm_work = checked_mul_bound(128, arms, "evaluation work")?;
     let direct_work = checked_mul_bound(128, direct, "evaluation work")?;
-    let name_work = checked_mul_bound(
-        u64::try_from(MAX_VALUE_NAME_BYTES).map_err(|_| InputError::LengthDoesNotFitU64)?,
-        named,
-        "evaluation work",
-    )?;
     let terms = [
         4_096,
-        duplicate_checks,
+        index_work,
         keyed_lookups,
         pow_iterations,
         definition_work,
         use_work,
         arm_work,
         direct_work,
-        name_work,
     ];
     terms.into_iter().try_fold(0_u64, |total, term| {
         checked_add_bound(total, term, "evaluation work")
@@ -722,11 +833,18 @@ pub fn selected_evaluation_work_bound(
     }
 }
 
-/// Requested heap payload bytes owned by `evaluate` and its returned value.
-/// Names are fixed 128-byte inline buffers. The bound covers four D-row history
-/// vectors and the exactly reserved named-value vector; input slices and the
-/// optional post-scope JSON string are caller-owned/excluded.
+/// Requested heap payload bytes owned by compact `evaluate` and its returned
+/// value. Compact mode retains only the checked scalar definition index; names
+/// and per-definition history rows belong to the separate diagnostic route.
 pub fn scratch_bytes_bound(input: &ReservationInput<'_>) -> Result<u64, InputError> {
+    let (definitions, _, _, _) = shape_counts(input)?;
+    let index_size = u64::try_from(std::mem::size_of::<DefinitionIndexEntry>())
+        .map_err(|_| InputError::LengthDoesNotFitU64)?;
+    checked_mul_bound(definitions, index_size, "scratch bytes")
+}
+
+#[cfg(test)]
+fn diagnostic_scratch_bytes_bound(input: &ReservationInput<'_>) -> Result<u64, InputError> {
     let (definitions, _, _, _) = shape_counts(input)?;
     let named = named_value_count(input)?;
     let history_entries = checked_mul_bound(4, definitions, "scratch bytes")?;
@@ -735,27 +853,37 @@ pub fn scratch_bytes_bound(input: &ReservationInput<'_>) -> Result<u64, InputErr
     let named_size = u64::try_from(std::mem::size_of::<NamedValue>())
         .map_err(|_| InputError::LengthDoesNotFitU64)?;
     checked_add_bound(
-        checked_mul_bound(history_entries, history_size, "scratch bytes")?,
-        checked_mul_bound(named, named_size, "scratch bytes")?,
+        scratch_bytes_bound(input)?,
+        checked_add_bound(
+            checked_mul_bound(history_entries, history_size, "scratch bytes")?,
+            checked_mul_bound(named, named_size, "scratch bytes")?,
+            "scratch bytes",
+        )?,
         "scratch bytes",
     )
 }
 
-fn push(values: &mut Vec<NamedValue>, name: impl fmt::Display, value: Cap) {
-    values.push(NamedValue {
+fn push(values: &mut DiagnosticValues, name: impl fmt::Display, value: Cap) {
+    if !values.retain {
+        return;
+    }
+    values.values.push(NamedValue {
         name: ValueName::from_display(name),
         value: value.value(),
     });
 }
 
-fn push_raw(values: &mut Vec<NamedValue>, name: impl fmt::Display, value: u64) {
-    values.push(NamedValue {
+fn push_raw(values: &mut DiagnosticValues, name: impl fmt::Display, value: u64) {
+    if !values.retain {
+        return;
+    }
+    values.values.push(NamedValue {
         name: ValueName::from_display(name),
         value,
     });
 }
 
-fn push_stage(values: &mut Vec<NamedValue>, name: &str, stage: Stage) {
+fn push_stage(values: &mut DiagnosticValues, name: &str, stage: Stage) {
     push_raw(values, format_args!("{name}.returned"), stage.returned);
     push_raw(values, format_args!("{name}.peak"), stage.peak);
 }
@@ -767,24 +895,27 @@ fn stage(returned: Cap, peak: Cap) -> Stage {
     }
 }
 
-fn find_definition<'a>(
-    definitions: &'a [DefinitionInput],
-    key: u64,
-) -> Result<&'a DefinitionInput, InputError> {
-    definitions
-        .iter()
-        .find(|definition| definition.key == key)
-        .ok_or(InputError::MissingDefinitionKey(key))
-}
-
-fn validate_definitions(definitions: &[DefinitionInput]) -> Result<(), InputError> {
-    for (index, definition) in definitions.iter().enumerate() {
-        if definitions[..index]
+fn definition_index(
+    definitions: &[DefinitionInput],
+) -> Result<Vec<DefinitionIndexEntry>, InputError> {
+    let mut index = Vec::new();
+    index
+        .try_reserve_exact(definitions.len())
+        .map_err(|_| InputError::AllocationInterrupted)?;
+    index.extend(
+        definitions
             .iter()
-            .any(|earlier| earlier.key == definition.key)
-        {
-            return Err(InputError::DuplicateDefinitionKey(definition.key));
-        }
+            .enumerate()
+            .map(|(position, definition)| DefinitionIndexEntry {
+                key: definition.key,
+                position,
+            }),
+    );
+    sort_index_by_key(&mut index, |entry| entry.key);
+    if let Some(pair) = index.windows(2).find(|pair| pair[0].key == pair[1].key) {
+        return Err(InputError::DuplicateDefinitionKey(pair[0].key));
+    }
+    for definition in definitions {
         if (definition.traversal_active || definition.ordinary_active)
             && definition.callable_leaf_max == 0
         {
@@ -797,7 +928,24 @@ fn validate_definitions(definitions: &[DefinitionInput]) -> Result<(), InputErro
             return Err(InputError::AmplifyingFanoutsExceedExtent(definition.key));
         }
     }
-    Ok(())
+    Ok(index)
+}
+
+fn find_definition<'a>(
+    definitions: &'a [DefinitionInput],
+    index: &[DefinitionIndexEntry],
+    key: u64,
+) -> Result<&'a DefinitionInput, InputError> {
+    let position = index
+        .binary_search_by_key(&key, |entry| entry.key)
+        .ok()
+        .and_then(|found| index.get(found))
+        .map(|entry| entry.position)
+        .ok_or(InputError::MissingDefinitionKey(key))?;
+    definitions
+        .get(position)
+        .filter(|definition| definition.key == key)
+        .ok_or(InputError::MissingDefinitionKey(key))
 }
 
 fn definition_requirement_count(definition: &DefinitionInput) -> Cap {
@@ -843,12 +991,17 @@ fn evaluate_a_order(
     reverse: bool,
     invocations: u64,
     catalogue_union: u64,
+    projection_seed_nodes: u64,
+    detail: EvaluationDetail,
 ) -> Result<AOrderEvaluation, InputError> {
     let mut history_rows = Vec::new();
-    history_rows
-        .try_reserve_exact(definitions.len())
-        .map_err(|_| InputError::AllocationInterrupted)?;
+    if detail.retains_diagnostics() {
+        history_rows
+            .try_reserve_exact(definitions.len())
+            .map_err(|_| InputError::AllocationInterrupted)?;
+    }
     let mut prior_at_m = cp(0);
+    let mut per_definition_max = cp(0);
     let m = cp(M);
 
     let mut visit = |definition: &DefinitionInput| -> Result<(), InputError> {
@@ -896,17 +1049,28 @@ fn evaluate_a_order(
                 (cp(0), cp(0), cp(0), cp(0), cp(0), cp(0), cp(0))
             };
 
-        history_rows.push(DefinitionHistoryValue {
-            key: definition.key,
-            structural_occurrences: definition.structural_occurrences,
-            generation: generation.value(),
-            breadth: breadth.value(),
-            raw_history: raw_history.value(),
-            retained_history: retained.value(),
-            reconstruction: reconstruction_bound.value(),
-            effective_max_origin_list: effective_k.value(),
-            path_projection: path.value(),
-        });
+        // R above uses OLD prior_at_m. Fold the row maximum before updating
+        // prior, so compact and diagnostic routes share the exact arithmetic.
+        let candidate = times(5, cp(definition.structural_occurrences))
+            .add(retained)
+            .add(times(2, reconstruction_bound))
+            .add(effective_k)
+            .add(path)
+            .add(cp(13));
+        per_definition_max = per_definition_max.max(candidate);
+        if detail.retains_diagnostics() {
+            history_rows.push(DefinitionHistoryValue {
+                key: definition.key,
+                structural_occurrences: definition.structural_occurrences,
+                generation: generation.value(),
+                breadth: breadth.value(),
+                raw_history: raw_history.value(),
+                retained_history: retained.value(),
+                reconstruction: reconstruction_bound.value(),
+                effective_max_origin_list: effective_k.value(),
+                path_projection: path.value(),
+            });
+        }
         prior_at_m = prior_at_m.add(retained).min(m);
         Ok(())
     };
@@ -934,20 +1098,34 @@ fn evaluate_a_order(
         .add(cp(invocations))
         .add(cp(1));
 
-    let mut per_definition_max = cp(0);
-    for row in &history_rows {
-        let candidate = times(5, cp(row.structural_occurrences))
-            .add(cp(row.retained_history))
-            .add(times(2, cp(row.reconstruction)))
-            .add(cp(row.effective_max_origin_list))
-            .add(cp(row.path_projection))
-            .add(cp(13));
-        per_definition_max = per_definition_max.max(candidate);
-    }
+    // New projection seeds keep scalar scaffold. Each structural fanout can
+    // at most double a tree; count all fanouts here, not only origin-amplifying
+    // ones. Added fanout/injection constructors are covered by 2N+1. The
+    // live bound includes two state trees per occurrence, six transfer/copy
+    // temporaries and four seed-materialization/conversion workspaces. It is
+    // zero for profiles that do not consume the projection handoff.
+    let projection_workspace = if projection_seed_nodes == 0 {
+        cp(0)
+    } else {
+        definitions
+            .iter()
+            .filter(|d| mode.active(d))
+            .fold(cp(0), |peak, d| {
+                let n = cp(d.structural_occurrences);
+                let seed = cp(projection_seed_nodes);
+                let tree = seed
+                    .add(times(2, n))
+                    .add(cp(1))
+                    .mul(cp(d.injections).add(cp(1)))
+                    .mul(Cap::pow2(d.fanouts));
+                peak.max(times(2, n).add(cp(6)).mul(tree).add(times(4, seed)))
+            })
+    };
     let raw_workspace = times(4, total_nodes)
         .add(definition_count)
         .add(cp(2))
-        .add(per_definition_max);
+        .add(per_definition_max)
+        .add(projection_workspace);
     let final_workspace = total_nodes
         .add(times(4, retained_total))
         .add(cp(invocations))
@@ -976,9 +1154,27 @@ fn evaluate_a_family(
     mode: AMode,
     invocations: u64,
     catalogue_union: u64,
+    projection_seed_nodes: u64,
+    detail: EvaluationDetail,
 ) -> Result<AFamilyEvaluation, InputError> {
-    let forward = evaluate_a_order(definitions, mode, false, invocations, catalogue_union)?;
-    let reverse = evaluate_a_order(definitions, mode, true, invocations, catalogue_union)?;
+    let forward = evaluate_a_order(
+        definitions,
+        mode,
+        false,
+        invocations,
+        catalogue_union,
+        projection_seed_nodes,
+        detail,
+    )?;
+    let reverse = evaluate_a_order(
+        definitions,
+        mode,
+        true,
+        invocations,
+        catalogue_union,
+        projection_seed_nodes,
+        detail,
+    )?;
     let reverse_tail = cp(reverse.native.returned).add(times(2, cp(invocations)));
     let native_validator = stage(cp(0), cp(reverse.native.peak).max(reverse_tail));
     let wrapped_validator = stage(cp(0), cp(reverse.wrapped.peak).max(reverse_tail));
@@ -990,7 +1186,10 @@ fn evaluate_a_family(
     })
 }
 
-fn push_a_order(values: &mut Vec<NamedValue>, mode: AMode, order: &str, a: &AOrderEvaluation) {
+fn push_a_order(values: &mut DiagnosticValues, mode: AMode, order: &str, a: &AOrderEvaluation) {
+    if !values.retain {
+        return;
+    }
     let mode_name = mode.name();
     push_raw(
         values,
@@ -1094,13 +1293,41 @@ pub fn evaluate_selected(
     input: &ReservationInput<'_>,
     profile: DerivationProfile,
 ) -> Result<Evaluation, InputError> {
-    validate_definitions(input.definitions)?;
-    let named_capacity =
-        usize::try_from(named_value_count(input)?).map_err(|_| InputError::LengthDoesNotFitU64)?;
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(named_capacity)
-        .map_err(|_| InputError::AllocationInterrupted)?;
+    evaluate_selected_with_detail(input, profile, EvaluationDetail::Compact)
+}
+
+#[cfg(test)]
+pub(super) fn evaluate_selected_diagnostic(
+    input: &ReservationInput<'_>,
+    profile: DerivationProfile,
+) -> Result<Evaluation, InputError> {
+    evaluate_selected_with_detail(input, profile, EvaluationDetail::Diagnostic)
+}
+
+#[cfg(test)]
+pub(super) fn diagnostic_for_evaluation(
+    input: &ReservationInput<'_>,
+    profile: DerivationProfile,
+    compact: &Evaluation,
+) -> Result<Evaluation, InputError> {
+    assert_eq!(compact.profile, profile);
+    let diagnostic = evaluate_selected_diagnostic(input, profile)?;
+    assert_eq!(compact.interval, diagnostic.interval);
+    Ok(diagnostic)
+}
+
+fn evaluate_selected_with_detail(
+    input: &ReservationInput<'_>,
+    profile: DerivationProfile,
+    detail: EvaluationDetail,
+) -> Result<Evaluation, InputError> {
+    let definition_index = definition_index(input.definitions)?;
+    let named_capacity = if detail.retains_diagnostics() {
+        usize::try_from(named_value_count(input)?).map_err(|_| InputError::LengthDoesNotFitU64)?
+    } else {
+        0
+    };
+    let mut values = DiagnosticValues::new(detail.retains_diagnostics(), named_capacity)?;
     let definition_count = cp(slice_len(input.definitions)?);
     let entry = profile == DerivationProfile::EntryV1;
     let entry_owners = if entry { definition_count } else { cp(0) };
@@ -1206,12 +1433,24 @@ pub fn evaluate_selected(
         AMode::Traversal,
         input.a.traversal_invocations,
         input.a.traversal_catalogue_union,
+        if entry {
+            input.source.projection_seed_nodes
+        } else {
+            0
+        },
+        detail,
     )?;
     let a_ordinary = evaluate_a_family(
         input.definitions,
         AMode::Ordinary,
         input.a.ordinary_invocations,
         input.a.ordinary_catalogue_union,
+        if entry {
+            input.source.projection_seed_nodes
+        } else {
+            0
+        },
+        detail,
     )?;
 
     // B potential requirements, keyed by definition rather than zipped order.
@@ -1274,7 +1513,8 @@ pub fn evaluate_selected(
                 let mut arity_total = cp(0);
                 let mut max_contributors = cp(0);
                 for (arm_ordinal, arm) in arms.iter().enumerate() {
-                    let definition = find_definition(input.definitions, arm.definition_key)?;
+                    let definition =
+                        find_definition(input.definitions, &definition_index, arm.definition_key)?;
                     let contributors = definition_requirement_count(definition);
                     let arity = cp(definition.profile_arity);
                     let arm_bound = cp(5)
@@ -1817,7 +2057,7 @@ pub fn evaluate_selected(
     push(&mut values, "top.max", top_max);
     push(&mut values, "interval", interval);
 
-    debug_assert_eq!(values.len(), named_capacity);
+    debug_assert_eq!(values.values.len(), named_capacity);
 
     Ok(Evaluation {
         #[cfg(test)]
@@ -1827,6 +2067,220 @@ pub fn evaluate_selected(
         resident_base: resident_base.value(),
         top_max: top_max.value(),
         interval: interval.value(),
-        values,
+        values: values.into_values(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(key: u64, structural_occurrences: u64, active: bool) -> DefinitionInput {
+        let active_count = if active { 1 } else { 0 };
+        DefinitionInput {
+            key,
+            structural_occurrences,
+            fanouts: 0,
+            amplifying_fanouts: 0,
+            injections: 0,
+            callable_leaf_max: active_count,
+            origin_catalogue: active_count,
+            max_origin_list: active_count,
+            profile_arity: key % 5,
+            noncurrent_constructions: active_count,
+            current_closures: 0,
+            traversal_active: active,
+            ordinary_active: active,
+        }
+    }
+
+    fn input<'a>(
+        definitions: &'a [DefinitionInput],
+        uses: &'a [ProtocolUseInput<'a>],
+    ) -> ReservationInput<'a> {
+        ReservationInput {
+            source: SourceInput {
+                mode: SourceMode::Fixture,
+                source_records: 3,
+                imports: 0,
+                units: 0,
+                required_definitions: 3,
+                semantic_objects: 2,
+                protocol_entries: 1,
+                semantic_links: 2,
+                user_parameters: 0,
+                topology_constructions: 2,
+                topology_capture_paths: 0,
+                noncurrent_occurrence_paths: 2,
+                occurrence_weighted_capture_paths: 0,
+                projection_seed_nodes: 0,
+            },
+            definitions,
+            a: AInputs {
+                traversal_invocations: 1,
+                traversal_catalogue_union: 2,
+                ordinary_invocations: 1,
+                ordinary_catalogue_union: 2,
+            },
+            c_uses: uses,
+            d: DInput {
+                topology_owners: 3,
+                concrete_edges: 2,
+                open_dependencies: 0,
+                iterations: 0,
+                sccs: 3,
+                has_protocol_uses: true,
+                direct: &[],
+                lookup: LookupInput {
+                    construction_relations: 2,
+                    recursive_authorities: 0,
+                },
+                prospective_uses: 1,
+                index: IndexInput {
+                    direct_edges: 0,
+                    candidate_edges: 2,
+                    open_edges: 0,
+                    cross_relations: 2,
+                },
+            },
+            terminal: TerminalInput {
+                native_direct_edges: 0,
+                native_candidate_edges: 2,
+                v4_call_paths_and_traversals: 1,
+                v4_candidate_slots: 2,
+                v4_iteration_paths: 0,
+                v4_construction_paths: 2,
+                v4_sccs: 3,
+                v4_scc_members: 3,
+                v4_max_ordinary_candidates: 2,
+            },
+            original_v4: None,
+            fresh_v4: V4ResidentFields::default(),
+            fixture_ordinals: 0,
+        }
+    }
+
+    fn assert_same_order_math(compact: &AOrderEvaluation, diagnostic: &AOrderEvaluation) {
+        assert!(compact.history.is_empty());
+        let mut without_history = diagnostic.clone();
+        without_history.history.clear();
+        assert_eq!(compact, &without_history);
+    }
+
+    #[test]
+    fn i2pa_compact_and_diagnostic_share_ordered_fold_with_generic_keys() {
+        // Definition order is deliberately unrelated to scalar-key order. The
+        // inactive middle row must still contribute 5N+13 to W_raw.
+        let definitions = [
+            definition(41, 1, true),
+            definition(7, 50, false),
+            definition(99, 1, true),
+        ];
+        let arms = [
+            ProtocolArmInput { definition_key: 99 },
+            ProtocolArmInput { definition_key: 41 },
+        ];
+        let uses = [ProtocolUseInput::Closed { arms: &arms }];
+        let input = input(&definitions, &uses);
+
+        assert!(
+            diagnostic_scratch_bytes_bound(&input).unwrap() > scratch_bytes_bound(&input).unwrap()
+        );
+        for profile in [DerivationProfile::Baseline, DerivationProfile::EntryV1] {
+            let compact = evaluate_selected(&input, profile).unwrap();
+            let diagnostic = evaluate_selected_diagnostic(&input, profile).unwrap();
+            // Synthetic evaluator inputs, not a claim of source eligibility.
+            // Export the full expression surface for the unchanged Python oracle.
+            println!("\n{}", oracle_json_selected(&input, &diagnostic, profile));
+            assert!(compact.named_values().is_empty());
+            assert_eq!(
+                diagnostic.named_values().len() as u64,
+                named_value_count(&input).unwrap()
+            );
+            assert_eq!(compact.interval, diagnostic.interval);
+            assert_eq!(compact.resident_base, diagnostic.resident_base);
+            assert_eq!(compact.top_max, diagnostic.top_max);
+            assert_same_order_math(
+                &compact.a_traversal.forward,
+                &diagnostic.a_traversal.forward,
+            );
+            assert_same_order_math(
+                &compact.a_traversal.reverse,
+                &diagnostic.a_traversal.reverse,
+            );
+            assert_same_order_math(&compact.a_ordinary.forward, &diagnostic.a_ordinary.forward);
+            assert_same_order_math(&compact.a_ordinary.reverse, &diagnostic.a_ordinary.reverse);
+
+            let forward = &diagnostic.a_ordinary.forward.history;
+            let reverse = &diagnostic.a_ordinary.reverse.history;
+            assert_eq!(
+                forward.iter().map(|row| row.key).collect::<Vec<_>>(),
+                [41, 7, 99]
+            );
+            assert_eq!(
+                reverse.iter().map(|row| row.key).collect::<Vec<_>>(),
+                [99, 7, 41]
+            );
+            assert_eq!(forward[1].retained_history, 0);
+            assert_eq!(forward[1].reconstruction, 0);
+            let h = history(1, 1, 0, 0, 1);
+            assert_eq!(
+                forward[2].reconstruction,
+                reconstruction(h, h, 1).unwrap().value()
+            );
+            assert_eq!(
+                reverse[2].reconstruction,
+                reconstruction(h, h, 1).unwrap().value()
+            );
+        }
+        assert_eq!(
+            evaluate_selected(&input, DerivationProfile::Baseline)
+                .unwrap()
+                .a_ordinary
+                .forward
+                .raw_workspace,
+            476
+        );
+    }
+
+    #[test]
+    fn i2pa_compact_and_diagnostic_preserve_key_validation_errors() {
+        let mut definitions = [definition(41, 1, true), definition(7, 1, false)];
+        definitions[1].key = 41;
+        let duplicate_input = input(&definitions, &[]);
+        assert_eq!(
+            evaluate_selected(&duplicate_input, DerivationProfile::Baseline),
+            Err(InputError::DuplicateDefinitionKey(41))
+        );
+        assert_eq!(
+            evaluate_selected_diagnostic(&duplicate_input, DerivationProfile::Baseline),
+            Err(InputError::DuplicateDefinitionKey(41))
+        );
+
+        let definitions = [definition(41, 1, true), definition(7, 1, false)];
+        let missing = [ProtocolArmInput {
+            definition_key: 999,
+        }];
+        let uses = [ProtocolUseInput::Closed { arms: &missing }];
+        let missing_input = input(&definitions, &uses);
+        assert_eq!(
+            evaluate_selected(&missing_input, DerivationProfile::Baseline),
+            Err(InputError::MissingDefinitionKey(999))
+        );
+        assert_eq!(
+            evaluate_selected_diagnostic(&missing_input, DerivationProfile::Baseline),
+            Err(InputError::MissingDefinitionKey(999))
+        );
+    }
+
+    #[test]
+    fn i2pa_shared_index_heapsort_is_ordered_and_allocation_free() {
+        let mut values = [(9_u64, 'a'), (1, 'b'), (7, 'c'), (3, 'd'), (1, 'e')];
+        sort_index_by_key(&mut values, |entry| entry.0);
+        assert_eq!(
+            values.iter().map(|entry| entry.0).collect::<Vec<_>>(),
+            [1, 1, 3, 7, 9]
+        );
+        assert!(index_sort_work_bound(values.len(), 1).unwrap() > values.len());
+    }
 }

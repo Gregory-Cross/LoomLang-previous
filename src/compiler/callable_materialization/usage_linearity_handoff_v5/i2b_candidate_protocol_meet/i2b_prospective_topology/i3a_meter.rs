@@ -1,0 +1,775 @@
+//! One transactional I3 invocation; reserved logical work is not elapsed work.
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::mem::{needs_drop, size_of};
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+
+pub(super) const READ: usize = 0;
+pub(super) const WRITE: usize = 1;
+pub(super) const COMPARE: usize = 2;
+pub(super) const VISIT: usize = 3;
+pub(super) const LOOKUP: usize = 4;
+pub(super) const GRAPH: usize = 5;
+pub(super) const CLEANUP: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lane {
+    A,
+    I,
+}
+impl Lane {
+    fn index(self) -> usize {
+        match self {
+            Self::A => 0,
+            Self::I => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Limits {
+    pub owners: usize,
+    pub occurrences: usize,
+    pub relations: usize,
+    pub iterations: usize,
+    pub edges: usize,
+    pub work: [[u64; 7]; 2],
+    pub combined: u64,
+    pub live: u64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            owners: 16_384,
+            occurrences: 262_144,
+            relations: 262_144,
+            iterations: 262_144,
+            edges: 262_144,
+            work: [
+                [
+                    268_435_456,
+                    134_217_728,
+                    536_870_912,
+                    4_194_304,
+                    8_388_608,
+                    8_388_608,
+                    2_097_152,
+                ],
+                [
+                    536_870_912,
+                    134_217_728,
+                    536_870_912,
+                    4_194_304,
+                    8_388_608,
+                    8_388_608,
+                    2_097_152,
+                ],
+            ],
+            combined: 2_147_483_648,
+            live: 268_435_456,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Accounting {
+    pub work: [[u64; 7]; 2],
+    pub combined: u64,
+    pub live: u64,
+    pub peak: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Error {
+    Overflow,
+    Policy,
+    ControlLimit {
+        resource: crate::compiler::effect_preparation::effect_control::ControlResolutionResource,
+        limit: usize,
+    },
+    EndpointLimit {
+        resource: crate::compiler::effect_resolution::endpoint_rules::Resource,
+        limit: usize,
+    },
+    Limit {
+        lane: Lane,
+        resource: usize,
+        prior: u64,
+        amount: u64,
+        limit: u64,
+    },
+    Malformed(&'static str),
+}
+pub(super) type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+struct Meter {
+    limits: Limits,
+    accounting: Accounting,
+}
+pub(super) const METER_PAYLOAD: u64 = size_of::<RefCell<Meter>>() as u64;
+
+/// All views share this single object; cloning a view never resets a budget.
+#[derive(Clone, Debug)]
+pub(super) struct Scope {
+    meter: Rc<RefCell<Meter>>,
+    pub lane: Lane,
+}
+impl Scope {
+    pub fn new(limits: Limits) -> Result<Self> {
+        let default = Limits::default();
+        if limits.owners > default.owners
+            || limits.occurrences > default.occurrences
+            || limits.relations > default.relations
+            || limits.iterations > default.iterations
+            || limits.edges > default.edges
+            || limits.combined > default.combined
+            || limits.live > default.live
+            || limits
+                .work
+                .iter()
+                .flatten()
+                .zip(default.work.iter().flatten())
+                .any(|(a, b)| a > b)
+        {
+            return Err(Error::Policy);
+        }
+        let mut meter = Meter {
+            limits,
+            accounting: Accounting::default(),
+        };
+        let mut amounts = [0; 7];
+        amounts[VISIT] = 1;
+        amounts[CLEANUP] = 1;
+        // Admit the shared bookkeeping payload on the stack before Rc::new.
+        // Rc/allocator headers are not the boxed logical payload metric.
+        Self::reserve(&mut meter, Lane::A, amounts, METER_PAYLOAD)?;
+        Ok(Self {
+            meter: Rc::new(RefCell::new(meter)),
+            lane: Lane::A,
+        })
+    }
+    pub fn independent(&self) -> Self {
+        Self {
+            meter: self.meter.clone(),
+            lane: Lane::I,
+        }
+    }
+    pub fn snapshot(&self) -> Accounting {
+        self.meter.borrow().accounting
+    }
+    pub fn limits(&self) -> Limits {
+        self.meter.borrow().limits
+    }
+    pub fn atomic(&self, amounts: [u64; 7], acquire_live: u64) -> Result<()> {
+        let mut meter = self.meter.borrow_mut();
+        Self::reserve(&mut meter, self.lane, amounts, acquire_live)
+    }
+    fn reserve(
+        meter: &mut Meter,
+        selected: Lane,
+        amounts: [u64; 7],
+        acquire_live: u64,
+    ) -> Result<()> {
+        let mut next = meter.accounting;
+        let lane = selected.index();
+        let mut sum = 0u64;
+        for (resource, amount) in amounts.into_iter().enumerate() {
+            let prior = next.work[lane][resource];
+            let value = prior.checked_add(amount).ok_or(Error::Overflow)?;
+            let limit = meter.limits.work[lane][resource];
+            if value > limit {
+                return Err(Error::Limit {
+                    lane: selected,
+                    resource,
+                    prior,
+                    amount,
+                    limit,
+                });
+            }
+            next.work[lane][resource] = value;
+            sum = sum.checked_add(amount).ok_or(Error::Overflow)?;
+        }
+        next.combined = next.combined.checked_add(sum).ok_or(Error::Overflow)?;
+        if next.combined > meter.limits.combined {
+            return Err(Error::Limit {
+                lane: selected,
+                resource: 7,
+                prior: meter.accounting.combined,
+                amount: sum,
+                limit: meter.limits.combined,
+            });
+        }
+        next.live = next.live.checked_add(acquire_live).ok_or(Error::Overflow)?;
+        if next.live > meter.limits.live {
+            return Err(Error::Limit {
+                lane: selected,
+                resource: 8,
+                prior: meter.accounting.live,
+                amount: acquire_live,
+                limit: meter.limits.live,
+            });
+        }
+        next.peak = next.peak.max(next.live);
+        meter.accounting = next;
+        Ok(())
+    }
+    pub fn charge(&self, resource: usize, amount: usize) -> Result<()> {
+        let mut amounts = [0; 7];
+        *amounts
+            .get_mut(resource)
+            .ok_or(Error::Malformed("work resource selector"))? =
+            u64::try_from(amount).map_err(|_| Error::Overflow)?;
+        self.atomic(amounts, 0)
+    }
+    pub fn release(&self, bytes: u64) {
+        let mut meter = self.meter.borrow_mut();
+        meter.accounting.live = meter
+            .accounting
+            .live
+            .checked_sub(bytes)
+            .expect("I3 owned allocation census");
+    }
+    pub fn compare(&self, left: &[u8], right: &[u8]) -> Result<Ordering> {
+        self.charge(
+            COMPARE,
+            left.len().checked_add(right.len()).ok_or(Error::Overflow)?,
+        )?;
+        Ok(left.cmp(right))
+    }
+    pub fn equal(&self, left: &[u8], right: &[u8], label: &'static str) -> Result<()> {
+        if self.compare(left, right)? != Ordering::Equal {
+            return Err(Error::Malformed(label));
+        }
+        Ok(())
+    }
+    pub fn scalar_cmp<T: Ord>(&self, left: &T, right: &T) -> Result<Ordering> {
+        self.charge(LOOKUP, 1)?;
+        Ok(left.cmp(right))
+    }
+}
+
+/// Capacity, growth overlap and cleanup are guarded before allocation. Owns no
+/// recursive graph links. Element-owned child buffers carry their own census.
+#[derive(Debug)]
+pub(super) struct Owned<T> {
+    values: Vec<T>,
+    scope: Scope,
+    bytes: u64,
+    requested_capacity: usize,
+}
+impl<T> Owned<T> {
+    pub fn new(scope: &Scope) -> Self {
+        Self {
+            values: Vec::new(),
+            scope: scope.clone(),
+            bytes: 0,
+            requested_capacity: 0,
+        }
+    }
+    pub fn with_capacity(scope: &Scope, capacity: usize) -> Result<Self> {
+        let mut value = Self::new(scope);
+        value.grow(capacity, false)?;
+        Ok(value)
+    }
+    fn grow(&mut self, capacity: usize, canonical: bool) -> Result<()> {
+        if capacity <= self.requested_capacity {
+            return Ok(());
+        }
+        let bytes = u64::try_from(
+            capacity
+                .checked_mul(size_of::<T>())
+                .ok_or(Error::Overflow)?,
+        )
+        .map_err(|_| Error::Overflow)?;
+        // A trivial scalar/byte Vec drop does not walk its elements. Nested
+        // owners do; reserve that complete drop walk before allocation.
+        let count = u64::try_from(if needs_drop::<T>() {
+            capacity.checked_add(1).ok_or(Error::Overflow)?
+        } else {
+            1
+        })
+        .map_err(|_| Error::Overflow)?;
+        let mut amounts = [0; 7];
+        amounts[CLEANUP] = count;
+        // A copied canonical byte is not another consumed semantic record.
+        // Byte-buffer relocation is covered by its READ/WRITE debits below.
+        amounts[VISIT] = if canonical {
+            0
+        } else {
+            u64::try_from(self.values.len()).map_err(|_| Error::Overflow)?
+        };
+        if canonical {
+            amounts[READ] = self.values.len() as u64;
+            amounts[WRITE] = self.values.len() as u64;
+        }
+        self.scope.atomic(amounts, bytes)?;
+        // Charge and use only the requested logical capacity. An allocator may
+        // give Vec more capacity; that excess never authorizes an extra element.
+        let mut replacement = Vec::with_capacity(capacity);
+        replacement.append(&mut self.values);
+        let old = std::mem::replace(&mut self.values, replacement);
+        drop(old);
+        self.scope.release(self.bytes);
+        self.bytes = bytes;
+        self.requested_capacity = capacity;
+        Ok(())
+    }
+    pub fn push(&mut self, value: T) -> Result<()> {
+        if self.values.len() == self.requested_capacity {
+            let needed = self.values.len().checked_add(1).ok_or(Error::Overflow)?;
+            let target = self
+                .requested_capacity
+                .checked_mul(2)
+                .ok_or(Error::Overflow)?
+                .max(needed);
+            self.grow(target, false)?;
+        }
+        self.scope.charge(VISIT, 1)?;
+        self.values.push(value);
+        Ok(())
+    }
+    pub fn pop(&mut self) -> Result<Option<T>> {
+        self.scope.charge(GRAPH, 1)?;
+        Ok(self.values.pop())
+    }
+    pub fn truncate(&mut self, len: usize) {
+        self.values.truncate(len);
+    }
+}
+impl Owned<u8> {
+    pub fn append(&mut self, bytes: &[u8]) -> Result<()> {
+        let total = self.len().checked_add(bytes.len()).ok_or(Error::Overflow)?;
+        if total > self.requested_capacity {
+            let capacity = self
+                .requested_capacity
+                .checked_mul(2)
+                .ok_or(Error::Overflow)?
+                .max(total);
+            self.grow(capacity, true)?;
+        }
+        let n = u64::try_from(bytes.len()).map_err(|_| Error::Overflow)?;
+        let mut amounts = [0; 7];
+        amounts[READ] = n;
+        amounts[WRITE] = n;
+        self.scope.atomic(amounts, 0)?;
+        self.values.extend_from_slice(bytes);
+        Ok(())
+    }
+    pub fn u8(&mut self, n: u8) -> Result<()> {
+        self.append(&[n])
+    }
+    pub fn u16(&mut self, n: u16) -> Result<()> {
+        self.append(&n.to_le_bytes())
+    }
+    pub fn u32(&mut self, n: u32) -> Result<()> {
+        self.append(&n.to_le_bytes())
+    }
+    pub fn len_field(&mut self, n: usize) -> Result<()> {
+        self.append(&u64::try_from(n).map_err(|_| Error::Overflow)?.to_le_bytes())
+    }
+    pub fn framed(&mut self, bytes: &[u8]) -> Result<()> {
+        self.len_field(bytes.len())?;
+        self.append(bytes)
+    }
+    pub fn path(&mut self, path: &[u16]) -> Result<()> {
+        self.len_field(path.len())?;
+        for p in path {
+            self.scope.charge(VISIT, 1)?;
+            self.u16(*p)?;
+        }
+        Ok(())
+    }
+}
+impl<T> Deref for Owned<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.values
+    }
+}
+impl<T> DerefMut for Owned<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.values
+    }
+}
+impl<T> Drop for Owned<T> {
+    fn drop(&mut self) {
+        self.scope.release(self.bytes);
+    }
+}
+
+/// In-place, fallible heapsort: no hidden scratch allocation or comparator
+/// fallback after a denied precharge. Partial order on error is unpublished.
+pub(super) fn sort<T>(
+    items: &mut [T],
+    mut cmp: impl FnMut(&T, &T) -> Result<Ordering>,
+) -> Result<()> {
+    fn sift<T>(
+        a: &mut [T],
+        mut root: usize,
+        end: usize,
+        cmp: &mut impl FnMut(&T, &T) -> Result<Ordering>,
+    ) -> Result<()> {
+        loop {
+            let Some(mut child) = root.checked_mul(2).and_then(|x| x.checked_add(1)) else {
+                return Err(Error::Overflow);
+            };
+            if child >= end {
+                return Ok(());
+            }
+            if child + 1 < end && cmp(&a[child], &a[child + 1])? == Ordering::Less {
+                child += 1;
+            }
+            if cmp(&a[root], &a[child])? != Ordering::Less {
+                return Ok(());
+            }
+            a.swap(root, child);
+            root = child;
+        }
+    }
+    for root in (0..items.len() / 2).rev() {
+        sift(items, root, items.len(), &mut cmp)?;
+    }
+    for end in (1..items.len()).rev() {
+        items.swap(0, end);
+        sift(items, 0, end, &mut cmp)?;
+    }
+    Ok(())
+}
+
+/// Selected local-record sort. Complete-byte comparator;
+/// two guarded scalar arrays, followed by an in-place owned-record permutation.
+/// No canonical buffer is cloned and failure never publishes a partial order.
+/// A denied workspace has no heapsort fallback. Equal-key stability is not an
+/// authority guarantee; successful callers separately reject duplicate records.
+pub(super) fn record_sort<T>(
+    scope: &Scope,
+    items: &mut [T],
+    mut cmp: impl FnMut(&T, &T) -> Result<Ordering>,
+) -> Result<()> {
+    let n = items.len();
+    if n < 2 {
+        return Ok(());
+    }
+    let mut order = Owned::with_capacity(scope, n)?;
+    let mut scratch = Owned::with_capacity(scope, n)?;
+    for i in 0..n {
+        order.push(i)?;
+        scratch.push(0usize)?;
+    }
+    let mut width = 1usize;
+    while width < n {
+        let step = width.checked_mul(2).ok_or(Error::Overflow)?;
+        let mut start = 0usize;
+        while start < n {
+            let mid = start.checked_add(width).ok_or(Error::Overflow)?.min(n);
+            let end = start.checked_add(step).ok_or(Error::Overflow)?.min(n);
+            let (mut a, mut b, mut out) = (start, mid, start);
+            while a < mid && b < end {
+                // Two order slots and the two selected records inspected.
+                scope.charge(LOOKUP, 4)?;
+                let choose_left = cmp(&items[order[a]], &items[order[b]])? != Ordering::Greater;
+                scope.charge(GRAPH, 1)?;
+                if choose_left {
+                    scratch[out] = order[a];
+                    a += 1;
+                } else {
+                    scratch[out] = order[b];
+                    b += 1;
+                }
+                out += 1;
+            }
+            while a < mid {
+                scope.charge(LOOKUP, 1)?;
+                scope.charge(GRAPH, 1)?;
+                scratch[out] = order[a];
+                a += 1;
+                out += 1;
+            }
+            while b < end {
+                scope.charge(LOOKUP, 1)?;
+                scope.charge(GRAPH, 1)?;
+                scratch[out] = order[b];
+                b += 1;
+                out += 1;
+            }
+            start = end;
+        }
+        scope.charge(GRAPH, 1)?;
+        std::mem::swap(&mut order, &mut scratch);
+        width = step;
+    }
+    // Convert destination->source into source->destination in existing scratch.
+    for destination in 0..n {
+        scope.charge(LOOKUP, 1)?;
+        scope.charge(GRAPH, 1)?;
+        scratch[order[destination]] = destination;
+    }
+    for i in 0..n {
+        loop {
+            scope.charge(LOOKUP, 2)?;
+            let j = scratch[i];
+            if j == i {
+                break;
+            }
+            // Two record moves and two permutation updates; no byte copies.
+            scope.charge(VISIT, 2)?;
+            scope.charge(LOOKUP, 1)?;
+            scope.charge(GRAPH, 3)?;
+            items.swap(i, j);
+            scratch.swap(i, j);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn i3a_record_sort_ordering_and_guarded_workspace() {
+        let keys: [&[u8]; 3] = [b"", b"\x00\xff", b"\x01"];
+        let mut controls = 0;
+        for n in 0..=7u32 {
+            for mut code in 0..3usize.pow(n) {
+                let mut rows = Vec::new();
+                for _ in 0..n {
+                    rows.push(keys[code % 3]);
+                    code /= 3;
+                }
+                let mut expected = rows.clone();
+                expected.sort();
+                let s = Scope::new(Limits::default()).unwrap();
+                record_sort(&s, &mut rows, |a, b| s.compare(a, b)).unwrap();
+                assert_eq!(rows, expected);
+                assert_eq!(s.snapshot().live, METER_PAYLOAD);
+                controls += 1;
+            }
+        }
+        assert_eq!(controls, 3280);
+        let mut limits = Limits::default();
+        limits.live = METER_PAYLOAD + (4 * size_of::<usize>()) as u64 - 1;
+        let s = Scope::new(limits).unwrap();
+        let mut rows = [[1; 4], [0; 4]];
+        let mut entered = false;
+        assert!(matches!(
+            record_sort(&s, &mut rows, |a, b| {
+                entered = true;
+                s.compare(a, b)
+            }),
+            Err(Error::Limit { resource: 8, .. })
+        ));
+        assert!(!entered);
+        assert_eq!(rows, [[1; 4], [0; 4]]);
+        assert_eq!(s.snapshot().live, METER_PAYLOAD);
+        let mut limits = Limits::default();
+        limits.work[0][COMPARE] = 7;
+        let s = Scope::new(limits).unwrap();
+        assert!(matches!(
+            record_sort(&s, &mut rows, |a, b| s.compare(a, b)),
+            Err(Error::Limit {
+                resource: COMPARE,
+                ..
+            })
+        ));
+        assert_eq!(rows, [[1; 4], [0; 4]]);
+        assert_eq!(s.snapshot().work[0][COMPARE], 0);
+        assert_eq!(s.snapshot().live, METER_PAYLOAD);
+        let mut limits = Limits::default();
+        limits.work[0][COMPARE] = 8;
+        let s = Scope::new(limits).unwrap();
+        record_sort(&s, &mut rows, |a, b| s.compare(a, b)).unwrap();
+        assert_eq!(rows, [[0; 4], [1; 4]]);
+        assert_eq!(s.snapshot().work[0][COMPARE], 8);
+        println!(
+            "I3A_SORT controls={controls} workspace/compare denial cleanup and exact comparison pass"
+        );
+    }
+    #[test]
+    fn i3a_record_sort_whole_records_survive_partial_permutation_denial() {
+        struct Tagged {
+            key: [u8; 1],
+            tag: usize,
+            group: Owned<u8>,
+            drops: Rc<RefCell<Vec<usize>>>,
+        }
+        impl Drop for Tagged {
+            fn drop(&mut self) {
+                self.drops.borrow_mut().push(self.tag);
+            }
+        }
+        let make = |s: &Scope, keys: &[u8], drops: &Rc<RefCell<Vec<usize>>>| {
+            let mut rows = Owned::with_capacity(s, keys.len()).unwrap();
+            for (tag, &key) in keys.iter().enumerate() {
+                let mut group = Owned::new(s);
+                group.append(&[tag as u8, key]).unwrap();
+                rows.push(Tagged {
+                    key: [key],
+                    tag,
+                    group,
+                    drops: drops.clone(),
+                })
+                .unwrap();
+            }
+            rows
+        };
+        // Equal keys have distinct payloads; no relative tie order is asserted.
+        let s = Scope::new(Limits::default()).unwrap();
+        let drops = Rc::new(RefCell::new(Vec::new()));
+        let keys = [2, 0, 2, 1, 0];
+        let mut rows = make(&s, &keys, &drops);
+        record_sort(&s, &mut rows, |a, b| s.compare(&a.key, &b.key)).unwrap();
+        assert!(rows.windows(2).all(|p| p[0].key <= p[1].key));
+        let mut tags: Vec<_> = rows.iter().map(|r| r.tag).collect();
+        tags.sort();
+        assert_eq!(tags, (0..keys.len()).collect::<Vec<_>>());
+        for row in rows.iter() {
+            assert_eq!(row.key, [keys[row.tag]]);
+            assert_eq!(&*row.group, &[row.tag as u8, keys[row.tag]]);
+        }
+        assert!(drops.borrow().is_empty());
+        drop(rows);
+        drops.borrow_mut().sort();
+        assert_eq!(*drops.borrow(), tags);
+        assert_eq!(s.snapshot().live, METER_PAYLOAD);
+
+        for lane in [Lane::A, Lane::I] {
+            let mut limits = Limits::default();
+            // n=4: 8 merge installations + 2 pass swaps + 4 inverse entries
+            // + one complete 3-step record/index swap. Deny the SECOND swap.
+            limits.work[lane.index()][GRAPH] = 17;
+            let owner = Scope::new(limits).unwrap();
+            let s = if lane == Lane::A {
+                owner.clone()
+            } else {
+                owner.independent()
+            };
+            let drops = Rc::new(RefCell::new(Vec::new()));
+            let keys = [1, 2, 3, 0];
+            let mut rows = make(&s, &keys, &drops);
+            let resident = s.snapshot().live;
+            assert_eq!(
+                record_sort(&s, &mut rows, |a, b| s.compare(&a.key, &b.key)),
+                Err(Error::Limit {
+                    lane,
+                    resource: GRAPH,
+                    prior: 17,
+                    amount: 3,
+                    limit: 17
+                })
+            );
+            assert_eq!(
+                rows.iter().map(|r| r.tag).collect::<Vec<_>>(),
+                vec![1, 0, 2, 3]
+            );
+            for row in rows.iter() {
+                assert_eq!(row.key, [keys[row.tag]]);
+                assert_eq!(&*row.group, &[row.tag as u8, keys[row.tag]]);
+            }
+            assert!(drops.borrow().is_empty());
+            assert_eq!(s.snapshot().live, resident); // Both sorting arrays gone.
+            assert_eq!(s.snapshot().work[lane.index()][GRAPH], 17);
+            drop(rows);
+            drops.borrow_mut().sort();
+            assert_eq!(*drops.borrow(), vec![0, 1, 2, 3]);
+            assert_eq!(s.snapshot().live, METER_PAYLOAD);
+        }
+    }
+    #[test]
+    fn i3a_meter_canonical_growth_is_byte_work_not_record_visits() {
+        let s = Scope::new(Limits::default()).unwrap();
+        let before = s.snapshot();
+        let mut bytes = Owned::new(&s);
+        bytes.append(&[0; 128]).unwrap();
+        bytes.append(&[1; 256]).unwrap();
+        let after = s.snapshot();
+        assert_eq!(after.work[0][VISIT], before.work[0][VISIT]);
+        assert_eq!(after.work[0][WRITE] - before.work[0][WRITE], 512);
+        assert_eq!(after.work[0][READ] - before.work[0][READ], 512);
+        let before = s.snapshot();
+        assert!(matches!(
+            Owned::<u64>::with_capacity(&s, usize::MAX),
+            Err(Error::Overflow)
+        ));
+        assert_eq!(s.snapshot(), before);
+    }
+    #[test]
+    fn i3a_meter_failed_charge_is_atomic_and_retry_keeps_prior_work() {
+        let mut limits = Limits::default();
+        limits.combined = 7;
+        let scope = Scope::new(limits).unwrap();
+        scope.charge(READ, 3).unwrap();
+        let before = scope.snapshot();
+        assert!(matches!(
+            scope.charge(WRITE, 3),
+            Err(Error::Limit { resource: 7, .. })
+        ));
+        assert_eq!(scope.snapshot(), before);
+        scope.charge(WRITE, 2).unwrap();
+        assert_eq!(scope.snapshot().combined, 7);
+        assert!(scope.charge(READ, 1).is_err());
+    }
+    #[test]
+    fn i3a_meter_live_denial_does_not_commit_permitted_work_or_cleanup() {
+        let mut limits = Limits::default();
+        limits.live = METER_PAYLOAD + 7;
+        let scope = Scope::new(limits).unwrap();
+        let before = scope.snapshot();
+        assert!(matches!(
+            Owned::<u64>::with_capacity(&scope, 1),
+            Err(Error::Limit { resource: 8, .. })
+        ));
+        assert_eq!(scope.snapshot(), before);
+    }
+    #[test]
+    fn i3a_meter_lanes_share_total_not_allowances_and_drop_never_refunds_work() {
+        let mut limits = Limits::default();
+        limits.work[1][WRITE] = 0;
+        let a = Scope::new(limits).unwrap();
+        let i = a.independent();
+        let mut bytes = Owned::new(&a);
+        bytes.append(&[1, 2, 3]).unwrap();
+        let before = a.snapshot();
+        assert!(i.charge(WRITE, 1).is_err());
+        assert_eq!(a.snapshot(), before);
+        drop(bytes);
+        let after = a.snapshot();
+        assert_eq!(after.live, METER_PAYLOAD);
+        assert_eq!(after.peak, METER_PAYLOAD + 3);
+        assert_eq!(after.work, before.work);
+        assert_eq!(after.combined, before.combined);
+    }
+    #[test]
+    fn i3a_meter_overflow_is_not_a_limit_or_partial_update() {
+        let scope = Scope::new(Limits::default()).unwrap();
+        scope.meter.borrow_mut().accounting.work[0][READ] = u64::MAX;
+        let before = scope.snapshot();
+        assert_eq!(scope.charge(READ, 1), Err(Error::Overflow));
+        assert_eq!(scope.snapshot(), before);
+    }
+    #[test]
+    fn i3a_fallible_sort_preserves_encoded_order_not_numeric_order() {
+        let s = Scope::new(Limits::default()).unwrap();
+        let mut rows = [
+            1u32.to_le_bytes(),
+            256u32.to_le_bytes(),
+            255u32.to_le_bytes(),
+        ];
+        sort(&mut rows, |a, b| s.compare(a, b)).unwrap();
+        assert_eq!(
+            rows,
+            [
+                256u32.to_le_bytes(),
+                1u32.to_le_bytes(),
+                255u32.to_le_bytes()
+            ]
+        );
+        let mut limited = Limits::default();
+        limited.work[0][COMPARE] = 7;
+        let s = Scope::new(limited).unwrap();
+        let mut rows = [[1; 4], [0; 4]];
+        assert!(sort(&mut rows, |a, b| s.compare(a, b)).is_err());
+        assert_eq!(s.snapshot().work[0][COMPARE], 0);
+    }
+}

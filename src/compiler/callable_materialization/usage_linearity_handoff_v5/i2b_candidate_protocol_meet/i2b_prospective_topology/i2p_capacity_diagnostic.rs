@@ -43,6 +43,124 @@ pub(super) struct PrepareDiagnosticV1 {
     native_comparisons: Vec<NativeReplayComparison>,
     checked_family_intervals: Vec<CheckedFamilyIntervalV1>,
     checked_family_active: Option<usize>,
+    native_disposition: Option<(&'static str, Vec<&'static str>)>,
+    initial_v4: [usize; 2],
+    terminal_tail: [usize; 2],
+    capture_denial_backtrace: bool,
+    denial_backtrace: Option<String>,
+}
+
+impl PrepareDiagnosticV1 {
+    /// Scalar observations of the actual P route, not a second semantic owner.
+    pub(super) fn assert_checked_handoff(&self, tail_completed: bool) -> I2paReadinessCountersV1 {
+        assert_eq!(
+            self.native_comparisons.len(),
+            1,
+            "one completed fresh native comparison"
+        );
+        assert_eq!(self.initial_v4, [1, 1]);
+        assert_eq!(self.terminal_tail, [1, usize::from(tail_completed)]);
+        let phase = self
+            .phases
+            .iter()
+            .find(|p| p.name == "source revalidation")
+            .unwrap();
+        assert_eq!(
+            phase.input_drops_at_entry, 1,
+            "F drops before checked consumption"
+        );
+        assert_eq!(phase.after.as_ref().unwrap().1, tail_completed);
+        assert_eq!(self.input_drops.len(), 1);
+        phase.before
+    }
+
+    /// Observe the existing post-D value, not a validated P return authority.
+    /// Retain variant names only: no canonical payloads or cloned topology.
+    pub(super) fn native_disposition(
+        &mut self,
+        outcome: &NativeProspectiveCallableTopologyV5Outcome,
+    ) {
+        assert!(self.native_disposition.is_none());
+        self.native_disposition = Some(match outcome {
+            NativeProspectiveCallableTopologyV5Outcome::Eligible { .. } => ("Eligible", Vec::new()),
+            NativeProspectiveCallableTopologyV5Outcome::Blocked { blockers, .. } => (
+                "Blocked",
+                blockers
+                    .iter()
+                    .map(|blocker| match blocker {
+                        CallableTopologyBlockerV1::InitializerUnavailable { .. } => {
+                            "InitializerUnavailable"
+                        }
+                        CallableTopologyBlockerV1::ClosedUseNoCommonProtocol { .. } => {
+                            "ClosedUseNoCommonProtocol"
+                        }
+                        CallableTopologyBlockerV1::UnsupportedClosedUseRequirement { .. } => {
+                            "UnsupportedClosedUseRequirement"
+                        }
+                        CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing { .. } => {
+                            "OpenAdmissionAuthorityMissing"
+                        }
+                        CallableTopologyBlockerV1::UnsupportedCallableConstruction { .. } => {
+                            "UnsupportedCallableConstruction"
+                        }
+                        CallableTopologyBlockerV1::DirectCallUsageRuleUnavailable { .. } => {
+                            "DirectCallUsageRuleUnavailable"
+                        }
+                        CallableTopologyBlockerV1::UnsupportedDirectCallRequirement { .. } => {
+                            "UnsupportedDirectCallRequirement"
+                        }
+                    })
+                    .collect(),
+            ),
+        });
+    }
+
+    pub(super) fn assert_make_adder_native_blocker(&self) {
+        assert_eq!(
+            self.native_disposition,
+            Some(("Blocked", vec!["OpenAdmissionAuthorityMissing"]))
+        );
+    }
+
+    pub(super) fn enable_denial_backtrace(&mut self) {
+        self.capture_denial_backtrace = true;
+    }
+
+    pub(super) fn report_large_route_denial(&self, terminal: I2paReadinessCountersV1) {
+        let denied = self.first_denied.expect("first denied authorization");
+        assert_eq!(denied.work, AuthorityWorkV1::CanonicalByteWrite);
+        assert_eq!(denied.amount, 170);
+        assert!(
+            denied
+                .location
+                .file()
+                .ends_with("usage_linearity_handoff_v5.rs")
+        );
+        assert_eq!(denied.location.line(), 239);
+        assert_eq!(denied.before, terminal, "denied request charges nothing");
+        println!("EI49_LARGE_FIRST_DENIAL {denied:?}");
+    }
+
+    pub(super) fn report_make_adder_denial(&self, terminal: I2paReadinessCountersV1) {
+        self.assert_make_adder_native_blocker();
+        let denied = self.first_denied.expect("first denied authorization");
+        assert_eq!(denied.work, AuthorityWorkV1::CanonicalByteRead);
+        assert_eq!(denied.amount, 441_189);
+        assert_eq!(denied.phase, Some("source revalidation"));
+        assert_eq!(denied.before, terminal, "failed request charges nothing");
+        assert_eq!(terminal.source_canonical_bytes, 133_927_164);
+        assert!(self.phases.iter().all(|phase| phase.after.is_some()));
+        assert!(self.stack.is_empty() && self.core_stack.is_empty() && self.seal_active.is_none());
+        println!(
+            "EI37_NATIVE_POST_D disposition={:?} validated_p_artifact=false",
+            self.native_disposition
+        );
+        println!("EI37_FIRST_DENIAL denial={denied:?}");
+        println!(
+            "EI37_DENIAL_CALLER\n{}",
+            self.denial_backtrace.as_ref().expect("captured caller")
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -572,6 +690,14 @@ impl PrepareDiagnosticV1 {
             assert!(interval.replay_entered.replace(counters).is_none());
             return;
         }
+        if name == "D initial V4 correspondence" {
+            self.initial_v4[usize::from(completed)] += 1;
+            return;
+        }
+        if name == "D terminal identity tail" {
+            self.terminal_tail[usize::from(completed)] += 1;
+            return;
+        }
         if name == "D native replay comparison" {
             if completed {
                 let mut comparison = self
@@ -673,6 +799,10 @@ pub(super) fn attach(
                 .snapshot();
             let mut trace = denied.borrow_mut();
             if trace.first_denied.is_none() {
+                if trace.capture_denial_backtrace {
+                    trace.denial_backtrace =
+                        Some(std::backtrace::Backtrace::force_capture().to_string());
+                }
                 let phase = trace.phases.last().filter(|p| p.after.is_none());
                 trace.first_denied = Some(FirstDeniedAuthorization {
                     work,
@@ -714,6 +844,10 @@ pub(super) fn report_prepare_outcome(
     released(diagnostic);
     let trace = diagnostic.borrow();
     assert!(trace.stack.is_empty() && trace.core_stack.is_empty() && trace.seal_active.is_none());
+    println!(
+        "EI37_NATIVE_POST_D shape={shape} disposition={:?} validated_p_artifact=false",
+        trace.native_disposition
+    );
     assert_eq!(failure_stage.is_none(), outcome == "prepared");
     assert!(trace.phases.iter().all(|phase| phase.after.is_some()));
 
@@ -815,35 +949,38 @@ pub(super) fn report_prepare_outcome(
         trace.pending_comparison.is_some(),
     );
     if shape == "occurrence-origins-retained" {
-        // EI35's source-bound continuation after closed role/profile checks.
-        // Original EI31 receipts retain their original values. New boundary
-        // validation is counted; redundant helper digest reads are not added.
+        // EI49 checks declaration ordering once and meters complete ordering
+        // operands during search, including unequal lengths. Source-read and
+        // aggregate observations change; output and D comparator bytes do not.
+        // Historical receipts and the general-entry two-replay test stay intact.
         // This remains an observation, not a permanent admission constraint.
         // Keep this discriminator exact until an authorized successor remeasures
         // it: arbitrary typed errors must not masquerade as capacity evidence.
         assert_eq!(outcome, "prepared");
         assert_eq!(failure_stage, None);
-        assert_eq!(trace.native_comparisons.len(), 2);
+        assert_eq!(trace.native_comparisons.len(), 1);
+        assert_eq!(trace.initial_v4, [1, 1]);
+        assert_eq!(trace.terminal_tail, [1, 1]);
         assert!(trace.pending_comparison.is_none());
         let comparison = trace.native_comparisons.last().unwrap();
         assert_eq!((comparison.left, comparison.right), (3_223_248, 3_223_248));
         assert_eq!(
             comparison.operands_before.source_canonical_bytes,
-            80_716_093
+            45_693_557
         );
         assert_eq!(
             comparison
                 .exited_after_comparison
                 .unwrap()
                 .source_canonical_bytes,
-            83_939_341
+            48_916_805
         );
         assert!(trace.first_denied.is_none());
         assert_eq!(
             terminal,
             I2paReadinessCountersV1 {
-                source_records: 16_955,
-                source_canonical_bytes: 95_322_682,
+                source_records: 11_280,
+                source_canonical_bytes: 55_540_093,
                 owners: 2,
                 occurrences: 3,
                 concrete_relations: 3,
@@ -853,10 +990,10 @@ pub(super) fn report_prepare_outcome(
                 scc_records: 2,
                 scc_references: 3,
                 derived_index_entries: 14,
-                canonical_output_bytes: 84_274_261,
-                canonical_ordering_work: 5_133,
-                reconstruction_work: 8_857_544,
-                aggregate_work: 188_483_062,
+                canonical_output_bytes: 53_837_101,
+                canonical_ordering_work: 3_235,
+                reconstruction_work: 8_797_386,
+                aggregate_work: 118_195_582,
                 peak_live_authority_records: 496,
             }
         );
@@ -1055,8 +1192,20 @@ fn assert_inputs_dropped_before_revalidation(
     assert_eq!(actual_success, success);
     assert!(after.aggregate_work > revalidation.before.aggregate_work);
     assert!(
-        revalidation.functions[0] > 0,
-        "independent reconstruction ran"
+        derivation.functions[0] > 0,
+        "initial independent reconstruction ran"
+    );
+    assert_eq!(trace.native_comparisons.len(), 1);
+    assert_eq!(trace.initial_v4, [1, 1]);
+    assert_eq!(
+        trace.terminal_tail,
+        [1, 1],
+        "tail completes even before late injection"
+    );
+    assert_eq!(
+        revalidation.functions,
+        [0, 0],
+        "no repeated V/T in controlled P"
     );
     after
 }
@@ -1204,12 +1353,12 @@ fn i2pa_capacity_two_owner_decomposition_preserves_authority_and_charges() {
             traced.adjuncts.readiness.counters,
         );
         assert_eq!(trace.phases.len(), 2);
-        // Each validator keeps its independent census but no longer repeats it
-        // in expected-reconstruction; forward/reverse and SCC checks remain.
+        // Initial D retains forward/reverse and SCC checks. Controlled P's
+        // second phase is the terminal tail, with no repeated V/T or scans.
         assert_eq!(trace.phases[0].functions, [3, 1]);
-        assert_eq!(trace.phases[1].functions, [2, 1]);
+        assert_eq!(trace.phases[1].functions, [0, 0]);
         assert_eq!(trace.phases[0].scans, [3, 1]);
-        assert_eq!(trace.phases[1].scans, [2, 1]);
+        assert_eq!(trace.phases[1].scans, [0, 0]);
         assert!(
             trace
                 .pairs
@@ -1222,13 +1371,17 @@ fn i2pa_capacity_two_owner_decomposition_preserves_authority_and_charges() {
                 .iter()
                 .filter(|pair| pair.kind == DiagnosticScanKindV1::Scc)
                 .count(),
-            if cyclic { 0 } else { 2 }
+            if cyclic { 0 } else { 1 }
         );
         let mut cursor = I2paReadinessCountersV1::default();
         for (i, phase) in trace.phases.iter().enumerate() {
             let (after, success) = phase.after.expect("completed phase");
             assert!(success);
-            assert!(phase.pairs[0] > 0);
+            if i == 0 {
+                assert!(phase.pairs[0] > 0);
+            } else {
+                assert_eq!(phase.pairs, [0, 0]);
+            }
             assert_eq!(phase.attempted_allowance, phase.charged_allowance);
             print_interval(
                 cyclic,
@@ -1289,9 +1442,9 @@ fn i2pa_capacity_denied_pairs_record_attempt_not_charge_and_release_state() {
             .pairs
             .iter()
             .enumerate()
-            .find(|(_, pair)| pair.phase == 1 && pair.kind == kind && pair.allowance > 0)
+            .find(|(_, pair)| pair.phase == 0 && pair.kind == kind && pair.allowance > 0)
             .map(|(i, pair)| (i, pair.clone()))
-            .expect("positive pair in source revalidation");
+            .expect("positive pair in retained initial D checking");
         for aggregate in [false, true] {
             let mut limits = I2paLimitsV1::default();
             let prior = if aggregate {
@@ -1336,10 +1489,7 @@ fn i2pa_capacity_denied_pairs_record_attempt_not_charge_and_release_state() {
                         &failure.source,
                         &plain_failure.source
                     ));
-                    assert_eq!(
-                        failure.stage,
-                        I2paFailureStageV1::SuccessfulSourceValidation
-                    );
+                    assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
                     assert_eq!(
                         failure.error,
                         I2paErrorV1::ResourceLimitExceeded { resource, limit }
@@ -1361,7 +1511,7 @@ fn i2pa_capacity_denied_pairs_record_attempt_not_charge_and_release_state() {
             assert_eq!(denied.allowance, target.allowance);
             assert!(denied.comparator.is_none() && !denied.completed);
             assert_eq!(
-                trace.phases[1].after,
+                trace.phases[0].after,
                 Some((target.before, false)),
                 "failed atomic precharge consumes nothing"
             );
@@ -1525,7 +1675,7 @@ fn report_indexes(shape: &str, trace: &PrepareDiagnosticV1) {
                 if phase_index == 0 {
                     [1, 1, 1]
                 } else {
-                    [0, 1, 1]
+                    [0, 0, 0]
                 }
             );
         }
@@ -1865,7 +2015,7 @@ fn report_core(
         }
         assert_eq!(seal_sum, result.inclusive);
         if completed {
-            assert_eq!(seal_roles, [1, 0]);
+            assert_eq!(seal_roles, if phase_index == 0 { [1, 0] } else { [0, 0] });
         }
         println!(
             "SEAL_PHASE shape={shape} phase={phase_index} completed={completed} roles_validation_standalone={seal_roles:?} inclusive={:?} core={:?} indexes={:?} outside={:?} sealers={:?} remainder={remainder:?}",
@@ -1877,10 +2027,13 @@ fn report_core(
                 if phase_index == 0 {
                     [1, 1, 1, 0]
                 } else {
-                    [0, 1, 1, 0]
+                    [0, 0, 0, 0]
                 }
             );
-            assert_eq!(outside_counts, [1; 4]);
+            assert_eq!(
+                outside_counts,
+                if phase_index == 0 { [1; 4] } else { [0; 4] }
+            );
         }
         println!(
             "CORE_ROLES shape={shape} phase={phase_index} forward_reverse_expected_standalone={roles:?} outside_family_census_equality_witness={outside_counts:?}"

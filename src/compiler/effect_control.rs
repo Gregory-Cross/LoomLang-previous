@@ -33,6 +33,9 @@ use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "effect_control_projection.rs"]
+pub(crate) mod projection;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ResolvedControlEquationId(u32);
 entity_impl!(ResolvedControlEquationId, "resolved-control-equation");
@@ -174,10 +177,7 @@ struct ResolvedVectorCallbackNonreturn {
     publication: Option<ResourceObservation>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TraversalBindingScope {
-    PerDynamicTraversalEntry,
-}
+use projection::BindingScope as TraversalBindingScope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResolvedTraversalCallbackBinding {
@@ -708,20 +708,20 @@ pub(crate) enum ControlResolutionError {
 }
 
 #[derive(Debug)]
-struct BudgetMeter {
+pub(crate) struct BudgetMeter {
     limits: Ea3dControlResolutionLimits,
     usage: Ea3dControlResolutionUsage,
 }
 
 impl BudgetMeter {
-    fn new(limits: Ea3dControlResolutionLimits) -> Self {
+    pub(crate) fn new(limits: Ea3dControlResolutionLimits) -> Self {
         Self {
             limits,
             usage: Ea3dControlResolutionUsage::default(),
         }
     }
 
-    fn charge(
+    pub(crate) fn charge(
         &mut self,
         resource: ControlResolutionResource,
         amount: usize,
@@ -1508,21 +1508,7 @@ impl ControlResolutionTransaction {
     ) -> Result<ResolvedIterateProjection, ControlResolutionError> {
         self.meter
             .charge(ControlResolutionResource::IterateProjectionWork, 1)?;
-        let totality = if step.summary.failure.totality == Totality::Unknown {
-            Totality::Unknown
-        } else {
-            Totality::GeneralRecursive
-        };
-        let summary = OperationalSummary {
-            effects: SemanticEffectExpr::Repeat(Box::new(step.summary.effects)),
-            failure: FailureAndTotalitySummary {
-                totality,
-                ordered_failures: OrderedFailureExpr::Repeat(Box::new(
-                    step.summary.failure.ordered_failures,
-                )),
-            },
-            resources: ResourceObservationExpr::Repeat(Box::new(step.summary.resources)),
-        };
+        let summary = projection::iterate_owned(step.summary);
         let may_failure = reconstruct_vector_may_failure(&summary.failure.ordered_failures);
         let completeness = self.paired_option_completeness(
             equation,
@@ -1825,7 +1811,7 @@ impl ControlResolutionTransaction {
             callback_cardinality: *callback_cardinality,
             callback,
             intrinsic,
-            exhausted_publication: *publication_on_success,
+            exhausted_publication: projection::VECTOR.exhausted_publication,
             callback_invocation: ResolvedVectorCallbackInvocation {
                 binding: callback,
                 on_success: ResolvedVectorCallbackSuccess {
@@ -1834,12 +1820,12 @@ impl ControlResolutionTransaction {
                 },
                 on_recoverable_failure: ResolvedVectorCallbackRecoverableFailure {
                     outcome: callback_failure.clone(),
-                    rollback: *rollback_on_callback_failure,
-                    publication: None,
+                    rollback: projection::VECTOR.recoverable_rollback,
+                    publication: projection::VECTOR.recoverable_publication,
                 },
                 on_nonreturn: ResolvedVectorCallbackNonreturn {
-                    rollback: None,
-                    publication: None,
+                    rollback: projection::VECTOR.nonreturn_rollback,
+                    publication: projection::VECTOR.nonreturn_publication,
                 },
             },
         })
@@ -1865,58 +1851,7 @@ impl ControlResolutionTransaction {
             SemanticEffectExpr::Repeat(Box::new(callback.summary.effects.clone()));
         let callback_resources_inside_recurrence =
             ResourceObservationExpr::Repeat(Box::new(callback.summary.resources.clone()));
-        let summary = OperationalSummary {
-            effects: effects_inside_recurrence.clone(),
-            failure: FailureAndTotalitySummary {
-                totality: conservative_totality(
-                    Totality::StatusPartial,
-                    callback.summary.failure.totality,
-                ),
-                ordered_failures: OrderedFailureExpr::Choice(
-                    [
-                        OrderedFailureExpr::Case(RecoverableFailureIdentity::AllocationFailure),
-                        OrderedFailureExpr::Repeat(Box::new(
-                            callback.summary.failure.ordered_failures.clone(),
-                        )),
-                    ]
-                    .into(),
-                ),
-            },
-            resources: ResourceObservationExpr::Seq(
-                [
-                    ResourceObservationExpr::Observe(
-                        ResourceObservation::VectorDestinationAllocationAttempt,
-                    ),
-                    ResourceObservationExpr::Choice(
-                        [
-                            ResourceObservationExpr::Observe(
-                                ResourceObservation::AllocationFailure,
-                            ),
-                            ResourceObservationExpr::Seq(
-                                [
-                                    callback_resources_inside_recurrence.clone(),
-                                    ResourceObservationExpr::Choice(
-                                        [
-                                            ResourceObservationExpr::Observe(
-                                                ResourceObservation::ResultPublication,
-                                            ),
-                                            ResourceObservationExpr::Observe(
-                                                ResourceObservation::InitializedPrefixRollback,
-                                            ),
-                                            ResourceObservationExpr::Empty,
-                                        ]
-                                        .into(),
-                                    ),
-                                ]
-                                .into(),
-                            ),
-                        ]
-                        .into(),
-                    ),
-                ]
-                .into(),
-            ),
-        };
+        let summary = projection::project(ResolvedControlKind::VectorMap, &callback.summary);
         fail_after(injected, Ea3dAInjectedFailureStage::VectorProjection)?;
         let may_failure = self.vector_may_failure(&callback.summary.failure.ordered_failures)?;
         fail_after(injected, Ea3dAInjectedFailureStage::MayFailureGroundwork)?;
@@ -2349,7 +2284,7 @@ impl ControlResolutionTransaction {
             none_arm: *none_arm,
             some_arm: *some_arm,
             callback,
-            some_callback_invocations: 1,
+            some_callback_invocations: projection::OPTION_SOME_INVOCATIONS,
         })
     }
 
@@ -2455,20 +2390,7 @@ impl ControlResolutionTransaction {
             totality: callback.summary.failure.totality,
             callback_invocations: 1,
         };
-        let summary = OperationalSummary {
-            effects: SemanticEffectExpr::Choice(
-                [none.effects.clone(), some.effects.clone()].into(),
-            ),
-            failure: FailureAndTotalitySummary {
-                totality: conservative_totality(none.totality, some.totality),
-                ordered_failures: OrderedFailureExpr::Choice(
-                    [none.ordered_failures.clone(), some.ordered_failures.clone()].into(),
-                ),
-            },
-            resources: ResourceObservationExpr::Choice(
-                [none.resources.clone(), some.resources.clone()].into(),
-            ),
-        };
+        let summary = projection::project(ResolvedControlKind::OptionMap, &callback.summary);
         let completeness = self.paired_option_completeness(
             equation,
             callback.completeness,
@@ -2830,7 +2752,7 @@ fn flatten_semantic_product(
     Ok(flattened)
 }
 
-fn semantic_sum_pair(
+pub(crate) fn semantic_sum_pair(
     module: &crate::pcg::module::MonoCatModule,
     object: SemanticObjectId,
 ) -> Result<(SemanticObjectId, SemanticObjectId), ControlResolutionError> {
@@ -2843,7 +2765,7 @@ fn semantic_sum_pair(
     }
 }
 
-fn semantic_state_matches(
+pub(crate) fn semantic_state_matches(
     module: &crate::pcg::module::MonoCatModule,
     state: SemanticObjectId,
     components: &[SemanticObjectId],
@@ -2890,9 +2812,9 @@ fn validate_vector_intrinsic(
         return Err(ControlResolutionError::VectorIntrinsicAuthorityMismatch);
     }
     Ok(ResolvedVectorMapIntrinsicConsumption {
-        allocation_attempts: 1,
-        allocation_failure_cases: 1,
-        status_partial_contributions: 1,
+        allocation_attempts: projection::VECTOR.allocation_attempts,
+        allocation_failure_cases: projection::VECTOR.allocation_failure_cases,
+        status_partial_contributions: projection::VECTOR.status_partial_contributions,
     })
 }
 
@@ -2927,40 +2849,7 @@ fn find_occurrence<'a>(
 }
 
 fn conservative_choice(summaries: &[OperationalSummary]) -> OperationalSummary {
-    if summaries.is_empty() {
-        return maximal_unknown_summary();
-    }
-    if let [summary] = summaries {
-        return summary.clone();
-    }
-    let totality = summaries
-        .iter()
-        .fold(Totality::ProvenTotal, |current, summary| {
-            conservative_totality(current, summary.failure.totality)
-        });
-    OperationalSummary {
-        effects: SemanticEffectExpr::Choice(
-            summaries
-                .iter()
-                .map(|summary| summary.effects.clone())
-                .collect(),
-        ),
-        failure: FailureAndTotalitySummary {
-            totality,
-            ordered_failures: OrderedFailureExpr::Choice(
-                summaries
-                    .iter()
-                    .map(|summary| summary.failure.ordered_failures.clone())
-                    .collect(),
-            ),
-        },
-        resources: ResourceObservationExpr::Choice(
-            summaries
-                .iter()
-                .map(|summary| summary.resources.clone())
-                .collect(),
-        ),
-    }
+    projection::join(summaries.iter())
 }
 
 fn conservative_totality(left: Totality, right: Totality) -> Totality {

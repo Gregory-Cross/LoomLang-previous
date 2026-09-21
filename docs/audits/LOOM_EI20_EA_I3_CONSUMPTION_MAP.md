@@ -3,6 +3,20 @@
 Status: source-bound preparation, not I3 implementation or W1-EA acceptance.
 See [EI20 results and scope](LOOM_EI20_REPLAY_AND_ACCOUNTING.md).
 
+September 17 EI41 application: [private-entry readiness](LOOM_EI41_PRIVATE_ENTRY_READINESS.md)
+binds the first row below to the real
+`PreparedPrivateCallableMaterializedV5CommitV1 -> commit_private_candidate ->
+PrivateCallableMaterializedV5CandidateV1` ownership path. Source-corpus positives
+currently stop at Prepared; the fixture bridge returns an observation snapshot,
+not an I3 predecessor. I3-A must consume the actual committed candidate's retained
+typed V5 source, witnesses, binding and adjuncts. Its module deliberately retains
+the restored original V4 field (absent on the textual positives); neither that
+field nor the current V4-only EA `begin` operation supplies the new operational
+predecessor. P restoration remains unchanged. Scalar/`compose_order` supply
+zero-call owner-universe controls; `forward_call` supplies a concrete relation.
+These are proposed integration subjects, not executed I3 evidence. The original
+map remains the shared semantic-kernel account, not another architecture plan.
+
 Repository: `C:/Users/gregg/Loom-release-repair`. Every source abbreviation below is beneath `src/compiler/`; `endpoint` is `effect_resolution/effect_endpoint.rs`, `propagation` its child `propagation.rs`, `applicability` that child's `applicability.rs`, and `finalization`, `behavior`, `publication` are the successive nested files. Exact paths/hashes and bounded inspected functions are retained in external `ei20/ea-i3/DEPENDENCIES.json`. These are prospective suppliers required by the frozen I3 contract, not implemented V5 EA authority. The current-source dependency reassessment is retained with EI20; unrelated test-tail changes do not transfer or invalidate semantic findings automatically.
 
 | Exact consumed fact | Current V4 producer and validation | Meaning EA relies upon | Prospective V5 supplier | Correspondence / discriminator |
