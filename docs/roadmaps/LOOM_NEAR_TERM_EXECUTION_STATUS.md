@@ -455,6 +455,44 @@ these independently selectable experiments:
 | RC-505 finite exact quotient | Independently check a complete finite deterministic state/action table and stable partition, with wrong transition/omitted action controls. No timeout-based program-equivalence claim. |
 | RC-506 evidence alternatives | Same exact claim with different supports; unavailable premise, disallowed assumption and wrong-model controls. Compare availability and whole acquisition/check costs without mutating truth. |
 
+#### Optional SRE and external LoomLab research plan
+
+The [SRE and LoomLab report](../research/recovery/sre-loomlab-research-and-delivery-plan.md)
+records the September 29 owner-selected documentation work and full draft
+contracts. Ordinary representation classification and certified optimization
+remain compiler capabilities; optional SRE reuses them under a bounded request.
+LoomLab is an external research metaprogram written in Loom from its first
+implementation. Its controller, candidate data, search and experiment state
+cannot be supplied by a Python/Rust synthesizer behind a Loom wrapper.
+
+Specify the semantic boundary now; select physical interfaces when their first
+consumer exists. The [shared semantic definitions](../research/recovery/consumer-relative-abstractions-and-plans.md)
+own sufficiency, relational answers and update obligations. The report's
+[SRE appendix](../research/recovery/sre-loomlab-research-and-delivery-plan.md#appendix-a-draft-optional-sre-request-contract)
+owns bounded adaptive requests; its
+[LoomLab appendix](../research/recovery/sre-loomlab-research-and-delivery-plan.md#appendix-b-draft-external-loomlab-contract)
+owns experiments and strategy learning. These are proposed contracts, not
+installed APIs, adopted compiler authority or executed discoveries.
+
+| Research stage | First relying capability and deliverable |
+|---|---|
+| Documentation now | Expanded report, shared-definition refinements, two full draft contracts and this timing map; no compiler implementation dependency |
+| Small SRE/library baseline | Retain RC-521's checked finite dispatch and independent consumers; support can initially use installed techniques |
+| First LoomLab discovery | Actual supported Loom source execution, flat finite candidate data, bounded interpretation/search and the particular checking interaction used; compare enumeration, counterexample guidance and missing-information refinement |
+| Summary extensions | Compare compression of complete finite behavior with field refinement; stronger positional observations may select tables, prefix-extreme records or a hierarchy |
+| First maintained consumer | Specify edit inputs and an invariant; implement append maintenance before requiring general workload planning |
+| Later consumers | Guarded specialization, witness recovery, compiled realization and capability-aware workload planning each need their own checked relation and cost account; learned Loom helpers need an actual corpus and held-out evaluation |
+
+This is capability-based research timing, not a serial gate graph. RC-507/508
+remain the first substantial summary-discovery direction after the small
+baseline. The first Loom loop need not await dynamic compilation, general
+reflection, W3 recursive storage, W4 MG/Lean, W6 AOT or arbitrary precision unless
+its selected workload requires them. Interpreted discovery, adequacy, usefulness,
+compiler-profile applicability and installation remain separate results. Earlier
+advice to prototype LoomLab in another language before Loom can express it is
+superseded by the owner's Loom-from-the-outset decision. Current compiler review
+stops and Foundation requirements are unchanged.
+
 #### Draft13 structural dispatch, boundaries and refinable Real
 
 New small refinements accumulate in the [Draft14 candidate queue](../research/recovery/draft14-candidates.md),
@@ -487,8 +525,8 @@ different coverage rules.
 
 | Sequence / record | Existing route and first useful experiment | Current status |
 |---|---|---|
-| 2 — RC-507 | Summary/library research: compare a checked fixed-offset block with sequential execution, including zero-net overflow, failure observation and retained BigInt work | Recovered construction/experiment; not implemented |
-| 2 — RC-508 | Grammar/finite-control research: check every small expansion prefix, then answer one large guarded block query without claiming arbitrary-recursion speed | Recovered construction/experiment; not implemented |
+| 2 — RC-507 | Summary/library research: discover fields and combination or compress a complete finite behavior baseline; compare with sequential checked execution, including zero-net overflow, first-failure limits and full arithmetic/storage cost | Recovered construction and expanded discovery plan; not implemented |
+| 2 — RC-508 | Grammar/finite-control research: check every admitted small expansion prefix, then answer a guarded block query; retain expansion cost and distinguish finite discovery from arbitrary-recursion speed | Recovered construction and expanded discovery plan; not implemented |
 | 2 — RC-509 | Boundary service: endpoint-conditioned finite tour table with explicit compatibility, value and source-witness reconstruction | Recovered construction/experiment; not implemented |
 | 2 — RC-510 | Checked-plan interface: compose one applicable affine error transformer, then verify the consumer's exact bound or approximation result relation | Recovered construction/interface; not adopted |
 | 1 — RC-511 | Affine/integer obstruction service: exact rational cycle witness plus composite-modulus row certificate with RHS binding | Recovered construction/experiment; not implemented |
@@ -590,6 +628,8 @@ expected rework, not a new decision registry.
 | Public outcomes / [ADR 003](../adr/003-public-outcome-information.md) | First new opaque recovery/retry interface | Before clients rely on its continuation guarantees | Permission transfer, joins and cleanup |
 | W2 logical identity / T04–T06 | First declaration/reference consumer | Before publishing each identity class's context-bound API and stability horizon | Construction, substitution and consumers; semantic lifetime is not a storage choice |
 | Persistence / T06, conditional M-STORE | First persistent or cross-session consumer | Before stable wire/storage/public persistence commitments | Encoding, decoder, backing lifetime and migration |
+| Optional SRE / [draft request contract](../research/recovery/sre-loomlab-research-and-delivery-plan.md#appendix-a-draft-optional-sre-request-contract) | First bounded research request or compiler integration | Specify meaning, result claims and complete budgets now; bind transport and transformation profile before their first executable consumer | Request compatibility, independent checking, candidate realization and installation obligations |
+| External LoomLab / [draft metaprogram contract](../research/recovery/sre-loomlab-research-and-delivery-plan.md#appendix-b-draft-external-loomlab-contract) | First Loom-written finite search; later strategy reuse | Specify Loom ownership and bootstrap boundary now; select concrete data and interaction profile at implementation readiness | Strategy/controller placement, reproducible experiments, support lifetimes and compiled-strategy staging |
 | Capacity and public cases / A0-CAPACITY, W1-FND | Internal V5 migration or advertised workload respectively | Before relying on capacity evidence or choosing favorable examples | Measurements, thresholds, admitted workloads and release claims |
 
 Unresolved order is not permission for arbitrary schedules. ADR 004 separates

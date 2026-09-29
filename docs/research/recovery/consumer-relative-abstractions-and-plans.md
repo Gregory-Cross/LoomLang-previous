@@ -7,6 +7,10 @@ The [graph draft](../../spec/drafts/LOOM_MG_SSG_PSG_ARCHITECTURE_v0.1-draft.1.md
 remains the MG/SSG/PSG proposal. No universal solver, summary registry, change type,
 proof language or new permanent graph is selected here.
 
+The September 29 [SRE and LoomLab report](sre-loomlab-research-and-delivery-plan.md)
+extends the proposed contracts below and owns their research timing. This file
+remains the shared semantic home; its equations are not installed compiler rules.
+
 The research thesis is to discover, construct, maintain and refine mathematical
 views that preserve the observations a consumer needs, then use those views to
 make algorithms and justifications compositional. Recognition and reformulation
@@ -55,6 +59,46 @@ and [counterexample-guided refinement](https://www.cs.cmu.edu/~emc/papers/Papers
 are relevant precedents, not imported Loom algorithms. In particular, checking a
 concrete distinguishing pair and eliminating a spurious abstract execution are
 related refinement tasks, not identical evidence.
+
+### Relational answers and evidence of insufficient information
+
+For a request allowing several results, let `A_c(x)` be the set of answers
+admissible under its exact result relation for subject x and context c. Fix a
+common context interface and all decoder inputs. A deterministic decoder that
+receives only summary a and c requires, for every admitted common context c and
+each nonempty summary fiber restricted to subjects to which c applies,
+
+```text
+intersection { A_c(x) : sigma(x) = a } is nonempty.
+```
+
+Different witnesses chosen by reference solvers do not establish a violation:
+one of those witnesses might satisfy both requests. A checked finite family with
+empty intersection does establish an obstruction for this representation and
+decoder interface. Pairwise tests alone can miss it: `{a,b}`, `{b,c}`, `{a,c}`
+have nonempty pairwise intersections and empty joint intersection. If an
+individual answer set is already empty, report the unsatisfiable subject/request
+rather than attributing every failure to information loss. Absence of a found
+obstruction proves neither an effective decoder nor an efficient one.
+
+For exact single-valued observations the sets are singletons, recovering the
+distinguishing-pair argument. In a toy accumulator restricted to [-2,2], blocks
+`[1,-1]` and `[-1,1]` have equal length and total. From zero both return zero;
+from two the first fails at its first step and the second returns two. Length,
+total and starting value therefore cannot determine the required outcome.
+Changing only the decoder cannot repair this collision under that interface.
+
+Distinguish an incorrect decoder/combiner, an insufficient summary, and a failed
+numeric/storage realization. A candidate field separating recorded collisions
+guides search; it still needs the full admitted observation/composition checks.
+Extra retained source, external lookup or hidden evaluator state changes the
+information interface and must be declared and charged.
+
+For K subjects that are pairwise distinguishable by admitted exact-observation
+contexts, a deterministic fixed-width summary with no extra retained information
+needs at least `ceil(log2(K))` bits. Otherwise two subjects share an encoding and
+their distinguishing context contradicts sufficiency. This is a scoped counting
+bound, not a general runtime lower bound or a construction of a matching encoder.
 
 ## 2. Order observation interfaces by established projections
 
@@ -117,6 +161,68 @@ within the search budget; search failure is not proof that no summary exists.
 Acquisition, checking, stored annotations, reconstruction and execution all count
 when evaluating an eventual benefit. Parallel reduction, caching, incremental
 updates and fusion are possible consumers, not automatic speedup claims.
+
+### Complete finite behavior as a reference and a discovery route
+
+The complementary strategy starts with an adequate finite description and seeks
+a smaller representation. For toy accumulator states `S={-2,-1,0,1,2}`, retain
+length and a five-entry table `T_x : S -> Ok(S) | Fail(position)`. Positions are
+one-based; an empty block returns its starting state. The reference directly
+executes each element and returns the first attempted step outside S. For
+admitted concatenations, composition is
+
+```text
+T_xy(s) = Fail(i)       when T_x(s) = Fail(i)
+        = Fail(|x|+j)   when T_x(s) = Ok(u), T_y(u) = Fail(j)
+        = Ok(v)         when T_x(s) = Ok(u), T_y(u) = Ok(v).
+```
+
+Left failure takes priority. This table is an explanatory adequate baseline,
+not a discovered Loom algorithm. Its size depends on the state space; extending
+it to every i64 starting value is impractical. Lengths and positions also have
+representation costs. Choose finite element/length bounds and independently
+justify all host arithmetic before executing this model.
+
+Search for a constructor H, observer rho and combination such that
+`rho(H(x),s)=T_x(s)` throughout the admitted universe, with valid composition.
+Compressing one table and synthesizing a constructor for a family are different
+results. Search may inspect reference tables, but the delivered candidate cannot
+retrieve those tables or the source unless that support belongs to its declared
+interface and cost account. Count reference acquisition when comparing search.
+This strategy can complement missing-information refinement without requiring
+a general automata minimizer or an unrestricted equivalence oracle.
+
+### First failure can select several representations
+
+For mathematical prefix sums including the empty prefix, write `(t,l,h)` for
+final total, minimum and maximum prefix. Combining x then y gives
+`(t_x+t_y, min(l_x,t_x+l_y), max(h_x,t_x+h_y))`. From an admitted starting value
+v in [L,U], all steps succeed exactly when `L <= v+l` and `v+h <= U`; the final
+value is then `v+t`. This represents success/final-value observation, not first
+failure. Blocks `[-2,-2,0]` and `[-2,0,-2]` both have `(t,l,h)=(-4,-4,0)` and
+length three, but from zero in [-2,2] fail at positions two and three.
+
+One stronger representation retains each strictly new prefix maximum and
+minimum with its first position, plus final total and length. The earliest
+crossing of `U-v` must be a new maximum; the earliest crossing of `L-v` must be
+a new minimum. Select the earlier of the two recorded crossings. In the example,
+the minimum -4 occurs at positions two and three respectively. To compose record
+sequences, shift y's values by x's total and positions by x's length, then retain
+only values that become new extrema of the combined block. Justify arithmetic
+and position bounds and the well-formed record invariant.
+
+Records, full finite tables and retained block hierarchies are alternatives for
+different observation/update workloads. Records can require one entry per input
+element; a point edit can change many later records. A hierarchy may retain
+source/support with its own construction, ownership and reconstruction costs.
+Hand-implementing either is a baseline, not evidence of synthesized discovery.
+
+Numeric realization is a separate obligation. Let M be the largest i64 value.
+Starting from -1, `[M,1]` succeeds sequentially with results M-1 and M, while its
+mathematical block total M+1 cannot be stored in i64. Overflow in the summary
+constructor does not establish overflow in the source. An initial finite profile
+can avoid BigInt with justified small ranges; a general realization may require
+wider arithmetic, different state or explicit applicability conditions.
 
 ### Separate semantic adequacy from usefulness
 
@@ -201,6 +307,30 @@ or `Recompute`. Unchanged means the requested answer is unchanged, not that an
 old receipt, dependency trace or source identity can be attached to the new root.
 It still needs a valid new-request binding and support account. Recompute is a
 normal fallback; failure/interruption is not a negative answer to the query.
+
+### The edit interface determines sufficient maintained state
+
+Length and total summarize both `[0,0]` and `[1,-1]` as `(2,0)`. The identical
+edit `Set(index=0,value=0)` produces totals zero and -1 respectively. An updater
+receiving only that summary and edit has identical inputs but needs different
+answers. Supplying the old value, retaining the elements or allowing a checked
+source lookup changes the interface and its storage/acquisition/ownership cost.
+Current-query sufficiency and composability alone do not establish update
+sufficiency.
+
+A small repeated-use experiment can synthesize maintained state m, initializer
+I and append update U under a stated invariant:
+
+```text
+Inv([], I())
+Inv(x,m) and admitted(x ++ [a])  =>  Inv(x ++ [a], U(m,a))
+Inv(x,m)                       =>  requested_relation(x, observe(m)).
+```
+
+Include empty inputs, failure outcomes and bounds. Compare sequences of updates
+with independent full recomputation. Start with append before replacement,
+deletion or persistent branching. Broader update support needs a new sufficient
+interface and rule, not just a more elaborate maintenance cost estimate.
 
 The compiler lesson's `if flag then read A else read B` control changes the
 selected dependency from B to A while both values are 7, then changes A to 8.
@@ -301,6 +431,21 @@ it need not enumerate and score every candidate individually.
 Use the target's existing feasibility/value/bound/optimality/approximation vocabulary;
 do not invent a new truth status for a promising route.
 
+Conditional discovery establishes a method under a named sufficient condition;
+it is not an unconditional answer merely because the condition was synthesized.
+A separately admitted guarded implementation can preserve the original domain
+by testing the condition and falling back to the original. The guard's own
+termination, failures, effects, ownership use and cost belong to the preservation
+obligation. `false` is a sound but vacuous guard; report actual guard coverage and
+selected branches before claiming a useful optimization.
+
+For workload planning, discard a dominated alternative only when its replacement
+preserves the future consumer capabilities, observation/reconstruction guarantees,
+support lifetimes and ownership permissions. Lower present runtime and storage
+alone do not dominate the only representation supporting a required edit or
+witness. Retain a no-conversion alternative and account for both representations
+being live during conversion.
+
 ## 7. Give semantic queries change-sensitivity contracts
 
 Classify which environmental changes can affect each guarantee before selecting
@@ -355,12 +500,17 @@ their repair authorization. Zero-optimum ratio reporting remains a separate issu
 
 ## What to investigate first
 
-Start with the bounded summary/factorization experiment in §3: it can demonstrate
-discovery of useful auxiliary state against an independently specified finite
-reference. Then use a concrete consumer to select update, planning and cache
-interfaces. This is a research preference, not a new compiler prerequisite or a
-promise of globally minimal abstractions. Preserve matched acquisition/checking
-costs, source-bound results and the discovery/evaluation separation.
+For the first LoomLab discovery, use the bounded summary/factorization experiment
+in §3, implemented in Loom under the [delivery plan](sre-loomlab-research-and-delivery-plan.md).
+The separate RC-521 SRE/library checked-dispatch baseline retains its roadmap
+position. Compare enumeration, counterexample guidance and missing-information
+refinement; add complete-behavior compression as an alternative once the finite
+reference exists. A finite positive must exercise a candidate on a nonempty
+admitted domain. Append maintenance is the first proposed repeated-use consumer
+before a general planner. Stronger observations select positional records,
+tables or reconstruction only when needed. Preserve matched acquisition/checking
+costs and discovery/evaluation separation; no globally minimal abstraction or
+new compiler prerequisite is promised.
 
 The external precedents above were checked at the cited source/abstract/documentation
 scope for this documentary pass. Their implementations and proof assistants were
