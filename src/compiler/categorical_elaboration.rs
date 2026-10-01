@@ -1245,7 +1245,7 @@ impl<'a> ElabCtx<'a> {
         }
     }
 }
-fn intrinsic_node(intrinsic: &Intrinsic) -> CatNode {
+pub(crate) fn intrinsic_node(intrinsic: &Intrinsic) -> CatNode {
     let legacy = |name: &str, arity| CatNode::Primitive {
         name: name.into(),
         arity,

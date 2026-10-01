@@ -342,6 +342,9 @@ pub(in super::super) struct CheckedReservation<'a> {
 fn error(error: Error, scratch_bytes: usize) -> I2paErrorV1 {
     let kind = match error {
         Error::Observed(error) => return error,
+        Error::TransportLimit { resource, limit } => {
+            return I2paErrorV1::ResourceLimitExceeded { resource, limit };
+        }
         Error::ScratchAllowance => {
             return I2paErrorV1::ResourceLimitExceeded {
                 resource: "EI25 preparatory scalar storage",

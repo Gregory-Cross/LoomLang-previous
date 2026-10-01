@@ -7,6 +7,7 @@ use crate::pcg::ids::{CallableEntrySignatureId, DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::source_entry::SourceEntryRealizationV1;
+use cranelift_entity::EntityRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +83,104 @@ impl Meter<'_> {
             TransportWork::Reserve,
             fields.checked_mul(2).ok_or(TransportError::Limit)?,
         )
+    }
+}
+
+#[derive(Default)]
+struct CensusSlot {
+    occurrence: Option<(Option<DefId>, usize)>,
+    incoming: Vec<(DefId, MonoCatId, usize)>,
+}
+
+/// Bound to the immutable module's complete allocated node extent. Repeated
+/// occurrences and incoming triples are retained, including across owners.
+struct CensusIndex {
+    slots: Vec<CensusSlot>,
+}
+
+impl CensusIndex {
+    fn new(nodes: usize, meter: &mut Meter<'_>) -> Result<Self, TransportError> {
+        meter.charge(TransportWork::Operation, 16)?;
+        let fields = nodes.checked_mul(7).ok_or(TransportError::Limit)?;
+        meter.store(fields.checked_add(3).ok_or(TransportError::Limit)?)?;
+        meter.charge(TransportWork::Operation, fields)?;
+        let mut slots = Vec::new();
+        slots
+            .try_reserve_exact(nodes)
+            .map_err(|_| TransportError::Limit)?;
+        slots.resize_with(nodes, CensusSlot::default);
+        Ok(Self { slots })
+    }
+
+    fn record_occurrence(
+        &mut self,
+        node: MonoCatId,
+        owner: DefId,
+        meter: &mut Meter<'_>,
+    ) -> Result<(), TransportError> {
+        meter.charge(TransportWork::Operation, 16)?;
+        let slot = self
+            .slots
+            .get_mut(node.index())
+            .ok_or(TransportError::Invalid("missing source node"))?;
+        let next = match slot.occurrence {
+            Some((previous, count)) => (
+                if previous == Some(owner) {
+                    previous
+                } else {
+                    None
+                },
+                count.checked_add(1).ok_or(TransportError::Limit)?,
+            ),
+            None => (Some(owner), 1),
+        };
+        slot.occurrence = Some(next);
+        Ok(())
+    }
+
+    fn append_incoming(
+        &mut self,
+        node: MonoCatId,
+        edge: (DefId, MonoCatId, usize),
+        meter: &mut Meter<'_>,
+    ) -> Result<(), TransportError> {
+        meter.charge(TransportWork::Operation, 16)?;
+        let slot = self
+            .slots
+            .get_mut(node.index())
+            .ok_or(TransportError::Invalid("missing source node"))?;
+        meter.store(4)?;
+        slot.incoming.push(edge);
+        Ok(())
+    }
+
+    fn occurrence(
+        &self,
+        node: MonoCatId,
+        meter: &mut Meter<'_>,
+    ) -> Result<Option<(Option<DefId>, usize)>, TransportError> {
+        meter.charge(TransportWork::Operation, 16)?;
+        Ok(self
+            .slots
+            .get(node.index())
+            .ok_or(TransportError::Invalid("missing source node"))?
+            .occurrence)
+    }
+
+    fn incoming_is(
+        &self,
+        node: MonoCatId,
+        edge: (DefId, MonoCatId, usize),
+        meter: &mut Meter<'_>,
+    ) -> Result<bool, TransportError> {
+        meter.charge(TransportWork::Operation, 16)?;
+        let incoming = &self
+            .slots
+            .get(node.index())
+            .ok_or(TransportError::Invalid("missing source node"))?
+            .incoming;
+        // Check the length first: no arbitrary vector scan under a fixed debit.
+        Ok(incoming.len() == 1 && incoming[0] == edge)
     }
 }
 
@@ -366,15 +465,12 @@ fn check_present_let_rows(
     module: &MonoCatModule,
     bound_roots: &BTreeMap<crate::pcg::ids::BoundId, DefId>,
     parents: &BTreeMap<DefId, Option<DefId>>,
-    occurrences: &BTreeMap<MonoCatId, (Option<DefId>, usize)>,
+    census: &CensusIndex,
     meter: &mut Meter<'_>,
 ) -> Result<(), TransportError> {
-    let exact_owner = |node, meter: &mut Meter<'_>| {
-        meter.lookup(occurrences.len())?;
-        match occurrences.get(&node) {
-            Some((Some(owner), 1)) => Ok(*owner),
-            _ => Err(TransportError::Invalid("binding occurrence multiplicity")),
-        }
+    let exact_owner = |node, meter: &mut Meter<'_>| match census.occurrence(node, meter)? {
+        Some((Some(owner), 1)) => Ok(owner),
+        _ => Err(TransportError::Invalid("binding occurrence multiplicity")),
     };
     let mut invocations = BTreeSet::new();
     let mut binders = BTreeSet::new();
@@ -468,24 +564,14 @@ pub(crate) fn reconstruct(
     }
     // An occurrence census, not a unique-node traversal. Definition edges are
     // inspected separately below; visit_children contains structural edges only.
-    let mut occurrences: BTreeMap<MonoCatId, (Option<DefId>, usize)> = BTreeMap::new();
-    let mut incoming: BTreeMap<MonoCatId, Vec<(DefId, MonoCatId, usize)>> = BTreeMap::new();
+    let mut census = CensusIndex::new(module.graph.nodes.len(), &mut meter)?;
     for (owner, data) in module.definitions.iter() {
         meter.visit()?;
         meter.store(1)?;
         let mut pending = vec![data.root];
         while let Some(node) = pending.pop() {
             meter.visit()?;
-            meter.lookup(occurrences.len())?;
-            if let Some((previous, count)) = occurrences.get_mut(&node) {
-                if *previous != Some(owner) {
-                    *previous = None;
-                }
-                *count = count.checked_add(1).ok_or(TransportError::Limit)?;
-            } else {
-                meter.store(3)?;
-                occurrences.insert(node, (Some(owner), 1));
-            }
+            census.record_occurrence(node, owner, &mut meter)?;
             let value = module
                 .graph
                 .get_node(node)
@@ -500,12 +586,7 @@ pub(crate) fn reconstruct(
                 }
                 let result = (|| {
                     meter.visit()?;
-                    meter.lookup(incoming.len())?;
-                    meter.store(4)?;
-                    incoming
-                        .entry(child)
-                        .or_default()
-                        .push((owner, node, ordinal));
+                    census.append_incoming(child, (owner, node, ordinal), &mut meter)?;
                     meter.store(1)?;
                     pending.push(child);
                     ordinal += 1;
@@ -521,9 +602,8 @@ pub(crate) fn reconstruct(
         }
     }
     let exact_owner = |node: MonoCatId, meter: &mut Meter<'_>| -> Result<DefId, TransportError> {
-        meter.lookup(occurrences.len())?;
-        match occurrences.get(&node) {
-            Some((Some(owner), 1)) => Ok(*owner),
+        match census.occurrence(node, meter)? {
+            Some((Some(owner), 1)) => Ok(owner),
             _ => Err(TransportError::Invalid("selected occurrence multiplicity")),
         }
     };
@@ -531,13 +611,13 @@ pub(crate) fn reconstruct(
     for (node, value) in module.graph.nodes.iter() {
         meter.visit()?;
         if let MonoCatNode::CatCurry { func, .. } = value {
-            if let Some((owner, 1)) = occurrences.get(&node) {
+            if let Some((owner, 1)) = census.occurrence(node, &mut meter)? {
                 meter.lookup(parents.len())?;
                 meter.store(2)?;
                 if parents.contains_key(func) {
                     parents.insert(*func, None);
                 } else {
-                    parents.insert(*func, *owner);
+                    parents.insert(*func, owner);
                 }
             }
         }
@@ -561,7 +641,7 @@ pub(crate) fn reconstruct(
             "duplicate source root binder",
         )?;
     }
-    check_present_let_rows(module, &bound_roots, &parents, &occurrences, &mut meter)?;
+    check_present_let_rows(module, &bound_roots, &parents, &census, &mut meter)?;
     for (entry_id, entry) in &module.source_entries {
         meter.visit()?;
         let data = module
@@ -930,10 +1010,12 @@ pub(crate) fn reconstruct(
                     == Some(&SemanticObject::Callable(residual.protocol)),
                 "binding parameter protocol",
             )?;
-            meter.lookup(incoming.len())?;
             require(
-                incoming.get(&binding.construction).map(Vec::as_slice)
-                    == Some(&[(owner, binding.invocation, 0)][..]),
+                census.incoming_is(
+                    binding.construction,
+                    (owner, binding.invocation, 0),
+                    &mut meter,
+                )?,
                 "binding construction escape",
             )?;
             // All definition references, including unreachable retained nodes,
@@ -952,9 +1034,9 @@ pub(crate) fn reconstruct(
                     referenced != Some(*helper) || node == binding.construction,
                     "unassociated binding ingress",
                 )?;
-                if occurrences
-                    .get(&node)
-                    .is_some_and(|(definition, _)| *definition == Some(*helper))
+                if census
+                    .occurrence(node, &mut meter)?
+                    .is_some_and(|(definition, _)| definition == Some(*helper))
                 {
                     require(
                         !matches!(value, MonoCatNode::CatCurrentClosure),
@@ -1041,3 +1123,11 @@ pub(crate) fn reconstruct_local(
 #[cfg(test)]
 #[path = "source_entry_transport_focused_tests.rs"]
 mod focused_tests;
+
+#[cfg(test)]
+#[path = "source_entry_transport_n1_index_tests.rs"]
+mod n1_index_tests;
+
+#[cfg(test)]
+#[path = "source_entry_transport_n1_corpus_tests.rs"]
+mod n1_corpus_tests;

@@ -1896,4 +1896,142 @@ mod tests {
         let phases = include_str!("mono_cat_phase.rs");
         assert!(phases.contains("#[cfg(test)]\n    pub(crate) fn open_for_optimization("));
     }
+
+    // Insert inside the existing pipeline.rs::tests module, before its final `}`.
+    // Diagnostic characterization only: both named recursion observations are
+    // allowed; neither grants production LIR or recursion-completion authority.
+    #[test]
+    fn n1_unary_countdown_production_boundary_without_match() {
+        use crate::compiler::effect_preparation::effect_control::ControlResolutionError;
+        use crate::compiler::effect_resolution::CallableResolutionError;
+        use crate::pcg::source_entry::SourceEntryRealizationV1;
+        use crate::pcg::source_identity::independently_validate_module_source_authority;
+
+        std::thread::Builder::new()
+            .name("n1_countdown_production_boundary".into())
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let same_refusal_detail =
+                    CallableResolutionError::CombinedControlResolution(
+                        ControlResolutionError::IterateCaptureStateMismatch.to_string(),
+                    )
+                    .to_string();
+                let subjects = [
+                    (
+                        "nonrecursive",
+                        false,
+                        "fn{main, {}, countdown{2}}\nfn{countdown, {n}, if{eq{n, 0}, 0, sub{n, 1}}}\n",
+                        "e02b4898e43daed09b8320166c27d15e09f8dd3d9a265a6fd4630c27a561012f",
+                    ),
+                    (
+                        "recursive",
+                        true,
+                        "fn{main, {}, countdown{2}}\nfn{countdown, {n}, if{eq{n, 0}, 0, countdown{sub{n, 1}}}}\n",
+                        "9ea3ccc064371f248237396306474cc7550dd957a20883cb569ae2f6268c4168",
+                    ),
+                ];
+                assert_eq!(subjects.len(), 2);
+                for (label, recursive, text, fixture_sha256) in subjects {
+                    let fixture = SourceFixture::identity();
+                    std::fs::write(&fixture.source, text.as_bytes()).unwrap();
+                    assert_eq!(std::fs::read(&fixture.source).unwrap(), text.as_bytes());
+                    // Fresh linked owner per subject; no sealed owner clone.
+                    let program = fixture.program_with_source_authority();
+                    assert_eq!(std::fs::read(&fixture.source).unwrap(), text.as_bytes());
+                    independently_validate_module_source_authority(program.module()).unwrap();
+                    assert!(program.module().source_identity_context.is_some());
+                    let unary_iterate_entries = program
+                        .module()
+                        .source_entries
+                        .values()
+                        .filter(|entry| {
+                            entry.realization == SourceEntryRealizationV1::SaturatedUnaryIterate
+                        })
+                        .count();
+                    let iterate_nodes = program
+                        .module()
+                        .graph
+                        .nodes
+                        .values()
+                        .filter(|node| matches!(node, MonoCatNode::CatIterate { .. }))
+                        .count();
+                    let tail_transfers = program.module().source_tail_transfers.len();
+                    println!(
+                        "N1_COUNTDOWN_SOURCE {}",
+                        serde_json::json!({
+                            "case": label,
+                            "fixture_sha256": fixture_sha256,
+                            "stage": "Monomorphized",
+                            "unary_iterate_entries": unary_iterate_entries,
+                            "iterate_nodes": iterate_nodes,
+                            "tail_transfers": tail_transfers,
+                            "text": text,
+                        })
+                    );
+                    let expected_iterates = usize::from(recursive);
+                    assert_eq!(unary_iterate_entries, expected_iterates, "{label}");
+                    assert_eq!(iterate_nodes, expected_iterates, "{label}");
+                    assert_eq!(tail_transfers, expected_iterates, "{label}");
+                    let session = disabled_session(SelectedTarget::bootstrap_host());
+                    // This tests the real production driver, despite the existing
+                    // module-local CompilerPipeline alias naming the test driver.
+                    let error = match super::CompilerPipeline::new(&session).lower_to_lir(program) {
+                        Ok(_) => panic!("{label}: production unexpectedly published LIR"),
+                        Err(error) => error,
+                    };
+                    let (inner_stage, inner_detail) = match &error {
+                        CompilerPipelineError::EffectAudit(inner) => (
+                            Some(format!("{:?}", inner.stage())),
+                            Some(inner.detail.as_str()),
+                        ),
+                        _ => (None, None),
+                    };
+                    // Emit the actual refusal before any assertion can fail.
+                    println!(
+                        "N1_COUNTDOWN_OBSERVATION {}",
+                        serde_json::json!({
+                            "case": label,
+                            "fixture_sha256": fixture_sha256,
+                            "outer_stage": format!("{:?}", error.stage()),
+                            "inner_stage": inner_stage,
+                            "inner_detail": inner_detail,
+                            "display": error.to_string(),
+                            "lir_published": false,
+                            "native_execution": false,
+                        })
+                    );
+                    let observation = match &error {
+                        CompilerPipelineError::EffectAudit(inner) if recursive => {
+                            assert_eq!(error.stage(), CompilerPipelineStage::EffectAudit);
+                            assert_eq!(inner.stage(), EffectAuditPipelineStage::CallableResolution);
+                            // The production wrapper erases the typed inner cause.
+                            // Compare its exact detail against the existing variants'
+                            // Display, not the full pipeline Display decoration.
+                            assert_eq!(inner.detail, same_refusal_detail, "{label}: {error:?}");
+                            "same_a0_iterate_capture_state_refusal"
+                        }
+                        CompilerPipelineError::UsageLinearityAuditUnavailable { effect_audited } => {
+                            assert_eq!(error.stage(), CompilerPipelineStage::UsageLinearityAudit);
+                            assert!(!effect_audited.program_identity_bytes().is_empty());
+                            assert!(!effect_audited.evidence_manifest_bytes().is_empty());
+                            "usage_linearity_cutoff_effect_audit_retained"
+                        }
+                        _ => panic!("{label}: unrelated production failure: {error:?}"),
+                    };
+                    println!(
+                        "N1_COUNTDOWN_CLASSIFICATION {}",
+                        serde_json::json!({
+                            "case": label,
+                            "fixture_sha256": fixture_sha256,
+                            "observation": observation,
+                            "diagnostic_only": true,
+                            "production_completion": false,
+                        })
+                    );
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }

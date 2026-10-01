@@ -2,6 +2,7 @@
 //! reachable from the production pipeline until UsageLinearity exists.
 
 mod characterization;
+mod guarded_match_tests;
 mod lir_golden;
 mod native_jit;
 mod storage_legalization;

@@ -8,7 +8,7 @@ use super::super::{Acquired, Allowance, Error, add, operation, reserve};
 use super::reservation_interval::{
     self, AInputs, DInput, DefinitionInput, DirectInput, Evaluation, IndexInput, InputError,
     LookupInput, ProtocolArmInput, ProtocolUseInput, ReservationInput, SourceInput, SourceMode,
-    TerminalInput, V4ResidentFields,
+    TerminalInput, TransportInput, V4ResidentFields,
 };
 use crate::pcg::callable_signature::SemanticObject;
 use crate::pcg::callable_topology::{
@@ -412,6 +412,7 @@ fn scan_work_bound(acquired: &Acquired<'_>, population: Population) -> Result<us
     let traversal_correspondence = population.traversal_correspondence_work;
     add_many([
         32,
+        32, // N1 tuple reads, checked usize/u64 conversions and field writes
         // Row initialization, recursive-count initialization, K<=c validation,
         // recursive fold, both active-universe folds and user-parameter fold.
         mul(7, o)?,
@@ -444,6 +445,7 @@ fn comparison_work_bound(definition_count: usize, population: Population) -> Res
         // aggregate/slice-length/discriminant checks. Do not treat an entire
         // aggregate equality as one scalar operation.
         128,
+        11, // complete N1 source tuple, including selection and occurrence count
         mul(16, definition_count)?, // complete ordered definition-row equality
         direct_index,
         use_index,
@@ -1321,6 +1323,19 @@ fn scan(
         noncurrent_occurrence_paths: noncurrent_paths,
         occurrence_weighted_capture_paths: weighted_captures,
         projection_seed_nodes: u64_from(acquired.extents.projection_seed_nodes)?,
+        transport: TransportInput {
+            selected: acquired.extents.transport.selected,
+            graph_nodes: u64_from(acquired.extents.transport.graph_nodes)?,
+            occurrences: u64_from(acquired.extents.transport.occurrences)?,
+            child_edges: u64_from(acquired.extents.transport.child_edges)?,
+            roots: u64_from(acquired.extents.transport.roots)?,
+            stages: u64_from(acquired.extents.transport.stages)?,
+            parameters: u64_from(acquired.extents.transport.parameters)?,
+            references: u64_from(acquired.extents.transport.references)?,
+            application_calls: u64_from(acquired.extents.transport.application_calls)?,
+            bindings: u64_from(acquired.extents.transport.bindings)?,
+            binding_uses: u64_from(acquired.extents.transport.binding_uses)?,
+        },
     };
     let a = AInputs {
         traversal_invocations: u64_from(topology.traversal_invocations().len())?,
@@ -1530,11 +1545,11 @@ fn i2pa_complete_direct_requery_requires_bijection_not_equal_lengths() {
 fn i2pa_complete_requery_work_includes_forward_uniqueness() {
     assert_eq!(
         comparison_work_bound(0, Population::default()).unwrap(),
-        128
+        139
     );
     assert_eq!(
         comparison_work_bound(3, Population::default()).unwrap(),
-        176
+        187
     );
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::generated_owner_chain_fixture;
     let module = generated_owner_chain_fixture(true);
@@ -1724,7 +1739,7 @@ pub(super) fn check(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
 ) -> Result<(), Error> {
-    acquired.check_extents(observer)?;
+    acquired.check_extents(observer, catalogue.retained_scratch_bytes)?;
     let population = measured_population(acquired, observer)?;
     if population != catalogue.population {
         return Err(Error::ExtentMismatch);
@@ -1825,6 +1840,7 @@ impl Catalogue {
         }
         operation(observer, add(self.uses.len(), 1)?)?;
         let use_inputs = self.use_inputs()?;
+        operation(observer, 11)?; // copying the complete additional N1 tuple
         let input = self.input(&use_inputs);
         // The compact evaluator publishes its retained index scratch and work
         // bounds. Check their coexistence with this catalogue and its borrowed

@@ -21,6 +21,22 @@ pub enum SourceMode {
     Production,
 }
 
+/// Source-only extents, independently requeried before reservation issuance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TransportInput {
+    pub selected: bool,
+    pub graph_nodes: u64,
+    pub occurrences: u64,
+    pub child_edges: u64,
+    pub roots: u64,
+    pub stages: u64,
+    pub parameters: u64,
+    pub references: u64,
+    pub application_calls: u64,
+    pub bindings: u64,
+    pub binding_uses: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceInput {
     pub mode: SourceMode,
@@ -39,6 +55,7 @@ pub struct SourceInput {
     /// Independently checked maximum expanded new projection seed, including
     /// scalar and product/sum scaffold nodes (not just callable leaves).
     pub projection_seed_nodes: u64,
+    pub transport: TransportInput,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,7 +452,10 @@ fn oracle_json_with_profile(
             "\"semantic_objects\":{},\"protocol_entries\":{},\"semantic_links\":{},",
             "\"user_parameters\":{},\"topology_constructions\":{},",
             "\"topology_capture_paths\":{},\"noncurrent_occurrence_paths\":{},",
-            "\"occurrence_weighted_capture_paths\":{},\"projection_seed_nodes\":{}}},\"definitions\":["
+            "\"occurrence_weighted_capture_paths\":{},\"projection_seed_nodes\":{},",
+            "\"transport\":{{\"selected\":{},\"graph_nodes\":{},\"occurrences\":{},",
+            "\"child_edges\":{},\"roots\":{},\"stages\":{},\"parameters\":{},",
+            "\"references\":{},\"application_calls\":{},\"bindings\":{},\"binding_uses\":{}}}}},\"definitions\":["
         ),
         mode,
         input.source.source_records,
@@ -451,6 +471,17 @@ fn oracle_json_with_profile(
         input.source.noncurrent_occurrence_paths,
         input.source.occurrence_weighted_capture_paths,
         input.source.projection_seed_nodes,
+        input.source.transport.selected,
+        input.source.transport.graph_nodes,
+        input.source.transport.occurrences,
+        input.source.transport.child_edges,
+        input.source.transport.roots,
+        input.source.transport.stages,
+        input.source.transport.parameters,
+        input.source.transport.references,
+        input.source.transport.application_calls,
+        input.source.transport.bindings,
+        input.source.transport.binding_uses,
     )
     .expect("writing to String cannot fail");
     for (ordinal, definition) in input.definitions.iter().enumerate() {
@@ -822,7 +853,8 @@ pub fn selected_evaluation_work_bound(
     input: &ReservationInput<'_>,
     profile: DerivationProfile,
 ) -> Result<u64, InputError> {
-    let baseline = evaluation_work_bound(input)?;
+    // One H/K construction, four raw-workspace insertions and scalar plumbing.
+    let baseline = checked_add_bound(evaluation_work_bound(input)?, 128, "N1 evaluation work")?;
     match profile {
         DerivationProfile::Baseline => Ok(baseline),
         DerivationProfile::EntryV1 => {
@@ -985,6 +1017,27 @@ impl AMode {
     }
 }
 
+fn transport_workspace(x: TransportInput) -> (Cap, Cap) {
+    if !x.selected {
+        return (cp(0), cp(0));
+    }
+    let checker = times(5, cp(x.graph_nodes))
+        .add(cp(x.child_edges))
+        .add(cp(1))
+        .add(cp(x.roots))
+        .add(cp(x.stages))
+        .add(cp(x.parameters))
+        .add(times(2, cp(x.references)))
+        .add(times(3, cp(x.application_calls)))
+        .add(times(4, cp(x.bindings)))
+        .add(times(3, cp(x.binding_uses)));
+    let retained = cp(x.references)
+        .add(times(2, cp(x.application_calls)))
+        .add(times(2, cp(x.bindings)))
+        .add(cp(x.binding_uses));
+    (checker, retained)
+}
+
 fn evaluate_a_order(
     definitions: &[DefinitionInput],
     mode: AMode,
@@ -992,6 +1045,7 @@ fn evaluate_a_order(
     invocations: u64,
     catalogue_union: u64,
     projection_seed_nodes: u64,
+    transport: (Cap, Cap),
     detail: EvaluationDetail,
 ) -> Result<AOrderEvaluation, InputError> {
     let mut history_rows = Vec::new();
@@ -1121,11 +1175,15 @@ fn evaluate_a_order(
                 peak.max(times(2, n).add(cp(6)).mul(tree).add(times(4, seed)))
             })
     };
-    let raw_workspace = times(4, total_nodes)
+    let raw_workspace_old = times(4, total_nodes)
         .add(definition_count)
         .add(cp(2))
         .add(per_definition_max)
         .add(projection_workspace);
+    let (checker, checked_maps) = transport;
+    // The checker dies before raw replay, but its returned maps coexist with
+    // all raw workspace, including when every replay body is inactive.
+    let raw_workspace = checker.max(checked_maps.add(raw_workspace_old));
     let final_workspace = total_nodes
         .add(times(4, retained_total))
         .add(cp(invocations))
@@ -1155,6 +1213,7 @@ fn evaluate_a_family(
     invocations: u64,
     catalogue_union: u64,
     projection_seed_nodes: u64,
+    transport: (Cap, Cap),
     detail: EvaluationDetail,
 ) -> Result<AFamilyEvaluation, InputError> {
     let forward = evaluate_a_order(
@@ -1164,6 +1223,7 @@ fn evaluate_a_family(
         invocations,
         catalogue_union,
         projection_seed_nodes,
+        transport,
         detail,
     )?;
     let reverse = evaluate_a_order(
@@ -1173,6 +1233,7 @@ fn evaluate_a_family(
         invocations,
         catalogue_union,
         projection_seed_nodes,
+        transport,
         detail,
     )?;
     let reverse_tail = cp(reverse.native.returned).add(times(2, cp(invocations)));
@@ -1428,6 +1489,7 @@ fn evaluate_selected_with_detail(
     );
 
     // A has distinct wrapped/native reverse validators at the two call sites.
+    let transport = transport_workspace(input.source.transport);
     let a_traversal = evaluate_a_family(
         input.definitions,
         AMode::Traversal,
@@ -1438,6 +1500,7 @@ fn evaluate_selected_with_detail(
         } else {
             0
         },
+        transport,
         detail,
     )?;
     let a_ordinary = evaluate_a_family(
@@ -1450,6 +1513,7 @@ fn evaluate_selected_with_detail(
         } else {
             0
         },
+        transport,
         detail,
     )?;
 
@@ -2124,6 +2188,7 @@ mod tests {
                 noncurrent_occurrence_paths: 2,
                 occurrence_weighted_capture_paths: 0,
                 projection_seed_nodes: 0,
+                transport: TransportInput::default(),
             },
             definitions,
             a: AInputs {
@@ -2292,5 +2357,70 @@ mod tests {
             [1, 1, 3, 7, 9]
         );
         assert!(index_sort_work_bound(values.len(), 1).unwrap() > values.len());
+    }
+
+    #[test]
+    fn n1_inactive_transport_overlaps_raw_replay_in_every_mode_and_order() {
+        let cases = [
+            (TransportInput::default(), 0, 0),
+            (
+                TransportInput {
+                    selected: true,
+                    graph_nodes: 17,
+                    roots: 2,
+                    ..TransportInput::default()
+                },
+                88,
+                0,
+            ),
+            (
+                TransportInput {
+                    selected: true,
+                    graph_nodes: 17,
+                    occurrences: 14,
+                    child_edges: 12,
+                    roots: 2,
+                    stages: 3,
+                    parameters: 4,
+                    references: 5,
+                    application_calls: 6,
+                    bindings: 7,
+                    binding_uses: 8,
+                },
+                187,
+                39,
+            ),
+        ];
+        // No histories/projections are active. Independently enumerate the
+        // unchanged raw population: 4*(3+n) + 2 + 2 + (5*n+13).
+        for n in [7, 700] {
+            let definitions = [definition(1, 3, false), definition(2, n, false)];
+            let old_raw = 4 * (3 + n) + 2 + 2 + 5 * n + 13;
+            for (transport, h, k) in cases {
+                assert_eq!(transport_workspace(transport), (cp(h), cp(k)));
+                for profile in [DerivationProfile::Baseline, DerivationProfile::EntryV1] {
+                    let mut subject = input(&definitions, &[]);
+                    subject.source.transport = transport;
+                    subject.a = AInputs {
+                        traversal_invocations: 0,
+                        traversal_catalogue_union: 0,
+                        ordinary_invocations: 0,
+                        ordinary_catalogue_union: 0,
+                    };
+                    let evaluated = evaluate_selected(&subject, profile).unwrap();
+                    let raw = h.max(k + old_raw);
+                    for family in [&evaluated.a_traversal, &evaluated.a_ordinary] {
+                        for order in [&family.forward, &family.reverse] {
+                            assert_eq!(order.raw_workspace, raw);
+                            assert_eq!(order.native.peak, raw + 2);
+                            assert_eq!(order.native.returned, 2);
+                            assert_eq!(order.wrapped.peak, raw + 2);
+                        }
+                        assert_eq!(family.native_validator.peak, raw + 2);
+                        assert_eq!(family.wrapped_validator.peak, raw + 2);
+                    }
+                }
+            }
+        }
     }
 }

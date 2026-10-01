@@ -63,6 +63,33 @@ def requirement_count(definition: Mapping[str, Any]) -> int:
     return 1 + k + 2 * t * k
 
 
+def transport_bounds(source: Mapping[str, Any]) -> tuple[int, int]:
+    transport = source.get("transport")
+    if transport is None or not transport["selected"]:
+        return 0, 0
+    # Dense checker population includes every allocated graph node. Occurrence
+    # multiplicity is acquired separately, but only child_edges enters H.
+    checker = (
+        5 * transport["graph_nodes"]
+        + transport["child_edges"]
+        + 1
+        + transport["roots"]
+        + transport["stages"]
+        + transport["parameters"]
+        + 2 * transport["references"]
+        + 3 * transport["application_calls"]
+        + 4 * transport["bindings"]
+        + 3 * transport["binding_uses"]
+    )
+    retained = (
+        transport["references"]
+        + 2 * transport["application_calls"]
+        + 2 * transport["bindings"]
+        + transport["binding_uses"]
+    )
+    return checker, retained
+
+
 def evaluate_a(
     values: Values,
     definitions: Sequence[Mapping[str, Any]],
@@ -71,6 +98,8 @@ def evaluate_a(
     invocations: int,
     catalogue_union: int,
     projection_seed_nodes: int = 0,
+    transport_checker: int = 0,
+    transport_retained: int = 0,
 ) -> dict[str, Any]:
     ordered = list(reversed(definitions)) if reverse else list(definitions)
     order_name = "reverse" if reverse else "forward"
@@ -145,7 +174,10 @@ def evaluate_a(
         + 4 * projection_seed_nodes
         for d in definitions if d[active_key] and projection_seed_nodes
     ), default=0)
-    raw_workspace = 4 * total_nodes + len(definitions) + 2 + current_max + projection_workspace
+    old_raw_workspace = 4 * total_nodes + len(definitions) + 2 + current_max + projection_workspace
+    # Checker temporaries precede replay; its returned maps coexist with raw
+    # replay and drop before finalization. Neither depends on mode activity.
+    raw_workspace = max(transport_checker, transport_retained + old_raw_workspace)
     final_workspace = total_nodes + 4 * j + invocations + 12
     native_peak = 1 + collision + max(raw_workspace, final_workspace, returned)
     comparison = max(2 * j, j + 5)
@@ -194,6 +226,7 @@ def evaluate_input(
     a_input = data["a"]
     d_input = data["d"]
     terminal_input = data["terminal"]
+    transport_checker, transport_retained = transport_bounds(source)
     keys = [definition["key"] for definition in definitions]
     if len(keys) != len(set(keys)):
         raise ValueError("duplicate definition key")
@@ -295,6 +328,8 @@ def evaluate_input(
         a_input["traversal_invocations"],
         a_input["traversal_catalogue_union"],
         source.get("projection_seed_nodes", 0) if entry else 0,
+        transport_checker,
+        transport_retained,
     )
     a_traversal_reverse = evaluate_a(
         values,
@@ -304,6 +339,8 @@ def evaluate_input(
         a_input["traversal_invocations"],
         a_input["traversal_catalogue_union"],
         source.get("projection_seed_nodes", 0) if entry else 0,
+        transport_checker,
+        transport_retained,
     )
     a_ordinary_forward = evaluate_a(
         values,
@@ -313,6 +350,8 @@ def evaluate_input(
         a_input["ordinary_invocations"],
         a_input["ordinary_catalogue_union"],
         source.get("projection_seed_nodes", 0) if entry else 0,
+        transport_checker,
+        transport_retained,
     )
     a_ordinary_reverse = evaluate_a(
         values,
@@ -322,6 +361,8 @@ def evaluate_input(
         a_input["ordinary_invocations"],
         a_input["ordinary_catalogue_union"],
         source.get("projection_seed_nodes", 0) if entry else 0,
+        transport_checker,
+        transport_retained,
     )
 
     traversal_tail = a_traversal_reverse["native"].returned + 2 * a_input["traversal_invocations"]

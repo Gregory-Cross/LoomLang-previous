@@ -38,7 +38,7 @@ impl Env {
 }
 
 // Global built-ins mapping to Intrinsic
-fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
+pub(crate) fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
     match name {
         "print" => Some(Intrinsic::Print),
         "intrinsic_is_variant" => Some(Intrinsic::IsVariant),

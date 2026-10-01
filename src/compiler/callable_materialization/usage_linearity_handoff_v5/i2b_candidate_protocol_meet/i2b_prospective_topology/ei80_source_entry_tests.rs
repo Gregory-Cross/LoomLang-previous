@@ -462,5 +462,68 @@ fn ei80_textual_internal_let_residual_prepares_with_exact_binding_custody() {
 #[path = "ei80_transport_encoding_tests.rs"]
 mod transport_encoding;
 
+#[test]
+fn n1_source_reservation_reaches_real_pre_f_gate_and_forward_continuation() {
+    std::thread::Builder::new()
+        .name("n1-reservation-boundaries".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            for refused in [true, false] {
+                let (name, source) = if refused {
+                    ("mixed_full", acquire(Subject::Mixed, 10))
+                } else {
+                    ("forward_call", typed_text(&TEXTUAL[1]).unwrap())
+                };
+                let before = source.module().clone();
+                let structures = source.structures().clone();
+                let mut session = selected_entry(source, None);
+                let expected = paired_dimension_acquisition::complete::export_oracle_before_prepare_selected(
+                    session.source.module(), &session.source_mode, EntryDerivationModeV1::EntryV1,
+                );
+                let trace = Rc::new(RefCell::new(paired_dimension_acquisition::complete::Trace::default()));
+                session.reservation_observation = Some(trace.clone());
+                assert_eq!(session.limits, I2paLimitsV1::default());
+                match session.prepare() {
+                    PrivateI2paPrepareResultV1::Rejected(failure) => {
+                        println!("N1_PRE_F_REJECTION case={name} stage={:?} error={:?}", failure.stage, failure.error);
+                        assert!(refused, "forward_call lost its default-budget continuation");
+                        assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+                        assert_eq!(failure.error, I2paErrorV1::ResourceLimitExceeded {
+                            resource: "I2-P-A predecessor admission reservation", limit: 12_582_912,
+                        });
+                        assert_complete_custody(&before, &structures, &failure.source);
+                    }
+                    PrivateI2paPrepareResultV1::Prepared(prepared) => {
+                        assert!(!refused, "mixed subject no longer reaches its fixed-ceiling boundary");
+                        assert_complete_custody(&before, &structures, &prepared.source);
+                    }
+                }
+                let trace = trace.borrow();
+                assert!(trace.checked, "earlier acquisition refusal is not the pre-F gate");
+                assert_eq!(trace.computed, Some(expected));
+                assert_eq!(trace.authorizer_operand, Some(expected));
+                assert_eq!(trace.protected_entered, !refused);
+                assert_eq!(trace.frozen_inputs_derived, !refused);
+                assert_eq!(trace.frozen_inputs_validated, !refused);
+                assert_eq!(trace.prospective_derived, !refused);
+                if refused {
+                    assert!(expected > 12_582_912);
+                    assert!(trace.post_d_operand.is_none());
+                } else {
+                    assert!(expected <= 12_582_912);
+                    assert_eq!(trace.post_d_operand, Some(expected));
+                }
+                println!("N1_RESERVATION {}", serde_json::json!({
+                    "case":name, "computed":expected, "checked":trace.checked,
+                    "authorizer":trace.authorizer_operand, "protected_entered":trace.protected_entered,
+                    "frozen_inputs_derived":trace.frozen_inputs_derived,
+                    "frozen_inputs_validated":trace.frozen_inputs_validated,
+                    "prospective_derived":trace.prospective_derived,"post_d_operand":trace.post_d_operand,
+                    "complete_custody":true,"independent_python_oracle":"PENDING",
+                }));
+            }
+        }).unwrap().join().unwrap();
+}
+
 #[path = "ei80_textual_semantic_controls.rs"]
 mod textual_semantic_controls;

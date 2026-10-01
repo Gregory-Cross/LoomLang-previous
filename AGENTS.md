@@ -9,7 +9,7 @@ and compiler phase advancement require applicable owner authorization.
 
 Act on requests, accepted recommendations and positive reviews that clear an
 authorized next task. Existing explicit or standing authorization counts; do not
-ask twice. Routine inspection, testing, preservation, external evidence packaging
+ask twice. Routine inspection, testing, preservation, external evidence files
 and bounded implementation need no separate permission. Make and report reasonable
 reversible choices. Ask one concrete question only for a material ambiguity,
 authority conflict, missing decision or significant scope/risk change, after
@@ -28,6 +28,15 @@ old assistant reports are not authority. A prior review covers its exact snapsho
 changed source requires reassessment. Preserve dirty lane briefs and their stops.
 
 ## Verification and evidence
+
+Owner workflow (2026-10-01): use local, source-bound files and direct Codex/Claude
+handoffs. Do not create review ZIPs or archive bundles unless the owner explicitly
+requests one. Web ChatGPT reviews are no longer part of the workflow; do not
+prepare or wait for that handoff. Use an independent local Codex/Claude reviewer
+where a review is required; authors do not approve their own work. Preserve
+existing archives, evidence and acceptance boundaries. This changes delivery and
+review routing, not semantic authority or verification requirements, and overrides
+older packaging/web-review defaults in skills and lane instructions.
 
 State scope and verification profile before editing. Use `rust-change-gates` for
 edit, review and read-only freeze-check planning. Owner preference (2026-09-29):
@@ -53,8 +62,9 @@ or substitute physical representation for semantic authority.
 Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`:
 `loom-architecture` (authority), `rust-change-gates` (verification),
 `rust-dependency-source` (exact locked/offline sources; no substitution or fetching),
-`loom-adversarial-review` (source/caller/precharge closure), and explicitly
-`loom-review-package` for review artifacts. Packaging grants no approval or freeze.
+`loom-adversarial-review` (source/caller/precharge closure), and
+`loom-review-package` only for explicitly requested archive delivery. Packaging
+grants no approval or freeze.
 
 Keep private source local. Put logs, receipts, scratch repositories and archives
 outside source; do not hide them with `.gitignore`. Alternate-source builds follow

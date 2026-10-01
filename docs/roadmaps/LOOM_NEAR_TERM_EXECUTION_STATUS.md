@@ -27,10 +27,10 @@ complete a gate.
 | Private I3-C — EA-4-A/B/C accepted at bounded private scopes | [EI59](../audits/LOOM_EI59_PRIVATE_EA4A_PROVENANCE_AND_DISPOSITION.md), [corrected EI60](../audits/LOOM_EI60_PRIVATE_EA4B_COMPLETED_BEHAVIOR.md) and [EI61 acceptance](../audits/LOOM_EI61_PRIVATE_EA4C_FINAL_VALIDATION.md#source-review-acceptance-and-continuation-2026-09-28) clear their recorded checkpoints | [EI63 owning V4 callable closure correction](../audits/LOOM_EI63_V4_CALLABLE_FAILURE_CLOSURE.md) is source-review accepted on `9a4e3fad0b3c7ce1c3bd2930c23160a40b07e557d99e96bd3cc38db085d6e33e`. [EI65 source-review acceptance](../audits/LOOM_EI65_SEED_ACQUISITION_ACCOUNTING_CORRECTION.md#source-review-acceptance-and-continuation) applies to `f0125662aa2672ea19cec613b2c939a654125f367f8bc8813ad244309563a6b5`: both index and both seed-acquisition findings are closed at the selected completed-control membership scope. All seven pairs agree on membership only. Continue full I3-D, including ordered failures, paired EA assumptions and Iterate coverage. Targeted verification is the standing owner default; broad test runs need a concrete coverage reason | No unrestricted I3-C coverage, operational-equivalence completion, production cutover, public publication, commit/freeze or capacity completion; EI53 and required large routes remain separate |
 | Private I3-D — EI70 and EI71 accepted at bounded scopes | R1 accepts [EI71](../audits/LOOM_EI71_RECURSIVE_CLOSED_INDIRECT_COVERAGE.md) final inventory `b35495a5f1a565e75013960f2c50eef6ae7691fc83a0bda4c0a5e96157d5c53b`; the recursive closed-indirect fixture limitation is closed. EI70 acceptance remains intact | Independently built typed-fixture owners finalize and compare: 37 records each, all fifteen channels equal, zero gaps. This is compiler-test execution, not execution/termination of the recursive Loom program. Genuine closed-multi-candidate support and the producer-constrained callable-guarantee positive remain OPEN; explicit-bound gates stay distinct | No further EI71 repair/review is pending. No unrestricted I3-D completion, I3-E, capacity completion, new producer/rule/waiver, commit, freeze or publication |
 | Large I3 helper lifecycle | [EI46 accepted](../audits/LOOM_EI46_I3_LOCAL_RECORD_SORTING.md) on inventory `6591c57044e99bed900a01c7ef777681db28f4faeb42ca1dca10588f420b4159`; both original 16,384 helpers complete A/I, exact late rejection and cleanup on 512 KiB under unchanged limits | Sorting hold closed; preserve whole-record association, denial custody and guarded workspace | Helper success is not real P admission or a whole-route completion waiver. Added workspace may reject lowered-storage settings formerly admitted by heapsort. Private B permission comes from EI54, not helper success |
-| Real large-source P admission - EI79 screens accepted; LR-1 A-first selected | [EI79 acceptance](../audits/LOOM_EI79_VALIDATION_SCHEDULE_AND_RECURSIVE_ENTRY.md#source-review-acceptance-and-delivery-r1-2026-09-30) and the [September 30 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#large-routes-selected-decision-procedure) preserve independent feeds and partial-prefix qualifications | Account for every omitted lifecycle operation, including construction, before selecting a complete A/B schedule. Screen A first; assess B if any applicable A obligation fails; retain typed-section LR-L4 as a fallback | All sixteen totals/six horizons remain UNKNOWN. Read allowances are necessary screens, not headroom. No descriptor Rust, B12 credit or native capacity; both real routes and EI53 remain required |
+| Real large-source P admission - EI79 screens accepted; no schedule demonstrated to fit both routes | [EI79 acceptance](../audits/LOOM_EI79_VALIDATION_SCHEDULE_AND_RECURSIVE_ENTRY.md#source-review-acceptance-and-delivery-r1-2026-09-30) and the [September 30 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#large-routes-selected-decision-procedure) preserve independent feeds and partial-prefix qualifications. The October 1 [complete A account](C:/Users/grego/.codex/reviews/2026-10-01-LR1A-COMPLETE-ACCOUNT/COMPLETE_ACCOUNT.md) rejects Schedule A: source canonical reads are at least 159,270,969 (chain) / 143,988,956 (cycle) against 134,217,728. B rejects the chain by 9,815,609; the cycle's 4,189,039 optimistic room leaves its fit UNKNOWN. The [typed-section TS1 design](C:/Users/grego/.codex/reviews/2026-10-01-LRL4-DESIGN-FEASIBILITY/DESIGN_AND_FEASIBILITY.md) needs at least 153,466,045 / 141,230,899, and the [specific C12 screen retaining one charged V4 regression comparison](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-B-C12-CAPACITY-SCREEN/C12_CAPACITY_SCREEN.md) at least 146,692,838 / 134,391,800 | No fitting schedule is known. Settle the large-route path (LR-PATH under *October 1 consolidation* below) before another candidate search | The complete sixteen-counter/six-horizon account remains unclosed; computed components retain their values and missing operands remain UNKNOWN. These candidate-specific paper lower bounds are not native refusals or a rejection of C12 generally. No descriptor Rust, B12 credit, quota change or native capacity; both real routes and EI53 remain required before I3-E |
 | Production V4 root classification - EI76 and EI77 accepted | [EI76 acceptance](../audits/LOOM_EI76_V4_ROOT_PROVENANCE.md) and [EI77 further concurrence](../audits/LOOM_EI77_SOURCE_ARGUMENT_AUTHORITY_AND_INLINE_ACCOUNT.md#further-concurrence-and-diagnostic-continuation-2026-09-30) retain their exact subjects; production root-provenance code is unchanged | Corrected Delivery R1 is independently review-accepted; the separator verifier defect is closed. Preserve normal and long-TMP results, original archive and historical failed-verifier observation | No EI77 implementation or delivery hold remains. No identity redesign or phase advancement |
 | EI84 S4 accepted; EI80 forward_call capacity hold closed | [Bounded acceptance](../audits/LOOM_EI84_SOURCE_BINDING_V4.md) binds inventory a0f11012f33684531e7b3b06e12a3249ace566659aab3d2abfde89622e704cdc. Genuine forward_call has 85 records per side, 24 endpoints, fifteen equal channels and zero gaps. Preserve 216 passes, one ignored and one upstream nonpass | [Native make_adder diagnosis](../audits/LOOM_MAKE_ADDER_PREPARE_DIAGNOSTIC_2026-10-01.md) identifies a canonical-byte refusal at D's V4-correspondence root mint: 134,109,764 already charged, 1,172,429 requested, cap 134,217,728. Carry the complete remaining cost into the capacity/B12 account; the original assertion remains a nonpass | No fresh whole-EI80 acceptance, unrestricted I3-D/capacity completion, UL bypass or I3-E. EI53, both large routes and the borrowed-record execution gap remain separate |
-| B12 production independence - architecture selected, implementation/account open | [C2-C4/C12 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#b12-choices-c2c4-and-c12) use root-complete census, transport-extended universe, exact seed associations plus complete origin weights, retained compact index and typed reconstruction relation; full R8/R9 read | Complete priced source/marker completeness, c/K and dependent aggregate bounds; run threshold/omission/weighting discriminators. Replace authority before removing V4 bootstrap reliance | No accepted quota-sufficiency proof, B12 implementation, current-ledger saving or cutover. Existing origin counts affect live reservations but an actual shortfall is unproved. Codex owns integration/builds; Claude's existing work stays read-only |
+| B12 production independence - N1 implemented and independently reviewed; completeness/weighting remain open | [N1's dense census and complete reservation insertion](../audits/LOOM_N1_DENSE_TRANSPORT_CENSUS_2026-10-01.md) pass 90 selected native tests and independent accounting reconciliation; B's final source/evidence review finds no blocker at that scope. The former 254-leaf textual refusal now passes; the [predecessor diagnostic](C:/Users/grego/.codex/reviews/2026-10-01-N1-B12-NATIVE-DIAGNOSTIC/RESULTS.md) reached Typed at 253 leaves and refused at 254. Sparse admission remains explicitly qualified: dense setup refuses at 74,898 allocated nodes ([admission profile](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-C-N1-ADMISSION-PROFILE/ADMISSION_PROFILE.md)). The same diagnostic natively confirms O1: the checker accepts a coherent deletion of a generated-Let row with its application row. [C2-C4/C12 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#b12-choices-c2c4-and-c12) remain selected | Implement C2 from the [completeness design](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-B-C2-COMPLETENESS-DESIGN/C2_COMPLETENESS_DESIGN.md) and its N1 reservation addendum, with C's producer-audit corrections below. Then C3 origin weighting (c′/K′ with path-distinct local origins) and the per-owner use census that must exist before V4 count checks retire. Transported FM-S-1 and actual insufficient-reservation evidence remain open. Replace authority before removing V4 bootstrap reliance | No accepted global quota-sufficiency proof, B12 independence, current-ledger saving or cutover. O1's raw-copy omission remains a real separate repair. The local known/unknown Open control is not transported FM-S-1; A owns source/build integration |
 | Bounded verification portfolio | The [accepted accounting correction](../audits/LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md) uses its documented task-specific targeted profile. Native results are supplied execution evidence; the reviewer independently checked the archive/source/deltas/command bindings and reran seven Python controls in normal/-O/-OO modes | Retain corrected-source receipts and P readiness; historical EI58 full matrices do not verify later postimages. No further review cycle is required by the closed findings | Omitted full suites remain omitted. Legacy manifest exit 1, HEAD-whitespace exit 2 and failed opt0 stack probe remain nonpasses. No new Kani/Verus, physical-performance or large-route completion claim |
 
 The September 29 Codex/Claude split keeps Codex as the active repository writer.
@@ -46,6 +46,173 @@ and guarantee-invariance positives remain open; producer invariants are not
 waivers. Preserve accepted I3-D coverage and per-subject empty/nonempty channels.
 R9 selects v0.5 as the destination before C10, with explicit installation and
 evidence migration still to perform. No automatic broad matrix is selected.
+
+### Advance specification: the next implementation increments
+
+The owner selected this planning window on October 1. Prepare contracts one or
+two increments ahead while the current diagnostics and repair plans proceed;
+this is a dependency horizon, not a half-day completion promise. The bounded
+[work order](C:/Users/grego/.codex/reviews/2026-10-01-NEXT-INCREMENT-PLAN/NEXT_INCREMENT_PLAN.md)
+extends the existing Foundation/v0.5 preparation and does not add roadmap gates.
+
+| Owner | Specify now | Implementation boundary |
+|---|---|---|
+| A | Concrete W0-A/W0-B installation manifest, versioned applicability and evidence-disposition rows; target-signing association and checked OriginalRetained amendment scope | Reviewed installation transaction before C10/W1-FND reliance; actual target/O0 consumers after W1-UL and applicable runtime evidence |
+| C | [UL-A1 readiness draft delivered](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-C-UL-A-READINESS/IMPLEMENTATION_READINESS.md): private finite-capability/lineage preparation, exact producer joins and eleven proposed test families; all tests NOT RUN | Draft not adopted or implemented. OD8/S2/Q3/Q4/Let choices remain explicit dependencies; no callable permission or publication from provisional output, and no private subset waives the full enabled-path exit |
+| B | N1 acquisition ledger and independent patch/evidence review; UL-A1 accounting/refusal supplement | N1 is implemented under unchanged quotas; UL-A1 supplement remains a proposal |
+| Claude A / B | Delivered. Claude A: [S-2 entrance coverage](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-A-S2-ENTRANCE-COVERAGE/HANDOFF.md), which corrects the earlier packet: zero-parameter factory roots reach the residual case in source context (CC-1b-F). Claude B: [A0 repair scope](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-B-A0-REPAIR-SCOPE/HANDOFF.md), [A0 patch review](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-B-A0-PATCH-REVIEW/HANDOFF.md) (no blocker) and the C2 completeness design | A's coordinated native controls and separate bounded implementation decisions. Next assignments are under *October 1 consolidation* |
+
+The [bounded A0 guarded-match rewrite](../audits/LOOM_A0_GUARDED_MATCH_2026-10-01.md)
+now passes 24 targeted tests: Eq ladders 1–9 reach actual typed/transport admission,
+including the predecessor's 7–9-arm refusals. Nine arms shrink from 6,139 bound /
+7,159 MonoCat nodes to 139 / 163; surface nodes increase, so this is no universal
+resource-monotonicity claim. Fifteen interpreter/native cases pass through the
+test-only backend route. The recursive production subject retains its separately
+reproduced EI84 EffectAudit Iterate-authority refusal; the scalar subject reaches
+the UsageLinearity stop. Guarded-wildcard successors and modules with uncertain
+non-Atom/non-HIR heads remain outside A0. Claude B's final patch review independently
+finds no blocker on the exact A0 subject; no guard-profile adoption or phase advancement.
+
+The consolidation review reran the existing aggregate A0 backend control on the
+hash-bound N1 run-04 executable: **1/1 test passed**, covering all fifteen
+interpreter/native cases including SC-SKIP and EO-1, plus the two preserved
+production cutoffs. This is separate fresh evidence, not an extra test inserted
+into the immutable N1 90-test receipt. No rebuild or broad suite was needed.
+
+N1 now implements acquisition/precharges, retained-result overlap and both late
+P peaks. All 90 targeted native tests and 11 Python checks pass; 15 emitted
+native oracle records reconcile independently, including the real pre-F refusal
+and forward-call continuation. B's bounded source/evidence concurrence preserves the
+documented helper-versus-integrated refusal coverage limits. Dense storage counts
+all allocated nodes and may reject previously admitted sparse modules. The
+suggested 15,000–20,000-node scale remains a workload-dependent R5 projection,
+not a measured ceiling. O1/C2 completeness and C3 origin weighting stay separate.
+B's UL-A1 accounting/refusal supplement remains a proposal, with no implemented
+permission.
+
+[F-PRE](../audits/LOOM_F_PRE_UNARY_ITERATE_2026-10-01.md) is now a confirmed
+pre-existing Foundation-path defect: plain unary tail-recursive countdown, with
+no match, refuses at production EffectAudit/CallableResolution with
+IterateCaptureStateMismatch. Its nonrecursive counterpart reaches retained
+UsageLinearity. Track a bounded environment-bearing Iterate authority repair;
+do not narrow the selected preview or extrapolate to every recursive function.
+This does not reopen A0 or turn its diagnostic pass into recursion completion.
+
+C's C2 producer audit closes P-CL only for the canonical textual route. Before
+C2 implementation, carry a separate lambda-count/nonempty bit (zero-arity
+lambdas can emit no helper), specify layer ordinal direction, check the actual
+Iterate helper parameter count and preserve raw Fix/Uncurry rejection before the
+empty return. Flow/TCO clone the proposed census; no separate field-copy change
+is needed there. These are design corrections, not C2 completeness or new native
+results. The external source-bound findings remain in
+`2026-10-01-CODEX-C-C2-PRODUCER-CLOSURE/`.
+
+Verus remains optional and paused: review exact-body/type/dependency applicability
+before a small stable-helper trial; do not restart parser adaptation or formalize
+moving N1/B12/UL interfaces as a new critical-path requirement. No proof, test
+removal, new installed authority or phase advancement is selected here. SRE stays
+optional; LoomLab stays an external metaprogram with executable work deferred.
+
+### October 1 consolidation: open decisions and agent assignments
+
+Claude A supplied this consolidation and the assignment cards. Codex A reviewed
+and corrected the documentation against the source-bound receipts; the review is
+in [CONSOLIDATION-REVIEW](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-A-CONSOLIDATION-REVIEW/REVIEW.md).
+The consolidation selects no new semantics, quota, completion waiver or checkpoint.
+Proposed defaults below remain proposals until their named owner decides them.
+
+**Completed since the September 30 record (each at its own bounded scope).**
+- **A0 guarded-match rewrite:** 24 targeted tests pass, and Claude B's review
+  found no blocker. N1 dense census: 90 native tests pass, with B's concurrence.
+  Both changes are uncommitted on top of `9d0298f`.
+- **Native diagnostics:**
+  - Before N1, the diagnostic reached Typed at 253 leaves and refused at 254.
+    Both pass after N1; that old bracket is not a current failure expectation.
+  - Before A0, guarded-match bound nodes measured 763 / 1,531 / 3,067 / 6,139
+    at 6–9 arms, refusing from 7. A0's selected 1–9-arm ladder now passes.
+  - O1's coherent row omission is accepted by today's checker.
+  - W-2 reproduced two path-distinct origins against catalogue K = 1. This does
+    not establish an actual reservation shortfall by itself.
+  - A local known/unknown join stays Open.
+- **make_adder:** the refusal is identified (see the EI84 row) but not repaired.
+  F-PRE is confirmed.
+- **Large routes:** the A account and the TS1 and C12 screens are negative (see
+  the large-route row).
+- **Drafts ready for decisions or implementation (external, under
+  `C:/Users/grego/.codex/reviews/2026-10-01-*`):**
+  - CL-1 r3 and the unadopted r4;
+  - C8 and C6 R1;
+  - UL-A1 readiness, with B's accounting supplement;
+  - the OD-8/S-2 packet and its entrance coverage;
+  - the C2 completeness design, with C's producer audit;
+  - the N1 early-reservation equations.
+
+**Items of the September 30 record that are now historical.** These notes do
+not amend that record's decisions.
+- Its B12-N1 paragraph predates the measured 253/254 bracket and the implemented
+  dense census.
+- Work-order items 2 and 4 have run: the make_adder diagnostic identified the
+  refusal without repairing it, and the N1 threshold control ran before its
+  repair was selected.
+- R1/CORE-001 names the selected declared recursion, but F-PRE shows that unary
+  tail recursion currently refuses at production EffectAudit.
+- The large-route A-first procedure has run. A, TS1 and the specific C12 screen
+  reject both routes; B rejects the chain, while its cycle fit remains UNKNOWN.
+
+**Open decisions.** Each default below is a proposal, not a selection.
+
+| ID | Decision | Owner | Proposed default |
+|---|---|---|---|
+| LR-PATH | The large-route capacity path, after A, B-chain, TS1 and the specific C12 screen reject | Owner, from Codex B's brief | Compare representation/validation redesign with explicit changes to the accounting or completion contract. Per-definition/per-SCC resets change the whole-transaction limit even if each segment keeps the old number; they are not an unchanged-limit optimization. No new candidate search, quota change or prerequisite waiver by inference |
+| MA-CAP | make_adder's D V4-correspondence mint exceeds the source canonical-byte limit | Codex A, with Codex B | Account for it together with LR-PATH as a canonical-byte budget problem. The regression stays a nonpass |
+| COMMIT | Commit the A0 and N1 working-tree changes | Owner | Commit after Codex A's preservation and targeted checks, as scoped checkpoints |
+| OD-8 / S-2 / E1 | Static-callable ownership; the residual S-2 case; the source-context factory class | Codex A (the owner if a narrowing exceeds delegated authority) | An owned value plus a UL-local static-reference capability. A named V5-only S-2 rejection keyed on helpers that construct a CurrentClosure, decided after the CC-1b-F baseline |
+| OD-9 | Composite ownership of staged source calls (CL-1 Part B) | Codex A | Adopt CL-1 Part B as the basis of the UL contract before planning UL-A2 |
+| NL-1 | A selected `let` use captured in a nested closure rejects the whole module at derivation | Codex A (the owner if C7's scope widens) | Treat captured uses as Open now (N-a). Add capture transport (N-b) only if the managed-callable family needs it |
+| F-PRE | The scope of the environment-bearing Iterate authority repair | Codex A | A bounded repair after a design card. Do not narrow the preview |
+| N1-SPARSE | Dense storage counts all allocated nodes and can refuse sparse modules earlier | Owner, with Codex A | Retain the bounded implementation with the admission qualification; acceptance remains a decision. 74,898 is the setup-only refusal point. The measured sparse raw subject already refuses at a later reserve with N=74,889; neither is a universal textual-module ceiling. Revisit with R5 measurements |
+| C9 | A legitimate route to the required behavior-equivalent guarantee positive (crucible 8) | Codex A; owner for a contract change | Keep it OPEN and required before I3-E under the [cutover contract section 18](../compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md#18-required-contract-crucibles) and September 30 C9 decision. C analyzes admitted routes; no test-only weakening, vacuity or implied waiver |
+| Q7 / Q8 | Observability of environment-allocation failure; a language-wide application order (ADR-004) | Owner | Not needed for the current increments |
+
+**Agent roles and first assignments (redefined October 1).**
+- Codex A stays the only repository writer and native-build owner.
+- Each review uses an independent local reviewer; authors do not approve their
+  own work.
+- No review ZIPs and no web reviews (AGENTS.md).
+- The cards are in `C:/Users/grego/.codex/reviews/2026-10-01-CONSOLIDATED-ASSIGNMENTS/`.
+
+| Agent | Role | First assignments | Independent reviewer |
+|---|---|---|---|
+| Codex A | Integrator, sole writer, native builds, delegated decisions | Review consolidation; prepare scoped checkpoint for owner approval. Next diagnostic batch: CC-1b-F first, remaining CC-1 entrances, transported FM-S-1 and representable pre-C2 controls. Decide OD-8/S-2/E1, OD-9 and NL-1 from those inputs. Implement C2 completeness, then C3 weighting and the per-owner use census; F-PRE remains a separate bounded repair | Codex C (B12 patches); Claude B (C2 conformance) |
+| Codex B | Capacity and representation lead | The LR-PATH brief; the make_adder canonical-byte account; the R5 capacity-profile structure, including the N1 dense and sparse ceilings | Codex C |
+| Codex C | Callable/UL lead and independent reviewer | The UL-A2 vertical plan for `forward_call` (OD-8, OD-9, elimination contexts, U7); the C9 route analysis; review of the C2 and C3 patches | Claude B |
+| Claude B | B12 transport and front-end design | F-PRE repair design. One front-end package for the guarded-match residuals: guarded wildcards, the binder leak and scrutinee-once. C2 implementation conformance review | Codex C |
+| Claude A | Coordinator and downstream drafting | Propose source-bound status updates for A to integrate. Draft the W1-TARGET/O0 contract additions and the v0.5 installation artifacts from the [next-increment plan](C:/Users/grego/.codex/reviews/2026-10-01-NEXT-INCREMENT-PLAN/NEXT_INCREMENT_PLAN.md), for Codex A to review and apply | Codex B or C |
+
+**Diagnostic sequencing correction to CODEX_A.md.** The next build is for
+new CC-1 entrance and transported FM-S-1 coverage plus representable C2 baselines.
+SC-SKIP and EO-1 already ran and now also pass on the N1 executable. The earlier
+A0 G3 expression was withdrawn in the repair scope, not left as a missing test;
+it is unrelated to C2's G3 classifier. Optional NEST-F/NEST-S and EA-1/complete
+EA/ES equality remain NOT RUN.
+
+Before C2 exists, run raw-copy mutations for C2-1/4, 2, 3, 8, 9, 10, 12 and 13,
+and the path-only C2-15 control; record actual acquisition failures rather than
+silently substituting a raw fixture. C2-14 requires a bound typed predecessor,
+not the parse-only S4-suppressed comparison. C2-5/6/7/11 and R-1/R-4 need the new
+census, layer rows and allocation sites and belong to implementation validation.
+R-2/R-3 can retain predecessor measurements; C2 costs remain unexecuted.
+
+**Position on the W1-FND path.**
+- Production remains V4, with the UL cutoff.
+- **Before I3-E:**
+  - completed-route capacity, blocked on LR-PATH;
+  - B12 completeness, weighting and census;
+  - the remaining I3-D positives;
+  - the C10 prerequisites.
+- **After I3-E:** the UL increments (UL-A1 drafted), TARGET/O0 (contracts pending),
+  NATIVE, INTEGRATION and FND.
+- LR-PATH is the binding constraint. The parallel work above does not wait for it.
 
 The registered join is `R1-CLOSE + W1-EA + applicable A0-CAPACITY` before the
 separately authorized `W1-CM-V5` cutover. CM's own completion remains a real

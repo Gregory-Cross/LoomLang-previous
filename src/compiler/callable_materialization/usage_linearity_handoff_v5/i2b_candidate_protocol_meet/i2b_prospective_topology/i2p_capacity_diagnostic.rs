@@ -976,10 +976,17 @@ pub(super) fn report_prepare_outcome(
             48_916_805
         );
         assert!(trace.first_denied.is_none());
+        // N1: the byte-bound A0 predecessor rerun already differs from the old
+        // EI49 observational pin by +24 visits and +693 operations. Preserve
+        // that observed baseline separately from this source-derived N1 delta:
+        // empty queries twice, Acquired equality, two catalogue scans,
+        // catalogue equality, input copy, and one H/K evaluator precharge.
+        // No new RecordVisit is issued for the absent transport population.
+        let n1_empty_acquisition_work = 32 + 32 + 11 + 32 + 32 + 11 + 11 + 128;
         assert_eq!(
             terminal,
             I2paReadinessCountersV1 {
-                source_records: 11_280,
+                source_records: 11_304,
                 source_canonical_bytes: 55_540_093,
                 owners: 2,
                 occurrences: 3,
@@ -992,8 +999,8 @@ pub(super) fn report_prepare_outcome(
                 derived_index_entries: 14,
                 canonical_output_bytes: 53_837_101,
                 canonical_ordering_work: 3_235,
-                reconstruction_work: 8_797_386,
-                aggregate_work: 118_195_582,
+                reconstruction_work: 8_798_079 + n1_empty_acquisition_work,
+                aggregate_work: 118_196_299 + n1_empty_acquisition_work,
                 peak_live_authority_records: 496,
             }
         );

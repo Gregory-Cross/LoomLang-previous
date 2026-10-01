@@ -236,9 +236,10 @@ fn source_transport_peak_bound(
     let values = sum(&[x.references, x.application_calls, x.binding_uses])?;
     let calls = sum(&[x.application_calls, x.bindings])?;
     let checker = sum(&[
-        x.occurrences, // occurrence index
-        x.child_edges,
-        x.child_edges, // incoming index + separately retained edge rows
+        x.graph_nodes, // dense occurrence slots, including unreachable nodes
+        x.graph_nodes, // dense incoming headers
+        1,             // dense index owner
+        x.child_edges, // retained incoming rows
         x.graph_nodes, // parent index (at most one key per Curry node)
         x.roots,
         x.stages,
@@ -299,9 +300,9 @@ fn independently_count_transport_peak_bound(
     let checker = checked_sum(
         "EI80 independent transport peak",
         [
-            x.occurrences,
-            transport_peak_mul(2, x.child_edges)?,
-            transport_peak_mul(3, x.graph_nodes)?,
+            1,
+            x.child_edges,
+            transport_peak_mul(5, x.graph_nodes)?,
             x.roots,
             x.stages,
             x.parameters,

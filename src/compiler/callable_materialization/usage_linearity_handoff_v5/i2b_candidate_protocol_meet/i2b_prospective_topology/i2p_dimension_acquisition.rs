@@ -9,6 +9,8 @@ use std::mem::size_of;
 
 #[path = "i2p_complete_reservation.rs"]
 pub(super) mod complete;
+#[path = "i2p_transport_acquisition.rs"]
+mod transport;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Error {
@@ -18,6 +20,10 @@ enum Error {
     ExtentMismatch,
     Arithmetic,
     ScratchAllowance,
+    TransportLimit {
+        resource: &'static str,
+        limit: usize,
+    },
     AllocationInterrupted,
     ProjectionDepth,
     Observed(I2paErrorV1),
@@ -309,12 +315,14 @@ struct Extents {
     fresh: [usize; 16],
     consulted_leaf_maximum: usize,
     projection_seed_nodes: usize,
+    transport: transport::Extents,
 }
 
 struct Acquired<'a> {
     module: &'a MonoCatModule,
     original: Option<&'a CallableTopology>,
     mode: &'a PrivateI2paSourceModeV1,
+    allowance: Allowance,
     extents: Extents,
 }
 
@@ -481,10 +489,12 @@ fn acquire_selected<'a>(
             }
         }
     }
+    let transport = transport::query(module, false, 0, allowance, observer)?;
     Ok(Acquired {
         module,
         original,
         mode,
+        allowance,
         extents: Extents {
             source_records,
             source_context,
@@ -493,12 +503,17 @@ fn acquire_selected<'a>(
             fresh,
             consulted_leaf_maximum,
             projection_seed_nodes,
+            transport,
         },
     })
 }
 
 impl Acquired<'_> {
-    fn check_extents(&self, observer: &AuthorityObservationV1) -> Result<(), Error> {
+    fn check_extents(
+        &self,
+        observer: &AuthorityObservationV1,
+        retained: usize,
+    ) -> Result<(), Error> {
         let (s, c, f) = query_source(self.module, self.mode, observer)?;
         let old = self
             .original
@@ -512,6 +527,8 @@ impl Acquired<'_> {
             true,
             observer,
         )?;
+        let transport = transport::query(self.module, true, retained, self.allowance, observer)?;
+        operation(observer, 11)?;
         if (s, c, f)
             != (
                 self.extents.source_records,
@@ -520,6 +537,7 @@ impl Acquired<'_> {
             )
             || old != self.extents.old
             || fresh != self.extents.fresh
+            || transport != self.extents.transport
         {
             return Err(Error::ExtentMismatch);
         }
@@ -571,7 +589,7 @@ pub(super) fn run_probe(
                 scratch_bytes: probe.scratch_bytes,
             },
         )?;
-        acquired.check_extents(observer)?;
+        acquired.check_extents(observer, 0)?;
         *probe.output.borrow_mut() = Some(acquired.resident_base()?);
         Ok(())
     })();
@@ -595,6 +613,9 @@ pub(super) fn run_probe(
             resource: "EI24 preparatory scalar storage",
             limit: probe.scratch_bytes,
         }),
+        Err(Error::TransportLimit { resource, limit }) => {
+            Err(I2paErrorV1::ResourceLimitExceeded { resource, limit })
+        }
         Err(Error::MissingObject) => Err(I2paErrorV1::AcquisitionCandidate(
             FailureKind::MissingObject,
         )),
@@ -682,6 +703,47 @@ fn i2pa_projection_scaffold_counts_repeated_ports_and_zero_callable_products() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
+    use super::super::tests::acyclic_direct_chain_fixture;
+    let (module, ordinals) = acyclic_direct_chain_fixture(2);
+    let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
+    let observer = AuthorityObservationV1::disabled();
+    for field in 0..11 {
+        let mut acquired = acquire(
+            &module,
+            None,
+            &mode,
+            &observer,
+            Allowance {
+                scratch_bytes: 8 * 1024 * 1024,
+            },
+        )
+        .unwrap();
+        acquired.check_extents(&observer, 0).unwrap();
+        let t = &mut acquired.extents.transport;
+        match field {
+            0 => t.selected = !t.selected,
+            1 => t.graph_nodes += 1,
+            2 => t.occurrences += 1,
+            3 => t.child_edges += 1,
+            4 => t.roots += 1,
+            5 => t.stages += 1,
+            6 => t.parameters += 1,
+            7 => t.references += 1,
+            8 => t.application_calls += 1,
+            9 => t.bindings += 1,
+            10 => t.binding_uses += 1,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            acquired.check_extents(&observer, 0),
+            Err(Error::ExtentMismatch),
+            "field {field}"
+        );
     }
 }
 
@@ -860,10 +922,10 @@ fn i2pa_acquisition_source_bound_topologies_and_omission_control() {
     assert_eq!(resident(acquired.extents.old.as_ref().unwrap()), Ok(18));
     assert_eq!(resident(&acquired.extents.fresh), Ok(18));
     assert_eq!(acquired.resident_base(), Ok(69));
-    acquired.check_extents(&obs).unwrap();
+    acquired.check_extents(&obs, 0).unwrap();
     acquired.extents.old = None; // both formula evaluations would agree on 51
     assert_eq!(acquired.resident_base(), Ok(51));
-    assert_eq!(acquired.check_extents(&obs), Err(Error::ExtentMismatch));
+    assert_eq!(acquired.check_extents(&obs, 0), Err(Error::ExtentMismatch));
 }
 
 #[test]
@@ -1012,9 +1074,9 @@ fn i2pa_acquisition_different_original_and_projection_tamper() {
     )
     .unwrap();
     assert_eq!(acquired.resident_base(), Ok(88));
-    acquired.check_extents(&obs).unwrap();
+    acquired.check_extents(&obs, 0).unwrap();
     acquired.extents.fresh[11] -= 1; // omit one SCC member projection
-    assert_eq!(acquired.check_extents(&obs), Err(Error::ExtentMismatch));
+    assert_eq!(acquired.check_extents(&obs, 0), Err(Error::ExtentMismatch));
 }
 
 #[test]
