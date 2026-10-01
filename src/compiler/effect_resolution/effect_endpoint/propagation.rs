@@ -17,6 +17,7 @@ use crate::pcg::ids::DefId;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod applicability;
+mod failure_closure;
 
 pub(crate) use applicability::{
     Ea3eReadyOperationalProgram, EffectAuditFinalization, EffectAuditFinalizationError,
@@ -173,6 +174,9 @@ struct InvocationRelation {
     expression: PropagatedCoordinateId,
     invocation: PropagatedCoordinateId,
     target: InvocationTargetRelation,
+    // Private, source-reconstructed metadata for this exact occurrence. Full
+    // topology equality validates it; historical canonical path bytes omit it.
+    root_kind: ExpressionRootKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +211,7 @@ struct OccurrenceRecord {
     owner: DefId,
     expression: super::super::ResolvedOperationalExprId,
     access_path: Box<[u8]>,
+    root_kind: ExpressionRootKind,
 }
 
 fn propagated_coordinate(
@@ -237,27 +242,14 @@ fn propagated_coordinate(
 }
 
 fn definition_root_path(identity: &[u8]) -> Result<Box<[u8]>, EndpointPropagationError> {
-    let mut path = Vec::new();
-    put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
-    path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-    put_bytes(&mut path, identity)?;
-    Ok(path.into_boxed_slice())
+    Ok(RootedExpressionPath::definition(identity)?.bytes)
 }
 
 fn iterate_root_path(
     iterate: &crate::compiler::effect_preparation::effect_control::CurrentIterateManifest,
     definitions: &BTreeMap<DefId, Box<[u8]>>,
 ) -> Result<Box<[u8]>, EndpointPropagationError> {
-    let mut path = Vec::new();
-    put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
-    path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-    path.push(0x03);
-    encode_occurrence_coordinate(&mut path, &iterate.occurrence, definitions)?;
-    put_len(&mut path, iterate.relative_step_path.len())?;
-    for component in iterate.relative_step_path.iter() {
-        path.extend_from_slice(&component.to_le_bytes());
-    }
-    Ok(path.into_boxed_slice())
+    Ok(RootedExpressionPath::iterate_step(iterate, definitions)?.bytes)
 }
 
 fn expression_occurrences(
@@ -292,7 +284,11 @@ fn expression_occurrences(
                 .map(|member| member.root)
                 .ok_or(EndpointPropagationError::SourceTopologyMismatch)?,
         };
-        pending.push((summary.definition, root, definition_root_path(identity)?));
+        pending.push((
+            summary.definition,
+            root,
+            RootedExpressionPath::definition(identity)?,
+        ));
     }
     // Closed traversal candidates and other control-owned invocations can be
     // retained as current invocation occurrences without being children of a
@@ -311,26 +307,10 @@ fn expression_occurrences(
             let owner = definitions
                 .get(&invocation.caller_definition)
                 .ok_or(EndpointPropagationError::SourceTopologyMismatch)?;
-            let mut path = Vec::new();
-            put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
-            path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-            path.push(0x02);
-            put_bytes(&mut path, owner)?;
-            put_len(&mut path, invocation.call_occurrence_path.len())?;
-            for component in invocation.call_occurrence_path.iter() {
-                path.extend_from_slice(&component.to_le_bytes());
-            }
-            match invocation.dispatch_arm {
-                None => path.push(0x00),
-                Some(arm) => {
-                    path.push(0x01);
-                    path.extend_from_slice(&arm.to_le_bytes());
-                }
-            }
             pending.push((
                 invocation.caller_definition,
                 *expression,
-                path.into_boxed_slice(),
+                RootedExpressionPath::detached_invocation(owner, invocation)?,
             ));
         }
     }
@@ -339,17 +319,20 @@ fn expression_occurrences(
             pending.push((
                 iterate.occurrence.owner_definition,
                 iterate.step_expression,
-                iterate_root_path(iterate, definitions)?,
+                RootedExpressionPath::iterate_step(iterate, definitions)?,
             ));
         }
     }
-    pending.sort_by(|left, right| left.2.cmp(&right.2));
+    pending.sort_by(|left, right| left.2.bytes.cmp(&right.2.bytes));
     let mut work = pending.into_iter().rev().collect::<Vec<_>>();
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let mut result = Vec::new();
     while let Some((owner, expression, path)) = work.pop() {
         meter.charge(PropagationResource::CoordinateInventory, 1)?;
-        if !seen.insert((expression, path.clone())) {
+        if let Some(previous) = seen.insert((expression, path.bytes.clone()), path.root_kind) {
+            if previous != path.root_kind {
+                return Err(EndpointPropagationError::SourceTopologyMismatch);
+            }
             continue;
         }
         let node = expressions
@@ -358,26 +341,19 @@ fn expression_occurrences(
         result.push(OccurrenceRecord {
             owner,
             expression,
-            access_path: path.clone(),
+            access_path: path.bytes.clone(),
+            root_kind: path.root_kind,
         });
         match node {
             super::super::ResolvedOperationalExprNode::Seq(children) => {
                 for (ordinal, child) in children.iter().copied().enumerate().rev() {
-                    work.push((
-                        owner,
-                        child,
-                        extend_expression_path(&path, 0x10, ordinal, None)?,
-                    ));
+                    work.push((owner, child, path.child(0x10, ordinal, None)?));
                 }
             }
             super::super::ResolvedOperationalExprNode::Choice { arms, .. } => {
                 for (ordinal, arm) in arms.iter().enumerate().rev() {
                     let identity = encode_resolved_arm_identity(&arm.identity)?;
-                    work.push((
-                        owner,
-                        arm.body,
-                        extend_expression_path(&path, 0x20, ordinal, Some(&identity))?,
-                    ));
+                    work.push((owner, arm.body, path.child(0x20, ordinal, Some(&identity))?));
                 }
             }
             super::super::ResolvedOperationalExprNode::Local { .. }
@@ -924,6 +900,7 @@ fn build_topology(
                     expression: expression_coordinate,
                     invocation,
                     target,
+                    root_kind: occurrence.root_kind,
                 });
             }
             super::super::ResolvedOperationalExprNode::RecursiveMemberInvocation {
@@ -952,9 +929,13 @@ fn build_topology(
                             member: *target_member,
                         },
                     )?),
+                    root_kind: occurrence.root_kind,
                 });
             }
-            super::super::ResolvedOperationalExprNode::Control { equation, .. } => {
+            super::super::ResolvedOperationalExprNode::Control {
+                occurrence: control_occurrence,
+                equation,
+            } => {
                 let equation_coordinate =
                     lookup(&PropagatedLocalAnchor::ControlEquation(*equation))?;
                 predecessors.push(PredecessorRelation {
@@ -967,6 +948,24 @@ fn build_topology(
                     .iter()
                     .find(|manifest| manifest.equation() == *equation)
                     .ok_or(EndpointPropagationError::SourceTopologyMismatch)?;
+                if let CurrentControlManifest::Iterate(iterate) = manifest {
+                    if control_occurrence != &iterate.occurrence
+                        || occurrence.owner != iterate.occurrence.owner_definition
+                    {
+                        return Err(EndpointPropagationError::SourceTopologyMismatch);
+                    }
+                    let step = lookup(&PropagatedLocalAnchor::Expression {
+                        expression: iterate.step_expression,
+                        access_path: iterate_root_path(iterate, &definitions)?,
+                    })?;
+                    // The step runs on entry to this occurrence, before the
+                    // control can choose its exit or recurrence outcome.
+                    predecessors.push(PredecessorRelation {
+                        predecessor: expression_coordinate,
+                        successor: step,
+                        requires_continuation: false,
+                    });
+                }
                 let outcomes = control_outcomes(manifest)
                     .iter()
                     .map(|outcome| {
@@ -2130,6 +2129,17 @@ fn build_refined_projections(
     facts: &PropagatedFactTable,
     meter: &mut PropagationBudgetMeter,
 ) -> Result<RefinedOperationalProjections, EndpointPropagationError> {
+    let closure = failure_closure::reconstruct(base, topology, facts, false, &mut |amount| {
+        meter.charge(PropagationResource::MayFailureProjection, amount)
+    })
+    .map_err(|error| match error {
+        failure_closure::Error::Source(error) | failure_closure::Error::Work(error) => error,
+        failure_closure::Error::ArithmeticOverflow => {
+            EndpointPropagationError::BudgetArithmeticOverflow(
+                PropagationResource::MayFailureProjection,
+            )
+        }
+    })?;
     let definitions = stable_definition_identities(&base.source_binding.snapshot)?;
     let equation_sets = base
         .source_binding
@@ -2184,22 +2194,26 @@ fn build_refined_projections(
                 )?
             }
         };
-        let mut known_cases = BTreeSet::new();
-        let mut contains_unknown = false;
-        super::super::collect_failure_expression(
-            &projection.summary.failure.ordered_failures,
-            &mut known_cases,
-            &mut contains_unknown,
-        );
-        meter.charge(PropagationResource::MayFailureProjection, 1)?;
+        let may_failure = closure
+            .index(
+                &PropagatedLocalAnchor::Definition(summary.definition),
+                &mut |amount| meter.charge(PropagationResource::MayFailureProjection, amount),
+            )
+            .map_err(|error| match error {
+                failure_closure::Error::Source(error) | failure_closure::Error::Work(error) => {
+                    error
+                }
+                failure_closure::Error::ArithmeticOverflow => {
+                    EndpointPropagationError::BudgetArithmeticOverflow(
+                        PropagationResource::MayFailureProjection,
+                    )
+                }
+            })?;
         result.push(RefinedDefinitionProjection {
             definition: summary.definition,
             operational: projection.summary,
             completeness: projection.completeness,
-            may_failure: super::super::DefinitionMayFailureIndex {
-                known_cases: known_cases.into_iter().collect(),
-                contains_unknown,
-            },
+            may_failure,
         });
     }
     result
@@ -2938,6 +2952,146 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn ei76_root_writers_preserve_v1_bytes_and_iterate_occurrences() {
+        // Frozen wire-format oracle: use literal framing, not the root writers.
+        fn frame(bytes: &mut Vec<u8>, value: &[u8]) {
+            bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(value);
+        }
+        fn prefix() -> Vec<u8> {
+            let mut bytes = Vec::new();
+            frame(&mut bytes, b"loom.effect-audit.ea3e.expression-access");
+            bytes.extend_from_slice(&1_u16.to_le_bytes());
+            bytes
+        }
+        for length in [257, 258, 259, 513, 514, 515] {
+            let identity = vec![0x41; length];
+            let mut expected = prefix();
+            frame(&mut expected, &identity);
+            let root = RootedExpressionPath::definition(&identity).unwrap();
+            assert_eq!(root.bytes.as_ref(), expected);
+            assert_eq!(root.root_kind, ExpressionRootKind::Definition);
+            expected.push(0x10);
+            expected.extend_from_slice(&2_u64.to_le_bytes());
+            expected.push(0);
+            let child = root.child(0x10, 2, None).unwrap();
+            assert_eq!(child.bytes.as_ref(), expected);
+            assert_eq!(child.root_kind, ExpressionRootKind::Definition);
+        }
+        let (source, _) =
+            super::super::super::recursive_tests::materialized_ea3d_open_invocation_program();
+        let ready = super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap();
+        let transaction = EndpointPropagationTransaction::production(
+            ready,
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default(),
+        )
+        .unwrap();
+        let snapshot = &transaction.base.source_binding.snapshot;
+        let definitions = stable_definition_identities(snapshot).unwrap();
+        let mut detached_count = 0;
+        for (_, node) in snapshot.resolved_expressions.iter() {
+            let invocation = match node {
+                super::super::super::ResolvedOperationalExprNode::Invocation {
+                    invocation, ..
+                }
+                | super::super::super::ResolvedOperationalExprNode::RecursiveMemberInvocation {
+                    invocation,
+                    ..
+                } => invocation,
+                _ => continue,
+            };
+            let caller = &definitions[&invocation.caller_definition];
+            let mut expected = prefix();
+            expected.push(2);
+            frame(&mut expected, caller);
+            expected
+                .extend_from_slice(&(invocation.call_occurrence_path.len() as u64).to_le_bytes());
+            for component in invocation.call_occurrence_path.iter() {
+                expected.extend_from_slice(&component.to_le_bytes());
+            }
+            match invocation.dispatch_arm {
+                None => expected.push(0),
+                Some(arm) => {
+                    expected.push(1);
+                    expected.extend_from_slice(&arm.to_le_bytes());
+                }
+            }
+            let root = RootedExpressionPath::detached_invocation(caller, invocation).unwrap();
+            assert_eq!(root.bytes.as_ref(), expected);
+            assert_eq!(root.root_kind, ExpressionRootKind::DetachedInvocation);
+            detached_count += 1;
+        }
+        assert!(detached_count > 0);
+        let transaction = EndpointPropagationTransaction::production(
+            shared_iterate_choice_ready(),
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default(),
+        )
+        .unwrap();
+        let snapshot = &transaction.base.source_binding.snapshot;
+        let definitions = stable_definition_identities(snapshot).unwrap();
+        let occurrences = expression_occurrences(
+            snapshot,
+            &definitions,
+            &mut PropagationBudgetMeter::new(PropagationBudgets::default()),
+        )
+        .unwrap();
+        let paths = stable_expression_access_paths(snapshot, &definitions).unwrap();
+        let mut iterate_roots = BTreeSet::new();
+        for manifest in snapshot.control_dependencies.iter() {
+            let CurrentControlManifest::Iterate(iterate) = manifest else {
+                continue;
+            };
+            let mut expected = prefix();
+            expected.push(3);
+            frame(
+                &mut expected,
+                &definitions[&iterate.occurrence.owner_definition],
+            );
+            expected.extend_from_slice(
+                &(iterate.occurrence.structural_path.len() as u64).to_le_bytes(),
+            );
+            for component in iterate.occurrence.structural_path.iter() {
+                expected.extend_from_slice(&component.to_le_bytes());
+            }
+            expected.extend_from_slice(&(iterate.relative_step_path.len() as u64).to_le_bytes());
+            for component in iterate.relative_step_path.iter() {
+                expected.extend_from_slice(&component.to_le_bytes());
+            }
+            assert!(iterate_roots.insert(expected.clone()));
+            let selected = occurrences
+                .iter()
+                .filter(|record| {
+                    record.expression == iterate.step_expression
+                        && record.access_path.as_ref() == expected
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].root_kind, ExpressionRootKind::IterateStep);
+        }
+        assert_eq!(iterate_roots.len(), 2);
+        let mut observed = BTreeMap::<_, BTreeSet<_>>::new();
+        for record in occurrences.iter() {
+            observed
+                .entry(record.expression)
+                .or_default()
+                .insert(record.access_path.clone());
+        }
+        assert_eq!(observed.len(), paths.len());
+        for (expression, expected) in paths {
+            assert_eq!(
+                observed[&expression],
+                expected.into_vec().into_iter().collect()
+            );
+        }
+        println!(
+            "EI76_WIRE definition_lengths=6 detached_roots={detached_count} distinct_iterate_roots=2 invocation_relation_bytes={}",
+            std::mem::size_of::<InvocationRelation>()
+        );
+    }
+
     fn control_transaction(primitive: PrimitiveId) -> EndpointPropagationTransaction {
         let source =
             super::super::super::recursive_tests::materialized_ea3d_traversal_program(primitive);
@@ -3007,8 +3161,34 @@ mod tests {
     }
 
     fn direct_call_ready() -> (super::super::super::Ea3dReadyOperationalProgram, DefId) {
+        direct_call_ready_with_checked_suffix(false)
+    }
+
+    fn direct_call_ready_with_checked_suffix(
+        checked: bool,
+    ) -> (super::super::super::Ea3dReadyOperationalProgram, DefId) {
         let mut graph = MonoCatGraph::new();
-        let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let barrier = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let checked_suffix = checked.then(|| {
+            graph.add_node(
+                MonoCatNode::CatPrimitive {
+                    primitive: PrimitiveId::I64NegChecked,
+                    arity: PrimitiveId::I64NegChecked.semantic_arity(),
+                },
+                SourceAnchor::Synthetic,
+            )
+        });
+        let callee_root = checked_suffix
+            .map(|suffix| {
+                graph.add_node(
+                    MonoCatNode::CatCompose {
+                        outer: suffix,
+                        inner: barrier,
+                    },
+                    SourceAnchor::Synthetic,
+                )
+            })
+            .unwrap_or(barrier);
         let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let call = graph.add_node(
             MonoCatNode::CatApplyStatic {
@@ -3050,7 +3230,10 @@ mod tests {
             module.callable_signatures.by_definition[definition] = Some(protocol);
             module.callable_signatures.outputs_by_definition[definition] = Some(object);
         }
-        for node in [callee_root, argument, call] {
+        for node in [callee_root, barrier, argument, call]
+            .into_iter()
+            .chain(checked_suffix)
+        {
             module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
                 source: object,
                 target: object,
@@ -3220,6 +3403,169 @@ mod tests {
         fixture_no_continuation_at(sequence_ready(), |topology| {
             topology.sequences[0].ordered_children[0]
         })
+    }
+
+    fn shared_iterate_choice_ready() -> super::super::super::Ea3dReadyOperationalProgram {
+        let mut graph = MonoCatGraph::new();
+        let step = graph.add_node(MonoCatNode::CatInr, SourceAnchor::Synthetic);
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCase {
+                left: iterate,
+                right: iterate,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "ei67.shared-iterate-choice".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let state = module.callable_signatures.objects.push(SemanticObject::I64);
+        let choice_input = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec::smallvec![state, state]));
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: choice_input,
+            codomain: state,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[definition] = Some(state);
+        module.node_semantic_signatures[step] = Some(SemanticMorphismSignature {
+            source: state,
+            target: choice_input,
+        });
+        module.node_semantic_signatures[iterate] = Some(SemanticMorphismSignature {
+            source: state,
+            target: state,
+        });
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: choice_input,
+            target: state,
+        });
+        let source = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap()
+    }
+
+    fn prefixed_iterate_ready() -> super::super::super::Ea3dReadyOperationalProgram {
+        let mut graph = MonoCatGraph::new();
+        let prefix = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let step = graph.add_node(MonoCatNode::CatInr, SourceAnchor::Synthetic);
+        let iterate = graph.add_node(
+            MonoCatNode::CatIterate {
+                step,
+                capture_components: 0,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let root = graph.add_node(
+            MonoCatNode::CatCompose {
+                outer: iterate,
+                inner: prefix,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.mark_as_root(root);
+        let mut module = MonoCatModule::new(graph);
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: "ei67.prefixed-iterate".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        module.exports.push(definition);
+        module.entry_point = Some(definition);
+        let state = module.callable_signatures.objects.push(SemanticObject::I64);
+        let step_result = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Sum(smallvec::smallvec![state, state]));
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain: state,
+            codomain: state,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[definition] = Some(state);
+        module.node_semantic_signatures[prefix] = Some(SemanticMorphismSignature {
+            source: state,
+            target: state,
+        });
+        module.node_semantic_signatures[step] = Some(SemanticMorphismSignature {
+            source: state,
+            target: step_result,
+        });
+        for node in [iterate, root] {
+            module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+                source: state,
+                target: state,
+            });
+        }
+        let source = publish_pretyped_fixture_for_effect_audit(module).unwrap();
+        super::super::super::recursive_tests::resolve_ea3d_fixture(source).unwrap()
+    }
+
+    fn iterate_step_coordinate(
+        transaction: &EndpointPropagationTransaction,
+        control: &ControlRelation,
+    ) -> PropagatedCoordinateId {
+        let PropagatedLocalAnchor::ControlEquation(equation) =
+            &transaction.topology.coordinates[control.equation.index()].local
+        else {
+            panic!("expected Iterate equation coordinate");
+        };
+        let manifest = transaction
+            .base
+            .source_binding
+            .snapshot
+            .control_dependencies
+            .iter()
+            .find_map(|manifest| match manifest {
+                CurrentControlManifest::Iterate(iterate) if iterate.equation == *equation => {
+                    Some(iterate)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let definitions =
+            stable_definition_identities(&transaction.base.source_binding.snapshot).unwrap();
+        let path = iterate_root_path(manifest, &definitions).unwrap();
+        let index = transaction
+            .topology
+            .coordinates
+            .iter()
+            .position(|coordinate| {
+                matches!(
+                    &coordinate.local,
+                    PropagatedLocalAnchor::Expression {
+                        expression,
+                        access_path,
+                    } if *expression == manifest.step_expression && access_path == &path
+                )
+            })
+            .unwrap();
+        PropagatedCoordinateId::new(index).unwrap()
     }
 
     fn recursive_ready(mutual: bool) -> super::super::super::Ea3dReadyOperationalProgram {
@@ -4287,6 +4633,68 @@ mod tests {
     }
 
     #[test]
+    fn ei63_private_callee_suffix_pruning_preserves_conservative_ordered_view() {
+        let (ready, callee) = direct_call_ready_with_checked_suffix(true);
+        let transaction = EndpointPropagationTransaction::fixture(
+            ready,
+            PropagationBudgets::default(),
+            |topology| {
+                let root = topology
+                    .definitions
+                    .iter()
+                    .find(|definition| {
+                        topology.coordinates[definition.entry.index()].local
+                            == PropagatedLocalAnchor::Definition(callee)
+                    })
+                    .unwrap()
+                    .root;
+                let sequence = topology
+                    .sequences
+                    .iter()
+                    .find(|value| value.sequence == root)
+                    .unwrap();
+                vec![no_continuation_key(
+                    &topology.coordinates[sequence.ordered_children[0].index()].stable,
+                )]
+            },
+        )
+        .unwrap();
+        for refined in transaction.refined.definitions.iter() {
+            assert!(refined.may_failure.known_cases.is_empty());
+            assert!(!refined.may_failure.contains_unknown);
+            let original = transaction
+                .base
+                .source_binding
+                .snapshot
+                .definition_summaries
+                .iter()
+                .find(|(_, value)| value.definition == refined.definition)
+                .unwrap();
+            assert!(
+                collect_ordered_failures_iterative(
+                    &original.1.operational.failure.ordered_failures
+                )
+                .contains(&RecoverableFailureIdentity::IntegerOverflow)
+            );
+            if refined.definition == callee {
+                assert!(
+                    collect_ordered_failures_iterative(
+                        &refined.operational.failure.ordered_failures
+                    )
+                    .is_empty()
+                );
+            } else {
+                // Existing call projection is deliberately conservative here:
+                // its ordered summary retains the source callee expression.
+                // Complete refined membership uses the admitted endpoint facts.
+                assert_eq!(refined.operational, original.1.operational);
+            }
+        }
+        transaction.validate_private(false).unwrap();
+        assert!(transaction.validate_private(true).is_err());
+    }
+
+    #[test]
     fn ea3e_b_039_recursive_propagation_is_finite_and_does_not_unfold_bodies() {
         for ready in [recursive_ready(false), recursive_ready(true)] {
             let transaction = EndpointPropagationTransaction::production(
@@ -4451,6 +4859,31 @@ mod tests {
                 .continuation,
             PropagatedContinuation::MayContinue
         );
+        let control = &transaction.topology.controls[0];
+        let step = iterate_step_coordinate(&transaction, control);
+        assert_eq!(
+            transaction.facts.records[step.index()].reachability,
+            PropagatedReachability::MayExecute
+        );
+        let step_outcome = control
+            .ordered_outcomes
+            .iter()
+            .copied()
+            .find(|coordinate| {
+                matches!(
+                    topology_local(&transaction, *coordinate),
+                    PropagatedLocalAnchor::ControlOutcome {
+                        outcome: StableControlOutcomeKind::IterateStep,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert_ne!(step, step_outcome);
+        assert!(matches!(
+            transaction.facts.records[step_outcome.index()].continuation,
+            PropagatedContinuation::ProvenNoContinuation(_)
+        ));
     }
 
     #[test]
@@ -4512,6 +4945,215 @@ mod tests {
             })
             .collect::<BTreeSet<_>>();
         assert!(expression_paths.len() >= 3);
+    }
+
+    #[test]
+    fn ei67_iterate_step_entry_follows_exact_control_occurrence() {
+        let ready = super::super::super::recursive_tests::resolve_ea3d_fixture(
+            super::super::super::recursive_tests::materialized_ea3d_iterate_program(false),
+        )
+        .unwrap();
+        let transaction = EndpointPropagationTransaction::production(
+            ready,
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default(),
+        )
+        .unwrap();
+        let control = transaction
+            .topology
+            .controls
+            .iter()
+            .find(|control| control.kind == ResolvedControlKind::Iterate)
+            .unwrap();
+        let entry = control.expression.unwrap();
+        let step = iterate_step_coordinate(&transaction, control);
+        assert_eq!(
+            transaction
+                .topology
+                .predecessors
+                .iter()
+                .filter(|edge| {
+                    edge.predecessor == entry
+                        && edge.successor == step
+                        && !edge.requires_continuation
+                })
+                .count(),
+            1
+        );
+        assert_eq!(
+            transaction.facts.records[step.index()].reachability,
+            PropagatedReachability::MayExecute
+        );
+        let step_outcome = control
+            .ordered_outcomes
+            .iter()
+            .copied()
+            .find(|coordinate| {
+                matches!(
+                    topology_local(&transaction, *coordinate),
+                    PropagatedLocalAnchor::ControlOutcome {
+                        outcome: StableControlOutcomeKind::IterateStep,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert_ne!(step, step_outcome);
+    }
+
+    #[test]
+    fn ei67_shared_iterate_steps_follow_distinct_reachable_paths() {
+        let transaction = EndpointPropagationTransaction::fixture(
+            shared_iterate_choice_ready(),
+            PropagationBudgets::default(),
+            |topology| {
+                let choice = topology
+                    .choices
+                    .iter()
+                    .find(|choice| {
+                        choice.ordered_bodies.len() == 2
+                            && choice.ordered_bodies.iter().all(|body| {
+                                topology.controls.iter().any(|control| {
+                                    control.kind == ResolvedControlKind::Iterate
+                                        && control.expression == Some(*body)
+                                })
+                            })
+                    })
+                    .unwrap();
+                vec![unreachable_key(
+                    &topology.coordinates[choice.ordered_arms[1].index()].stable,
+                )]
+            },
+        )
+        .unwrap();
+        let choice = transaction
+            .topology
+            .choices
+            .iter()
+            .find(|choice| {
+                choice.ordered_bodies.len() == 2
+                    && choice.ordered_bodies.iter().all(|body| {
+                        transaction.topology.controls.iter().any(|control| {
+                            control.kind == ResolvedControlKind::Iterate
+                                && control.expression == Some(*body)
+                        })
+                    })
+            })
+            .unwrap();
+        let controls = choice
+            .ordered_bodies
+            .iter()
+            .map(|body| {
+                transaction
+                    .topology
+                    .controls
+                    .iter()
+                    .find(|control| control.expression == Some(*body))
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let left_step = iterate_step_coordinate(&transaction, controls[0]);
+        let right_step = iterate_step_coordinate(&transaction, controls[1]);
+        assert_ne!(
+            transaction.topology.coordinates[left_step.index()].stable,
+            transaction.topology.coordinates[right_step.index()].stable
+        );
+        assert!(transaction.topology.predecessors.iter().any(|edge| {
+            edge.predecessor == choice.ordered_bodies[0]
+                && edge.successor == left_step
+                && !edge.requires_continuation
+        }));
+        assert!(transaction.topology.predecessors.iter().any(|edge| {
+            edge.predecessor == choice.ordered_bodies[1]
+                && edge.successor == right_step
+                && !edge.requires_continuation
+        }));
+        assert_eq!(
+            transaction.facts.records[left_step.index()].reachability,
+            PropagatedReachability::MayExecute
+        );
+        assert!(matches!(
+            transaction.facts.records[right_step.index()].reachability,
+            PropagatedReachability::ProvenUnreachable(_)
+        ));
+        transaction.validate_private(false).unwrap();
+    }
+
+    #[test]
+    fn ei67_blocked_input_does_not_seed_iterate_step() {
+        let transaction = fixture_no_continuation_at(prefixed_iterate_ready(), |topology| {
+            topology
+                .sequences
+                .iter()
+                .find(|sequence| {
+                    sequence.ordered_children.len() >= 2
+                        && topology.controls.iter().any(|control| {
+                            control.kind == ResolvedControlKind::Iterate
+                                && control.expression == sequence.ordered_children.last().copied()
+                        })
+                })
+                .unwrap()
+                .ordered_children[0]
+        });
+        let control = transaction
+            .topology
+            .controls
+            .iter()
+            .find(|control| control.kind == ResolvedControlKind::Iterate)
+            .unwrap();
+        let step = iterate_step_coordinate(&transaction, control);
+        assert!(matches!(
+            transaction.facts.records[control.expression.unwrap().index()].reachability,
+            PropagatedReachability::ProvenUnreachable(_)
+        ));
+        assert!(matches!(
+            transaction.facts.records[step.index()].reachability,
+            PropagatedReachability::ProvenUnreachable(_)
+        ));
+        transaction.validate_private(false).unwrap();
+    }
+
+    #[test]
+    fn ei67_iterate_entry_edge_is_charged_once_and_refused_at_boundary() {
+        let ready = super::super::super::recursive_tests::resolve_ea3d_fixture(
+            super::super::super::recursive_tests::materialized_ea3d_iterate_program(false),
+        )
+        .unwrap();
+        let accepted = EndpointPropagationTransaction::production(
+            ready,
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default(),
+        )
+        .unwrap();
+        let edges = accepted.topology.predecessors.len();
+        assert_eq!(
+            accepted.meter.usage(PropagationResource::PredecessorEdges),
+            edges
+        );
+        assert!(
+            accepted
+                .meter
+                .usage(PropagationResource::FixedPointQueueOperations)
+                >= edges
+        );
+        let ready = super::super::super::recursive_tests::resolve_ea3d_fixture(
+            super::super::super::recursive_tests::materialized_ea3d_iterate_program(false),
+        )
+        .unwrap();
+        let result = EndpointPropagationTransaction::production(
+            ready,
+            EndpointAnalysisBudgets::default(),
+            PropagationBudgets::default()
+                .with_resource_limit(PropagationResource::PredecessorEdges, edges - 1),
+        );
+        assert!(matches!(
+            result,
+            Err(EndpointPropagationError::BudgetExceeded {
+                resource: PropagationResource::PredecessorEdges,
+                budget,
+                attempted,
+            }) if budget == edges - 1 && attempted == edges
+        ));
     }
 
     #[test]

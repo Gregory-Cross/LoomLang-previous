@@ -1,0 +1,64 @@
+//! Raw EI80 producer associations. These records preserve source relationships;
+//! they are not checked callable/origin authority. Consumers must reconstruct
+//! their graph, declaration, capture, application and ingress relationships.
+
+use crate::pcg::ids::BoundId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceEntryRealizationV1 {
+    CurriedStages,
+    SaturatedUnaryIterate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeclaredSourceStageV1<N, D> {
+    pub(crate) construction: N,
+    /// Cat body before monomorphization; exact generated DefId afterward.
+    pub(crate) helper: D,
+    /// Earlier source parameters captured by this stage, in declared order.
+    pub(crate) applied_parameters: Box<[BoundId]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeclaredSourceEntryV1<N, D> {
+    pub(crate) source_binder: BoundId,
+    pub(crate) parameter_binders: Box<[BoundId]>,
+    pub(crate) root: N,
+    pub(crate) realization: SourceEntryRealizationV1,
+    /// Public unary stages, in application order. No source body is copied.
+    pub(crate) stages: Box<[DeclaredSourceStageV1<N, D>]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SourceApplicationV1<N> {
+    pub(crate) source_owner: BoundId,
+    pub(crate) source: BoundId,
+    pub(crate) reference: N,
+    /// The complete original source argument list, including zero vs one Unit.
+    pub(crate) actuals: Box<[N]>,
+    /// Unary generated evaluations, or the original zero-argument evaluation.
+    /// Their local arities never replace the original source argument list.
+    pub(crate) stage_calls: Box<[N]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GeneratedLetBindingV1<N> {
+    pub(crate) source_owner: BoundId,
+    pub(crate) source: BoundId,
+    pub(crate) binder: BoundId,
+    pub(crate) value: N,
+    pub(crate) construction: N,
+    pub(crate) invocation: N,
+    pub(crate) parameter_ordinal: u16,
+    /// Actual projections emitted for uses of this exact BoundId.
+    pub(crate) uses: Box<[N]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SourceTailTransferV1<N> {
+    pub(crate) source_owner: BoundId,
+    pub(crate) source: BoundId,
+    pub(crate) target: BoundId,
+    pub(crate) actuals: Box<[N]>,
+    pub(crate) transfer: N,
+}

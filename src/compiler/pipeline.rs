@@ -907,6 +907,117 @@ mod tests {
 
     type CompilerPipeline<'session> = super::BackendRegressionPipeline<'session>;
 
+    fn textual_root_length_boundaries(base: usize) -> Option<[usize; 6]> {
+        let lower = base.checked_add(1)?;
+        let first = lower.checked_add((258 - lower % 256) % 256)?;
+        Some([
+            first.checked_sub(1)?,
+            first,
+            first.checked_add(1)?,
+            first.checked_add(255)?,
+            first.checked_add(256)?,
+            first.checked_add(257)?,
+        ])
+    }
+
+    #[test]
+    fn ei77_textual_root_boundaries_are_reachable_and_checked() {
+        assert_eq!(
+            textual_root_length_boundaries(257),
+            Some([257, 258, 259, 513, 514, 515])
+        );
+        assert_eq!(
+            textual_root_length_boundaries(300),
+            Some([513, 514, 515, 769, 770, 771])
+        );
+        assert_eq!(textual_root_length_boundaries(usize::MAX), None);
+        assert_eq!(textual_root_length_boundaries(usize::MAX - 257), None);
+        for base in 0..1024 {
+            let lengths = textual_root_length_boundaries(base).unwrap();
+            assert!(lengths[0] >= base);
+            assert_eq!(lengths.map(|n| n % 256), [1, 2, 3, 1, 2, 3]);
+            assert_eq!(lengths[3] - lengths[0], 256);
+            assert!(lengths.windows(2).all(|pair| pair[0] < pair[1]));
+        }
+    }
+
+    #[test]
+    fn ei76_textual_forward_call_accepts_ambiguous_root_lengths_and_neighbors() {
+        let fixture = SourceFixture::identity();
+        let write_source = |relay: &str| {
+            std::fs::write(
+                &fixture.source,
+                format!(
+                    "fn{{main, {{x}}, {relay}{{x}}}}\n\
+                     fn{{{relay}, {{x}}, forward_target{{x, 2}}}}\n\
+                     fn{{forward_target, {{a, b}}, add{{a, b}}}}\n"
+                ),
+            )
+            .unwrap();
+        };
+        let invoking_census = |relay: &str| {
+            let erased = EvidenceErasedMonoCatProgram::validate(fixture.program()).unwrap();
+            let typed = crate::compiler::semantic_signature::derive(erased).unwrap();
+            let source =
+                crate::compiler::callable_materialization::CallableMaterialization::run(typed)
+                    .unwrap();
+            // Fixture selection only: production authority still uses exact definition IDs.
+            let (_, initializer) = source
+                .module()
+                .definitions
+                .iter()
+                .find(|(_, definition)| definition.name == relay)
+                .unwrap();
+            // The initializer constructs the body closure; the exact closure
+            // DefId, not the initializer, owns forward_target{x, 2}.
+            let MonoCatNode::CatCurry { func: owner, .. } =
+                source.module().graph.nodes[initializer.root]
+            else {
+                panic!("relay initializer does not construct its body closure");
+            };
+            assert_eq!(
+                source
+                    .callable_topology()
+                    .call_sites()
+                    .values()
+                    .filter(|site| site.owner_definition == owner)
+                    .count(),
+                1,
+                "relay body closure must own the fixture's one forward invocation"
+            );
+            let length = source
+                .callable_topology()
+                .canonical_definition_identity(owner)
+                .unwrap()
+                .canonical_bytes()
+                .len();
+            (length, source.module().definitions.len())
+        };
+        write_source("r");
+        let (base_length, base_definitions) = invoking_census("r");
+        let lengths = textual_root_length_boundaries(base_length)
+            .expect("reachable owner-relative root boundaries without overflow");
+        for length in lengths {
+            let relay = format!("r{}", "x".repeat(length.checked_sub(base_length).unwrap()));
+            write_source(&relay);
+            let (actual_length, definitions) = invoking_census(&relay);
+            assert_eq!(actual_length, length);
+            assert_eq!(definitions, base_definitions);
+            // Acquire again: do not publish a mutated materialized owner.
+            let finalized = EffectAuditPipeline::run(fixture.program()).unwrap();
+            assert_eq!(finalized.definition_binding_count(), definitions);
+            if length % 256 == 2 {
+                finalized
+                    .audited
+                    .ei77_check_detached_pool_excludes_ambiguous_definitions_for_test();
+            }
+            println!(
+                "EI76_TEXTUAL invoking_identity_length={length} residue={} definitions={definitions} finalization=PASS",
+                length % 256
+            );
+        }
+    }
+
     fn empty_program() -> MonomorphizedMonoCatProgram {
         MonomorphizedMonoCatProgram::from_parts(
             MonoCatModule::new(MonoCatGraph::new()),

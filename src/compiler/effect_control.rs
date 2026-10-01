@@ -970,6 +970,13 @@ impl ControlResolutionTransaction {
         self.arena.equations.len()
     }
 
+    /// Comparison-only size of one retained projection-map entry. The
+    /// migration visitor charges a full worst-case scan before map lookup.
+    #[cfg(test)]
+    pub(crate) fn comparison_projection_entry_bytes(&self) -> usize {
+        std::mem::size_of::<(ResolvedControlEquationId, ResolvedControlProjection)>()
+    }
+
     pub(crate) fn validate_combined_complete(&mut self) -> Result<(), ControlResolutionError> {
         self.validate_private_complete()
     }
@@ -1175,6 +1182,34 @@ impl ControlResolutionTransaction {
         Ok((equation, current))
     }
 
+    // Borrowed inputs for the completed failure calculation. The caller must
+    // meter selection and validate the retained completeness requirements before
+    // scanning the seed. The owned current_projection entrance is unchanged.
+    pub(crate) fn current_failure_seed_inputs(
+        &self,
+        equation: ResolvedControlEquationId,
+    ) -> Result<
+        (
+            &OrderedFailureExpr,
+            &DefinitionOperationalSummaryCompleteness,
+        ),
+        ControlResolutionError,
+    > {
+        let (summary, completeness) = match self.arena.projections.get(&equation) {
+            Some(ResolvedControlProjection::OptionMap(projection)) => {
+                (&projection.summary, &projection.completeness)
+            }
+            Some(ResolvedControlProjection::VectorMap(projection)) => {
+                (&projection.summary, &projection.completeness)
+            }
+            Some(ResolvedControlProjection::Iterate(projection)) => {
+                (&projection.summary, &projection.completeness)
+            }
+            None => return Err(ControlResolutionError::ControlReferenceMismatch),
+        };
+        Ok((&summary.failure.ordered_failures, completeness))
+    }
+
     pub(crate) fn current_projection(
         &self,
         equation: ResolvedControlEquationId,
@@ -1235,6 +1270,28 @@ impl ControlResolutionTransaction {
             requirements: requirements.into_boxed_slice(),
             contains_conservative_unknown,
         })
+    }
+
+    /// Borrow the retained combined control summary for migration-only
+    /// comparison. The equation lookup is exact; no projection or requirement
+    /// list is reconstructed and no owned expression is produced.
+    #[cfg(test)]
+    pub(crate) fn current_summary_borrowed(
+        &self,
+        equation: ResolvedControlEquationId,
+    ) -> Result<
+        (
+            &OperationalSummary,
+            &DefinitionOperationalSummaryCompleteness,
+        ),
+        ControlResolutionError,
+    > {
+        match self.arena.projections.get(&equation) {
+            Some(ResolvedControlProjection::OptionMap(p)) => Ok((&p.summary, &p.completeness)),
+            Some(ResolvedControlProjection::VectorMap(p)) => Ok((&p.summary, &p.completeness)),
+            Some(ResolvedControlProjection::Iterate(p)) => Ok((&p.summary, &p.completeness)),
+            None => Err(ControlResolutionError::ControlReferenceMismatch),
+        }
     }
 
     pub(crate) fn current_traversal_manifest(
@@ -5036,5 +5093,386 @@ mod tests {
             .resolve_vector_maps(&provider, None)
             .unwrap_err();
         assert_eq!(error, ControlResolutionError::CallbackBehaviorUnavailable);
+    }
+}
+
+// Insert in effect_control.rs after ControlResolutionTransaction::comparison_projection_entry_bytes.
+// Test-only borrowed view; callers meter the worst-case arena lookup before invoking.
+#[cfg(test)]
+fn comparison_equal_path(
+    a: &[u16],
+    b: &[u16],
+    m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+) -> crate::compiler::effect_resolution::operational_comparison::Result<bool> {
+    use crate::compiler::effect_resolution::operational_comparison::Resource;
+    m.read::<usize>()?;
+    m.read::<usize>()?;
+    let amount = a
+        .len()
+        .checked_add(b.len())
+        .and_then(|n| n.checked_mul(std::mem::size_of::<u16>()))
+        .ok_or(crate::compiler::effect_resolution::operational_comparison::Error::Overflow)?;
+    m.charge(Resource::SourceBytes, amount)?;
+    m.charge(Resource::ComparedBytes, amount)?;
+    Ok(a == b)
+}
+
+#[cfg(test)]
+fn comparison_equal_occurrence(
+    a: &OperationalOccurrenceKey,
+    b: &OperationalOccurrenceKey,
+    m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+) -> crate::compiler::effect_resolution::operational_comparison::Result<bool> {
+    use crate::compiler::effect_resolution::operational_comparison::Resource;
+    m.read::<OperationalOccurrenceKey>()?;
+    m.read::<OperationalOccurrenceKey>()?;
+    m.charge(Resource::ComparedBytes, 2 * std::mem::size_of::<DefId>())?;
+    let same_owner = a.owner_definition == b.owner_definition;
+    let same_path = comparison_equal_path(&a.structural_path, &b.structural_path, m)?;
+    Ok(same_owner && same_path)
+}
+
+#[cfg(test)]
+fn comparison_equal_coordinate(
+    a: &ResolvedControlCoordinate,
+    b: &ResolvedControlCoordinate,
+    m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+) -> crate::compiler::effect_resolution::operational_comparison::Result<bool> {
+    use crate::compiler::effect_resolution::operational_comparison::Resource;
+    let same_occurrence = comparison_equal_occurrence(&a.occurrence, &b.occurrence, m)?;
+    m.charge(
+        Resource::ComparedBytes,
+        2 * (std::mem::size_of::<MonoCatId>()
+            + std::mem::size_of::<ResolvedControlKind>()
+            + std::mem::size_of::<PreparedControlSite>()),
+    )?;
+    Ok(same_occurrence
+        && a.node == b.node
+        && a.kind == b.kind
+        && a.prepared_site == b.prepared_site)
+}
+
+#[cfg(test)]
+fn comparison_equal_region(
+    a: &StructuralRegionIdentity,
+    b: &StructuralRegionIdentity,
+    m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+) -> crate::compiler::effect_resolution::operational_comparison::Result<bool> {
+    use crate::compiler::effect_resolution::operational_comparison::Resource;
+    let same_occurrence = comparison_equal_occurrence(&a.occurrence, &b.occurrence, m)?;
+    m.charge(
+        Resource::ComparedBytes,
+        2 * std::mem::size_of::<crate::compiler::effect_structure::StructuralRegionKind>(),
+    )?;
+    Ok(same_occurrence && a.kind == b.kind)
+}
+
+#[cfg(test)]
+fn comparison_equal_outcome(
+    a: &crate::compiler::effect_structure::TraversalOutcomeIdentity,
+    region: &StructuralRegionIdentity,
+    expected: crate::compiler::effect_structure::TraversalOutcomeKind,
+    m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+) -> crate::compiler::effect_resolution::operational_comparison::Result<bool> {
+    use crate::compiler::effect_resolution::operational_comparison::Resource;
+    let same_region = comparison_equal_region(&a.region, region, m)?;
+    m.charge(
+        Resource::ComparedBytes,
+        2 * std::mem::size_of::<crate::compiler::effect_structure::TraversalOutcomeKind>(),
+    )?;
+    Ok(same_region && a.outcome == expected)
+}
+
+#[cfg(test)]
+pub(crate) struct ComparisonTraversalBinding<'a> {
+    pub(crate) callback_component_path: &'a [u16],
+    pub(crate) protocol: &'a TopologyBoundProtocolRef,
+    pub(crate) candidates: Option<&'a [ResolvedTraversalCandidateArm]>,
+}
+
+#[cfg(test)]
+pub(crate) enum ComparisonControlBody<'a> {
+    Option {
+        occurrence: &'a OperationalOccurrenceKey,
+        binding: ComparisonTraversalBinding<'a>,
+        some_invocations: u8,
+    },
+    Vector {
+        occurrence: &'a OperationalOccurrenceKey,
+        binding: ComparisonTraversalBinding<'a>,
+        rule: projection::VectorRule,
+    },
+    Iterate {
+        occurrence: &'a OperationalOccurrenceKey,
+        step_occurrence: &'a OperationalOccurrenceKey,
+        relative_step_path: &'a [u16],
+        step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
+        capture_components: u16,
+        capture_authority: &'a [SemanticObjectId],
+        state_components: &'a [SemanticObjectId],
+        state_authority: SemanticObjectId,
+        result_authority: SemanticObjectId,
+    },
+}
+
+#[cfg(test)]
+fn comparison_binding<'a>(
+    arena: &'a ResolvedControlArena,
+    coordinate: &ResolvedControlCoordinate,
+    id: ResolvedTraversalCallbackBindingId,
+    m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+) -> crate::compiler::effect_resolution::operational_comparison::Result<
+    ComparisonTraversalBinding<'a>,
+> {
+    use crate::compiler::effect_resolution::operational_comparison::{Error, Resource};
+    m.charge(Resource::Lookups, 1)?;
+    m.read::<ResolvedTraversalCallbackBinding>()?;
+    let binding = arena
+        .bindings
+        .get(id)
+        .ok_or(Error::Missing("V4 control callback binding"))?;
+    let same_coordinate = comparison_equal_coordinate(&binding.coordinate, coordinate, m)?;
+    m.charge(
+        Resource::ComparedBytes,
+        2 * std::mem::size_of::<TraversalBindingScope>(),
+    )?;
+    if !same_coordinate || binding.scope != TraversalBindingScope::PerDynamicTraversalEntry {
+        return Err(Error::DifferentUniverse("V4 control callback binding"));
+    }
+    let candidates = match &binding.disposition {
+        ResolvedTraversalCallbackDisposition::Closed(arms) => Some(arms.as_ref()),
+        ResolvedTraversalCallbackDisposition::OpenExplicit { .. }
+        | ResolvedTraversalCallbackDisposition::MaximalUnknown { .. } => None,
+    };
+    Ok(ComparisonTraversalBinding {
+        callback_component_path: &binding.callback_component_path,
+        protocol: &binding.protocol,
+        candidates,
+    })
+}
+
+#[cfg(test)]
+impl ControlResolutionTransaction {
+    pub(crate) fn comparison_equation_entry_bytes(&self) -> usize {
+        std::mem::size_of::<ControlEquationReservation>()
+    }
+
+    pub(crate) fn comparison_binding_entry_bytes(&self) -> usize {
+        std::mem::size_of::<ResolvedTraversalCallbackBinding>()
+    }
+
+    pub(crate) fn comparison_binding_count(&self) -> usize {
+        self.arena.bindings.len()
+    }
+
+    pub(crate) fn comparison_control_body_borrowed(
+        &self,
+        equation: ResolvedControlEquationId,
+        m: &mut crate::compiler::effect_resolution::operational_comparison::Meter,
+    ) -> crate::compiler::effect_resolution::operational_comparison::Result<ComparisonControlBody<'_>>
+    {
+        use crate::compiler::effect_resolution::operational_comparison::{Error, Resource};
+        m.read::<ControlEquationReservation>()?;
+        let reservation = self
+            .arena
+            .equations
+            .get(equation)
+            .ok_or(Error::Missing("V4 control equation reservation"))?;
+        let body = reservation
+            .body
+            .as_ref()
+            .ok_or(Error::Missing("V4 control equation body"))?;
+        match body {
+            ResolvedControlEquation::OptionMap(value) => {
+                m.read::<ResolvedOptionTraversal>()?;
+                let same_coordinate =
+                    comparison_equal_coordinate(&value.coordinate, &reservation.coordinate, m)?;
+                let same_region_occurrence = comparison_equal_occurrence(
+                    &value.region.occurrence,
+                    &value.coordinate.occurrence,
+                    m,
+                )?;
+                m.charge(
+                    Resource::ComparedBytes,
+                    2 * (std::mem::size_of::<ControlRecurrenceKind>()
+                        + std::mem::size_of::<
+                            crate::compiler::effect_structure::StructuralRegionKind,
+                        >()
+                        + 2 * std::mem::size_of::<OperationalArmIdentity>()),
+                )?;
+                if !same_coordinate
+                    || value.recurrence != ControlRecurrenceKind::FiniteCarrierTraversal
+                    || !same_region_occurrence
+                    || value.region.kind
+                        != crate::compiler::effect_structure::StructuralRegionKind::OptionTraversal
+                    || value.none_arm != OperationalArmIdentity::OptionNone
+                    || value.some_arm != OperationalArmIdentity::OptionSome
+                {
+                    return Err(Error::DifferentUniverse("V4 Option control equation"));
+                }
+                Ok(ComparisonControlBody::Option {
+                    occurrence: &value.coordinate.occurrence,
+                    binding: comparison_binding(
+                        &self.arena,
+                        &reservation.coordinate,
+                        value.callback,
+                        m,
+                    )?,
+                    some_invocations: value.some_callback_invocations,
+                })
+            }
+            ResolvedControlEquation::VectorMap(value) => {
+                use crate::compiler::effect_structure::TraversalOutcomeKind;
+                m.read::<ResolvedVectorTraversalRecurrence>()?;
+                let same_coordinate =
+                    comparison_equal_coordinate(&value.coordinate, &reservation.coordinate, m)?;
+                let same_region_occurrence = comparison_equal_occurrence(
+                    &value.region.occurrence,
+                    &value.coordinate.occurrence,
+                    m,
+                )?;
+                let allocation_failure = comparison_equal_outcome(
+                    &value.allocation_failure,
+                    &value.region,
+                    TraversalOutcomeKind::AllocationFailure,
+                    m,
+                )?;
+                let allocation_success = comparison_equal_outcome(
+                    &value.allocation_success,
+                    &value.region,
+                    TraversalOutcomeKind::AllocationSuccess,
+                    m,
+                )?;
+                let callback_failure = comparison_equal_outcome(
+                    &value.callback_failure,
+                    &value.region,
+                    TraversalOutcomeKind::CallbackFailure,
+                    m,
+                )?;
+                let callback_success = comparison_equal_outcome(
+                    &value.callback_success,
+                    &value.region,
+                    TraversalOutcomeKind::CallbackSuccess,
+                    m,
+                )?;
+                let success_outcome = comparison_equal_outcome(
+                    &value.callback_invocation.on_success.outcome,
+                    &value.region,
+                    TraversalOutcomeKind::CallbackSuccess,
+                    m,
+                )?;
+                let recoverable_outcome = comparison_equal_outcome(
+                    &value.callback_invocation.on_recoverable_failure.outcome,
+                    &value.region,
+                    TraversalOutcomeKind::CallbackFailure,
+                    m,
+                )?;
+                m.charge(
+                    Resource::ComparedBytes,
+                    2 * (std::mem::size_of::<ControlRecurrenceKind>()
+                        + std::mem::size_of::<
+                            crate::compiler::effect_structure::StructuralRegionKind,
+                        >()
+                        + std::mem::size_of::<CallbackCardinality>()
+                        + 2 * std::mem::size_of::<ResolvedTraversalCallbackBindingId>()
+                        + std::mem::size_of::<ResolvedControlEquationId>()),
+                )?;
+                if !same_coordinate
+                    || value.recurrence != ControlRecurrenceKind::FiniteCarrierTraversal
+                    || !same_region_occurrence
+                    || value.region.kind
+                        != crate::compiler::effect_structure::StructuralRegionKind::VectorTraversal
+                    || value.callback_cardinality != CallbackCardinality::RepeatZeroOrMore
+                    || !allocation_failure
+                    || !allocation_success
+                    || !callback_failure
+                    || !callback_success
+                    || value.callback_invocation.binding != value.callback
+                    || !success_outcome
+                    || value.callback_invocation.on_success.recurrence_backedge != equation
+                    || !recoverable_outcome
+                {
+                    return Err(Error::DifferentUniverse("V4 Vector control equation"));
+                }
+                Ok(ComparisonControlBody::Vector {
+                    occurrence: &value.coordinate.occurrence,
+                    binding: comparison_binding(
+                        &self.arena,
+                        &reservation.coordinate,
+                        value.callback,
+                        m,
+                    )?,
+                    rule: projection::VectorRule {
+                        allocation_attempts: value.intrinsic.allocation_attempts,
+                        allocation_failure_cases: value.intrinsic.allocation_failure_cases,
+                        status_partial_contributions: value.intrinsic.status_partial_contributions,
+                        exhausted_publication: value.exhausted_publication,
+                        recoverable_rollback: value
+                            .callback_invocation
+                            .on_recoverable_failure
+                            .rollback,
+                        recoverable_publication: value
+                            .callback_invocation
+                            .on_recoverable_failure
+                            .publication,
+                        nonreturn_rollback: value.callback_invocation.on_nonreturn.rollback,
+                        nonreturn_publication: value.callback_invocation.on_nonreturn.publication,
+                    },
+                })
+            }
+            ResolvedControlEquation::Iterate(value) => {
+                m.read::<ResolvedIterateRecurrence>()?;
+                let same_coordinate =
+                    comparison_equal_coordinate(&value.coordinate, &reservation.coordinate, m)?;
+                m.charge(
+                    Resource::ComparedBytes,
+                    2 * (std::mem::size_of::<ControlRecurrenceKind>()
+                        + std::mem::size_of::<ResolvedControlEquationId>()
+                        + 2 * std::mem::size_of::<SemanticObjectId>()
+                        + std::mem::size_of::<DefId>()),
+                )?;
+                let same_scalar = value.recurrence
+                    == ControlRecurrenceKind::PotentiallyUnboundedStateRecurrence
+                    && value.recurrence_backedge == equation
+                    && value.result_authority == value.left_exit_authority
+                    && value.state_authority == value.right_continue_authority
+                    && value.step_occurrence.owner_definition
+                        == value.coordinate.occurrence.owner_definition;
+                m.read::<usize>()?;
+                m.read::<usize>()?;
+                m.charge(Resource::ComparedBytes, 3 * std::mem::size_of::<usize>())?;
+                let expected_len = usize::from(value.capture_components);
+                let valid_lengths = value.capture_authority.len() == expected_len
+                    && !value.state_components.is_empty();
+                m.read::<usize>()?;
+                m.read::<usize>()?;
+                let step_path = value.step_occurrence.structural_path.as_ref();
+                let control_path = value.coordinate.occurrence.structural_path.as_ref();
+                let relative = value.relative_step_path.as_ref();
+                let path_bytes = step_path
+                    .len()
+                    .checked_add(control_path.len())
+                    .and_then(|n| n.checked_add(relative.len()))
+                    .and_then(|n| n.checked_mul(std::mem::size_of::<u16>()))
+                    .ok_or(Error::Overflow)?;
+                m.charge(Resource::SourceBytes, path_bytes)?;
+                m.charge(Resource::ComparedBytes, path_bytes)?;
+                let valid_path = step_path.strip_prefix(control_path) == Some(relative);
+                if !same_coordinate || !same_scalar || !valid_lengths || !valid_path {
+                    return Err(Error::DifferentUniverse("V4 Iterate control equation"));
+                }
+                Ok(ComparisonControlBody::Iterate {
+                    occurrence: &value.coordinate.occurrence,
+                    step_occurrence: &value.step_occurrence,
+                    relative_step_path: &value.relative_step_path,
+                    step_expression: value.step_expression,
+                    capture_components: value.capture_components,
+                    capture_authority: &value.capture_authority,
+                    state_components: &value.state_components,
+                    state_authority: value.state_authority,
+                    result_authority: value.result_authority,
+                })
+            }
+        }
     }
 }

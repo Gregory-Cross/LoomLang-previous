@@ -5,6 +5,32 @@
 //! compiler typestate.
 
 use super::*;
+pub(crate) use crate::compiler::effect_resolution::publication_rules::Resource as EffectAuditFinalizationResource;
+use crate::compiler::effect_resolution::publication_rules::{
+    self, Binding, Budgets as EffectAuditFinalizationBudgets, DomainForm, Header, ManifestSection,
+    ManifestSource, ProgramSource, Sink, WHOLE_EA4_AGGREGATE_LIMIT, WholeTotalError,
+};
+
+struct VecSink<'a> {
+    bytes: &'a mut Vec<u8>,
+}
+impl Sink for VecSink<'_> {
+    type Error = EffectAuditFinalizationError;
+    fn raw(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn length(&mut self, n: usize) -> Result<(), Self::Error> {
+        put_c_len(self.bytes, n)
+    }
+}
+fn legacy_header(domain: &'static [u8]) -> Header<'static> {
+    Header {
+        domain,
+        version: EA4C_VERSION,
+        form: DomainForm::Framed,
+    }
+}
 
 const FINAL_RECORD_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.final-record";
 const EVIDENCE_MANIFEST_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.evidence-manifest";
@@ -12,7 +38,6 @@ const DEFINITION_BINDING_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.definition-bi
 const PROGRAM_IDENTITY_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.program-identity";
 const READINESS_DOMAIN: &[u8] = b"loom.effect-audit.ea4-c.readiness";
 const EA4C_VERSION: u16 = 1;
-const WHOLE_EA4_AGGREGATE_LIMIT: usize = 268_435_456;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EffectAuditUnsupportedOrigin {
@@ -38,90 +63,6 @@ impl EffectAuditUnsupportedOrigin {
             }
             OperationalBoundClaimOriginKind::ExplicitAdmission => Self::ExplicitAdmission,
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum EffectAuditFinalizationResource {
-    OriginProofRecords,
-    AdmissionProofRecords,
-    FinalRecords,
-    FinalRecordCanonicalBytes,
-    EvidenceManifestCanonicalBytes,
-    DefinitionBehaviorBindings,
-    ProgramIdentityCanonicalBytes,
-    ReadinessReconstructionWork,
-    IndependentReconstructionWork,
-    AggregateWork,
-    WholeEa4AggregateWork,
-}
-
-impl EffectAuditFinalizationResource {
-    const ALL: [Self; 11] = [
-        Self::OriginProofRecords,
-        Self::AdmissionProofRecords,
-        Self::FinalRecords,
-        Self::FinalRecordCanonicalBytes,
-        Self::EvidenceManifestCanonicalBytes,
-        Self::DefinitionBehaviorBindings,
-        Self::ProgramIdentityCanonicalBytes,
-        Self::ReadinessReconstructionWork,
-        Self::IndependentReconstructionWork,
-        Self::AggregateWork,
-        Self::WholeEa4AggregateWork,
-    ];
-
-    fn index(self) -> usize {
-        match self {
-            Self::OriginProofRecords => 0,
-            Self::AdmissionProofRecords => 1,
-            Self::FinalRecords => 2,
-            Self::FinalRecordCanonicalBytes => 3,
-            Self::EvidenceManifestCanonicalBytes => 4,
-            Self::DefinitionBehaviorBindings => 5,
-            Self::ProgramIdentityCanonicalBytes => 6,
-            Self::ReadinessReconstructionWork => 7,
-            Self::IndependentReconstructionWork => 8,
-            Self::AggregateWork => 9,
-            Self::WholeEa4AggregateWork => 10,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct EffectAuditFinalizationBudgets {
-    limits: [usize; 11],
-}
-
-impl Default for EffectAuditFinalizationBudgets {
-    fn default() -> Self {
-        Self {
-            limits: [
-                262_144,
-                262_144,
-                262_144,
-                128 * 1024 * 1024,
-                128 * 1024 * 1024,
-                262_144,
-                128 * 1024 * 1024,
-                8_388_608,
-                8_388_608,
-                268_435_456,
-                WHOLE_EA4_AGGREGATE_LIMIT,
-            ],
-        }
-    }
-}
-
-impl EffectAuditFinalizationBudgets {
-    fn limit(self, resource: EffectAuditFinalizationResource) -> usize {
-        self.limits[resource.index()]
-    }
-
-    #[cfg(test)]
-    fn with_limit(mut self, resource: EffectAuditFinalizationResource, limit: usize) -> Self {
-        self.limits[resource.index()] = limit;
-        self
     }
 }
 
@@ -672,88 +613,111 @@ fn construct_final_record(
     })
 }
 
+struct LegacyManifestSource<'a> {
+    completed: &'a EffectAuditBehaviorCompletionSession,
+    final_records: &'a EffectAuditFinalRecordTable,
+}
+impl ManifestSource for LegacyManifestSource<'_> {
+    type Error = EffectAuditFinalizationError;
+    fn authority_count(&self) -> Result<usize, Self::Error> {
+        Ok(6)
+    }
+    fn authority(&self, index: usize) -> Result<&[u8], Self::Error> {
+        let ea3e = &self.completed.ea4a.ea3e;
+        Ok(match index {
+            0 => ea3e
+                .propagation
+                .base
+                .source_binding
+                .identity
+                .canonical_bytes(),
+            1 => ea3e.propagation.profile.canonical_bytes.as_ref(),
+            2 => ea3e.readiness.canonical_bytes.as_ref(),
+            3 => ea3e.bound_declarations.bounds_authority_bytes.as_ref(),
+            4 => self.completed.ea4a.origin_registry.canonical_bytes.as_ref(),
+            5 => self.completed.behavior_schema.canonical_bytes.as_ref(),
+            _ => return Err(EffectAuditFinalizationError::EvidenceManifestMismatch),
+        })
+    }
+    fn count(&self, section: ManifestSection) -> Result<usize, Self::Error> {
+        let inventory = &self.completed.ea4a.disposition_inventory;
+        Ok(match section {
+            ManifestSection::Dispositions => inventory.dispositions.len(),
+            ManifestSection::FinalRecords => self.final_records.records.len(),
+            ManifestSection::MaximalUnknown => inventory.maximal_unknown.len(),
+            ManifestSection::UnusedDeclarations => inventory.unused_declarations.len(),
+            ManifestSection::Components => self.completed.components.records.len(),
+            ManifestSection::Behaviors => self.completed.behavior_identities.records.len(),
+        })
+    }
+    fn item(&self, section: ManifestSection, index: usize) -> Result<&[u8], Self::Error> {
+        let inventory = &self.completed.ea4a.disposition_inventory;
+        let missing = EffectAuditFinalizationError::EvidenceManifestMismatch;
+        match section {
+            ManifestSection::Dispositions => inventory
+                .dispositions
+                .get(index)
+                .map(|r| r.canonical_bytes.as_ref())
+                .ok_or(missing),
+            ManifestSection::FinalRecords => self
+                .final_records
+                .records
+                .get(index)
+                .map(|r| r.canonical_bytes.as_ref())
+                .ok_or(missing),
+            ManifestSection::MaximalUnknown => inventory
+                .maximal_unknown
+                .get(index)
+                .map(|r| r.canonical_bytes.as_ref())
+                .ok_or(missing),
+            ManifestSection::UnusedDeclarations => {
+                let id = *inventory.unused_declarations.get(index).ok_or(missing)?;
+                Ok(exactly_one_declaration(&self.completed.ea4a.ea3e, id)?
+                    .canonical_bytes
+                    .as_ref())
+            }
+            ManifestSection::Components => self
+                .completed
+                .components
+                .records
+                .get(index)
+                .map(|r| r.identity.canonical_bytes.as_ref())
+                .ok_or(missing),
+            ManifestSection::Behaviors => self
+                .completed
+                .behavior_identities
+                .records
+                .get(index)
+                .map(|r| r.canonical_bytes.as_ref())
+                .ok_or(missing),
+        }
+    }
+    fn proof_count(&self, index: usize) -> Result<usize, Self::Error> {
+        let ea3e = &self.completed.ea4a.ea3e;
+        Ok(match index {
+            0 => ea3e.propagation.witnesses.records.len(),
+            1 => ea3e.propagation.proofs.len(),
+            2 | 3 => 0,
+            _ => return Err(EffectAuditFinalizationError::EvidenceManifestMismatch),
+        })
+    }
+}
+
 fn construct_evidence_manifest(
     completed: &EffectAuditBehaviorCompletionSession,
     final_records: &EffectAuditFinalRecordTable,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditEvidenceManifestIdentity, EffectAuditFinalizationError> {
-    let ea3e = &completed.ea4a.ea3e;
+    let source = LegacyManifestSource {
+        completed,
+        final_records,
+    };
     let mut bytes = Vec::new();
-    put_c_bytes(&mut bytes, EVIDENCE_MANIFEST_DOMAIN)?;
-    bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
-    put_c_bytes(
-        &mut bytes,
-        ea3e.propagation
-            .base
-            .source_binding
-            .identity
-            .canonical_bytes(),
+    publication_rules::encode_manifest(
+        &mut VecSink { bytes: &mut bytes },
+        legacy_header(EVIDENCE_MANIFEST_DOMAIN),
+        &source,
     )?;
-    put_c_bytes(&mut bytes, &ea3e.propagation.profile.canonical_bytes)?;
-    put_c_bytes(&mut bytes, &ea3e.readiness.canonical_bytes)?;
-    put_c_bytes(&mut bytes, &ea3e.bound_declarations.bounds_authority_bytes)?;
-    put_c_bytes(&mut bytes, &completed.ea4a.origin_registry.canonical_bytes)?;
-    put_c_bytes(&mut bytes, &completed.behavior_schema.canonical_bytes)?;
-
-    put_c_len(
-        &mut bytes,
-        completed.ea4a.disposition_inventory.dispositions.len(),
-    )?;
-    for disposition in completed.ea4a.disposition_inventory.dispositions.iter() {
-        put_c_bytes(&mut bytes, &disposition.canonical_bytes)?;
-    }
-    put_c_len(&mut bytes, final_records.records.len())?;
-    for record in final_records.records.iter() {
-        put_c_bytes(&mut bytes, &record.canonical_bytes)?;
-    }
-    put_c_len(
-        &mut bytes,
-        completed.ea4a.disposition_inventory.maximal_unknown.len(),
-    )?;
-    for record in completed.ea4a.disposition_inventory.maximal_unknown.iter() {
-        put_c_bytes(&mut bytes, &record.canonical_bytes)?;
-    }
-    put_c_len(
-        &mut bytes,
-        completed
-            .ea4a
-            .disposition_inventory
-            .unused_declarations
-            .len(),
-    )?;
-    for declaration in completed
-        .ea4a
-        .disposition_inventory
-        .unused_declarations
-        .iter()
-    {
-        put_c_bytes(
-            &mut bytes,
-            &exactly_one_declaration(ea3e, *declaration)?.canonical_bytes,
-        )?;
-    }
-    put_c_len(&mut bytes, completed.components.records.len())?;
-    for component in completed.components.records.iter() {
-        put_c_bytes(&mut bytes, &component.identity.canonical_bytes)?;
-    }
-    put_c_len(&mut bytes, completed.behavior_identities.records.len())?;
-    for behavior in completed.behavior_identities.records.iter() {
-        put_c_bytes(&mut bytes, &behavior.canonical_bytes)?;
-    }
-    // Current production profile deliberately has no source witness, selected
-    // endpoint proof, origin proof, admission proof, or conformance discharge.
-    for count in [
-        ea3e.propagation.witnesses.records.len(),
-        ea3e.propagation.proofs.len(),
-        0usize,
-        0usize,
-    ] {
-        bytes.extend_from_slice(
-            &u64::try_from(count)
-                .map_err(|_| EffectAuditFinalizationError::CanonicalEncodingOverflow)?
-                .to_le_bytes(),
-        );
-    }
     meter.charge(
         EffectAuditFinalizationResource::EvidenceManifestCanonicalBytes,
         bytes.len(),
@@ -771,14 +735,15 @@ fn construct_definition_bindings(
     let mut records = Vec::with_capacity(completed.definition_summaries.records.len());
     for summary in completed.definition_summaries.records.iter() {
         let mut bytes = Vec::new();
-        put_c_bytes(&mut bytes, DEFINITION_BINDING_DOMAIN)?;
-        bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
-        put_c_bytes(&mut bytes, summary.definition.canonical_bytes())?;
-        put_c_bytes(&mut bytes, &summary.component.canonical_bytes)?;
-        bytes.extend_from_slice(&summary.component_entry_ordinal.to_le_bytes());
-        put_c_bytes(
-            &mut bytes,
-            &summary.completed_behavior_identity.canonical_bytes,
+        publication_rules::encode_binding(
+            &mut VecSink { bytes: &mut bytes },
+            legacy_header(DEFINITION_BINDING_DOMAIN),
+            Binding {
+                definition: summary.definition.canonical_bytes(),
+                component: &summary.component.canonical_bytes,
+                entry: summary.component_entry_ordinal,
+                behavior: &summary.completed_behavior_identity.canonical_bytes,
+            },
         )?;
         meter.charge(
             EffectAuditFinalizationResource::DefinitionBehaviorBindings,
@@ -837,6 +802,64 @@ fn canonical_component_inventory(
     Ok(components)
 }
 
+struct LegacyProgramSource<'a> {
+    completed: &'a EffectAuditBehaviorCompletionSession,
+    components: &'a [Box<[u8]>],
+    bindings: &'a DefinitionBehaviorBindings,
+    evidence: &'a EffectAuditEvidenceManifestIdentity,
+}
+impl ProgramSource for LegacyProgramSource<'_> {
+    type Error = EffectAuditFinalizationError;
+    fn authority_count(&self) -> Result<usize, Self::Error> {
+        Ok(3)
+    }
+    fn authority(&self, index: usize) -> Result<&[u8], Self::Error> {
+        Ok(match index {
+            0 => self
+                .completed
+                .ea4a
+                .ea3e
+                .propagation
+                .base
+                .source_binding
+                .identity
+                .canonical_bytes(),
+            1 => self
+                .completed
+                .ea4a
+                .ea3e
+                .propagation
+                .profile
+                .canonical_bytes
+                .as_ref(),
+            2 => self.completed.behavior_schema.canonical_bytes.as_ref(),
+            _ => return Err(EffectAuditFinalizationError::ProgramIdentityMismatch),
+        })
+    }
+    fn component_count(&self) -> Result<usize, Self::Error> {
+        Ok(self.components.len())
+    }
+    fn component(&self, index: usize) -> Result<&[u8], Self::Error> {
+        self.components
+            .get(index)
+            .map(|x| x.as_ref())
+            .ok_or(EffectAuditFinalizationError::ProgramIdentityMismatch)
+    }
+    fn binding_count(&self) -> Result<usize, Self::Error> {
+        Ok(self.bindings.records.len())
+    }
+    fn binding(&self, index: usize) -> Result<&[u8], Self::Error> {
+        self.bindings
+            .records
+            .get(index)
+            .map(|x| x.canonical_bytes.as_ref())
+            .ok_or(EffectAuditFinalizationError::ProgramIdentityMismatch)
+    }
+    fn evidence(&self) -> Result<&[u8], Self::Error> {
+        Ok(&self.evidence.canonical_bytes)
+    }
+}
+
 fn construct_program_identity_from_inventory(
     completed: &EffectAuditBehaviorCompletionSession,
     component_inventory: &[Box<[u8]>],
@@ -844,39 +867,23 @@ fn construct_program_identity_from_inventory(
     evidence: &EffectAuditEvidenceManifestIdentity,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditedProgramIdentity, EffectAuditFinalizationError> {
-    let mut bytes = Vec::new();
-    put_c_bytes(&mut bytes, PROGRAM_IDENTITY_DOMAIN)?;
-    bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
-    put_c_bytes(
-        &mut bytes,
-        completed
-            .ea4a
-            .ea3e
-            .propagation
-            .base
-            .source_binding
-            .identity
-            .canonical_bytes(),
-    )?;
-    put_c_bytes(
-        &mut bytes,
-        &completed.ea4a.ea3e.propagation.profile.canonical_bytes,
-    )?;
-    put_c_bytes(&mut bytes, &completed.behavior_schema.canonical_bytes)?;
     let mut components = component_inventory.to_vec();
     components.sort();
     if components.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(EffectAuditFinalizationError::ProgramIdentityMismatch);
     }
-    put_c_len(&mut bytes, components.len())?;
-    for component in components {
-        put_c_bytes(&mut bytes, &component)?;
-    }
-    put_c_len(&mut bytes, bindings.records.len())?;
-    for binding in bindings.records.iter() {
-        put_c_bytes(&mut bytes, &binding.canonical_bytes)?;
-    }
-    put_c_bytes(&mut bytes, &evidence.canonical_bytes)?;
+    let source = LegacyProgramSource {
+        completed,
+        components: &components,
+        bindings,
+        evidence,
+    };
+    let mut bytes = Vec::new();
+    publication_rules::encode_program(
+        &mut VecSink { bytes: &mut bytes },
+        legacy_header(PROGRAM_IDENTITY_DOMAIN),
+        &source,
+    )?;
     meter.charge(
         EffectAuditFinalizationResource::ProgramIdentityCanonicalBytes,
         bytes.len(),
@@ -1001,23 +1008,22 @@ fn reconstruct_ea4_total_usage_from_stage_work(
     ea4c_stage_work: usize,
     whole_limit: usize,
 ) -> Result<Ea4TotalUsage, EffectAuditFinalizationError> {
-    let b_and_c = ea4b_stage_work.checked_add(ea4c_stage_work).ok_or(
-        EffectAuditFinalizationError::BudgetArithmeticOverflow(
+    let total_ea4_work = publication_rules::checked_whole_total(
+        ea4a_stage_work,
+        ea4b_stage_work,
+        ea4c_stage_work,
+        whole_limit,
+    )
+    .map_err(|error| match error {
+        WholeTotalError::Overflow => EffectAuditFinalizationError::BudgetArithmeticOverflow(
             EffectAuditFinalizationResource::WholeEa4AggregateWork,
         ),
-    )?;
-    let total_ea4_work = ea4a_stage_work.checked_add(b_and_c).ok_or(
-        EffectAuditFinalizationError::BudgetArithmeticOverflow(
-            EffectAuditFinalizationResource::WholeEa4AggregateWork,
-        ),
-    )?;
-    if total_ea4_work > whole_limit {
-        return Err(EffectAuditFinalizationError::BudgetExceeded {
+        WholeTotalError::Exceeded { attempted } => EffectAuditFinalizationError::BudgetExceeded {
             resource: EffectAuditFinalizationResource::WholeEa4AggregateWork,
             budget: whole_limit,
-            attempted: total_ea4_work,
-        });
-    }
+            attempted,
+        },
+    })?;
     Ok(Ea4TotalUsage {
         ea4a_stage_work,
         ea4b_stage_work,
@@ -1176,3 +1182,6 @@ fn fail_after_c(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod comparison;

@@ -722,7 +722,19 @@ fn validate_ea4a_session(session: &EffectAuditFinalizationSession) -> Result<(),
     Ok(())
 }
 
+mod control_failure;
+mod shared_adapter;
+
 fn derive_behavior_core(
+    ea3e: &Ea3eReadyOperationalProgram,
+    meter: &mut Ea4bMeter,
+    injected: Option<Ea4bFailureStage>,
+) -> Result<Ea4bCoreAuthority, Ea4bError> {
+    shared_adapter::derive_behavior_core_shared(ea3e, meter, injected)
+}
+
+#[cfg(test)]
+fn derive_behavior_core_legacy(
     ea3e: &Ea3eReadyOperationalProgram,
     meter: &mut Ea4bMeter,
     injected: Option<Ea4bFailureStage>,
@@ -1053,6 +1065,8 @@ fn reconstruct_vertices(
     injected: Option<Ea4bFailureStage>,
 ) -> Result<Box<[BehaviorVertex]>, Ea4bError> {
     let propagation = &ea3e.propagation;
+    let failures = reconstruct_failure_closure(ea3e, meter, false)?;
+    let control_failures = control_failure::reconstruct(ea3e, meter, false)?;
     let mut vertices = Vec::new();
     for refined in propagation.refined.definitions.iter() {
         let binding = binding_for_local(
@@ -1060,7 +1074,18 @@ fn reconstruct_vertices(
             BehaviorLocalAnchor::Callable(refined.definition),
         )?;
         let summary_bytes = encode_operational_summary_b(&refined.operational)?;
-        validate_may_failure(&refined.operational, &refined.may_failure)?;
+        let fresh = failure_index(
+            &failures,
+            BehaviorLocalAnchor::Callable(refined.definition),
+            meter,
+        )?;
+        meter.charge(
+            Ea4bResource::ReconstructionWork,
+            fresh.known_cases.len() + refined.may_failure.known_cases.len() + 1,
+        )?;
+        if fresh != refined.may_failure {
+            return Err(Ea4bError::MayFailureIndexMismatch);
+        }
         let endpoint_outcome_bytes = endpoint_outcome_for_definition(ea3e, refined.definition)?;
         let completeness = complete_projection(
             ea3e,
@@ -1090,7 +1115,13 @@ fn reconstruct_vertices(
         let binding = binding_for_local(coordinates, BehaviorLocalAnchor::Control(equation))?;
         let projection = super::super::super::control_projection(&propagation.base, equation)
             .map_err(|_| Ea4bError::VertexInventoryMismatch)?;
-        let may_failure = may_failure_from_summary(&projection.summary);
+        let may_failure = failure_index(
+            control_failures
+                .as_ref()
+                .ok_or(Ea4bError::MayFailureIndexMismatch)?,
+            BehaviorLocalAnchor::Control(equation),
+            meter,
+        )?;
         let summary_bytes = encode_operational_summary_b(&projection.summary)?;
         let endpoint_outcome_bytes = endpoint_outcome_for_control(ea3e, equation)?;
         let completeness = complete_projection(
@@ -1272,41 +1303,44 @@ fn failure_tag(failure: RecoverableFailureIdentity) -> u8 {
     }
 }
 
-fn may_failure_from_summary(summary: &OperationalSummary) -> DefinitionMayFailureIndex {
-    let mut known_cases = BTreeSet::new();
-    let mut contains_unknown = false;
-    let mut pending = vec![&summary.failure.ordered_failures];
-    while let Some(current) = pending.pop() {
-        match current {
-            OrderedFailureExpr::Empty => {}
-            OrderedFailureExpr::Case(case) => {
-                known_cases.insert(*case);
-            }
-            OrderedFailureExpr::PrioritizedCases(cases) => {
-                known_cases.extend(cases.iter().copied());
-            }
-            OrderedFailureExpr::Seq(children) | OrderedFailureExpr::Choice(children) => {
-                pending.extend(children.iter().rev());
-            }
-            OrderedFailureExpr::Repeat(child)
-            | OrderedFailureExpr::RecursiveScc { body: child, .. } => pending.push(child),
-            OrderedFailureExpr::UnknownOrdered => contains_unknown = true,
+use super::super::super::failure_closure;
+
+fn failure_error(error: failure_closure::Error<Ea4bError>) -> Ea4bError {
+    match error {
+        failure_closure::Error::Source(_) => Ea4bError::MayFailureIndexMismatch,
+        failure_closure::Error::Work(error) => error,
+        failure_closure::Error::ArithmeticOverflow => {
+            Ea4bError::BudgetArithmeticOverflow(Ea4bResource::ReconstructionWork)
         }
-    }
-    DefinitionMayFailureIndex {
-        known_cases: known_cases.into_iter().collect(),
-        contains_unknown,
     }
 }
 
-fn validate_may_failure(
-    summary: &OperationalSummary,
-    stored: &DefinitionMayFailureIndex,
-) -> Result<(), Ea4bError> {
-    if may_failure_from_summary(summary) != *stored {
-        return Err(Ea4bError::MayFailureIndexMismatch);
-    }
-    Ok(())
+fn reconstruct_failure_closure<'a>(
+    ea3e: &'a Ea3eReadyOperationalProgram,
+    meter: &mut Ea4bMeter,
+    reverse: bool,
+) -> Result<failure_closure::Closure<'a>, Ea4bError> {
+    let p = &ea3e.propagation;
+    failure_closure::reconstruct(&p.base, &p.topology, &p.facts, reverse, &mut |amount| {
+        meter.charge(Ea4bResource::ReconstructionWork, amount)
+    })
+    .map_err(failure_error)
+}
+
+fn failure_index(
+    closure: &failure_closure::Closure<'_>,
+    local: BehaviorLocalAnchor,
+    meter: &mut Ea4bMeter,
+) -> Result<DefinitionMayFailureIndex, Ea4bError> {
+    let anchor = match local {
+        BehaviorLocalAnchor::Callable(definition) => PropagatedLocalAnchor::Definition(definition),
+        BehaviorLocalAnchor::Control(equation) => PropagatedLocalAnchor::ControlEquation(equation),
+    };
+    closure
+        .index(&anchor, &mut |amount| {
+            meter.charge(Ea4bResource::ReconstructionWork, amount)
+        })
+        .map_err(failure_error)
 }
 
 fn complete_projection(
@@ -2013,6 +2047,7 @@ fn encode_semantic_edge(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn decompose_graph(
     coordinates: BehaviorCoordinateMap,
     vertices: Box<[BehaviorVertex]>,
@@ -2204,6 +2239,7 @@ fn decompose_graph(
     })
 }
 
+#[cfg(test)]
 fn component_seed_key(
     component: usize,
     components: &[Vec<usize>],
@@ -2230,6 +2266,7 @@ fn component_seed_key(
     bytes.into_boxed_slice()
 }
 
+#[cfg(test)]
 fn canonicalize_components(
     schema: &CompletedBehaviorSchemaIdentity,
     graph: &CompletedOperationalDependencyGraph,
@@ -2405,6 +2442,7 @@ fn canonicalize_components(
     ))
 }
 
+#[cfg(test)]
 fn internal_reference(
     edge: &CompletedSemanticEdge,
     target_member_ordinal: u32,
@@ -2420,6 +2458,7 @@ fn internal_reference(
     })
 }
 
+#[cfg(test)]
 fn external_reference(
     edge: &CompletedSemanticEdge,
     target_component: &CompletedOperationalComponentIdentity,
@@ -2437,6 +2476,7 @@ fn external_reference(
     })
 }
 
+#[cfg(test)]
 fn open_reference(
     edge: &CompletedSemanticEdge,
     protocol: &CanonicalCallableProtocolIdentity,
@@ -2452,6 +2492,7 @@ fn open_reference(
     })
 }
 
+#[cfg(test)]
 fn encode_reference_prefix(
     bytes: &mut Vec<u8>,
     edge: &CompletedSemanticEdge,
@@ -2472,6 +2513,7 @@ fn encode_reference_prefix(
     put_b_u16_slice(bytes, &edge.callback_component_path)
 }
 
+#[cfg(test)]
 fn encode_reference_internal(
     edge: &CompletedSemanticEdge,
     target_member_ordinal: u32,
@@ -2482,6 +2524,7 @@ fn encode_reference_internal(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn encode_reference_external(
     edge: &CompletedSemanticEdge,
     target_component: &CompletedOperationalComponentIdentity,
@@ -2494,6 +2537,7 @@ fn encode_reference_external(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn encode_reference_open(
     edge: &CompletedSemanticEdge,
     protocol: &CanonicalCallableProtocolIdentity,
@@ -2509,6 +2553,7 @@ fn encode_reference_open(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn direct_manifest(
     records: Vec<CompletedOperationalReference>,
 ) -> Result<CompletedDirectDependencyManifest, Ea4bError> {
@@ -2525,6 +2570,7 @@ fn direct_manifest(
     })
 }
 
+#[cfg(test)]
 fn encode_completed_member(
     ordinal: u32,
     vertex: &BehaviorVertex,
@@ -2552,6 +2598,7 @@ fn encode_completed_member(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn encode_completed_component(
     schema: &CompletedBehaviorSchemaIdentity,
     members: &[CompletedOperationalMember],
@@ -2572,6 +2619,7 @@ fn encode_completed_component(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn component_identity(
     schema: &CompletedBehaviorSchemaIdentity,
     component_bytes: &[u8],
@@ -2587,6 +2635,7 @@ fn component_identity(
     })
 }
 
+#[cfg(test)]
 fn encode_completeness(bytes: &mut Vec<u8>, completeness: CompletedProjectionCompleteness) {
     match completeness {
         CompletedProjectionCompleteness::ExactAcyclic => bytes.push(0x01),
@@ -2600,6 +2649,7 @@ fn encode_completeness(bytes: &mut Vec<u8>, completeness: CompletedProjectionCom
     }
 }
 
+#[cfg(test)]
 fn encode_may_failure(
     bytes: &mut Vec<u8>,
     may_failure: &DefinitionMayFailureIndex,
@@ -2613,6 +2663,7 @@ fn encode_may_failure(
     Ok(())
 }
 
+#[cfg(test)]
 fn reconstruct_definition_summaries(
     graph: &CompletedOperationalDependencyGraph,
     components: &CompletedOperationalComponents,
@@ -2733,6 +2784,7 @@ fn reconstruct_definition_summaries(
     ))
 }
 
+#[cfg(test)]
 fn construct_behavior_identity(
     schema: &CompletedBehaviorSchemaIdentity,
     definition: &CanonicalDefinitionIdentity,
@@ -2761,6 +2813,7 @@ fn construct_behavior_identity(
     })
 }
 
+#[cfg(test)]
 fn encode_definition_summary(
     definition: &CanonicalDefinitionIdentity,
     vertex: &BehaviorVertex,
@@ -2784,6 +2837,7 @@ fn encode_definition_summary(
     Ok(bytes.into_boxed_slice())
 }
 
+#[cfg(test)]
 fn validate_graph_reachability(
     graph: &CompletedOperationalDependencyGraph,
     component_index: &CompletedComponentIndex,
@@ -2830,6 +2884,7 @@ fn validate_graph_reachability(
     Ok(())
 }
 
+#[cfg(test)]
 fn canonicalize_graph_component_ids(
     graph: &mut CompletedOperationalDependencyGraph,
     component_index: &CompletedComponentIndex,
@@ -2977,3 +3032,6 @@ pub(crate) use publication::{
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod root_provenance_tests;

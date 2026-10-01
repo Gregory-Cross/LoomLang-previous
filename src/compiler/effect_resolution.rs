@@ -49,6 +49,16 @@ use std::collections::{BTreeMap, BTreeSet};
 mod effect_endpoint;
 pub(crate) use effect_endpoint::rules as endpoint_rules;
 
+#[allow(dead_code)]
+pub(crate) mod finalization_rules;
+pub(crate) mod publication_rules;
+
+#[allow(dead_code)]
+pub(crate) mod completed_behavior;
+
+#[cfg(test)]
+pub(crate) mod operational_comparison;
+
 // EA-3E publishes this provisional authority for EA-4; no downstream consumer
 // is permitted until that separately reviewed transition exists.
 #[allow(unused_imports)]
@@ -7104,7 +7114,16 @@ mod recursive_tests {
 
     pub(super) fn materialized_ea3d_open_invocation_program()
     -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
+        materialized_ea3d_open_invocation_named(None)
+    }
+
+    pub(super) fn materialized_ea3d_open_invocation_named(
+        name: Option<&str>,
+    ) -> (CallableMaterializedMonoCatProgram, CallableEntrySignatureId) {
         let (mut module, owner, protocol) = open_recursive(None);
+        if let Some(name) = name {
+            module.definitions[owner].name = name.into();
+        }
         module.graph.mark_as_root(module.definitions[owner].root);
         module.exports.push(owner);
         module.entry_point = Some(owner);

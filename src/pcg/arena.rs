@@ -183,6 +183,14 @@ pub struct CatGraph {
     /// entry. This prevents later phases from rediscovering declarations by
     /// display-name lookup.
     pub static_definition_roots: SecondaryMap<CatId, Option<CatId>>,
+    /// Raw source producer associations; none establish checked call authority.
+    pub(crate) source_root_binders: BTreeMap<CatId, BoundId>,
+    pub(crate) source_entries:
+        BTreeMap<CatId, crate::pcg::source_entry::DeclaredSourceEntryV1<CatId, CatId>>,
+    pub(crate) source_entry_references: BTreeMap<CatId, CatId>,
+    pub(crate) source_applications: Vec<crate::pcg::source_entry::SourceApplicationV1<CatId>>,
+    pub(crate) generated_let_bindings: Vec<crate::pcg::source_entry::GeneratedLetBindingV1<CatId>>,
+    pub(crate) source_tail_transfers: Vec<crate::pcg::source_entry::SourceTailTransferV1<CatId>>,
     /// Owner-relative lexical source ordinals for Curry captures. Raw BoundIds
     /// remain diagnostic only and never define canonical callable identity.
     pub capture_source_authorities: BTreeMap<(CatId, BoundId), CaptureSourceAuthority>,
@@ -204,6 +212,12 @@ impl CatGraph {
             parameter_counts: SecondaryMap::new(),
             application_argument_counts: SecondaryMap::new(),
             static_definition_roots: SecondaryMap::new(),
+            source_root_binders: BTreeMap::new(),
+            source_entries: BTreeMap::new(),
+            source_entry_references: BTreeMap::new(),
+            source_applications: Vec::new(),
+            generated_let_bindings: Vec::new(),
+            source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
             roots: Vec::new(),
@@ -221,6 +235,12 @@ impl CatGraph {
             parameter_counts: SecondaryMap::with_capacity(capacity),
             application_argument_counts: SecondaryMap::with_capacity(capacity),
             static_definition_roots: SecondaryMap::with_capacity(capacity),
+            source_root_binders: BTreeMap::new(),
+            source_entries: BTreeMap::new(),
+            source_entry_references: BTreeMap::new(),
+            source_applications: Vec::new(),
+            generated_let_bindings: Vec::new(),
+            source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::with_capacity(capacity),
             roots: Vec::with_capacity(capacity),

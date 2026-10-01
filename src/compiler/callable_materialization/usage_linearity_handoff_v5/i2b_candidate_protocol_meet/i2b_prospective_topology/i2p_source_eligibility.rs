@@ -1610,10 +1610,9 @@ fn i2pa_entry_source_projection_body_handoff_preserves_invocation_input() {
     use crate::compiler::callable_materialization::{CandidateFlowTree, candidate_source_flow};
     use crate::structure_graph::ConcreteStructure;
 
-    // These are local coordinates in the pinned real sources, not stable
-    // owner identities. Both were independently observed at the first Snd
-    // boundary; keeping both makes the closure-body cause explicit.
-    for (case_index, expected_owner, expected_snd) in [(1usize, 4u32, 12u32), (3, 6, 14)] {
+    // Bind the actual generated parameter consumer, without assuming that
+    // unrelated source elaboration leaves arena allocation numbers unchanged.
+    for (case_index, declaration) in [(1usize, "main"), (3, "apply")] {
         let case = &CORPUS[case_index];
         let path = pinned_path(case);
         let source = typed_source(case, path.to_str().unwrap()).unwrap();
@@ -1621,14 +1620,37 @@ fn i2pa_entry_source_projection_body_handoff_preserves_invocation_input() {
         assert_source_context(&module);
         assert!(module.callable_topology.is_none());
 
-        let owner = DefId::from_u32(expected_owner);
+        let roots: Vec<_> = module
+            .definitions
+            .iter()
+            .filter_map(|(id, data)| (data.name == declaration).then_some(id))
+            .collect();
+        assert_eq!(roots.len(), 1);
+        let entry = &module.source_entries[&roots[0]];
+        let owner = entry.stages.last().unwrap().helper;
         let body = module
             .definitions
             .get(owner)
             .expect("pinned generated owner");
         assert_eq!(body.kind, DefinitionKind::Closure);
         assert_eq!(body.user_parameter_count, 1);
-        let snd = MonoCatId::from_u32(expected_snd);
+        let snd = if case_index == 1 {
+            let applications: Vec<_> = module
+                .source_applications
+                .iter()
+                .filter(|a| a.source_owner == entry.source_binder)
+                .collect();
+            assert_eq!(applications.len(), 1);
+            assert_eq!(applications[0].actuals.len(), 2);
+            applications[0].actuals[0]
+        } else {
+            let Some(MonoCatNode::CatEval { arguments, .. }) = module.graph.get_node(body.root)
+            else {
+                panic!("apply's final helper must invoke its actual callable input");
+            };
+            assert_eq!(arguments.len(), 1);
+            arguments[0]
+        };
         assert!(matches!(
             module.graph.get_node(snd),
             Some(MonoCatNode::CatSnd)
@@ -1711,9 +1733,12 @@ fn i2pa_entry_source_projection_body_handoff_preserves_invocation_input() {
             .structural_occurrences()
             .at(owner, snd)
             .expect("pinned Snd occurrence");
+        let expected_path: &[u16] = if case_index == 1 { &[0, 1] } else { &[1] };
         assert!(
-            occurrences.iter().any(|path| path.as_ref() == &[1u16]),
-            "{}: independently observed Snd path [1]",
+            occurrences
+                .iter()
+                .any(|path| path.as_ref() == expected_path),
+            "{}: exact issued application parameter occurrence",
             case.name
         );
         let observer = AuthorityObservationV1::disabled();
@@ -1788,4 +1813,12 @@ fn i2pa_projection_source_component_oracle() {
             case.name
         );
     }
+}
+
+// Borrowed-record controls only: this source still returns sealed Blocked at P.
+pub(super) fn typed_open_for_i3c_record_test() -> SemanticallyTypedMonoCatProgram {
+    let case = &CORPUS[3];
+    assert_eq!(case.name, "make_adder");
+    let path = pinned_path(case);
+    typed_source(case, path.to_str().unwrap()).unwrap()
 }

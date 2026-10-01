@@ -757,8 +757,10 @@ fn i2pa_complete_same_size_profile_mismatch_rejects_at_real_entry() {
     let before = session.source.clone();
     let mut options = Options::default();
     match &mut options.profile {
-        SelectedProfile::Baseline(profile) => profile.direct[0].stable_seed += 1,
-        SelectedProfile::EntryV1(_) => {
+        SelectedProfile::Baseline(profile) | SelectedProfile::InvocationV2Baseline(profile) => {
+            profile.direct[0].stable_seed += 1
+        }
+        SelectedProfile::EntryV1(_) | SelectedProfile::InvocationV2Entry(_) => {
             panic!("same-size profile mismatch control requires the historical baseline")
         }
     }

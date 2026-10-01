@@ -104,10 +104,10 @@ fn prepare(
         drop(bound);
         stage = Stage::Aggregate;
         checkpoint(stage)?;
-        let source_binding = records::v3(&scope, records::SOURCE, |out| {
-            out.framed(candidate.exact_witness.identity.canonical_bytes())?;
-            out.framed(candidate.source_behavior_binding.identity.canonical_bytes())
-        })?;
+        let source_binding = records::source_v4(
+            &scope,
+            candidate.source_behavior_binding.identity.canonical_bytes(),
+        )?;
         let envelope = records::v3(&scope, records::ENVELOPE, |out| {
             out.framed(&source_binding.bytes)?;
             out.framed(&operational.authority.bytes)
@@ -148,10 +148,10 @@ fn prepare(
             &old.behavior.bytes,
             &operational,
         )?;
-        let expected_source = records::v3(&independent, records::SOURCE, |out| {
-            out.framed(candidate.exact_witness.identity.canonical_bytes())?;
-            out.framed(candidate.source_behavior_binding.identity.canonical_bytes())
-        })?;
+        let expected_source = records::source_v4(
+            &independent,
+            candidate.source_behavior_binding.identity.canonical_bytes(),
+        )?;
         let expected_envelope = records::v3(&independent, records::ENVELOPE, |out| {
             out.framed(&expected_source.bytes)?;
             out.framed(&operational.authority.bytes)

@@ -245,8 +245,10 @@ domain-prefixed stable canonical bytes**, not its fingerprint. `seq<T>` is
 `u64(count)` followed by T items. `path` is `seq<u16>`. An optional path is
 `u8(0)` for None or `u8(1) || path` for Some; Some(empty) stays distinct.
 
-Each new identity has canonical bytes `domain || u16(3) || fields`, using its
-own exact domain below. Reuse the I1 canonical identity convention: assemble the
+Each local/aggregate V3 identity has canonical bytes `domain || u16(3) || fields`,
+using its own exact domain below. EI84 selects a source-only V4 successor for S:
+`domain || u16(4) || id(candidate.source_behavior_binding.identity)`.
+Reuse the I1 canonical identity convention: assemble the
 payload `u16(3) || fields`, then add the domain once. Do not feed already
 prefixed bytes back as payload. Existing nested P/D/I1 identities retain their
 own versions and complete bytes. This selects the byte/hash primitives, not a
@@ -257,7 +259,7 @@ new `I1Session` with its own allowances or cloned-byte collision registry.
 | OperationalSccProfileV3 | `LOOM\0EFFECT_AUDIT\0OPERATIONAL_SCC_PROFILE\0V3` |
 | CallableSccBehaviorSliceV3 | `LOOM\0EFFECT_AUDIT\0CALLABLE_SCC_BEHAVIOR_SLICE\0V3` |
 | CanonicalOperationalSccRecordV3 | `LOOM\0EFFECT_AUDIT\0CANONICAL_OPERATIONAL_SCC\0V3` |
-| EffectAuditV5SourceBindingIdentityV3 | `LOOM\0EFFECT_AUDIT\0V5_SOURCE_BINDING\0V3` |
+| EffectAuditV5SourceBindingIdentityV4 | `LOOM\0EFFECT_AUDIT\0V5_SOURCE_BINDING\0V4` |
 | EffectAuditOperationalSccAuthorityV3 | `LOOM\0EFFECT_AUDIT\0OPERATIONAL_SCC_AUTHORITY\0V3` |
 | PrivateI3aSccEnvelopeIdentityV3 | `LOOM\0EFFECT_AUDIT\0PRIVATE_I3A_SCC_ENVELOPE\0V3` |
 
@@ -430,8 +432,20 @@ pointing to a different record. Derive pending counts and reverse notifications
 from the same deduplicated component-pair set, not separately from raw owner
 edges. Preserve all occurrence rows even when owner or component edges collapse.
 
-Source-binding fields are `id(candidate.exact_witness.identity)` followed by
-`id(candidate.source_behavior_binding.identity)`. Envelope fields are `id(source_binding)`
+The EI84 source-binding successor has one field:
+`id(candidate.source_behavior_binding.identity)`. Its complete checked P binding
+already frames the complete X identity. Before building S, entry independently
+checks X against retained source authority and reconstructs P from X and behavior.
+The independent S reconstruction still compares its complete expected domain,
+bytes and digest. X remains retained by the candidate; neither a digest-only link
+nor a valid P seal can replace these checks. Old S3, mixed version/domain bytes,
+duplicate X frames, substituted P and trailing data reject against S4's expected
+encoding. Generic V3 encoding, local operational identities and their rules remain
+unchanged. This is an owner-authorized private source format change after EI84's
+bounded comparison account; native verification and source-review disposition are
+recorded separately in the EI84 audit.
+
+Envelope fields are `id(source_binding)`
 followed by `id(operational_authority)`. No I3 accounting/readiness values enter
 these semantic identities. The containing stage owns the complete candidate
 and its behavior witness once; internal checked references are not duplicate

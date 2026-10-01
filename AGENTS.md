@@ -1,134 +1,110 @@
 # Loom repository guidance
 
-Discover the actual worktree, branch, HEAD, index, and dirty files before acting.
-Never reset to a previously reported commit. Preserve pre-existing changes and
-the real Git index. Do not commit, push, tag, stash, clean, switch branches, or
-advance a compiler phase without applicable user authorization. Existing explicit
-or standing authorization counts; do not ask the user to repeat it.
+## Scope and authority
 
-## Continuation without redundant authorization prompts
+Discover the actual worktree, branch, HEAD, index and dirty files first. Preserve
+existing changes and the real index; never reset to a previously reported commit.
+Commit, push, tag, stash, clean, branch switches, destructive/paid/external actions
+and compiler phase advancement require applicable owner authorization.
 
-Owner preference : reduce conversational approval round trips. Treat
-requests to act, accepted recommendations, and supplied positive reviews with a
-clear next bounded task as instructions to proceed within the applicable scope,
-not invitations to ask another "Do you authorize?" or "Shall I proceed?" question.
-Verify prerequisites, state the next action briefly, and do the work.
+Act on requests, accepted recommendations and positive reviews that clear an
+authorized next task. Existing explicit or standing authorization counts; do not
+ask twice. Routine inspection, testing, preservation, external evidence packaging
+and bounded implementation need no separate permission. Make and report reasonable
+reversible choices. Ask one concrete question only for a material ambiguity,
+authority conflict, missing decision or significant scope/risk change, after
+completing independent authorized work.
 
-Routine inspection, test selection/execution, preservation checks, external
-evidence packaging, and necessary bounded implementation steps within an
-authorized task do not need separate conversational permission. Use reasonable,
-reversible assumptions for minor implementation choices and report them. When a
-review clears the required checkpoint and identifies an unambiguous next task
-within the owner's approved development scope, continue without requiring a
-second yes merely to convert review acceptance into execution permission.
+Preserve exclusions, read-only scope and stop-for-review boundaries. Tests do not
+grant independent acceptance, adoption, conformance, freeze or phase authority;
+new semantic adoption and unresolved policy/design choices need an owner decision.
+Never bypass sandbox, approvals, managed policy, authentication or global settings
+to suppress prompts.
 
-This preference removes redundant confirmation, not substantive authority gates.
-Do not fabricate owner adoption, independent review acceptance, gate completion,
-conformance, or permission for a materially different task. Preserve explicit
-current exclusions and stop-for-review boundaries until their required evidence
-or decision actually exists. A read-only task stays read-only; a pending review
-is not accepted merely because tests passed. New semantic adoption or unresolved
-policy/design choices still need a real owner decision. Git publication,
-destructive actions, paid/external effects, and work outside the authorized scope
-still require applicable authorization, but never ask twice for authorization
-already given and still valid.
+Route semantic authority through the installed target specification, roadmap,
+compiler contracts, conformance evidence and active lane brief using
+`tools/codex/loom_dev.py context` and `loom-architecture`. Filenames, timestamps and
+old assistant reports are not authority. A prior review covers its exact snapshot;
+changed source requires reassessment. Preserve dirty lane briefs and their stops.
 
-Ask one concise question only when a material ambiguity, conflicting authority,
-missing required decision, or significant scope/risk change prevents safe
-progress. First finish any independently useful work already authorized. Name
-the concrete decision needed rather than issuing a generic permission request.
+## Verification and evidence
 
-Do not change or bypass sandbox permissions, tool approval requirements, managed
-policy, authentication, or global configuration to suppress prompts. Those are
-separate from the conversational confirmations governed by this section.
+State scope and verification profile before editing. Use `rust-change-gates` for
+edit, review and read-only freeze-check planning. Owner preference (2026-09-29):
+**targeted verification is the default, including implementation review checkpoints.**
+Skip `cargo test --all-targets` and/or `cargo test --all-features` unless shared
+semantics, production reachability, feature interactions, cross-cutting changes or
+unexplained results warrant that coverage; state why. Neither suite is automatic.
+This instruction overrides older skill, policy and lane default matrices without
+repeated permission.
 
-Current semantic authority is selected from the installed target specification,
-roadmap, compiler contracts, conformance evidence, and the active lane brief—not
-from filename suffixes, timestamps, or old assistant reports. Use
-`tools/codex/loom_dev.py context` and the `loom-architecture` skill for bounded
-authority routing. A citation to an exact previous snapshot remains valid for
-that snapshot; it does not establish a claim about changed current source
-without the necessary reassessment.
+Run relevant owning regressions, meaningful negative/resource controls and
+applicable compile, formatting and preservation checks. Enumerate selected tests;
+missing or zero selections fail. Mark omissions NOT RUN, retain historical
+nonpasses and never transfer old passes to changed source. Compilation is not an
+all-features test. Freeze-check validates evidence; it grants no approval.
 
-Before editing, state the exact task scope and verification profile. Use
-`rust-change-gates` for edit, review, and read-only freeze-check planning. A small
-diff does not reduce a mandatory final matrix. Missing or zero-selected tests are
-failures. Freeze-check is evidence validation only; it never grants approval.
+Searches and inspection inventories identify candidates, not complete closure.
+Resolve exact paths, functions, callers, composite fields, types and precharges
+before closing findings. Post-BoundGraph phases must not rediscover declarations
+by display name. Do not use floating point for foundational exact semantic identity
+or substitute physical representation for semantic authority.
 
-Search results and the inspection inventory are candidate lists, not completeness
-proofs. Resolve exact paths, functions, callers, composite fields, types, and
-precharges before closing a finding. Post-BoundGraph compiler phases must not
-rediscover declarations by display name. Do not introduce floating-point values
-as foundational exact semantic identities or silently substitute physical
-representation for semantic authority.
+Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`:
+`loom-architecture` (authority), `rust-change-gates` (verification),
+`rust-dependency-source` (exact locked/offline sources; no substitution or fetching),
+`loom-adversarial-review` (source/caller/precharge closure), and explicitly
+`loom-review-package` for review artifacts. Packaging grants no approval or freeze.
 
-Use `rust-dependency-source` for exact locked, offline dependency source. Do not
-substitute versions or fetch as a side effect. Use `loom-adversarial-review` for
-source/caller/precharge closure work. Use `loom-review-package` explicitly for
-review artifacts; packages never confer independent approval or freeze authority.
+Keep private source local. Put logs, receipts, scratch repositories and archives
+outside source; do not hide them with `.gitignore`. Alternate-source builds follow
+`docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`.
 
-The active lane brief is repository evidence and may be dirty. Preserve its stop
-rules. Put logs, receipts, scratch repositories, and archives outside the source
-tree. Do not hide them through `.gitignore`. Keep private source local.
-All alternate-source builds use `docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`.
+## Subagents
 
-Repository-local skills:
+Delegate useful independent outcomes; batch related questions and keep trivial
+work local. Avoid duplicated exploration, routine shadow reviewers and heavy test
+matrices. Use `loom-delegate` for dispatch/integration and `loom-worker` for workers.
+Roles in `.codex/agents/` define responsibilities; skills supply methods, never
+permissions. Minimal task cards bind exact inputs, allowed actions/paths, output,
+verification and stops. Source mismatch stops reliance on the assignment.
 
-- `.agents/skills/loom-architecture/SKILL.md`
-- `.agents/skills/rust-change-gates/SKILL.md`
-- `.agents/skills/rust-dependency-source/SKILL.md`
-- `.agents/skills/loom-adversarial-review/SKILL.md`
-- `.agents/skills/loom-review-package/SKILL.md`
+Owner model preferences (override older model guidance): use **GPT-6 models only
+in Codex**; use the Claude choices below in Claude. Select supported pairs explicitly.
 
-## Bounded subagent delegation
+| Model | Task and effort |
+|---|---|
+| `gpt-6.1-sol` | Grunt worker and workhorse coder: choose any of `low`, `medium`, `high`, `xhigh` or `max` to fit the task. Start with `low` for easy extraction/mechanical work; use more effort as implementation, tracing or review complexity warrants. |
+| `gpt-6-astra` | Difficult reasoning, planning, debugging, architecture and proof obligations: `high`, `xhigh`, `max` or `ultra`. Skip `low` and `medium`. |
+| Claude Opus 5.5 | Workhorse: `medium`. |
+| Claude Sonnet | `low` or `medium` only. Prefer lower-effort Opus over higher-effort Sonnet for usage efficiency. |
 
-Delegate independent work when its expected benefit justifies context and
-integration overhead. Keep tiny finishing tasks local; batch related questions
-into one bounded assignment. Do not manufacture subtasks or duplicate work.
+These are owner preferences, not benchmark claims. Higher effort cannot fix missing
+inputs. Never silently substitute an unavailable model or effort.
+Check the current host's supported pairs before dispatch. Report unsupported
+selections explicitly; do not guess model aliases or silently lower effort.
 
-Use `.agents/skills/loom-delegate/SKILL.md` to plan, dispatch and integrate work.
-Roles in `.codex/agents/` define responsibilities; skills define reusable methods;
-the task card binds inputs, actions, output, verification and stopping conditions.
-Workers use `.agents/skills/loom-worker/SKILL.md`. Read only selected skills and
-their relevant dependencies, not every role or procedure. See
-`docs/tooling/LOOM_SUBAGENT_ROLES.md` for composition and model/effort heuristics.
+The primary schedules within host capacity, with **one active repository writer**
+across the team. Only a directly assigned Astra/high-or-higher `loom_coordinator`
+may delegate one level; its children and all other roles are leaves. No repository
+team-size cap overrides host limits. Read-only roles stay read-only; writers use
+exclusive assigned paths/scratch. Do not delegate Git mutation, installation,
+network/MCP, global configuration or escalation. Worker tests require exact
+parent-assigned commands. The primary verifies decisive evidence, preservation,
+gates and owner decisions. Requested settings are not runtime confirmation.
 
-Choose model/effort separately from role: start with Sol/high for routine bounded
-work, xhigh for harder work, and Terra/Luna for easy, readily checked tasks.
-Use Sol/ultra only for a named additional reasoning burden.
-Use Astra/low through high when warranted; above high only for exceptionally
-difficult work with a specific recorded reason. See the role guide for task-fit
-heuristics, not a cross-model ranking. Requested settings do not prove runtime settings.
+Fast mode stays off; Muse/OpenCode remain disabled. Scoring/performance logging
+stays paused (2026-09-15): no grades, attempt/telemetry records, scoring-only audits
+or backfills until explicitly resumed. Preserve historical logs; continue ordinary
+verification, bug reporting and task provenance without weakening acceptance gates.
 
-The primary owns scheduling and may authorize a direct Astra subagent at medium
-or higher effort as `loom_coordinator`: one level of delegation; children are
-leaves. Choose team size by useful independent work and host capacity, without a
-repository count cap. Keep one active repository writer across the team.
-Other roles cannot delegate. Use minimal context
-and source-bound task cards; identity mismatch stops work. No duplicate heavy
-test matrices. Read-only roles stay read-only; writers use only assigned paths
-or scratch outputs. Skills cannot expand permissions.
-Do not delegate Git mutation, installation, network/MCP use, global configuration
-or escalation. Worker tests require exact parent-assigned commands; the primary
-verifies decisive evidence, preservation and applicable gates/owner decisions.
+## Scoped context
 
-Subagent scoring and performance logging are paused by owner direction
-(2026-09-15): no new grades, attempt/telemetry records, scoring-only provenance
-audits or backlog backfills until explicitly resumed. Preserve existing logs.
-Continue ordinary delivery verification, bug reporting and task-relevant
-provenance checks; the pause changes no correctness or acceptance gate.
-
-## Scoped context cache
-
-When a valid prior scoped snapshot is available, start a bounded investigation
-with `tools/codex/loom_dev.py context delta`, then request exact ranges or hunks
-with `context show`. See `docs/tooling/LOOM_CONTEXT_DELTA.md` for the explicit
-external cache directory and commands. No automatic baseline or broad snapshot
-is required when targeted reads would be cheaper.
-
-An unchanged hash is a byte cache hit, not proof that a conclusion, dependency
-closure, or approval remains valid. Inspection receipts record only content
-prepared for display. Reopen unchanged source for concrete dependency, authority,
-missing-context, or adversarial-review reasons. Preserve exact path qualification
-for identically named helpers. Never substitute cache output for mandatory
-verification, source-bound review, independent approval, or freeze gates.
+With a valid scoped snapshot, use `loom_dev.py context delta`, then `context show`
+for exact ranges/hunks; external cache commands are in
+`docs/tooling/LOOM_CONTEXT_DELTA.md`. Prefer targeted reads over unnecessary broad
+snapshots. An unchanged hash proves byte equality, not a conclusion, dependency
+closure or approval. Inspection receipts record content prepared for display only.
+Reopen source for dependency, authority, missing-context or adversarial checks;
+qualify identically named helpers by exact path. Caches replace no verification,
+source review, independent approval or freeze gate.

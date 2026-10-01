@@ -30,6 +30,14 @@ mod source_eligibility;
 #[path = "i2p_dimension_acquisition.rs"]
 mod dimension_acquisition;
 
+#[path = "i2p_source_transport.rs"]
+mod source_transport;
+#[path = "i2p_source_transport_encoding_account.rs"]
+mod source_transport_encoding_account;
+#[path = "i2p_source_transport_encoding_integration.rs"]
+mod source_transport_encoding_integration;
+use source_transport_encoding_integration::*;
+
 #[path = "i2p_capped_arithmetic.rs"]
 mod capped_arithmetic;
 
@@ -263,6 +271,10 @@ struct I2paMeterV1 {
     limits: I2paLimitsV1,
     counters: I2paReadinessCountersV1,
     entry_root_cost: EntryRootCostV1,
+    source_transport_cost: SourceTransportCostV1,
+    source_transport_encoding_census_cost: SourceTransportCostV1,
+    source_transport_peak_census_cost: SourceTransportPeakCensusCostV1,
+    source_transport_peak_plan: Option<SourceTransportPeakPlanV1>,
     #[cfg(test)]
     terminal: Option<Rc<RefCell<Option<I2paReadinessCountersV1>>>>,
     #[cfg(test)]
@@ -284,6 +296,10 @@ impl I2paMeterV1 {
             limits,
             counters: I2paReadinessCountersV1::default(),
             entry_root_cost: EntryRootCostV1::default(),
+            source_transport_cost: SourceTransportCostV1::default(),
+            source_transport_encoding_census_cost: SourceTransportCostV1::default(),
+            source_transport_peak_census_cost: SourceTransportPeakCensusCostV1::default(),
+            source_transport_peak_plan: None,
             #[cfg(test)]
             terminal: None,
             #[cfg(test)]
@@ -648,6 +664,7 @@ impl I2paLiveAuthorityCensusV1 {
 #[derive(Debug)]
 struct ExactCallableTopologyV5SourceWitnessV1 {
     source_identity: EligibleTopologyRootV1,
+    source_transport: Option<Box<[u8]>>,
     identity: ExactSourceWitnessRootV1,
 }
 
@@ -1004,10 +1021,19 @@ fn identity_set_size<T>(
     )
 }
 
-fn exact_source_payload_size(source: &EligibleTopologyRootV1) -> Result<usize, I2paErrorV1> {
+fn exact_source_payload_size(
+    source: &EligibleTopologyRootV1,
+    transport: Option<&[u8]>,
+) -> Result<usize, I2paErrorV1> {
     checked_sum(
         "I2-P-A canonical output bytes",
-        [4, 4, 1, framed_size(source.canonical_bytes())?],
+        [
+            4,
+            4,
+            1,
+            framed_size(source.canonical_bytes())?,
+            transport.map(framed_size).transpose()?.unwrap_or(0),
+        ],
     )
 }
 
@@ -1073,20 +1099,104 @@ fn encode_identity_set<T>(
     Ok(())
 }
 
-fn exact_source_payload(source: &EligibleTopologyRootV1) -> Result<Vec<u8>, I2paErrorV1> {
+fn exact_source_payload(
+    source: &EligibleTopologyRootV1,
+    transport: Option<&[u8]>,
+) -> Result<Vec<u8>, I2paErrorV1> {
     let mut payload = Vec::new();
     payload.extend_from_slice(&selected_p_schema(source.mode()).to_le_bytes());
     payload.extend_from_slice(&SOURCE_TOPOLOGY_SCHEMA.to_le_bytes());
-    payload.push(1);
+    payload.push(if transport.is_some() { 2 } else { 1 });
     append_bytes(&mut payload, source.canonical_bytes())?;
+    if let Some(bytes) = transport {
+        append_bytes(&mut payload, bytes)?;
+    }
     Ok(payload)
 }
 
+fn reconstruct_transport_for_x(
+    module: &MonoCatModule,
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    phase: SourceTransportPeakPhaseV1,
+    meter: &mut I2paMeterV1,
+) -> Result<Option<Box<[u8]>>, I2paErrorV1> {
+    precharge_source_transport_phase(module, eligible, phase, meter)?;
+    let shadow = &eligible.core.predecessor.shadow;
+    let mut observation_failure = None;
+    let result = source_transport::source_transport_projection_observed(
+        module,
+        &shadow.owners,
+        &shadow.relations.constructions,
+        &mut |work, amount| {
+            source_transport_charge(meter, work, amount).map_err(|error| {
+                if observation_failure.is_none() {
+                    observation_failure = Some(error);
+                }
+            })
+        },
+    );
+    #[cfg(test)]
+    match &result {
+        Ok(Some(bytes)) => eprintln!(
+            "EI80_P_TRANSPORT phase={phase:?} result=Present bytes={}",
+            bytes.len(),
+        ),
+        Ok(None) => eprintln!("EI80_P_TRANSPORT phase={phase:?} result=Absent"),
+        Err(error) => {
+            eprintln!("EI80_P_TRANSPORT phase={phase:?} result=Rejected binding={error:?}")
+        }
+    }
+    if let Some(error) = observation_failure {
+        return Err(error);
+    }
+    result.map_err(|error| match error {
+        source_transport::BindingError::Overflow => {
+            I2paErrorV1::ResourceCounterOverflow("EI80 source transport projection")
+        }
+        _ => I2paErrorV1::ExactWitnessMismatch,
+    })
+}
+
+fn compare_transport_for_x(
+    stored: Option<&[u8]>,
+    expected: Option<&[u8]>,
+    meter: &mut I2paMeterV1,
+) -> Result<(), I2paErrorV1> {
+    match (stored, expected) {
+        (None, None) => Ok(()),
+        (Some(stored), Some(expected)) => {
+            let amount = checked_sum(
+                "EI80 adjunct comparison",
+                [1, stored.len().max(expected.len())],
+            )?;
+            let next = meter
+                .source_transport_cost
+                .comparison_work
+                .checked_add(amount)
+                .ok_or(I2paErrorV1::ResourceCounterOverflow(
+                    "EI80 adjunct comparison",
+                ))?;
+            independently_compare_bytes(
+                stored,
+                expected,
+                meter,
+                I2paErrorV1::ExactWitnessMismatch,
+            )?;
+            meter.source_transport_cost.comparison_work = next;
+            Ok(())
+        }
+        _ => Err(I2paErrorV1::ExactWitnessMismatch),
+    }
+}
+
 fn derive_exact_source_witness(
+    module: &MonoCatModule,
     source: &SealedEligibleCallableTopologyV5AuthorityV1,
     session: &mut I1Session,
     meter: &mut I2paMeterV1,
 ) -> Result<ExactCallableTopologyV5SourceWitnessV1, I2paErrorV1> {
+    let source_transport =
+        reconstruct_transport_for_x(module, source, SourceTransportPeakPhaseV1::Exact, meter)?;
     let mode = source.core.identity.mode();
     entry_root_validate_precharge(
         mode,
@@ -1144,13 +1254,13 @@ fn derive_exact_source_witness(
     }
     meter.charge(
         I2paMeteredResourceV1::CanonicalOutputBytes,
-        exact_source_payload_size(&source.identity)?,
+        exact_source_payload_size(&source.identity, source_transport.as_deref())?,
     )?;
     meter.charge_aggregate_only(1)?;
     entry_root_read(mode, source.identity.canonical_bytes().len(), meter)?;
     let identity = ExactSourceWitnessRootV1::mint_metered(
         session,
-        exact_source_payload(&source.identity)?,
+        exact_source_payload(&source.identity, source_transport.as_deref())?,
         mode,
         meter,
         false,
@@ -1158,6 +1268,7 @@ fn derive_exact_source_witness(
     entry_root_copy(mode, source.identity.canonical_bytes().len(), meter)?;
     Ok(ExactCallableTopologyV5SourceWitnessV1 {
         source_identity: source.identity.clone(),
+        source_transport,
         identity,
     })
 }
@@ -1490,6 +1601,7 @@ fn behavior_payload(
 
 fn independently_encode_exact_source(
     source: &EligibleTopologyRootV1,
+    transport: Option<&[u8]>,
     meter: &mut I2paMeterV1,
 ) -> Result<Vec<u8>, I2paErrorV1> {
     let mut bytes = Vec::new();
@@ -1499,8 +1611,11 @@ fn independently_encode_exact_source(
         meter,
     )?;
     reconstruction_append(&mut bytes, &5u32.to_le_bytes(), meter)?;
-    reconstruction_push(&mut bytes, 1, meter)?;
+    reconstruction_push(&mut bytes, if transport.is_some() { 2 } else { 1 }, meter)?;
     reconstruction_bytes(&mut bytes, source.canonical_bytes(), meter)?;
+    if let Some(transport) = transport {
+        reconstruction_bytes(&mut bytes, transport, meter)?;
+    }
     Ok(bytes)
 }
 
@@ -2647,6 +2762,9 @@ fn source_record_census(module: &MonoCatModule) -> Result<usize, I2paErrorV1> {
     checked_sum(
         "I2-P-A source records",
         [
+            source_transport::source_transport_record_census(module).map_err(|_| {
+                I2paErrorV1::ResourceCounterOverflow("EI80 source transport records")
+            })?,
             checked_sum(
                 "projection body records",
                 module
@@ -2731,6 +2849,51 @@ fn source_canonical_census(
 
 fn independently_count_source_records(module: &MonoCatModule) -> Result<usize, I2paErrorV1> {
     let mut count = 0usize;
+    // Independently enumerate every raw association and nested operand. Do not
+    // use the forward transport census as the expected result.
+    for transfer in module.source_tail_transfers.iter().rev() {
+        count = checked_sum(
+            "EI80 source transport records",
+            [count, 1, transfer.actuals.len()],
+        )?;
+    }
+    for binding in module.generated_let_bindings.iter().rev() {
+        count = checked_sum(
+            "EI80 source transport records",
+            [count, 1, binding.uses.len()],
+        )?;
+    }
+    for application in module.source_applications.iter().rev() {
+        count = checked_sum(
+            "EI80 source transport records",
+            [
+                count,
+                1,
+                application.stage_calls.len(),
+                application.actuals.len(),
+            ],
+        )?;
+    }
+    for entry in module.source_entries.values().rev() {
+        for stage in entry.stages.iter().rev() {
+            count = checked_sum(
+                "EI80 source transport records",
+                [count, 1, stage.applied_parameters.len()],
+            )?;
+        }
+        count = checked_sum(
+            "EI80 source transport records",
+            [count, 1, entry.parameter_binders.len()],
+        )?;
+    }
+    count = checked_sum(
+        "EI80 source transport records",
+        [
+            count,
+            module.source_entry_references.len(),
+            module.source_root_binders.len(),
+        ],
+    )?;
     for results in module.projection_bodies.records().rev() {
         count = count
             .checked_add(results)
@@ -3610,6 +3773,7 @@ fn authoritative_peak_boundaries(
 }
 
 fn reserve_peak_before_witness_construction(
+    module: &MonoCatModule,
     source_records: usize,
     eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
     frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
@@ -3671,9 +3835,7 @@ fn reserve_peak_before_witness_construction(
     // This is a canonical reservation, not an allocator observation. All
     // subsequent projection sizes must reconstruct to these sealed-source
     // counts before a token can be issued.
-    for census in boundaries {
-        meter.observe_peak(census)?;
-    }
+    install_source_transport_peak_plan(module, eligible, boundaries, meter)?;
     Ok(())
 }
 
@@ -5005,7 +5167,30 @@ fn independently_validate_provisional(
         .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
 
     let mut session = i2pa_identity_session();
-    let expected_exact_payload = independently_encode_exact_source(&eligible.identity, meter)?;
+    let expected_transport = reconstruct_transport_for_x(
+        module,
+        eligible,
+        SourceTransportPeakPhaseV1::Independent,
+        meter,
+    )?;
+    // Use the fresh independent projection, never stored X as an operand oracle.
+    let expected_transport_encoding = independently_count_transport_encoding_for_x(
+        module,
+        eligible,
+        expected_transport.as_deref(),
+        meter,
+    )?;
+    compare_transport_for_x(
+        exact.source_transport.as_deref(),
+        expected_transport.as_deref(),
+        meter,
+    )?;
+    let expected_exact_payload = independently_encode_exact_source(
+        &eligible.identity,
+        expected_transport.as_deref(),
+        meter,
+    )?;
+    drop(expected_transport);
     meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
     let expected_exact = ExactSourceWitnessRootV1::mint_metered(
         &mut session,
@@ -5242,6 +5427,7 @@ fn independently_validate_provisional(
     {
         return Err(I2paErrorV1::ReadinessMismatch);
     }
+    validate_transport_encoding_observations(expected_transport_encoding, meter)?;
     Ok(())
 }
 
@@ -5293,6 +5479,25 @@ fn derive_frozen_source_inputs_observed(
 
 fn derive_frozen_source_inputs_selected_observed(
     entry_mode: EntryDerivationModeV1,
+    module: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
+    derive_frozen_source_inputs_compatibility_selected_observed(
+        entry_mode,
+        InvocationCompatibilityRule::V1,
+        module,
+        mode,
+        authority_observer,
+    )
+}
+
+// C V2 is compositional: this producer derives I1 from the exact opened
+// module/sources. The independent counterpart below authenticates full I1
+// first, then B and selected C. The accessor cannot certify arbitrary pairs.
+fn derive_frozen_source_inputs_compatibility_selected_observed(
+    entry_mode: EntryDerivationModeV1,
+    rule: InvocationCompatibilityRule,
     module: &MonoCatModule,
     mode: &PrivateI2paSourceModeV1,
     authority_observer: &AuthorityObservationV1,
@@ -5358,6 +5563,7 @@ fn derive_frozen_source_inputs_selected_observed(
             &ordinary,
             &subjects,
             entry_mode,
+            rule,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
@@ -5400,6 +5606,22 @@ fn independently_validate_frozen_source_inputs_observed(
 
 fn independently_validate_frozen_source_inputs_selected_observed(
     entry_mode: EntryDerivationModeV1,
+    module: &MonoCatModule,
+    inputs: &FrozenI2paSourceInputsV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2paErrorV1> {
+    independently_validate_frozen_source_inputs_compatibility_selected_observed(
+        entry_mode,
+        InvocationCompatibilityRule::V1,
+        module,
+        inputs,
+        authority_observer,
+    )
+}
+
+fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
+    entry_mode: EntryDerivationModeV1,
+    rule: InvocationCompatibilityRule,
     module: &MonoCatModule,
     inputs: &FrozenI2paSourceInputsV1,
     authority_observer: &AuthorityObservationV1,
@@ -5518,6 +5740,7 @@ fn independently_validate_frozen_source_inputs_selected_observed(
         &inputs.subjects,
         &inputs.meets,
         entry_mode,
+        rule,
         authority_observer,
     )
     .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
@@ -5626,6 +5849,7 @@ fn prepare_i2pa_witness_stage_v1(
         .map_err(|error| reject(I2paFailureStageV1::SuccessfulSourceValidation, error))?;
 
     reserve_peak_before_witness_construction(
+        module,
         source_records,
         &eligible,
         &frozen_adjuncts,
@@ -5635,7 +5859,7 @@ fn prepare_i2pa_witness_stage_v1(
 
     let mut identity_session = Box::new(i2pa_identity_session());
     let exact_witness = Box::new(
-        derive_exact_source_witness(&eligible, &mut identity_session, &mut meter)
+        derive_exact_source_witness(module, &eligible, &mut identity_session, &mut meter)
             .map_err(|error| reject(I2paFailureStageV1::ExactWitnessConstruction, error))?,
     );
     injected(
@@ -5752,6 +5976,26 @@ fn finalize_i2pa_authority_v1(
         &derived_indexes,
     )
     .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
+    let transport_peak = meter.source_transport_peak_plan.ok_or_else(|| {
+        reject(
+            I2paFailureStageV1::IndependentReconstruction,
+            I2paErrorV1::ReadinessMismatch,
+        )
+    })?;
+    let independent_transport_peak = transport_peak
+        .independently_reconstructed_records
+        .ok_or_else(|| {
+            reject(
+                I2paFailureStageV1::IndependentReconstruction,
+                I2paErrorV1::ReadinessMismatch,
+            )
+        })?;
+    let authoritative_boundaries =
+        with_source_transport_peak_boundaries(authoritative_boundaries, transport_peak.records)
+            .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
+    let independent_boundaries =
+        with_source_transport_peak_boundaries(independent_boundaries, independent_transport_peak)
+            .map_err(|error| reject(I2paFailureStageV1::IndependentReconstruction, error))?;
     if authoritative_boundaries != independent_boundaries {
         return Err(reject(
             I2paFailureStageV1::IndependentReconstruction,
@@ -6438,6 +6682,12 @@ fn semantic_authority_parts_preserved_for_test(
         projection_bodies,
         static_operation_evidence,
         static_definition_targets,
+        source_root_binders,
+        source_entries,
+        source_entry_references,
+        source_applications,
+        generated_let_bindings,
+        source_tail_transfers,
         capture_source_authorities,
         recursive_callable_sites,
         source_identity_context,
@@ -6489,6 +6739,12 @@ fn semantic_authority_parts_preserved_for_test(
         && secondary_map_preserved_for_test(node_semantic_signatures, &b.node_semantic_signatures)
         && projection_bodies == &b.projection_bodies
         && secondary_map_preserved_for_test(static_definition_targets, &b.static_definition_targets)
+        && source_root_binders == &b.source_root_binders
+        && source_entries == &b.source_entries
+        && source_entry_references == &b.source_entry_references
+        && source_applications == &b.source_applications
+        && generated_let_bindings == &b.generated_let_bindings
+        && source_tail_transfers == &b.source_tail_transfers
         && structures.iter().eq(after_structures.nodes.iter())
         && secondary_map_preserved_for_test(carrier_applications, &after_structures.carrier_applications)
         && dictionaries.iter().eq(b.dictionary_schemas.entries.iter())

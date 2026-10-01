@@ -5,7 +5,10 @@ use crate::compiler::effect_audit::{OrderedFailureExpr, RecoverableFailureIdenti
 use rules::Resource as R;
 use semantics::endpoint_rules as rules;
 
-const STAGE: &[u8] = b"LOOM\0EFFECT_AUDIT\0PRIVATE_V5_EA3E_STAGE\0V1";
+#[path = "i3c_finalization.rs"]
+pub(super) mod finalization;
+
+const STAGE: &[u8] = b"LOOM\0EFFECT_AUDIT\0PRIVATE_V5_EA3E_STAGE\0V2";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Fact {
     // false is Unknown, never a positive unreachable/noncontinuing fact.
@@ -21,6 +24,8 @@ struct Outcome {
 #[derive(Debug)]
 struct RowView {
     fact: Fact,
+    // Entry after all ordered call inputs, distinct from whole-row entry.
+    invocation: Option<Fact>,
     outcomes: Owned<Outcome>,
     value: Value,
 }
@@ -62,11 +67,13 @@ fn readiness(s: &Scope, overlay: &Overlay) -> Result<Readiness> {
         r.populations[4] = r.populations[4].checked_add(n).ok_or(Error::Overflow)?;
         for row in def.rows.iter() {
             read::<Fact>(s)?;
+            read::<Option<Fact>>(s)?;
             r.populations[1] = r.populations[1]
                 .checked_add(usize::from(!row.outcomes.is_empty()))
                 .ok_or(Error::Overflow)?;
             r.populations[2] = r.populations[2]
                 .checked_add(1)
+                .and_then(|n| n.checked_add(usize::from(row.invocation.is_some())))
                 .and_then(|n| n.checked_add(row.outcomes.len()))
                 .ok_or(Error::Overflow)?;
             r.populations[3] = r.populations[2];
@@ -87,6 +94,8 @@ pub(in super::super::super::super) struct Endpoint {
     // nor overlay.construction_work participates in semantic identity. The
     // owning Scope separately retains all work, including identity checking.
     independent_construction_work: usize,
+    // A failed EA-4 attempt retains spent stage quotas as well as Scope work.
+    finalization_budget: Option<finalization::Budget>,
 }
 #[derive(Debug)]
 pub(in super::super::super::super) struct Failure {
@@ -103,14 +112,44 @@ impl Endpoint {
 }
 struct Meter {
     counts: [usize; 21],
+    #[cfg(test)]
+    row_visits: usize,
+    #[cfg(test)]
+    limit_override: Option<(R, usize)>,
 }
 impl Meter {
     fn new() -> Self {
-        Self { counts: [0; 21] }
+        Self {
+            counts: [0; 21],
+            #[cfg(test)]
+            row_visits: 0,
+            #[cfg(test)]
+            limit_override: None,
+        }
+    }
+    #[cfg(test)]
+    fn with_limit(resource: R, limit: usize) -> Self {
+        Self {
+            limit_override: Some((resource, limit)),
+            ..Self::new()
+        }
+    }
+    fn visit_row(&mut self, s: &Scope) -> Result<()> {
+        self.charge(s, R::FixedPointQueueOperations, 1)?;
+        #[cfg(test)]
+        {
+            self.row_visits += 1;
+        }
+        Ok(())
     }
     fn charge(&mut self, s: &Scope, r: R, n: usize) -> Result<()> {
         let slot = r as usize;
         let limit = rules::limit(r);
+        #[cfg(test)]
+        let limit = self
+            .limit_override
+            .filter(|(resource, _)| *resource == r)
+            .map_or(limit, |(_, limit)| limit);
         let next = self.counts[slot].checked_add(n).ok_or(Error::Overflow)?;
         if next > limit {
             return Err(Error::EndpointLimit { resource: r, limit });
@@ -254,7 +293,56 @@ fn failures(
     Ok(result)
 }
 fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overlay> {
-    let mut meter = Meter::new();
+    construct_metered(s, resolved, independent, &mut Meter::new())
+}
+
+// Flat relation populations, once per row in each construction/checking lane.
+// GeneratedSupportHyperedges and PropagationProofWork are absent: the sealed
+// production profile has no positive witnesses, support DAG or selected proofs.
+// Repeated conservative relation/operand visits use FixedPointQueueOperations.
+// No V4 relation table is rebuilt. Call arguments have sequential predecessor
+// semantics; each target arm (including Open) is an invocation relation. The
+// retained finite callable requirements are the equation references opened by
+// identity_gate, counted at each row that retains them, without unfolding SCCs.
+fn relations(s: &Scope, record: &Record, source: &Row, meter: &mut Meter) -> Result<()> {
+    // The post-input invocation is another endpoint, including zero-input calls.
+    let predecessor_edges = record
+        .children
+        .len()
+        .checked_add(usize::from(matches!(record.kind, plan::Kind::Call(_))))
+        .ok_or(Error::Overflow)?;
+    meter.charge(s, R::PredecessorEdges, predecessor_edges)?;
+    meter.charge(
+        s,
+        R::SequenceRelations,
+        usize::from(
+            matches!(record.kind, plan::Kind::Seq)
+                || matches!(record.kind, plan::Kind::Call(_)) && !record.children.is_empty(),
+        ),
+    )?;
+    meter.charge(
+        s,
+        R::RegionArmRelations,
+        usize::from(matches!(
+            record.kind,
+            plan::Kind::Choice { .. } | plan::Kind::Decision { .. }
+        )),
+    )?;
+    meter.charge(s, R::InvocationRelations, source.targets.len())?;
+    meter.charge(s, R::CallableEquationReferences, source.value.entries.len())?;
+    meter.charge(
+        s,
+        R::ControlRelations,
+        usize::from(source.control.is_some()),
+    )
+}
+
+fn construct_metered(
+    s: &Scope,
+    resolved: &Resolved,
+    independent: bool,
+    meter: &mut Meter,
+) -> Result<Overlay> {
     let profile = profile(s)?;
     let ea2 = &resolved.predecessor;
     let mut definitions = Owned::new(s);
@@ -264,6 +352,7 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
             meter.charge(s, R::CoordinateInventory, 1)?;
             meter.charge(s, R::EndpointCoordinates, 1)?;
             let source = get_row(&resolved.product, d, r)?;
+            relations(s, record, source, meter)?;
             for resource in [
                 R::EffectProjection,
                 R::FailureProjection,
@@ -283,7 +372,15 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
             )?;
             meter.charge(s, R::TotalityProjection, 1)?;
             let value = Value::combine(s, &[&source.value], false)?;
+            let invocation = if matches!(record.kind, plan::Kind::Call(_)) {
+                meter.charge(s, R::CoordinateInventory, 1)?;
+                meter.charge(s, R::EndpointCoordinates, 1)?;
+                Some(Fact::default())
+            } else {
+                None
+            };
             rows.push(RowView {
+                invocation,
                 fact: Fact {
                     may_execute: r == 0,
                     may_continue: matches!(record.kind, plan::Kind::Leaf)
@@ -294,7 +391,7 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
             })?;
         }
         let root = &get_row(&resolved.product, d, 0)?.value.summary;
-        let ordered_failures = failures(s, &root.failure.ordered_failures, &mut meter)?;
+        let ordered_failures = failures(s, &root.failure.ordered_failures, meter)?;
         meter.charge(s, R::MayFailureProjection, 1)?;
         definitions.push(DefinitionView {
             rows,
@@ -319,7 +416,7 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
                 } else {
                     offset
                 };
-                meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                meter.visit_row(s)?;
                 let record = &ea2.definitions[d].records[r];
                 let source = get_row(&resolved.product, d, r)?;
                 let fact = definitions[d].rows[r].fact;
@@ -327,12 +424,25 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
                     plan::Kind::Leaf | plan::Kind::Traversal(_) | plan::Kind::Iterate { .. } => {
                         true
                     }
-                    plan::Kind::Seq => record
-                        .children
-                        .last()
-                        .map_or(true, |x| definitions[d].rows[x.record].fact.may_continue),
+                    plan::Kind::Seq => {
+                        meter.charge(
+                            s,
+                            R::FixedPointQueueOperations,
+                            usize::from(!record.children.is_empty()),
+                        )?;
+                        record
+                            .children
+                            .last()
+                            .map_or(true, |x| definitions[d].rows[x.record].fact.may_continue)
+                    }
                     plan::Kind::Choice { .. } | plan::Kind::Decision { .. } => {
                         let skip = usize::from(matches!(record.kind, plan::Kind::Decision { .. }));
+                        // Cover the full operand range before a possibly short-circuiting scan.
+                        meter.charge(
+                            s,
+                            R::FixedPointQueueOperations,
+                            record.children.len().saturating_sub(skip),
+                        )?;
                         rules::choice(record.children.iter().skip(skip).map(|c| {
                             if definitions[d].rows[c.record].fact.may_continue {
                                 rules::Continuation::May
@@ -342,6 +452,7 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
                         })) == rules::Choice::May
                     }
                     plan::Kind::Call(_) => {
+                        meter.charge(s, R::FixedPointQueueOperations, source.targets.len())?;
                         rules::choice(source.targets.iter().map(|t| match t {
                             Target::Body { definition, .. }
                                 if definitions[*definition].rows[0].fact.may_continue =>
@@ -358,9 +469,10 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
                     changed = true;
                 }
                 let mut predecessor = fact;
+                // Repeated propagation is work, not another relation population.
+                meter.charge(s, R::FixedPointQueueOperations, record.children.len())?;
                 for (ordinal, link) in record.children.iter().enumerate() {
                     read::<Link>(s)?;
-                    meter.charge(s, R::PredecessorEdges, 1)?;
                     let sequential = matches!(record.kind, plan::Kind::Seq | plan::Kind::Call(_));
                     let decision = matches!(record.kind, plan::Kind::Decision { .. });
                     let prefix = if sequential {
@@ -382,6 +494,31 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
                     }
                     predecessor = definitions[d].rows[link.record].fact;
                 }
+                if matches!(record.kind, plan::Kind::Call(_)) {
+                    // This owning fixed point retains the post-input phase; the
+                    // migration adapter must never manufacture it from row facts.
+                    meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                    read::<Option<Fact>>(s)?;
+                    let previous = definitions[d].rows[r]
+                        .invocation
+                        .ok_or(Error::Malformed("EA-3E missing invocation phase"))?;
+                    let entry = if record.children.is_empty() {
+                        fact.may_execute
+                    } else {
+                        rules::predecessor(predecessor.may_execute, predecessor.may_continue, true)
+                    };
+                    let next = Fact {
+                        may_execute: previous.may_execute || entry,
+                        may_continue: previous.may_continue || continuation,
+                    };
+                    let refinements = usize::from(next.may_execute != previous.may_execute)
+                        + usize::from(next.may_continue != previous.may_continue);
+                    meter.charge(s, R::FactRefinements, refinements)?;
+                    if refinements != 0 {
+                        definitions[d].rows[r].invocation = Some(next);
+                        changed = true;
+                    }
+                }
             }
         }
         if !changed {
@@ -391,7 +528,6 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
     for (d, def) in definitions.iter_mut().enumerate() {
         for (r, row) in def.rows.iter_mut().enumerate() {
             if let Some(eq) = &get_row(&resolved.product, d, r)?.control {
-                meter.charge(s, R::ControlRelations, 1)?;
                 for &tag in rules::control_outcomes(eq.kind()) {
                     meter.charge(s, R::EndpointCoordinates, 1)?;
                     meter.charge(s, R::EndpointOutcomeConstruction, 1)?;
@@ -407,7 +543,7 @@ fn construct(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overla
             }
         }
     }
-    let uses = applicability(s, resolved, independent, &mut meter)?;
+    let uses = applicability(s, resolved, independent, meter)?;
     let mut result = Overlay {
         profile,
         definitions,
@@ -444,6 +580,14 @@ fn identity_gate(s: &Scope, resolved: &Resolved, overlay: &Overlay) -> Result<()
             return Err(Error::Malformed("EA-3E failure drift"));
         }
         for (r, row) in def.rows.iter().enumerate() {
+            read::<Option<Fact>>(s)?;
+            let is_call = matches!(
+                resolved.predecessor.definitions[d].records[r].kind,
+                plan::Kind::Call(_)
+            );
+            if s.scalar_cmp(&row.invocation.is_some(), &is_call)? != Ordering::Equal {
+                return Err(Error::Malformed("EA-3E invocation phase population"));
+            }
             let old = &old.rows[r].as_ref().unwrap().value;
             s.equal(
                 &row.value.encode(s)?,
@@ -515,6 +659,15 @@ fn identity(s: &Scope, resolved: &Resolved, overlay: &Overlay) -> Result<records
                 }
                 out.u8(u8::from(row.fact.may_execute))?;
                 out.u8(u8::from(row.fact.may_continue))?;
+                read::<Option<Fact>>(s)?;
+                match row.invocation {
+                    None => out.u8(0)?,
+                    Some(phase) => {
+                        out.u8(1)?;
+                        out.u8(u8::from(phase.may_execute))?;
+                        out.u8(u8::from(phase.may_continue))?;
+                    }
+                }
                 out.len_field(row.outcomes.len())?;
                 for o in row.outcomes.iter() {
                     read::<Outcome>(s)?;
@@ -571,6 +724,7 @@ impl Resolved {
                 overlay,
                 identity,
                 independent_construction_work,
+                finalization_budget: None,
             }),
             Err(error) => Err(Failure {
                 predecessor: self,

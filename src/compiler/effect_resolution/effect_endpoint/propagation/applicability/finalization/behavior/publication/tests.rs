@@ -584,3 +584,310 @@ fn ea4_c_026_same_component_fingerprint_with_different_bytes_fails_closed() {
     );
     assert!(validate_published(&audited).is_err());
 }
+
+// Frozen test-only reference byte grammar copied from the pre-extraction
+// EA-4-C implementation. It deliberately does not call publication_rules.
+fn legacy_len(out: &mut Vec<u8>, value: usize) -> Result<(), EffectAuditFinalizationError> {
+    out.extend_from_slice(
+        &u64::try_from(value)
+            .map_err(|_| EffectAuditFinalizationError::CanonicalEncodingOverflow)?
+            .to_le_bytes(),
+    );
+    Ok(())
+}
+
+fn legacy_frame(out: &mut Vec<u8>, value: &[u8]) -> Result<(), EffectAuditFinalizationError> {
+    legacy_len(out, value.len())?;
+    out.extend_from_slice(value);
+    Ok(())
+}
+
+fn legacy_binding_bytes(
+    summary: &CompletedDefinitionOperationalSummary,
+) -> Result<Vec<u8>, EffectAuditFinalizationError> {
+    let mut bytes = Vec::new();
+    legacy_frame(&mut bytes, DEFINITION_BINDING_DOMAIN)?;
+    bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
+    legacy_frame(&mut bytes, summary.definition.canonical_bytes())?;
+    legacy_frame(&mut bytes, &summary.component.canonical_bytes)?;
+    bytes.extend_from_slice(&summary.component_entry_ordinal.to_le_bytes());
+    legacy_frame(
+        &mut bytes,
+        &summary.completed_behavior_identity.canonical_bytes,
+    )?;
+    Ok(bytes)
+}
+
+fn legacy_manifest_bytes(
+    completed: &EffectAuditBehaviorCompletionSession,
+    final_records: &EffectAuditFinalRecordTable,
+) -> Result<Vec<u8>, EffectAuditFinalizationError> {
+    let ea3e = &completed.ea4a.ea3e;
+    let mut bytes = Vec::new();
+    legacy_frame(&mut bytes, EVIDENCE_MANIFEST_DOMAIN)?;
+    bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
+    legacy_frame(
+        &mut bytes,
+        ea3e.propagation
+            .base
+            .source_binding
+            .identity
+            .canonical_bytes(),
+    )?;
+    legacy_frame(&mut bytes, &ea3e.propagation.profile.canonical_bytes)?;
+    legacy_frame(&mut bytes, &ea3e.readiness.canonical_bytes)?;
+    legacy_frame(&mut bytes, &ea3e.bound_declarations.bounds_authority_bytes)?;
+    legacy_frame(&mut bytes, &completed.ea4a.origin_registry.canonical_bytes)?;
+    legacy_frame(&mut bytes, &completed.behavior_schema.canonical_bytes)?;
+
+    legacy_len(
+        &mut bytes,
+        completed.ea4a.disposition_inventory.dispositions.len(),
+    )?;
+    for disposition in completed.ea4a.disposition_inventory.dispositions.iter() {
+        legacy_frame(&mut bytes, &disposition.canonical_bytes)?;
+    }
+    legacy_len(&mut bytes, final_records.records.len())?;
+    for record in final_records.records.iter() {
+        legacy_frame(&mut bytes, &record.canonical_bytes)?;
+    }
+    legacy_len(
+        &mut bytes,
+        completed.ea4a.disposition_inventory.maximal_unknown.len(),
+    )?;
+    for record in completed.ea4a.disposition_inventory.maximal_unknown.iter() {
+        legacy_frame(&mut bytes, &record.canonical_bytes)?;
+    }
+    legacy_len(
+        &mut bytes,
+        completed
+            .ea4a
+            .disposition_inventory
+            .unused_declarations
+            .len(),
+    )?;
+    for declaration in completed
+        .ea4a
+        .disposition_inventory
+        .unused_declarations
+        .iter()
+    {
+        legacy_frame(
+            &mut bytes,
+            &exactly_one_declaration(ea3e, *declaration)?.canonical_bytes,
+        )?;
+    }
+    legacy_len(&mut bytes, completed.components.records.len())?;
+    for component in completed.components.records.iter() {
+        legacy_frame(&mut bytes, &component.identity.canonical_bytes)?;
+    }
+    legacy_len(&mut bytes, completed.behavior_identities.records.len())?;
+    for behavior in completed.behavior_identities.records.iter() {
+        legacy_frame(&mut bytes, &behavior.canonical_bytes)?;
+    }
+    for count in [
+        ea3e.propagation.witnesses.records.len(),
+        ea3e.propagation.proofs.len(),
+        0usize,
+        0usize,
+    ] {
+        bytes.extend_from_slice(
+            &u64::try_from(count)
+                .map_err(|_| EffectAuditFinalizationError::CanonicalEncodingOverflow)?
+                .to_le_bytes(),
+        );
+    }
+    Ok(bytes)
+}
+
+fn legacy_program_bytes(
+    completed: &EffectAuditBehaviorCompletionSession,
+    component_inventory: &[Box<[u8]>],
+    bindings: &DefinitionBehaviorBindings,
+    evidence: &EffectAuditEvidenceManifestIdentity,
+) -> Result<Vec<u8>, EffectAuditFinalizationError> {
+    let mut bytes = Vec::new();
+    legacy_frame(&mut bytes, PROGRAM_IDENTITY_DOMAIN)?;
+    bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
+    legacy_frame(
+        &mut bytes,
+        completed
+            .ea4a
+            .ea3e
+            .propagation
+            .base
+            .source_binding
+            .identity
+            .canonical_bytes(),
+    )?;
+    legacy_frame(
+        &mut bytes,
+        &completed.ea4a.ea3e.propagation.profile.canonical_bytes,
+    )?;
+    legacy_frame(&mut bytes, &completed.behavior_schema.canonical_bytes)?;
+    let mut components = component_inventory.to_vec();
+    components.sort();
+    if components.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(EffectAuditFinalizationError::ProgramIdentityMismatch);
+    }
+    legacy_len(&mut bytes, components.len())?;
+    for component in components {
+        legacy_frame(&mut bytes, &component)?;
+    }
+    legacy_len(&mut bytes, bindings.records.len())?;
+    for binding in bindings.records.iter() {
+        legacy_frame(&mut bytes, &binding.canonical_bytes)?;
+    }
+    legacy_frame(&mut bytes, &evidence.canonical_bytes)?;
+    Ok(bytes)
+}
+
+fn legacy_stage_total(
+    a: usize,
+    b: usize,
+    c: usize,
+    limit: usize,
+) -> Result<Ea4TotalUsage, EffectAuditFinalizationError> {
+    let b_and_c =
+        b.checked_add(c)
+            .ok_or(EffectAuditFinalizationError::BudgetArithmeticOverflow(
+                EffectAuditFinalizationResource::WholeEa4AggregateWork,
+            ))?;
+    let total_ea4_work =
+        a.checked_add(b_and_c)
+            .ok_or(EffectAuditFinalizationError::BudgetArithmeticOverflow(
+                EffectAuditFinalizationResource::WholeEa4AggregateWork,
+            ))?;
+    if total_ea4_work > limit {
+        return Err(EffectAuditFinalizationError::BudgetExceeded {
+            resource: EffectAuditFinalizationResource::WholeEa4AggregateWork,
+            budget: limit,
+            attempted: total_ea4_work,
+        });
+    }
+    Ok(Ea4TotalUsage {
+        ea4a_stage_work: a,
+        ea4b_stage_work: b,
+        ea4c_stage_work: c,
+        total_ea4_work,
+    })
+}
+
+#[test]
+fn ea4_c_027_legacy_publication_bytes_and_charges_match_shared_encoders() {
+    for (shape, ready) in [
+        ("empty-claim-scalar", ea3e_identity()),
+        ("direct-open-observation", ea3e_maximal_unknown()),
+        ("unused-declaration", ea3e_unused()),
+        ("control-option-map", ea3e_control(PrimitiveId::OptionMap)),
+        ("control-vector-map", ea3e_control(PrimitiveId::VectorMap)),
+        ("recursive-iterate", ea3e_iterate(false)),
+        ("shared-control-iterate", ea3e_iterate(true)),
+    ] {
+        let audited = EffectAuditFinalization::run(ready).unwrap();
+        assert!(audited.final_records.records.is_empty(), "{shape}");
+        for binding in audited.definition_bindings.records.iter() {
+            let summary = audited
+                .completed
+                .definition_summaries
+                .records
+                .iter()
+                .find(|summary| {
+                    summary.definition.canonical_bytes() == binding.definition.canonical_bytes()
+                })
+                .unwrap();
+            assert_eq!(
+                binding.canonical_bytes.as_ref(),
+                legacy_binding_bytes(summary).unwrap().as_slice(),
+                "{shape}: binding",
+            );
+        }
+        let manifest = legacy_manifest_bytes(&audited.completed, &audited.final_records).unwrap();
+        assert_eq!(
+            audited.evidence_manifest.canonical_bytes.as_ref(),
+            manifest.as_slice(),
+            "{shape}: manifest"
+        );
+        let inventory = canonical_component_inventory(&audited.completed).unwrap();
+        let program = legacy_program_bytes(
+            &audited.completed,
+            &inventory,
+            &audited.definition_bindings,
+            &audited.evidence_manifest,
+        )
+        .unwrap();
+        assert_eq!(
+            audited.program_identity.canonical_bytes.as_ref(),
+            program.as_slice(),
+            "{shape}: program"
+        );
+        let usage = &audited.resource_usage.values;
+        assert_eq!(
+            usage
+                .get(&EffectAuditFinalizationResource::EvidenceManifestCanonicalBytes)
+                .copied(),
+            Some(manifest.len()),
+            "{shape}: manifest charge",
+        );
+        assert_eq!(
+            usage
+                .get(&EffectAuditFinalizationResource::ProgramIdentityCanonicalBytes)
+                .copied(),
+            Some(program.len()),
+            "{shape}: program charge",
+        );
+        assert_eq!(
+            usage
+                .get(&EffectAuditFinalizationResource::DefinitionBehaviorBindings)
+                .copied(),
+            Some(audited.definition_bindings.records.len()),
+            "{shape}: binding charge",
+        );
+        let a = audited
+            .completed
+            .ea4a
+            .usage
+            .values
+            .get(&Ea4aResource::AggregateWork)
+            .copied()
+            .unwrap_or(0);
+        let b = audited
+            .completed
+            .usage
+            .values
+            .get(&Ea4bResource::AggregateWork)
+            .copied()
+            .unwrap_or(0);
+        let c = usage
+            .get(&EffectAuditFinalizationResource::AggregateWork)
+            .copied()
+            .unwrap_or(0);
+        let total = legacy_stage_total(a, b, c, WHOLE_EA4_AGGREGATE_LIMIT).unwrap();
+        assert_eq!(
+            audited.readiness.work_usage, total,
+            "{shape}: readiness work"
+        );
+        assert_eq!(
+            usage
+                .get(&EffectAuditFinalizationResource::WholeEa4AggregateWork)
+                .copied(),
+            Some(total.total_ea4_work),
+            "{shape}: whole work charge",
+        );
+    }
+}
+
+#[test]
+fn ea4_c_028_legacy_whole_total_errors_match_shared_helper() {
+    for (a, b, c, limit) in [
+        (1usize, 2usize, 3usize, 6usize),
+        (1, 2, 3, 5),
+        (usize::MAX, 1, 0, usize::MAX),
+        (1, usize::MAX, 1, usize::MAX),
+    ] {
+        assert_eq!(
+            reconstruct_ea4_total_usage_from_stage_work(a, b, c, limit),
+            legacy_stage_total(a, b, c, limit),
+        );
+    }
+}

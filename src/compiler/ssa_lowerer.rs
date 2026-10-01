@@ -161,6 +161,7 @@ impl SsaLoweringInput {
 
 pub struct SSALowerer<'a> {
     source: &'a SsaLoweringInput,
+    source_calls: std::collections::BTreeMap<MonoCatId, DefId>,
     declarations: FunctionDeclarations,
 }
 
@@ -216,8 +217,13 @@ impl SSALowerer<'_> {
     }
 
     fn lower_once(source: &SsaLoweringInput) -> Result<LirModule, LoweringError> {
+        let source_calls =
+            crate::compiler::source_entry_transport::reconstruct_local(&source.module)
+                .map_err(|error| LoweringError::Internal(error.to_string()))?
+                .calls;
         let mut lowerer = SSALowerer {
             source,
+            source_calls,
             declarations: FunctionDeclarations {
                 by_def: SecondaryMap::new(),
                 abi_by_def: SecondaryMap::new(),
@@ -397,6 +403,7 @@ impl SSALowerer<'_> {
             mono: &self.source,
             definition: def_id,
             declarations: &self.declarations,
+            source_calls: &self.source_calls,
             builder,
         };
         for (value, representation) in parameter_bundles {
@@ -1095,6 +1102,7 @@ struct FunctionLoweringContext<'a, 'm> {
     mono: &'a SsaLoweringInput,
     definition: DefId,
     declarations: &'a FunctionDeclarations,
+    source_calls: &'a std::collections::BTreeMap<MonoCatId, DefId>,
     builder: LirFunctionBuilder<'m>,
 }
 
@@ -2806,9 +2814,92 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     match action {
                         crate::compiler::ownership::CaptureOwnershipAction::None => {}
                         crate::compiler::ownership::CaptureOwnershipAction::Copy
-                        | crate::compiler::ownership::CaptureOwnershipAction::Borrow
                         | crate::compiler::ownership::CaptureOwnershipAction::TransferOwned => {
                             captures.push(source);
+                        }
+                        crate::compiler::ownership::CaptureOwnershipAction::Borrow => {
+                            let source_data = &self.builder.function().values[source];
+                            if source_data.representation == capture.stored_representation {
+                                captures.push(source);
+                                continue;
+                            }
+                            // The shared helper schema stores its hidden lexical context
+                            // using the managed environment carrier even at a borrowed
+                            // stack construction. Materialize that carrier explicitly;
+                            // the projection keeps the exact source borrow authority.
+                            if closure_plan.storage
+                                != crate::compiler::closure_plan::EnvironmentStorageClass::StackCandidate
+                                || source_data.representation != capture.source_representation
+                                || capture.source_representation
+                                    != self.mono.representations.builtins.borrowed_environment
+                                || capture.stored_representation
+                                    != self.mono.representations.builtins.managed_environment
+                                || source_data.lir_type != LirType::EnvironmentRef
+                                || !matches!(
+                                    source_data.ownership,
+                                    ValueOwnership::Owned { .. }
+                                        | ValueOwnership::Borrowed { .. }
+                                        | ValueOwnership::Static
+                                )
+                            {
+                                return Err(LoweringError::Internal(format!(
+                                    "closure plan {plan:?} capture {:?} has no exact borrowed storage conversion",
+                                    capture.binder
+                                )));
+                            }
+                            let environment_origin = source_data.environment_origin;
+                            let source_atom = source_data.ownership_atom.expand().ok_or_else(|| {
+                                LoweringError::Internal(format!(
+                                    "closure plan {plan:?} capture {:?} has no source ownership atom",
+                                    capture.binder
+                                ))
+                            })?;
+                            let atom_origin = self.builder.function().ownership_provenance.atoms
+                                [source_atom]
+                                .origin;
+                            let ownership_provenance =
+                                &mut self.builder.function_mut().ownership_provenance;
+                            let projected_atom = match atom_origin {
+                                OwnershipAtomOrigin::ImmortalStatic => ownership_provenance
+                                    .create_static_atom(capture.stored_representation),
+                                OwnershipAtomOrigin::Owned { .. } => ownership_provenance
+                                    .create_projection_borrowed_atom(
+                                        capture.stored_representation,
+                                        BorrowRoot::OwnedAtom(source_atom),
+                                        None,
+                                        input.id,
+                                        capture.source_component,
+                                    ),
+                                OwnershipAtomOrigin::Borrowed { region } => {
+                                    let root = ownership_provenance.regions[region].root;
+                                    ownership_provenance.create_projection_borrowed_atom(
+                                        capture.stored_representation,
+                                        root,
+                                        Some(region),
+                                        input.id,
+                                        capture.source_component,
+                                    )
+                                }
+                            };
+                            let projected = self.builder.append_instruction(
+                                block,
+                                Instruction::BorrowProjection { value: source },
+                                &[capture.stored_representation],
+                                &[LirType::EnvironmentRef],
+                                provenance.clone(),
+                            )[0];
+                            let ownership = match atom_origin {
+                                OwnershipAtomOrigin::ImmortalStatic => ValueOwnership::Static,
+                                OwnershipAtomOrigin::Owned { .. }
+                                | OwnershipAtomOrigin::Borrowed { .. } => ValueOwnership::Borrowed {
+                                    source: BorrowSource::Projection,
+                                },
+                            };
+                            self.builder.set_value_ownership(projected, ownership);
+                            self.builder.set_environment_origin(projected, environment_origin);
+                            self.builder.function_mut().values[projected].ownership_atom =
+                                Some(projected_atom).into();
+                            captures.push(projected);
                         }
                         crate::compiler::ownership::CaptureOwnershipAction::RetainAndTransfer
                         | crate::compiler::ownership::CaptureOwnershipAction::RetainTransferAndReleaseSource => {
@@ -3030,16 +3121,27 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     )?;
                     let signature = self.declarations.abi_by_callable[entry_signature]
                         .ok_or(LoweringError::UnresolvedCallable(entry_signature))?;
-                    let current_definition = self
-                        .mono
-                        .module
-                        .callable_signatures
-                        .by_definition
-                        .iter()
-                        .find_map(|(definition, candidate)| {
-                            (*candidate == Some(entry_signature)).then_some(definition)
-                        })
-                        .ok_or(LoweringError::UnresolvedCallable(entry_signature))?;
+                    let current_definition = if let Some(exact) = self.source_calls.get(&morphism) {
+                        if argument_index != 0
+                            || self.mono.module.callable_signatures.by_definition[*exact]
+                                != Some(entry_signature)
+                        {
+                            return Err(LoweringError::Internal(
+                                "declared stage target/protocol mismatch".into(),
+                            ));
+                        }
+                        *exact
+                    } else {
+                        self.mono
+                            .module
+                            .callable_signatures
+                            .by_definition
+                            .iter()
+                            .find_map(|(definition, candidate)| {
+                                (*candidate == Some(entry_signature)).then_some(definition)
+                            })
+                            .ok_or(LoweringError::UnresolvedCallable(entry_signature))?
+                    };
                     let res_load = self.builder.append_instruction(
                         current_block,
                         Instruction::LoadCapture {
@@ -4775,10 +4877,12 @@ mod tests {
             abi_by_def: SecondaryMap::new(),
             abi_by_callable: SecondaryMap::new(),
         };
+        let source_calls = std::collections::BTreeMap::new();
         let mut context = FunctionLoweringContext {
             mono: &mono,
             definition: helper,
             declarations: &declarations,
+            source_calls: &source_calls,
             builder: LirFunctionBuilder::new(&mut function),
         };
         let left_block = context.builder.create_block();

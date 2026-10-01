@@ -186,6 +186,8 @@ impl StructuralPathBudget {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CallableMaterializationError {
+    #[error("invalid declared source transport: {0}")]
+    InvalidDeclaredSourceTransport(&'static str),
     #[error("callable protocol {0:?} is missing or reserved")]
     MissingProtocol(CallableEntrySignatureId),
     #[error("callable definition {0:?} has no protocol")]
@@ -467,6 +469,13 @@ fn build_topology_with_analysis_budgets(
             },
         );
     }
+    let source_transports = crate::compiler::source_entry_transport::reconstruct_local(module)
+        .map_err(|error| match error {
+            crate::compiler::source_entry_transport::TransportError::Invalid(reason) => {
+                CallableMaterializationError::InvalidDeclaredSourceTransport(reason)
+            }
+            _ => CallableMaterializationError::InvalidDeclaredSourceTransport("resource limit"),
+        })?;
     let reachable = reachable_nodes(module, limits)?;
     let recursive_candidate_helpers = reachable
         .iter()
@@ -690,10 +699,15 @@ fn build_topology_with_analysis_budgets(
                             .insert((*owner, *closure), definition_protocol(module, helper)?);
                         Some(CallableEdge::RecursiveCurrent(helper))
                     } else {
-                        let mut known_protocol = construction_by_site
-                            .get(&(*owner, *closure))
-                            .map(|construction| constructions[*construction].protocol)
-                            .or(protocol_for_node(module, *owner, *closure)?);
+                        let mut known_protocol = source_transports
+                            .calls
+                            .get(node)
+                            .map(|helper| definition_protocol(module, *helper))
+                            .transpose()?
+                            .or(construction_by_site
+                                .get(&(*owner, *closure))
+                                .map(|construction| constructions[*construction].protocol)
+                                .or(protocol_for_node(module, *owner, *closure)?));
                         if known_protocol.is_none() {
                             let inferred =
                                 infer_argument_object(module, *owner, *closure, &capture_inputs)?;
@@ -715,13 +729,18 @@ fn build_topology_with_analysis_budgets(
                             }
                         };
                         inferred_value_protocols.insert((*owner, *closure), protocol);
-                        let closed_candidates =
-                            construction_by_site
-                                .get(&(*owner, *closure))
-                                .map(|construction| {
-                                    Box::new([constructions[*construction].helper_definition])
-                                        as Box<[DefId]>
-                                });
+                        let closed_candidates = construction_by_site
+                            .get(&(*owner, *closure))
+                            .map(|construction| {
+                                Box::new([constructions[*construction].helper_definition])
+                                    as Box<[DefId]>
+                            })
+                            .or_else(|| {
+                                source_transports
+                                    .calls
+                                    .get(node)
+                                    .map(|helper| Box::new([*helper]) as Box<[DefId]>)
+                            });
                         Some(CallableEdge::Indirect {
                             protocol,
                             closed_candidates,
@@ -763,6 +782,7 @@ fn build_topology_with_analysis_budgets(
 
     let identity_prepass = derive_canonical_identities(
         module,
+        &source_transports.declared_references,
         &protocol_requirements,
         &constructions,
         &occurrence_paths,
@@ -835,6 +855,7 @@ fn build_topology_with_analysis_budgets(
 
     let encoded = encode_topology(
         module,
+        &source_transports.declared_references,
         &reachable,
         &protocol_requirements,
         &constructions,
@@ -4350,8 +4371,31 @@ fn encode_object_identity(
     Ok(bytes)
 }
 
+// A checked source reference reuses a root Curry whose real construction
+// already owns the helper. Keep the reference's own construction record;
+// exclude it only from the generated-definition origin dependency census.
+fn checked_declared_reference_reuses_helper(
+    construction: &CallableConstruction,
+    declared_references: &BTreeMap<MonoCatId, DefId>,
+    identity_work: &mut usize,
+    limit: usize,
+) -> Result<bool, CallableMaterializationError> {
+    if construction.kind != CallableConstructionKind::StaticDefinitionReference
+        || declared_references.is_empty()
+    {
+        return Ok(false);
+    }
+    let lookup_work = declared_references
+        .len()
+        .checked_add(1)
+        .ok_or(CallableMaterializationError::IdentityWorkBudgetExceeded { budget: limit })?;
+    record_identity_work(identity_work, lookup_work, limit)?;
+    Ok(declared_references.get(&construction.value_node) == Some(&construction.helper_definition))
+}
+
 fn derive_canonical_identities(
     module: &MonoCatModule,
+    declared_references: &BTreeMap<MonoCatId, DefId>,
     protocols: &SecondaryMap<CallableEntrySignatureId, Option<CallableProtocolRequirement>>,
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
     occurrence_paths: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
@@ -4430,7 +4474,14 @@ fn derive_canonical_identities(
     let mut origins = BTreeMap::<DefId, Vec<&CallableConstruction>>::new();
     for construction in constructions.values() {
         record_identity_work(&mut identity_work, 1, limits.identity_work)?;
-        if construction.kind != CallableConstructionKind::CurrentClosure {
+        if construction.kind != CallableConstructionKind::CurrentClosure
+            && !checked_declared_reference_reuses_helper(
+                construction,
+                declared_references,
+                &mut identity_work,
+                limits.identity_work,
+            )?
+        {
             origins
                 .entry(construction.helper_definition)
                 .or_default()
@@ -4581,6 +4632,7 @@ fn derive_canonical_identities(
 
 fn encode_topology(
     module: &MonoCatModule,
+    declared_references: &BTreeMap<MonoCatId, DefId>,
     reachable: &[(DefId, Vec<MonoCatId>)],
     protocols: &SecondaryMap<CallableEntrySignatureId, Option<CallableProtocolRequirement>>,
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
@@ -4711,7 +4763,14 @@ fn encode_topology(
     let mut origins = BTreeMap::<DefId, Vec<&CallableConstruction>>::new();
     for construction in constructions.values() {
         record_identity_work(&mut legacy_identity_work, 1, limits.identity_work)?;
-        if construction.kind != CallableConstructionKind::CurrentClosure {
+        if construction.kind != CallableConstructionKind::CurrentClosure
+            && !checked_declared_reference_reuses_helper(
+                construction,
+                declared_references,
+                &mut legacy_identity_work,
+                limits.identity_work,
+            )?
+        {
             origins
                 .entry(construction.helper_definition)
                 .or_default()
@@ -8940,6 +8999,12 @@ mod tests {
         ));
     }
 
+    fn checked_source_references_for_test(module: &MonoCatModule) -> BTreeMap<MonoCatId, DefId> {
+        crate::compiler::source_entry_transport::reconstruct_local(module)
+            .expect("test source transport must independently reconstruct")
+            .declared_references
+    }
+
     fn identity_requirements_for_test(
         module: &MonoCatModule,
         topology: &CallableTopology,
@@ -8959,6 +9024,7 @@ mod tests {
     ) -> Result<EncodedCallableTopology, CallableMaterializationError> {
         encode_topology(
             module,
+            &checked_source_references_for_test(module),
             &reachable_nodes(module, TopologyLimits::default())?,
             &identity_requirements_for_test(module, topology),
             topology.constructions(),
@@ -9032,6 +9098,7 @@ mod tests {
             let requirements = identity_requirements_for_test(&module, &topology);
             let prepass = derive_canonical_identities(
                 &module,
+                &checked_source_references_for_test(&module),
                 &requirements,
                 topology.constructions(),
                 &paths,
@@ -9108,6 +9175,7 @@ mod tests {
         let requirements = identity_requirements_for_test(&module, &topology);
         let baseline = derive_canonical_identities(
             &module,
+            &checked_source_references_for_test(&module),
             &requirements,
             topology.constructions(),
             &paths,
@@ -9129,6 +9197,7 @@ mod tests {
         );
         let exact = derive_canonical_identities(
             &module,
+            &checked_source_references_for_test(&module),
             &requirements,
             topology.constructions(),
             &paths,
@@ -9140,7 +9209,7 @@ mod tests {
         .unwrap();
         assert_eq!(exact.definition_identities, baseline.definition_identities);
         assert!(
-            matches!(derive_canonical_identities(&module, &requirements, topology.constructions(),
+            matches!(derive_canonical_identities(&module,&checked_source_references_for_test(&module), &requirements, topology.constructions(),
             &paths, TopologyLimits { canonical_bytes: required - 1, ..TopologyLimits::default() }),
             Err(CallableMaterializationError::CanonicalTopologyBudgetExceeded { budget }) if budget == required - 1)
         );
@@ -9533,6 +9602,7 @@ mod tests {
         let topology = build_topology(&module).unwrap();
         let mut prepass = derive_canonical_identities(
             &module,
+            &checked_source_references_for_test(&module),
             &identity_requirements_for_test(&module, &topology),
             topology.constructions(),
             &collect_occurrence_paths(&module).unwrap(),

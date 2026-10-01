@@ -214,6 +214,20 @@ zero-capture closure rule requires a separately versioned contract.
 
 ### 3.3 Direct-call actual/formal authority
 
+EI77 bounded producer amendment (owner approved 2026-09-30): Structure syntax
+records its actual Eval source-argument count before wrapping; counts never come
+from the callee. For EntryV1 explicit arguments, an omitted full node signature
+may be supplied only by the existing semantic producer's exact owner/root/arity
+and reachable-node result record classified from an environment-free **unprojected
+solved output**. Projection erasure alone does not establish source-result
+authority. Full-signature omission for Environment inputs, indexed-capture
+exclusion, and Baseline's missing-signature error remain. Reuse the retained
+semantic object and meter body/owner/result lookup work before reading it.
+The inline classification is included in source equality and the existing logical
+record census. This selects neither a new formal convention nor a curried-self
+adapter; actual/formal disagreement still fails closed. See
+[EI77](../audits/LOOM_EI77_SOURCE_ARGUMENT_AUTHORITY_AND_INLINE_ACCOUNT.md).
+
 Direct and recursive direct-use records carry a call-scoped tagged argument
 relation over stable semantic coordinates:
 
@@ -954,7 +968,8 @@ registry has no required rule/adapter producer. It binds the exact
 `RuleUnavailable` outcome. `UnsupportedDirectCallRequirement` binds the exact
 complete `Requirement` outcome whose disposition is `UnsupportedInV1`.
 
-Missing semantic signatures, foreign callee owners, missing argument
+Missing semantic signatures (and, for the bounded EntryV1 argument case above,
+missing genuine owner-bound source-result authority), foreign callee owners, missing argument
 occurrences, application profiles that cannot form a total adapter request,
 semantic-object or usage-mode mismatches, malformed declarations, wrong
 recursive-current origins, absent capture/environment origins, and incomplete

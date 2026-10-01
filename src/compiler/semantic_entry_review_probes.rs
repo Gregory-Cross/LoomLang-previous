@@ -272,6 +272,89 @@ fn domain(module: &MonoCatModule, definition: DefId) -> SemanticType {
 }
 
 #[test]
+fn ei77_source_results_distinguish_solved_output_from_projection() {
+    let (mut module, owner) = bare(DefinitionKind::Closure, 0);
+    let leaf = module.definitions[owner].root;
+    let root = module.graph.add_node(
+        MonoCatNode::CatCompose {
+            outer: leaf,
+            inner: leaf,
+        },
+        SourceAnchor::Synthetic,
+    );
+    module.definitions[owner].root = root;
+    let input = SemanticType::Environment(Box::new(SemanticType::Unit));
+    for output in [
+        SemanticType::I64,
+        SemanticType::Environment(Box::new(SemanticType::I64)),
+    ] {
+        let nodes = [
+            (
+                leaf,
+                DefinitionTypes {
+                    input: input.clone(),
+                    output: output.clone(),
+                },
+            ),
+            (
+                root,
+                DefinitionTypes {
+                    input: input.clone(),
+                    output: SemanticType::I64,
+                },
+            ),
+        ];
+        // A concrete producer probe, not an alternative textual-source proof.
+        let (table, signatures, bodies) = build_callable_signatures(
+            &module,
+            &[(owner, input.clone(), SemanticType::I64)],
+            &nodes,
+        )
+        .unwrap();
+        assert!(signatures.get(leaf).and_then(Option::as_ref).is_none());
+        let body = bodies.body(&module, owner).unwrap().unwrap();
+        assert_eq!(
+            decoded(&table, body.result(leaf).unwrap()),
+            SemanticType::I64
+        );
+        assert_eq!(
+            body.source_result(leaf).is_some(),
+            matches!(output, SemanticType::I64)
+        );
+        assert_eq!(body.source_result(root), body.result(root));
+        let mut flag_only = bodies.clone();
+        flag_only
+            .0
+            .get_mut(&owner)
+            .unwrap()
+            .results
+            .get_mut(&leaf)
+            .unwrap()
+            .source_output ^= true;
+        assert_ne!(flag_only, bodies);
+        assert_eq!(
+            flag_only.roots().collect::<Vec<_>>(),
+            bodies.roots().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            flag_only.records().collect::<Vec<_>>(),
+            bodies.records().collect::<Vec<_>>()
+        );
+        assert_eq!(body.source_result(MonoCatId::from_u32(9999)), None);
+        let mut foreign = module.clone();
+        let other = foreign.definitions.push(foreign.definitions[owner].clone());
+        let mut changed = bodies.clone();
+        changed.0.insert(other, changed.0[&owner].clone());
+        assert!(changed.body(&foreign, other).is_err());
+        foreign.definitions[owner].root = leaf;
+        assert!(bodies.body(&foreign, owner).is_err());
+        foreign.definitions[owner].root = root;
+        foreign.definitions[owner].user_parameter_count = 1;
+        assert!(bodies.body(&foreign, owner).is_err());
+    }
+}
+
+#[test]
 fn entry_review_function_control_keeps_one_whole_product() {
     let (module, definition) = published(DefinitionKind::Function, vec![nested()]);
     assert_eq!(domain(&module, definition), nested());

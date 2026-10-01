@@ -1,6 +1,6 @@
 # Loom implementation roadmap — current working plan
 
-Updated 2026-09-20 for `Loom-release-repair`. Exact implementation subjects and
+Updated 2026-10-01 (America/Chicago) for `Loom-release-repair`. Exact implementation subjects and
 execution evidence live in the named audit receipts; Git HEAD alone is not a
 complete source identity. This page does not predict a later checkpoint hash.
 
@@ -23,10 +23,29 @@ complete a gate.
 | Capacity disposition | Owner selected the reviewed finite private-entry corpus under all sixteen unchanged constructor limits | Apply the [bound selection](../audits/LOOM_INDEX_CAPACITY_ATTRIBUTION_2026-09-12.md#owner-selected-private-entry-corpus), retain unresolved source cases, and pin each relying slice's exact coverage | Entry selection is not completed V5-to-EA capacity acceptance. Admission brackets are source-bound observations, not permanent failure requirements; physical/public/cold bounds remain separate |
 | Foundation source preparation | FND-SOURCE-01 through [EI18](../audits/LOOM_EI18_OWNERSHIP_AND_RETAINED_AUDIT.md): ten actual-source/public-API tests, including repeated success/rejection/success and same-callable carrier distinctions; all ten rerun in EI20 | Retain complete EA payload/census continuity and exact LIR/backend/JIT cutoff checks; replace stop expectations only when the genuine next production transition is implemented | Preparatory coverage, not W1-EA acceptance, completed execution or permission to bypass UsageLinearity |
 | P/D baseline and finite private I3-A | [EI40 is accepted](../audits/LOOM_EI40_CHECKED_D_RESULT_HANDOFF.md); byte denial closes at complete sealed Blocked. [EI41 readiness is closed](../audits/LOOM_EI41_PRIVATE_ENTRY_READINESS.md). [EI44 is accepted](../audits/LOOM_EI44_ROOT_ACCOUNTING_AND_CUSTODY.md) on inventory `9cfd05eb5c62e5d35fa55eece282d1d7843929080ff2fbe3a89d7b24f59cdcf5`, resolving both EI43 holds | Preserve accepted root accounting, inherited tuple-to-identity custody and fresh V3 checks; consume real valid candidates through this interface for private I3-B | [EI54's explicit owning lifecycle disposition](../audits/LOOM_EI54_PRIVATE_I3B_LIFECYCLE_DISPOSITION.md) moves the incomplete large-route prerequisite to I3-E. Finite acceptance is still not unqualified I3-A completion, Open admission or completed capacity |
-| Private I3-B — source review and retained coverage hold | [EI58 connects and verifies EA-3D controls and conservative production V1 endpoints](../audits/LOOM_EI58_CONTROL_AND_ENDPOINT_INTERPRETATION.md) on the owning P / I3-A / EA-2 chain. Exact control equations, dual completeness requirements, occurrence/outcome facts, actual-use reconstruction and spent-account recovery are retained | Review the connected admitted-source implementation. Retain the actual two-candidate `ClosedUseNoCommonProtocol` hold: owner-bound parameter profiles differ under the existing exact meet. A separate compatibility-contract decision is needed for that positive end-to-end discriminator; shared-kernel evidence does not replace it | Stop before I3-C / EA-4. No unqualified I3-B completion, positive production endpoint witnesses, Open admission or public cutover. EI53 and both real large routes remain open and required before I3-E |
+| Private I3-B — bounded C V2 implementation accepted | [Source-review acceptance](../audits/LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md) binds inventory `5353979219945e329b152d41a8630a23a3e0b75662c4251e9405b1eb1ff6c6d2`. The former distinct-owner profile-comparison hold and accounting hold are closed for the selected finite private C V2 route | Preserve the adopted compatibility rule, exact first-contributor representative, version routing, corrected P readiness and source recovery. No new adoption, repair or review cycle is required by these findings | The later owner continuation selects the first private I3-C slice below. No unrestricted I3-B/capacity completion, positive production endpoint witnesses, Open admission or production cutover. EI53 and both real large routes remain open and required before I3-E |
+| Private I3-C — EA-4-A/B/C accepted at bounded private scopes | [EI59](../audits/LOOM_EI59_PRIVATE_EA4A_PROVENANCE_AND_DISPOSITION.md), [corrected EI60](../audits/LOOM_EI60_PRIVATE_EA4B_COMPLETED_BEHAVIOR.md) and [EI61 acceptance](../audits/LOOM_EI61_PRIVATE_EA4C_FINAL_VALIDATION.md#source-review-acceptance-and-continuation-2026-09-28) clear their recorded checkpoints | [EI63 owning V4 callable closure correction](../audits/LOOM_EI63_V4_CALLABLE_FAILURE_CLOSURE.md) is source-review accepted on `9a4e3fad0b3c7ce1c3bd2930c23160a40b07e557d99e96bd3cc38db085d6e33e`. [EI65 source-review acceptance](../audits/LOOM_EI65_SEED_ACQUISITION_ACCOUNTING_CORRECTION.md#source-review-acceptance-and-continuation) applies to `f0125662aa2672ea19cec613b2c939a654125f367f8bc8813ad244309563a6b5`: both index and both seed-acquisition findings are closed at the selected completed-control membership scope. All seven pairs agree on membership only. Continue full I3-D, including ordered failures, paired EA assumptions and Iterate coverage. Targeted verification is the standing owner default; broad test runs need a concrete coverage reason | No unrestricted I3-C coverage, operational-equivalence completion, production cutover, public publication, commit/freeze or capacity completion; EI53 and required large routes remain separate |
+| Private I3-D — EI70 and EI71 accepted at bounded scopes | R1 accepts [EI71](../audits/LOOM_EI71_RECURSIVE_CLOSED_INDIRECT_COVERAGE.md) final inventory `b35495a5f1a565e75013960f2c50eef6ae7691fc83a0bda4c0a5e96157d5c53b`; the recursive closed-indirect fixture limitation is closed. EI70 acceptance remains intact | Independently built typed-fixture owners finalize and compare: 37 records each, all fifteen channels equal, zero gaps. This is compiler-test execution, not execution/termination of the recursive Loom program. Genuine closed-multi-candidate support and the producer-constrained callable-guarantee positive remain OPEN; explicit-bound gates stay distinct | No further EI71 repair/review is pending. No unrestricted I3-D completion, I3-E, capacity completion, new producer/rule/waiver, commit, freeze or publication |
 | Large I3 helper lifecycle | [EI46 accepted](../audits/LOOM_EI46_I3_LOCAL_RECORD_SORTING.md) on inventory `6591c57044e99bed900a01c7ef777681db28f4faeb42ca1dca10588f420b4159`; both original 16,384 helpers complete A/I, exact late rejection and cleanup on 512 KiB under unchanged limits | Sorting hold closed; preserve whole-record association, denial custody and guarded workspace | Helper success is not real P admission or a whole-route completion waiver. Added workspace may reject lowered-storage settings formerly admitted by heapsort. Private B permission comes from EI54, not helper success |
-| Real large-source P admission — separate scalability workstream | [EI49 accepted](../audits/LOOM_EI49_CHECKED_DECLARATION_LOOKUP.md) on inventory `1d989326e9a88d53b0fb2970d0595c9ae31c26a261a42c3e03cf679d18d5f476`; lookup closed. EI53's expanded representation/resource work remains unfinished | Preserve [EI53's projection-table contract](../audits/LOOM_EI53_PROJECTION_TABLE_CONTRACT.md) and outstanding production mapping, closure, complete accounting and pre-F reservation screen. Resume separately without changing the private B predecessor concurrently | Both unchanged real 16,384-owner routes remain incomplete and required before I3-E; F has not returned and D/P/I3 are unreached there. No quota/session-policy change, reduced source or capacity acceptance; no longer an automatic private B stop |
-| Bounded verification portfolio | [EI58](../audits/LOOM_EI58_CONTROL_AND_ENDPOINT_INTERPRETATION.md): 1,660 default / 2,075 all-feature passes, including eleven new tests and eleven all-feature doctests. Exact source and overlapping selections are separately bound | Preserve tested executable bytes across the final documentary update and verify the review archive. The failed opt0 512 KiB probe remains a nonpass; successful opt1 matrices do not establish general opt0 stack safety | Legacy manifest exit 1 and HEAD-whitespace exit 2 remain nonpasses. No new Kani/Verus or physical-performance claim. Large whole routes, manual optimizer benchmark and positive distinct-owner two-candidate endpoint coverage remain uncompleted |
+| Real large-source P admission - EI79 screens accepted; LR-1 A-first selected | [EI79 acceptance](../audits/LOOM_EI79_VALIDATION_SCHEDULE_AND_RECURSIVE_ENTRY.md#source-review-acceptance-and-delivery-r1-2026-09-30) and the [September 30 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#large-routes-selected-decision-procedure) preserve independent feeds and partial-prefix qualifications | Account for every omitted lifecycle operation, including construction, before selecting a complete A/B schedule. Screen A first; assess B if any applicable A obligation fails; retain typed-section LR-L4 as a fallback | All sixteen totals/six horizons remain UNKNOWN. Read allowances are necessary screens, not headroom. No descriptor Rust, B12 credit or native capacity; both real routes and EI53 remain required |
+| Production V4 root classification - EI76 and EI77 accepted | [EI76 acceptance](../audits/LOOM_EI76_V4_ROOT_PROVENANCE.md) and [EI77 further concurrence](../audits/LOOM_EI77_SOURCE_ARGUMENT_AUTHORITY_AND_INLINE_ACCOUNT.md#further-concurrence-and-diagnostic-continuation-2026-09-30) retain their exact subjects; production root-provenance code is unchanged | Corrected Delivery R1 is independently review-accepted; the separator verifier defect is closed. Preserve normal and long-TMP results, original archive and historical failed-verifier observation | No EI77 implementation or delivery hold remains. No identity redesign or phase advancement |
+| EI84 S4 accepted; EI80 forward_call capacity hold closed | [Bounded acceptance](../audits/LOOM_EI84_SOURCE_BINDING_V4.md) binds inventory a0f11012f33684531e7b3b06e12a3249ace566659aab3d2abfde89622e704cdc. Genuine forward_call has 85 records per side, 24 endpoints, fifteen equal channels and zero gaps. Preserve 216 passes, one ignored and one upstream nonpass | [Native make_adder diagnosis](../audits/LOOM_MAKE_ADDER_PREPARE_DIAGNOSTIC_2026-10-01.md) identifies a canonical-byte refusal at D's V4-correspondence root mint: 134,109,764 already charged, 1,172,429 requested, cap 134,217,728. Carry the complete remaining cost into the capacity/B12 account; the original assertion remains a nonpass | No fresh whole-EI80 acceptance, unrestricted I3-D/capacity completion, UL bypass or I3-E. EI53, both large routes and the borrowed-record execution gap remain separate |
+| B12 production independence - architecture selected, implementation/account open | [C2-C4/C12 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#b12-choices-c2c4-and-c12) use root-complete census, transport-extended universe, exact seed associations plus complete origin weights, retained compact index and typed reconstruction relation; full R8/R9 read | Complete priced source/marker completeness, c/K and dependent aggregate bounds; run threshold/omission/weighting discriminators. Replace authority before removing V4 bootstrap reliance | No accepted quota-sufficiency proof, B12 implementation, current-ledger saving or cutover. Existing origin counts affect live reservations but an actual shortfall is unproved. Codex owns integration/builds; Claude's existing work stays read-only |
+| Bounded verification portfolio | The [accepted accounting correction](../audits/LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md) uses its documented task-specific targeted profile. Native results are supplied execution evidence; the reviewer independently checked the archive/source/deltas/command bindings and reran seven Python controls in normal/-O/-OO modes | Retain corrected-source receipts and P readiness; historical EI58 full matrices do not verify later postimages. No further review cycle is required by the closed findings | Omitted full suites remain omitted. Legacy manifest exit 1, HEAD-whitespace exit 2 and failed opt0 stack probe remain nonpasses. No new Kani/Verus, physical-performance or large-route completion claim |
+
+The September 29 Codex/Claude split keeps Codex as the active repository writer.
+Claude also consolidates the readiness decision packet and I3-E checklist as
+external review documents: residual environment authority, complete incoming
+callable flow, existing native replay versus V4 compatibility, and the B12
+producer/validator/bootstrap mapping. The [September 30 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md)
+now select the coupled capability, binding-ownership, bounded closed-flow and
+Foundation directions under the owner's delegated authority. The precise Let
+realization follows a bounded common-contract comparison; the new contracts and
+producers are not implemented by the selection. Required genuine closed-multiple
+and guarantee-invariance positives remain open; producer invariants are not
+waivers. Preserve accepted I3-D coverage and per-subject empty/nonempty channels.
+R9 selects v0.5 as the destination before C10, with explicit installation and
+evidence migration still to perform. No automatic broad matrix is selected.
 
 The registered join is `R1-CLOSE + W1-EA + applicable A0-CAPACITY` before the
 separately authorized `W1-CM-V5` cutover. CM's own completion remains a real
@@ -41,7 +60,8 @@ source-bound endpoint; a later denial is not a completed lifecycle.
 
 [EI54's dated lifecycle disposition](../audits/LOOM_EI54_PRIVATE_I3B_LIFECYCLE_DISPOSITION.md)
 now separates private downstream progress from full-scale migration readiness.
-The next active consumer work is private I3-B. The representation investigation
+The current private consumer is I3-C EA-4-C, accepted at its bounded private
+scope in EI61. The next selected slice is controlled I3-D operational equivalence. The representation investigation
 below remains valid, but completing it is no longer an unconditional prerequisite
 to that finite private work. No prediction that the next EI checkpoint finishes
 the representation change or achieves Foundation release follows.
@@ -76,6 +96,22 @@ identity bytes where possible, all limits and both required large subjects; no s
 counter reset or source reduction. Root correspondence, expected producer
 readiness and exact ownership horizons are now explicit checker obligations.
 These reference lower bounds do not establish a complete successor or headroom.
+
+The owner subsequently selected [EI73's compact behavioral encoding](../audits/LOOM_EI73_COMPACT_BEHAVIOR_ENCODING.md).
+Its local-SCC preimages exclude global ordinals and unrelated usage/profile
+authority; old/new D/P/I3 inputs require explicit version selection. The executed
+reference and conditional flat-schedule rejection narrow the next work to actual
+constructor-bound descriptors, consumer costs and pre-F reservations. The full
+resource gate remains uncleared; this is not another owner-decision or EI71 gate.
+
+R1 now accepts EI71's exact bounded recursive fixture, and R2 accepts the EI72/EI73
+model results at their recorded scopes. [EI74's integrated candidate](../audits/LOOM_EI74_INTEGRATED_TYPED_VIEW_ACCOUNT.md)
+fails both large recipes through disjoint retained hash operations. The hardened
+gate passes 117 controls and the account passes 17 arithmetic/census controls in
+normal/-O/-OO Python. Those tests establish neither a complete positive ledger
+nor native capacity. The current P reservation planner also omits SCC-member
+copies present in its later census; the revised proof must include them and the
+source/V4 residents at every relevant phase maximum.
 
 The first post-acceptance [V4 EA revalidation](../audits/LOOM_V4_EA_REVALIDATION_2026-09-12.md)
 passed 75 focused library tests and all seven public-source integration tests
@@ -464,6 +500,14 @@ remain compiler capabilities; optional SRE reuses them under a bounded request.
 LoomLab is an external research metaprogram written in Loom from its first
 implementation. Its controller, candidate data, search and experiment state
 cannot be supplied by a Python/Rust synthesizer behind a Loom wrapper.
+
+The owner subsequently selected **defer LoomLab code; prioritize compiler
+prerequisites**. The public source pipeline currently stops at
+`UsageLinearityAuditUnavailable` before LIR/backend/JIT execution; the test-only
+backend regression path is not ordinary LoomLab support. Begin the executable
+research slice when its real source-to-execution and checking connection exist.
+EI71's bounded review is now accepted separately; LoomLab deferral does not
+authorize production cutover or waive the remaining compiler prerequisites.
 
 Specify the semantic boundary now; select physical interfaces when their first
 consumer exists. The [shared semantic definitions](../research/recovery/consumer-relative-abstractions-and-plans.md)

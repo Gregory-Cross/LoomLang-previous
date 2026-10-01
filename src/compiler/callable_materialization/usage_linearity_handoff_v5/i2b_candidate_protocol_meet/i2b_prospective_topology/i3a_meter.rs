@@ -88,6 +88,18 @@ pub(super) enum Error {
         resource: crate::compiler::effect_preparation::effect_control::ControlResolutionResource,
         limit: usize,
     },
+    FinalizationLimit {
+        resource: crate::compiler::effect_resolution::finalization_rules::Ea4aResource,
+        limit: usize,
+    },
+    BehaviorLimit {
+        resource: crate::compiler::effect_resolution::completed_behavior::Resource,
+        limit: usize,
+    },
+    PublicationLimit {
+        resource: crate::compiler::effect_resolution::publication_rules::Resource,
+        limit: usize,
+    },
     EndpointLimit {
         resource: crate::compiler::effect_resolution::endpoint_rules::Resource,
         limit: usize,
@@ -103,10 +115,60 @@ pub(super) enum Error {
 }
 pub(super) type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum WorkResource {
+    Finalization(crate::compiler::effect_resolution::finalization_rules::Ea4aResource),
+    Behavior(crate::compiler::effect_resolution::completed_behavior::Resource),
+    Publication(crate::compiler::effect_resolution::publication_rules::Resource),
+}
+impl WorkResource {
+    pub fn error(self, limit: usize) -> Error {
+        match self {
+            Self::Finalization(resource) => Error::FinalizationLimit { resource, limit },
+            Self::Behavior(resource) => Error::BehaviorLimit { resource, limit },
+            Self::Publication(resource) => Error::PublicationLimit { resource, limit },
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Meter {
     limits: Limits,
     accounting: Accounting,
+    finalization_window: Option<WorkWindow>,
+}
+// Temporary EA-4 work ceilings share the existing allocation and are checked
+// inside every reservation, before the operation. No second meter or reset of
+// the inherited Scope is introduced. METER_PAYLOAD includes these inline cells.
+#[derive(Clone, Copy, Debug)]
+struct WorkWindow {
+    remaining: [u64; 2], // all A+I work, and independent work only
+    spent: [u64; 2],
+    resources: [WorkResource; 2],
+}
+pub(super) struct WorkWindowGuard {
+    scope: Scope,
+    active: bool,
+}
+impl WorkWindowGuard {
+    pub fn finish(mut self) -> [u64; 2] {
+        let window = self
+            .scope
+            .meter
+            .borrow_mut()
+            .finalization_window
+            .take()
+            .unwrap();
+        self.active = false;
+        window.spent
+    }
+}
+impl Drop for WorkWindowGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.scope.meter.borrow_mut().finalization_window = None;
+        }
+    }
 }
 pub(super) const METER_PAYLOAD: u64 = size_of::<RefCell<Meter>>() as u64;
 
@@ -138,6 +200,7 @@ impl Scope {
         let mut meter = Meter {
             limits,
             accounting: Accounting::default(),
+            finalization_window: None,
         };
         let mut amounts = [0; 7];
         amounts[VISIT] = 1;
@@ -148,6 +211,52 @@ impl Scope {
         Ok(Self {
             meter: Rc::new(RefCell::new(meter)),
             lane: Lane::A,
+        })
+    }
+    pub fn finalization_window(&self, remaining: [u64; 2]) -> Result<WorkWindowGuard> {
+        use crate::compiler::effect_resolution::finalization_rules::Ea4aResource as R;
+        self.ea4_window(
+            remaining,
+            [
+                WorkResource::Finalization(R::AggregateWork),
+                WorkResource::Finalization(R::IndependentReconstructionWork),
+            ],
+        )
+    }
+    pub fn behavior_window(&self, remaining: [u64; 2]) -> Result<WorkWindowGuard> {
+        use crate::compiler::effect_resolution::completed_behavior::Resource as R;
+        self.ea4_window(
+            remaining,
+            [
+                WorkResource::Behavior(R::AggregateWork),
+                WorkResource::Behavior(R::ReconstructionWork),
+            ],
+        )
+    }
+    pub fn publication_window(
+        &self,
+        remaining: [u64; 2],
+        resources: [WorkResource; 2],
+    ) -> Result<WorkWindowGuard> {
+        self.ea4_window(remaining, resources)
+    }
+    fn ea4_window(
+        &self,
+        remaining: [u64; 2],
+        resources: [WorkResource; 2],
+    ) -> Result<WorkWindowGuard> {
+        let mut meter = self.meter.borrow_mut();
+        if meter.finalization_window.is_some() {
+            return Err(Error::Malformed("nested EA-4 work window"));
+        }
+        meter.finalization_window = Some(WorkWindow {
+            remaining,
+            spent: [0; 2],
+            resources,
+        });
+        Ok(WorkWindowGuard {
+            scope: self.clone(),
+            active: true,
         })
     }
     pub fn independent(&self) -> Self {
@@ -212,6 +321,22 @@ impl Scope {
             });
         }
         next.peak = next.peak.max(next.live);
+        let mut window = meter.finalization_window;
+        if let Some(window) = &mut window {
+            for (i, resource) in window.resources.into_iter().enumerate() {
+                if i == 1 && selected != Lane::I {
+                    continue;
+                }
+                let spent = window.spent[i].checked_add(sum).ok_or(Error::Overflow)?;
+                if spent > window.remaining[i] {
+                    let limit =
+                        usize::try_from(window.remaining[i]).map_err(|_| Error::Overflow)?;
+                    return Err(resource.error(limit));
+                }
+                window.spent[i] = spent;
+            }
+        }
+        meter.finalization_window = window;
         meter.accounting = next;
         Ok(())
     }

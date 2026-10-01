@@ -4,10 +4,14 @@ use crate::pcg::bound_node::BoundNode;
 use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{BoundId, CatId};
 use crate::pcg::primitive::PrimitiveId;
+use crate::pcg::source_entry::{
+    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, SourceApplicationV1,
+    SourceEntryRealizationV1, SourceTailTransferV1,
+};
 use crate::pcg::types::Intrinsic;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +120,15 @@ pub enum ElaborationError {
 
     #[error("bound declaration root {node:?} is missing I2A source authority")]
     MissingBoundSourceAuthority { node: BoundId },
+
+    #[error("selected source root {node:?} has an outer lexical environment")]
+    SelectedRootHasLexicalEnvironment { node: BoundId },
+
+    #[error("selected source root {owner:?} contains unsupported hand-built Apply {node:?}")]
+    UnsupportedSelectedApply { owner: BoundId, node: BoundId },
+
+    #[error("selected source application {node:?} has no source-authorized declaration owner")]
+    MissingSelectedSourceOwner { node: BoundId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,16 +187,41 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
         src: graph,
         out: &mut out,
         pending_static_targets: Vec::new(),
+        selected_roots: graph
+            .roots
+            .iter()
+            .copied()
+            .filter(|root| {
+                graph.source_root_authorities.contains_key(root)
+                    && matches!(
+                        graph.get_node(*root),
+                        Some(BoundNode::Lambda {
+                            name: Some(_),
+                            params,
+                            ..
+                        }) if !params.is_empty()
+                    )
+            })
+            .collect(),
+        active_source_root: None,
+        let_uses: BTreeMap::new(),
+        selected_callable_values: BTreeMap::new(),
+        selected_let_binders: BTreeMap::new(),
     };
 
     let env = BinderEnvironment::new();
     let old_roots = graph.roots.clone();
     let mut categorical_roots = BTreeMap::new();
     for &root_id in &old_roots {
+        ctx.active_source_root = graph
+            .source_root_authorities
+            .contains_key(&root_id)
+            .then_some(root_id);
         let new_root = ctx.abstract_node(root_id, &env)?;
         categorical_roots.insert(root_id, new_root);
         ctx.out.mark_as_root(new_root);
         if let Some(authority) = graph.source_root_authorities.get(&root_id) {
+            ctx.out.source_root_binders.insert(new_root, root_id);
             ctx.out
                 .source_root_authorities
                 .insert(new_root, authority.clone());
@@ -218,6 +256,11 @@ pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
             .copied()
             .ok_or(ElaborationError::InvalidStaticDefinitionTarget { use_node, target })?;
         ctx.out.static_definition_roots[reference] = Some(target_root);
+        if ctx.selected_roots.contains(&target) {
+            ctx.out
+                .source_entry_references
+                .insert(reference, target_root);
+        }
     }
 
     Ok(out)
@@ -227,9 +270,101 @@ struct ElabCtx<'a> {
     src: &'a BoundGraph,
     out: &'a mut CatGraph,
     pending_static_targets: Vec<(CatId, BoundId, BoundId)>,
+    selected_roots: BTreeSet<BoundId>,
+    active_source_root: Option<BoundId>,
+    let_uses: BTreeMap<BoundId, Vec<CatId>>,
+    // Only exact declaration references and their proper application prefixes.
+    // This is producer bookkeeping, not downstream checked origin authority.
+    selected_callable_values: BTreeMap<CatId, usize>,
+    selected_let_binders: BTreeMap<BoundId, usize>,
 }
 
 impl<'a> ElabCtx<'a> {
+    fn source_application(
+        &mut self,
+        source: BoundId,
+        reference: CatId,
+        actuals: Vec<CatId>,
+        anchor: SourceAnchor,
+    ) -> Result<CatId, ElaborationError> {
+        let source_owner = self
+            .active_source_root
+            .ok_or(ElaborationError::MissingSelectedSourceOwner { node: source })?;
+        let mut result = reference;
+        let mut stage_calls = Vec::new();
+        let mut remaining = self.selected_callable_values.get(&reference).copied();
+        {
+            for actual in &actuals {
+                result = self.add_cat(
+                    CatNode::Eval {
+                        closure: result,
+                        arguments: smallvec::smallvec![*actual],
+                    },
+                    anchor.clone(),
+                );
+                // This generated stage consumes exactly one whole operand. The
+                // original source boundary is preserved separately below.
+                self.out.application_argument_counts[result] = Some(1);
+                stage_calls.push(result);
+                remaining = remaining.and_then(|count| count.checked_sub(1));
+                if let Some(count) = remaining.filter(|count| *count > 0) {
+                    self.selected_callable_values.insert(result, count);
+                }
+            }
+        }
+        self.out.source_applications.push(SourceApplicationV1 {
+            source_owner,
+            source,
+            reference,
+            actuals: actuals.into_boxed_slice(),
+            stage_calls: stage_calls.into_boxed_slice(),
+        });
+        Ok(result)
+    }
+
+    fn record_source_entry(
+        &mut self,
+        source_binder: BoundId,
+        parameters: &[BoundId],
+        root: CatId,
+        realization: SourceEntryRealizationV1,
+    ) -> Result<(), ElaborationError> {
+        let mut stages = Vec::new();
+        let mut construction = root;
+        for ordinal in 0..parameters.len() {
+            let CatNode::Curry { func, .. } = self.out.get_node(construction).ok_or(
+                ElaborationError::MissingGeneratedCatNode {
+                    source_node: source_binder,
+                    node: construction,
+                },
+            )?
+            else {
+                return Err(ElaborationError::MissingGeneratedCatNode {
+                    source_node: source_binder,
+                    node: construction,
+                });
+            };
+            let helper = *func;
+            stages.push(DeclaredSourceStageV1 {
+                construction,
+                helper,
+                applied_parameters: parameters[..ordinal].into(),
+            });
+            construction = helper;
+        }
+        self.out.source_entries.insert(
+            root,
+            DeclaredSourceEntryV1 {
+                source_binder,
+                parameter_binders: parameters.into(),
+                root,
+                realization,
+                stages: stages.into_boxed_slice(),
+            },
+        );
+        Ok(())
+    }
+
     fn add_cat(&mut self, node: CatNode, anchor: SourceAnchor) -> CatId {
         self.out.add_node(node, anchor)
     }
@@ -409,6 +544,12 @@ impl<'a> ElabCtx<'a> {
                         provenance: anchor,
                     });
                 }
+                let selected_root = self.selected_roots.contains(&node_id);
+                if selected_root && !env.order.is_empty() {
+                    return Err(ElaborationError::SelectedRootHasLexicalEnvironment {
+                        node: node_id,
+                    });
+                }
                 let current_recursive = (is_recursive && name.is_some()).then_some(node_id);
                 if params.is_empty() {
                     return self.abstract_node_with_tail(
@@ -447,18 +588,22 @@ impl<'a> ElabCtx<'a> {
                     );
                 }
 
-                let target_tail_id = if is_tail_recursive {
-                    Some(node_id)
-                } else {
-                    None
-                };
+                // Multi-parameter selected entries keep their public unary
+                // Curry spine. Iterate is optional, not a public tuple ABI.
+                let use_iterate = is_tail_recursive
+                    && (!selected_root
+                        || (params.len() == 1
+                            && crate::pcg::phases::tco_detector::has_only_saturated_tail_self_calls(
+                                self.src, node_id,
+                            )));
+                let target_tail_id = if use_iterate { Some(node_id) } else { None };
                 let abs_body = self.abstract_node_with_tail(
                     body,
                     &current_env,
                     target_tail_id,
                     current_recursive,
                 )?;
-                if is_recursive && name.is_some() && is_tail_recursive {
+                if is_recursive && name.is_some() && use_iterate {
                     // Materialize Curry(Iterate(step)): the hidden closure
                     // environment remains constant while the complete user
                     // parameter tuple is loop state.
@@ -475,7 +620,16 @@ impl<'a> ElabCtx<'a> {
                         },
                         anchor.clone(),
                     );
-                    return self.add_curry(iterate, &env.order, env, true, anchor);
+                    let result = self.add_curry(iterate, &env.order, env, true, anchor)?;
+                    if selected_root {
+                        self.record_source_entry(
+                            node_id,
+                            &params,
+                            result,
+                            SourceEntryRealizationV1::SaturatedUnaryIterate,
+                        )?;
+                    }
+                    return Ok(result);
                 }
 
                 // Currying proceeds from the final parameter outward. The
@@ -525,7 +679,7 @@ impl<'a> ElabCtx<'a> {
                     abs_body,
                     &curry_captures,
                     &authority_environment,
-                    is_recursive && name.is_some(),
+                    is_recursive && name.is_some() && !selected_root,
                     anchor.clone(),
                 )?;
 
@@ -544,6 +698,15 @@ impl<'a> ElabCtx<'a> {
                     }
                 }
 
+                if selected_root {
+                    self.record_source_entry(
+                        node_id,
+                        &params,
+                        result,
+                        SourceEntryRealizationV1::CurriedStages,
+                    )?;
+                }
+
                 if tail_context.is_some() {
                     let inr = self.add_cat(CatNode::Inr, anchor.clone());
                     Ok(self.add_cat(
@@ -559,7 +722,27 @@ impl<'a> ElabCtx<'a> {
             }
 
             BoundNode::Variable(binder_id) => {
-                let mut res = if recursive_context == Some(binder_id) {
+                let mut res = if self.selected_roots.contains(&binder_id) {
+                    let BoundNode::Lambda {
+                        name: Some(name),
+                        params,
+                        ..
+                    } = self.bound_node(binder_id)?
+                    else {
+                        return Err(ElaborationError::InvalidStaticDefinitionTarget {
+                            use_node: node_id,
+                            target: binder_id,
+                        });
+                    };
+                    let name = name.clone();
+                    let parameter_count = params.len();
+                    let reference = self.add_cat(CatNode::Constant(name), anchor.clone());
+                    self.selected_callable_values
+                        .insert(reference, parameter_count);
+                    self.pending_static_targets
+                        .push((reference, node_id, binder_id));
+                    reference
+                } else if recursive_context == Some(binder_id) {
                     if !matches!(
                         self.bound_node(binder_id)?,
                         BoundNode::Lambda {
@@ -576,7 +759,14 @@ impl<'a> ElabCtx<'a> {
                     }
                     self.add_cat(CatNode::CurrentClosure, anchor.clone())
                 } else if let Some(path) = env.get(&binder_id) {
-                    self.projection(node_id, binder_id, path, &anchor)?
+                    let projection = self.projection(node_id, binder_id, path, &anchor)?;
+                    if let Some(uses) = self.let_uses.get_mut(&binder_id) {
+                        uses.push(projection);
+                    }
+                    if let Some(remaining) = self.selected_let_binders.get(&binder_id).copied() {
+                        self.selected_callable_values.insert(projection, remaining);
+                    }
+                    projection
                 } else {
                     match self.src.get_node(binder_id) {
                         Some(BoundNode::Lambda {
@@ -637,7 +827,11 @@ impl<'a> ElabCtx<'a> {
             BoundNode::Structure { head, body, .. } => {
                 if let Some(target_id) = tail_context {
                     if let BoundNode::Variable(v_id) = self.bound_node(head)? {
-                        if *v_id == target_id {
+                        if *v_id == target_id
+                            && crate::pcg::phases::tco_detector::self_call_is_saturated(
+                                self.src, target_id, node_id,
+                            )
+                        {
                             let arg_eval = if body.is_empty() {
                                 self.add_cat(CatNode::Unit, anchor.clone())
                             } else if body.len() == 1 {
@@ -655,19 +849,51 @@ impl<'a> ElabCtx<'a> {
                                 .ok_or(ElaborationError::MissingBoundNode { node: head })?
                             };
                             let inr = self.add_cat(CatNode::Inr, anchor.clone());
-                            return Ok(self.add_cat(
+                            let transfer = self.add_cat(
                                 CatNode::Compose {
                                     outer: inr,
                                     inner: arg_eval,
                                 },
                                 anchor,
-                            ));
+                            );
+                            if self.selected_roots.contains(&target_id) {
+                                self.out.source_tail_transfers.push(SourceTailTransferV1 {
+                                    source_owner: target_id,
+                                    source: node_id,
+                                    target: target_id,
+                                    actuals: Box::new([arg_eval]),
+                                    transfer,
+                                });
+                            }
+                            return Ok(transfer);
                         }
                     }
                 }
 
                 let abs_head = self.abstract_node_with_tail(head, env, None, recursive_context)?;
                 let is_primitive = matches!(self.bound_node(head)?, BoundNode::HIR(_));
+
+                if self.selected_callable_values.contains_key(&abs_head) {
+                    let actuals = body
+                        .iter()
+                        .map(|argument| {
+                            self.abstract_node_with_tail(*argument, env, None, recursive_context)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut result =
+                        self.source_application(node_id, abs_head, actuals, anchor.clone())?;
+                    if tail_context.is_some() {
+                        let inl = self.add_cat(CatNode::Inl, anchor.clone());
+                        result = self.add_cat(
+                            CatNode::Compose {
+                                outer: inl,
+                                inner: result,
+                            },
+                            anchor,
+                        );
+                    }
+                    return Ok(result);
+                }
 
                 let mut res = if body.is_empty() {
                     let unit = self.add_cat(CatNode::Unit, anchor.clone());
@@ -718,10 +944,19 @@ impl<'a> ElabCtx<'a> {
                         )
                     }
                 } else {
-                    let current_product = self
-                        .abstract_right_associated_product(&body, env, recursive_context, &anchor)?
-                        .ok_or(ElaborationError::MissingBoundNode { node: head })?;
-                    if is_primitive {
+                    let is_product = self.generated_is_empty_constant(node_id, abs_head)?;
+                    if is_primitive || is_product {
+                        let current_product = self
+                            .abstract_right_associated_product(
+                                &body,
+                                env,
+                                recursive_context,
+                                &anchor,
+                            )?
+                            .ok_or(ElaborationError::MissingBoundNode { node: head })?;
+                        if is_product {
+                            return Ok(current_product);
+                        }
                         self.add_cat(
                             CatNode::Compose {
                                 outer: abs_head,
@@ -730,9 +965,6 @@ impl<'a> ElabCtx<'a> {
                             anchor.clone(),
                         )
                     } else {
-                        if self.generated_is_empty_constant(node_id, abs_head)? {
-                            return Ok(current_product);
-                        }
                         let arguments = body
                             .iter()
                             .map(|argument| {
@@ -753,6 +985,12 @@ impl<'a> ElabCtx<'a> {
                         )
                     }
                 };
+
+                if matches!(self.out.get_node(res), Some(CatNode::Eval { .. })) {
+                    // The source owns logical arity, including zero versus one
+                    // Unit and one product versus several whole arguments.
+                    self.out.application_argument_counts[res] = Some(body.len());
+                }
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
@@ -814,6 +1052,12 @@ impl<'a> ElabCtx<'a> {
 
                 let abs_value =
                     self.abstract_node_with_tail(value, env, None, recursive_context)?;
+                if self.active_source_root.is_some() {
+                    self.let_uses.insert(pattern, Vec::new());
+                }
+                if let Some(remaining) = self.selected_callable_values.get(&abs_value).copied() {
+                    self.selected_let_binders.insert(pattern, remaining);
+                }
                 let mut body_env = env.clone();
                 self.prefix_environment(&mut body_env, node_id, &anchor)?;
                 body_env.insert(
@@ -832,16 +1076,31 @@ impl<'a> ElabCtx<'a> {
                 );
                 let abs_body =
                     self.abstract_node_with_tail(body, &body_env, tail_context, recursive_context)?;
+                self.selected_let_binders.remove(&pattern);
                 let curried_body =
                     self.add_curry(abs_body, &env.order, env, false, anchor.clone())?;
 
-                Ok(self.add_cat(
+                let invocation = self.add_cat(
                     CatNode::Eval {
                         closure: curried_body,
                         arguments: smallvec::smallvec![abs_value],
                     },
                     anchor,
-                ))
+                );
+                if let Some(source_owner) = self.active_source_root {
+                    let uses = self.let_uses.remove(&pattern).unwrap_or_default();
+                    self.out.generated_let_bindings.push(GeneratedLetBindingV1 {
+                        source_owner,
+                        source: node_id,
+                        binder: pattern,
+                        value: abs_value,
+                        construction: curried_body,
+                        invocation,
+                        parameter_ordinal: 0,
+                        uses: uses.into_boxed_slice(),
+                    });
+                }
+                Ok(invocation)
             }
 
             BoundNode::Literal(value) => {
@@ -902,6 +1161,14 @@ impl<'a> ElabCtx<'a> {
             }
 
             BoundNode::Apply { func, args } => {
+                // BindingResolver's selected textual path produces Structure.
+                // Do not silently apply its saturation rule to a packed fixture.
+                if let Some(owner) = self.active_source_root {
+                    return Err(ElaborationError::UnsupportedSelectedApply {
+                        owner,
+                        node: node_id,
+                    });
+                }
                 if let Some(target_id) = tail_context {
                     if let BoundNode::Variable(v_id) = self.bound_node(func)? {
                         if *v_id == target_id {
@@ -1026,6 +1293,10 @@ fn intrinsic_node(intrinsic: &Intrinsic) -> CatNode {
         arity: primitive.semantic_arity(),
     }
 }
+
+#[cfg(test)]
+#[path = "categorical_elaboration_source_entry_tests.rs"]
+mod source_entry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1485,6 +1756,47 @@ mod tests {
             elaborated.static_definition_roots[reference],
             Some(elaborated.roots[0])
         );
+    }
+
+    #[test]
+    fn ei77_structure_preserves_source_argument_count() {
+        for count in [0usize, 1, 2] {
+            let mut graph = BoundGraph::new();
+            let value = add(&mut graph, BoundNode::Literal("41".into()));
+            let definition = root(
+                &mut graph,
+                BoundNode::Lambda {
+                    name: Some("answer".into()),
+                    params: SmallVec::new(),
+                    body: value,
+                    captures: SmallVec::new(),
+                    escape_info: EscapeAnalysis::NotAnalyzed,
+                    is_recursive: false,
+                    is_tail_recursive: false,
+                    is_pure: true,
+                },
+            );
+            let head = add(&mut graph, BoundNode::Variable(definition));
+            let arguments = (0..count)
+                .map(|_| add(&mut graph, BoundNode::Literal("1".into())))
+                .collect();
+            root(
+                &mut graph,
+                BoundNode::Structure {
+                    head,
+                    delim: DelimiterPair::Brace,
+                    body: arguments,
+                    type_params: SmallVec::new(),
+                },
+            );
+            let elaborated = elaborate(&graph).unwrap();
+            let call = *elaborated.roots.last().unwrap();
+            let CatNode::Eval { arguments, .. } = cat(&elaborated, call) else {
+                panic!("source call")
+            };
+            assert_eq!(arguments.len(), count);
+            assert_eq!(elaborated.application_argument_counts[call], Some(count));
+        }
     }
 
     #[test]

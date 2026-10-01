@@ -182,8 +182,18 @@ pub(super) fn check(s: &Scope, c: &PrivateCallableMaterializedV5CandidateV1) -> 
         |out| {
             out.u32(schema)?;
             out.u32(5)?;
-            out.u8(1)?;
-            out.framed(e.identity.canonical_bytes())
+            s.charge(LOOKUP, 1)?;
+            match c.exact_witness.source_transport.as_deref() {
+                None => {
+                    out.u8(1)?;
+                    out.framed(e.identity.canonical_bytes())
+                }
+                Some(transport) => {
+                    out.u8(2)?;
+                    out.framed(e.identity.canonical_bytes())?;
+                    out.framed(transport)
+                }
+            }
         },
     )?;
     let binding = &c.source_behavior_binding;

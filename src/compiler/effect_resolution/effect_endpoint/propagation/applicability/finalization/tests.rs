@@ -216,7 +216,7 @@ fn ea4_a_003_duplicate_origin_policy_fails() {
 
 #[test]
 fn ea4_a_004_origin_dispatch_contains_no_wildcard_fallback() {
-    let source = include_str!("../finalization.rs");
+    let source = include_str!("../../../../finalization_rules.rs");
     let dispatch = source
         .split("fn from_kind")
         .nth(1)

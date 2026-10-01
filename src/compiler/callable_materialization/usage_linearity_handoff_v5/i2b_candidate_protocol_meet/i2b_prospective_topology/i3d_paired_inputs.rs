@@ -1,0 +1,888 @@
+//! Explicit EA assumptions plus separate fixture/source entrances and shared routes.
+//! A successful visit binds inputs and final owners; the consumer decides which
+//! operational channels to compare. A rejected route is never a missing zero.
+use super::*;
+use crate::compiler::callable_materialization::CallableMaterialization;
+use crate::compiler::effect_audit::{
+    FailureAndTotalitySummary, OperationalSummary, OrderedFailureExpr, RecoverableFailureIdentity,
+    ResourceObservation, ResourceObservationExpr, SemanticEffectExpr, SemanticEffectIdentity,
+    Totality,
+};
+use crate::compiler::effect_preparation::{
+    EffectAuditPreparationBudgets, EffectAuditPreparationSession, OperationalBoundClaimOriginKind,
+    private_v5_kernel,
+};
+use crate::compiler::effect_resolution::{
+    EffectAuditFinalization, EffectAuditedMonoCatProgram, resolve_ea3d_outcome, resolve_ea3e,
+};
+use crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram;
+use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+use crate::pcg::callable_signature::{
+    CallableEntrySignature, OwnershipConvention, SemanticMorphismSignature, SemanticObject,
+};
+use crate::pcg::ids::{CallableEntrySignatureId, MonoCatId, SemanticObjectId};
+use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+use smallvec::smallvec;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OperationalProfile {
+    // Registry, local-node profile, operational-summary schema, origin schema.
+    pub identities: [Vec<u8>; 4],
+    pub bound_profile: u8,
+}
+impl OperationalProfile {
+    pub(super) fn selected() -> Self {
+        let kernel = private_v5_kernel::Kernel::reconstruct().expect("selected EA-1 authority");
+        kernel.check().expect("selected EA-1 executable census");
+        Self::observed(kernel.identities(), 1)
+    }
+    fn observed(identities: [&[u8]; 4], bound_profile: u8) -> Self {
+        Self {
+            identities: identities.map(<[u8]>::to_vec),
+            bound_profile,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DeclaredClaim {
+    // This is an association in the cloned RAW recipe, never a V4 bound ID.
+    pub protocol: CallableEntrySignatureId,
+    pub summary: OperationalSummary,
+    pub origin: OperationalBoundClaimOriginKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ClaimRequest {
+    NoExplicitClaims,
+    Declared(Vec<DeclaredClaim>),
+}
+impl ClaimRequest {
+    fn explicit(&self) -> bool {
+        matches!(self, Self::Declared(_))
+    }
+    fn count(&self) -> usize {
+        match self {
+            Self::NoExplicitClaims => 0,
+            Self::Declared(claims) => claims.len(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct PairedInput {
+    pub case: &'static str,
+    pub module: MonoCatModule,
+    pub ordinals: Vec<(DefId, u32)>,
+    pub profile: OperationalProfile,
+    pub claims: ClaimRequest,
+    pub v4_preparation_budgets: EffectAuditPreparationBudgets,
+    pub v5_limits: Limits,
+    // Fixture source mode, initializer-entry family and C compatibility are
+    // independent selections. Neither selected profile grants source authority.
+    pub entry_v1: bool,
+    pub invocation_v2: bool,
+}
+impl PairedInput {
+    pub(super) fn new(
+        case: &'static str,
+        module: MonoCatModule,
+        ordinals: Vec<(DefId, u32)>,
+    ) -> Self {
+        Self {
+            case,
+            module,
+            ordinals,
+            profile: OperationalProfile::selected(),
+            claims: ClaimRequest::NoExplicitClaims,
+            v4_preparation_budgets: EffectAuditPreparationBudgets::default(),
+            v5_limits: Limits::default(),
+            entry_v1: false,
+            invocation_v2: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct InstalledClaim {
+    pub raw_protocol: CallableEntrySignatureId,
+    pub canonical_protocol: Vec<u8>,
+    pub canonical_contract: Vec<u8>,
+    pub canonical_origin: Vec<u8>,
+    pub summary: OperationalSummary,
+    pub origin: OperationalBoundClaimOriginKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PreparationObservation {
+    pub profile: OperationalProfile,
+    pub claims_sealed: bool,
+    pub installed_claims: Vec<InstalledClaim>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PreparationPair {
+    pub v4: PreparationObservation,
+    pub v5: PreparationObservation,
+}
+
+#[derive(Debug)]
+pub(super) struct CaseObservation {
+    pub case: &'static str,
+    pub v4_error: Option<RouteError>,
+    pub v5_error: Option<RouteError>,
+    pub v4_preparation: Option<PreparationObservation>,
+    pub v5_preparation: Option<PreparationObservation>,
+    pub binding_error: Option<String>,
+    pub paired: bool,
+    pub consumer_error: Option<String>,
+}
+
+fn v4(
+    request: PairedInput,
+    observed: &mut Option<PreparationObservation>,
+) -> std::result::Result<(EffectAuditedMonoCatProgram, ComparisonBridge), RouteError> {
+    let typed = super::paired_dimension_acquisition::typed_preserving_original(request.module);
+    finalize_v4(
+        typed,
+        &request.claims,
+        request.v4_preparation_budgets,
+        observed,
+    )
+}
+
+/// Consumes the independently acquired typed owner. This never fixture-types it.
+pub(super) fn finalize_v4(
+    typed: SemanticallyTypedMonoCatProgram,
+    claims: &ClaimRequest,
+    budgets: EffectAuditPreparationBudgets,
+    observed: &mut Option<PreparationObservation>,
+) -> std::result::Result<(EffectAuditedMonoCatProgram, ComparisonBridge), RouteError> {
+    let ids = typed
+        .module()
+        .definitions
+        .iter()
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
+    let materialized = CallableMaterialization::run(typed)
+        .map_err(|e| ("CallableMaterialization", format!("{e:?}")))?;
+    let topology = materialized.callable_topology();
+    let definitions = ids
+        .into_iter()
+        .map(|id| {
+            topology
+                .canonical_definition_identity(id)
+                .map(|identity| (id, identity.canonical_bytes().to_vec()))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(("V4.bridge", "missing canonical definition identity".into()))?;
+    let bridge = ComparisonBridge {
+        topology: topology.canonical_bytes().to_vec(),
+        definitions,
+    };
+    // Resolve each raw protocol association in this actual owning topology.
+    let associated = match claims {
+        ClaimRequest::NoExplicitClaims => Vec::new(),
+        ClaimRequest::Declared(claims) => claims
+            .iter()
+            .map(|claim| {
+                topology
+                    .canonical_protocol_identity(claim.protocol)
+                    .cloned()
+                    .map(|canonical| (claim, canonical))
+                    .ok_or((
+                        "EffectPreparation.claim-association",
+                        "missing raw protocol association".into(),
+                    ))
+            })
+            .collect::<std::result::Result<Vec<_>, RouteError>>()?,
+    };
+    let mut preparation = EffectAuditPreparationSession::begin(materialized, budgets)
+        .map_err(|e| ("EffectPreparation.begin", format!("{e:?}")))?;
+    let (identities, profile) = preparation.i3d_comparison_profile();
+    *observed = Some(PreparationObservation {
+        profile: OperationalProfile::observed(identities, profile),
+        claims_sealed: false,
+        installed_claims: Vec::new(),
+    });
+    for (claim, canonical) in associated {
+        match claim.origin {
+            OperationalBoundClaimOriginKind::DeclaredProtocolContract => {
+                preparation
+                    .bounds_builder()
+                    .insert_declared_contract(claim.protocol, &canonical, &claim.summary)
+                    .map_err(|e| ("EffectPreparation.insert-declared", format!("{e:?}")))?;
+            }
+            _ => {
+                return Err((
+                    "harness.claim-kind",
+                    "only declared claims are supplied by this corpus".into(),
+                ));
+            }
+        }
+    }
+    let sealed = preparation
+        .seal_bounds()
+        .map_err(|e| ("EffectPreparation.seal", format!("{e:?}")))?;
+    observed.as_mut().unwrap().installed_claims = sealed
+        .records()
+        .map(|(_, record)| InstalledClaim {
+            raw_protocol: record.protocol().local(),
+            canonical_protocol: record.protocol().canonical().canonical_bytes().to_vec(),
+            canonical_contract: record.contract().canonical_bytes().to_vec(),
+            canonical_origin: record.origin().canonical_bytes().to_vec(),
+            summary: record.contract().summary().clone(),
+            origin: record.origin().kind(),
+        })
+        .collect();
+    observed.as_mut().unwrap().claims_sealed = true;
+    let outcome = preparation
+        .resolve()
+        .map_err(|e| ("EffectPreparation.resolve", format!("{e:?}")))?;
+    let ea3d = resolve_ea3d_outcome(outcome).map_err(|e| ("EA-3D", format!("{e:?}")))?;
+    let ea3e = resolve_ea3e(ea3d).map_err(|e| ("EA-3E", format!("{e:?}")))?;
+    let finalized = EffectAuditFinalization::run(ea3e).map_err(|e| ("EA-4", format!("{e:?}")))?;
+    Ok((finalized, bridge))
+}
+
+fn v5(
+    request: PairedInput,
+    observed: &mut Option<PreparationObservation>,
+) -> std::result::Result<Finalized, RouteError> {
+    let typed = super::paired_dimension_acquisition::typed_preserving_original(request.module);
+    let mut p = PrivateI2paConstructionSessionV1::fixture(
+        typed,
+        request.ordinals.into_iter().collect(),
+        I2paLimitsV1::default(),
+        None,
+    );
+    if request.entry_v1 {
+        p.derivation_profile =
+            super::paired_dimension_acquisition::complete::SelectedProfile::entry();
+    }
+    if request.invocation_v2 {
+        p.derivation_profile = p.derivation_profile.with_invocation_v2();
+    }
+    finalize_v5(p, &request.claims, request.v5_limits, observed)
+}
+
+// Test-only: this module is a child of publication::comparison_tests. Read the
+// returned B owner without rerunning a writer, changing a budget, or consuming
+// it. These observations are not expected-counter oracles for acceptance.
+fn ei80_ea4_diagnostic(b: &super::super::super::Session, outcome: &str) {
+    let a = &b.predecessor;
+    let endpoint = &a.predecessor;
+    let ea3 = &endpoint.predecessor;
+    let ea2 = &ea3.predecessor;
+    let preparation = &ea2.preparation;
+    let i3a = &preparation.inputs.predecessor;
+    let candidate = &i3a.candidate;
+    let (Some(a_budget), Some(b_budget)) = (
+        endpoint.finalization_budget.as_ref(),
+        a.behavior_budget.as_ref(),
+    ) else {
+        eprintln!("EI80_EA4_DIAGNOSTIC outcome={outcome} missing_retained_budget=true");
+        return;
+    };
+    let cap = a_budget.limits.limit(
+        crate::compiler::effect_resolution::finalization_rules::Ea4aResource::IndependentReconstructionWork,
+    );
+    // B and C first-entry validate_a invoke the same deterministic operation
+    // sequence on the same retained A. C's own publication has not run yet.
+    let complete_a_entry_requirement = a_budget.work[1] as u128 + 2 * b_budget.entry_work as u128;
+    // Conservative bound for one complete identity encode+check: ordinary
+    // append/hash/check <= 5N+3D+1; geometric relocation <4N; <=65 grows.
+    // Granting deletion of EVERY affected endpoint/transaction operation is
+    // more favorable than deleting transport alone. A bound above cap rules
+    // out transport-only success; a lower value does not prove success.
+    let pair_upper = |n: usize, domain: usize| -> u128 { 9 * n as u128 + 3 * domain as u128 + 66 };
+    let endpoint_pair_upper = pair_upper(
+        endpoint.identity.bytes.len(),
+        endpoint.identity.domain.len(),
+    );
+    let transaction_pair_upper = pair_upper(a.identity.bytes.len(), a.identity.domain.len());
+    let no_transport_extreme_lower_bound = complete_a_entry_requirement
+        .saturating_sub(6 * endpoint_pair_upper + 5 * transaction_pair_upper);
+    eprintln!(
+        "EI80_EA4_DIAGNOSTIC outcome={outcome} a_independent_cap={cap} a_work={:?} b_work={:?} b_entry_work={} c_work={:?} c_entry_work={:?} predicted_c_a_entry={} predicted_complete_a_independent={} no_transport_extreme_lower_bound={}",
+        a_budget.work,
+        b_budget.work,
+        b_budget.entry_work,
+        b.publication_budget.as_ref().map(|budget| budget.work),
+        b.publication_budget
+            .as_ref()
+            .map(|budget| budget.entry_work),
+        b_budget.entry_work,
+        complete_a_entry_requirement,
+        no_transport_extreme_lower_bound,
+    );
+    eprintln!(
+        "EI80_EA4_WIDTHS outcome={outcome} transport_present={} transport={} x={} p_binding={} i3_source_binding={} preparation={} ea2={} ea3={} endpoint={} a_transaction={} endpoint_domain={} a_transaction_domain={} registry={} inventory={} definitions={} occurrences={}",
+        candidate.exact_witness.source_transport.is_some(),
+        candidate
+            .exact_witness
+            .source_transport
+            .as_deref()
+            .map_or(0, |bytes| bytes.len()),
+        candidate.exact_witness.identity.canonical_bytes().len(),
+        candidate
+            .source_behavior_binding
+            .identity
+            .canonical_bytes()
+            .len(),
+        i3a.source_binding.bytes.len(),
+        preparation.envelope.bytes.len(),
+        ea2.identity.bytes.len(),
+        ea3.identity.bytes.len(),
+        endpoint.identity.bytes.len(),
+        a.identity.bytes.len(),
+        endpoint.identity.domain.len(),
+        a.identity.domain.len(),
+        a.core.registry.bytes.len(),
+        a.core.inventory.bytes.len(),
+        candidate.source.module().definitions.len(),
+        candidate.behavior_witness.occurrences.len(),
+    );
+    eprintln!(
+        "EI80_EA4_COUNTERS outcome={outcome} a_named={:?} b_named={:?} c_named={:?} shared_scope={:?}",
+        a_budget.counts,
+        b_budget.counts,
+        b.publication_budget.as_ref().map(|budget| &budget.counts),
+        endpoint.accounting(),
+    );
+}
+
+/// Preserves the caller's source mode and Baseline/Entry/C selections.
+pub(super) fn finalize_v5(
+    p: PrivateI2paConstructionSessionV1,
+    claims: &ClaimRequest,
+    limits: Limits,
+    observed: &mut Option<PreparationObservation>,
+) -> std::result::Result<Finalized, RouteError> {
+    let candidate = match p.prepare() {
+        PrivateI2paPrepareResultV1::Prepared(prepared) => commit_private_candidate(prepared),
+        PrivateI2paPrepareResultV1::Rejected(failure) => {
+            return Err((
+                "P.prepare",
+                format!("{:?}: {:?}", failure.stage, failure.error),
+            ));
+        }
+    };
+    let prepared = prepare_private_i3a_v3(candidate, limits)
+        .map_err(|f| ("I3-A", format!("{:?}: {:?}", f.stage, f.error)))?;
+    let inputs =
+        Inputs::begin(prepared, limits).map_err(|(_, e)| ("EA-inputs", format!("{e:?}")))?;
+    // Retain the complete claim in PairedInput. The actual V5 API only accepts
+    // presence/absence and rejects explicit presence. Never drop it to proceed.
+    let bound_request = match claims {
+        ClaimRequest::NoExplicitClaims => BoundRequest::NoExplicitClaims,
+        ClaimRequest::Declared(_) => BoundRequest::ExplicitClaimsSupplied,
+    };
+    let preparation = Preparation::begin(inputs, bound_request, limits)
+        .map_err(|f| ("EA-preparation", format!("{:?}", f.error)))?;
+    let (identities, profile, installed_claim_count) = preparation
+        .i3d_comparison_profile()
+        .map_err(|e| ("EA-preparation.observation", e.into()))?;
+    if installed_claim_count != 0 || claims.explicit() {
+        return Err((
+            "EA-preparation.observation",
+            "explicit V5 claims need an installed association API".into(),
+        ));
+    }
+    *observed = Some(PreparationObservation {
+        profile: OperationalProfile::observed(identities, profile),
+        claims_sealed: true,
+        installed_claims: Vec::new(),
+    });
+    let ea2 = preparation
+        .build()
+        .map_err(|f| ("EA-2.build", format!("{:?}: {:?}", f.phase, f.error)))?;
+    let resolved = ea2
+        .resolve(limits)
+        .map_err(|f| ("EA-3.resolve", format!("{:?}: {:?}", f.phase, f.error)))?;
+    let endpoint = resolved
+        .refine()
+        .map_err(|f| ("EA-3E", format!("{:?}", f.error)))?;
+    let a = endpoint
+        .begin_finalization()
+        .map_err(|f| ("EA-4-A", format!("{:?}", f.error)))?;
+    let b = a
+        .complete_behavior()
+        .map_err(|f| ("EA-4-B", format!("{:?}", f.error)))?;
+    match b.finalize() {
+        Ok(finalized) => {
+            ei80_ea4_diagnostic(&finalized.predecessor, "success");
+            Ok(finalized)
+        }
+        Err(failure) => {
+            ei80_ea4_diagnostic(&failure.predecessor, "failure");
+            Err(("EA-4-C", format!("{:?}", failure.error)))
+        }
+    }
+}
+
+fn binds_request(request: &PairedInput, actual: &PreparationObservation) -> bool {
+    preparation_matches(&request.profile, &request.claims, actual)
+}
+
+pub(super) fn preparation_matches(
+    profile: &OperationalProfile,
+    claims: &ClaimRequest,
+    actual: &PreparationObservation,
+) -> bool {
+    if &actual.profile != profile {
+        return false;
+    }
+    // A rejected insertion has not installed a different claim policy. Preserve
+    // its first route error instead of mislabeling a partial observation.
+    if !actual.claims_sealed {
+        return true;
+    }
+    match claims {
+        ClaimRequest::NoExplicitClaims => actual.installed_claims.is_empty(),
+        ClaimRequest::Declared(claims) => {
+            if actual.installed_claims.len() != claims.len() {
+                return false;
+            }
+            claims.iter().all(|claim| {
+                actual
+                    .installed_claims
+                    .iter()
+                    .filter(|installed| {
+                        installed.raw_protocol == claim.protocol
+                            && installed.summary == claim.summary
+                            && installed.origin == claim.origin
+                    })
+                    .count()
+                    == 1
+            })
+        }
+    }
+}
+
+/// Each visitor receives independently finalized owners and their input binding.
+/// Rejections remain in the returned corpus observations. Nothing here labels a
+/// visited pair equivalent; comparator interruptions remain separate observations.
+pub(super) fn visit_successful_pairs(
+    visitor: impl FnMut(
+        &PairedInput,
+        &EffectAuditedMonoCatProgram,
+        &Finalized,
+        &ComparisonBridge,
+        &PreparationPair,
+    ) -> std::result::Result<(), String>,
+) -> Vec<CaseObservation> {
+    visit_requests(corpus(), visitor)
+}
+
+pub(super) fn visit_requests(
+    requests: impl IntoIterator<Item = PairedInput>,
+    mut visitor: impl FnMut(
+        &PairedInput,
+        &EffectAuditedMonoCatProgram,
+        &Finalized,
+        &ComparisonBridge,
+        &PreparationPair,
+    ) -> std::result::Result<(), String>,
+) -> Vec<CaseObservation> {
+    let mut observations = Vec::new();
+    for request in requests {
+        println!(
+            "I3D66_INPUT case={} raw=cloned_fixture explicit={} claims={} bound_profile={} invocation_v2={} entry_v1={}",
+            request.case,
+            request.claims.explicit(),
+            request.claims.count(),
+            request.profile.bound_profile,
+            request.invocation_v2,
+            request.entry_v1
+        );
+        let mut v4_preparation = None;
+        let mut v5_preparation = None;
+        let left = v4(request.clone(), &mut v4_preparation);
+        let right = v5(request.clone(), &mut v5_preparation);
+        for (route, error) in [("V4", left.as_ref().err()), ("V5", right.as_ref().err())] {
+            match error {
+                None => println!(
+                    "I3D66_ROUTE case={} route={route} state=finalized",
+                    request.case
+                ),
+                Some((stage, detail)) => println!(
+                    "I3D66_ROUTE case={} route={route} state=rejected stage={stage} error={detail}",
+                    request.case
+                ),
+            }
+        }
+        let mut observation = CaseObservation {
+            case: request.case,
+            v4_error: left.as_ref().err().cloned(),
+            v5_error: right.as_ref().err().cloned(),
+            v4_preparation: v4_preparation.clone(),
+            v5_preparation: v5_preparation.clone(),
+            binding_error: None,
+            paired: false,
+            consumer_error: None,
+        };
+        // Validate whatever was actually reached, even when a later stage failed.
+        for (route, actual) in [("V4", &v4_preparation), ("V5", &v5_preparation)] {
+            if let Some(actual) = actual {
+                let agrees = binds_request(&request, actual);
+                println!(
+                    "I3D66_PREPARATION case={} route={route} input_match={agrees} installed_claims={}",
+                    request.case,
+                    actual.installed_claims.len()
+                );
+                if !agrees {
+                    observation.binding_error =
+                        Some(format!("{route}: actual preparation differs from request"));
+                }
+            }
+        }
+        if let (Ok((v4, bridge)), Ok(v5)) = (left, right) {
+            if let (Some(v4_preparation), Some(v5_preparation)) = (v4_preparation, v5_preparation) {
+                let pair = PreparationPair {
+                    v4: v4_preparation,
+                    v5: v5_preparation,
+                };
+                if !pair.v4.claims_sealed || !pair.v5.claims_sealed || pair.v4 != pair.v5 {
+                    observation.binding_error =
+                        Some("actual V4/V5 preparation inputs differ".into());
+                }
+                if observation.binding_error.is_none() {
+                    // Supplied declaration ordinals omit derived helpers; the
+                    // full raw definition table is the shared owner census.
+                    assert_eq!(
+                        v4.definition_binding_count(),
+                        request.module.definitions.len()
+                    );
+                    assert_eq!(v5.core.bindings.len(), request.module.definitions.len());
+                    let left_program = v4.program_identity_bytes().to_vec();
+                    let left_manifest = v4.evidence_manifest_bytes().to_vec();
+                    let left_work = v4.aggregate_work();
+                    let right_program = v5.program_identity().to_vec();
+                    let right_manifest = v5.evidence_manifest().to_vec();
+                    let right_work = v5.readiness.work;
+                    let scope = v5
+                        .predecessor
+                        .predecessor
+                        .predecessor
+                        .predecessor
+                        .predecessor
+                        .resolution_scope
+                        .as_ref()
+                        .unwrap()
+                        .clone();
+                    let live = scope.snapshot().live;
+                    observation.paired = true;
+                    observation.consumer_error = visitor(&request, &v4, &v5, &bridge, &pair).err();
+                    assert_eq!(v4.program_identity_bytes(), left_program);
+                    assert_eq!(v4.evidence_manifest_bytes(), left_manifest);
+                    assert_eq!(v4.aggregate_work(), left_work);
+                    assert_eq!(v5.program_identity(), right_program);
+                    assert_eq!(v5.evidence_manifest(), right_manifest);
+                    assert_eq!(v5.readiness.work, right_work);
+                    assert_eq!(scope.snapshot().live, live);
+                }
+            } else {
+                observation.binding_error =
+                    Some("finalized route omitted preparation observation".into());
+            }
+        }
+        println!(
+            "I3D66_PAIR case={} bound={} binding_error={:?} consumer_error={:?}",
+            observation.case,
+            observation.paired,
+            observation.binding_error,
+            observation.consumer_error
+        );
+        observations.push(observation);
+    }
+    observations
+}
+
+/// A fresh owned pair for deliberate test corruption. Only RAW input is cloned;
+/// finalized owners remain linear and are consumed/dropped by each test.
+pub(super) fn i3d67_owned_pair_for_test(
+    case: &str,
+) -> (EffectAuditedMonoCatProgram, Finalized, ComparisonBridge) {
+    let request = if case == "ordinary_acyclic" {
+        let mut graph = MonoCatGraph::new();
+        let body = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let args = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        let root = graph.add_node(
+            MonoCatNode::CatApplyStatic {
+                callee: DefId::from_u32(0),
+                args,
+            },
+            SourceAnchor::Synthetic,
+        );
+        graph.application_argument_counts[root] = Some(1);
+        let mut module = MonoCatModule::new(graph);
+        let target = add_definition(&mut module, body, 1);
+        let caller = add_definition(&mut module, root, 1);
+        module.definitions[target].name = "i3d67.acyclic.callee".into();
+        module.definitions[caller].name = "i3d67.acyclic.caller".into();
+        assert_ne!(
+            module.definitions[target].name,
+            module.definitions[caller].name
+        );
+        module.exports.push(caller);
+        module.entry_point = Some(caller);
+        let item = module.callable_signatures.objects.push(SemanticObject::I64);
+        declare(&mut module, target, item, item);
+        declare(&mut module, caller, item, item);
+        for node in [body, args, root] {
+            annotate(&mut module, node, item, item);
+        }
+        PairedInput::new("ordinary_acyclic", module, vec![(target, 1), (caller, 2)])
+    } else {
+        corpus()
+            .into_iter()
+            .find(|request| request.case == case)
+            .expect("named native-mutation recipe")
+    };
+    let mut left_observation = None;
+    let mut right_observation = None;
+    let (left, bridge) =
+        v4(request.clone(), &mut left_observation).expect("native-mutation V4 route finalized");
+    let right =
+        v5(request.clone(), &mut right_observation).expect("native-mutation V5 route finalized");
+    let left_preparation = left_observation.expect("V4 preparation observation");
+    let right_preparation = right_observation.expect("V5 preparation observation");
+    assert!(binds_request(&request, &left_preparation));
+    assert!(binds_request(&request, &right_preparation));
+    assert!(left_preparation.claims_sealed && right_preparation.claims_sealed);
+    assert_eq!(left_preparation, right_preparation);
+    assert_eq!(
+        left.definition_binding_count(),
+        request.module.definitions.len()
+    );
+    assert_eq!(right.core.bindings.len(), request.module.definitions.len());
+    (left, right, bridge)
+}
+
+fn add_definition(module: &mut MonoCatModule, root: MonoCatId, arity: u16) -> DefId {
+    module.graph.mark_as_root(root);
+    module.definitions.push(MonoCatDefinition {
+        name: "i3d66.owner".into(),
+        kind: DefinitionKind::Function,
+        user_parameter_count: arity,
+        root,
+        signature: None,
+        provenance: SourceAnchor::Synthetic,
+    })
+}
+fn declare(
+    module: &mut MonoCatModule,
+    definition: DefId,
+    domain: SemanticObjectId,
+    codomain: SemanticObjectId,
+) {
+    let protocol = module.callable_signatures.declare(CallableEntrySignature {
+        domain,
+        codomain,
+        parameter_ownership: OwnershipConvention::Consumed,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    module.callable_signatures.by_definition[definition] = Some(protocol);
+    module.callable_signatures.outputs_by_definition[definition] = Some(codomain);
+}
+fn annotate(
+    module: &mut MonoCatModule,
+    node: MonoCatId,
+    source: SemanticObjectId,
+    target: SemanticObjectId,
+) {
+    module.node_semantic_signatures[node] = Some(SemanticMorphismSignature { source, target });
+}
+fn division_source() -> (MonoCatModule, Vec<(DefId, u32)>) {
+    let mut graph = MonoCatGraph::new();
+    let root = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64DivChecked,
+            arity: PrimitiveId::I64DivChecked.semantic_arity(),
+        },
+        SourceAnchor::Synthetic,
+    );
+    let mut module = MonoCatModule::new(graph);
+    let owner = add_definition(&mut module, root, 2);
+    let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+    let pair = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec![i64_object, i64_object]));
+    declare(&mut module, owner, pair, i64_object);
+    annotate(&mut module, root, pair, i64_object);
+    module.exports.push(owner);
+    module.entry_point = Some(owner);
+    // Independent semantic discriminator, before either owning route.
+    let facts =
+        crate::compiler::effect_audit::EffectAudit::local_facts(&module.graph.nodes[root]).unwrap();
+    assert_eq!(facts.intrinsic.failure.totality, Totality::StatusPartial);
+    assert_eq!(
+        facts.intrinsic.failure.ordered_failures,
+        OrderedFailureExpr::PrioritizedCases(
+            [
+                RecoverableFailureIdentity::IntegerDivisionByZero,
+                RecoverableFailureIdentity::IntegerOverflow
+            ]
+            .into()
+        )
+    );
+    (module, vec![(owner, 1)])
+}
+
+/// Raw form of the accepted EI65 seed_route_tests::bound_with_control recipe.
+/// It intentionally contains BOTH a TopologyBound candidate invocation and an
+/// Iterate dependency. Actual P admission and EA outcomes are observed later.
+fn bound_iterate_source() -> (MonoCatModule, Vec<(DefId, u32)>, DeclaredClaim) {
+    let mut graph = MonoCatGraph::new();
+    let opaque = graph.add_node(
+        MonoCatNode::CatConstant("ei65.bound.callback".into()),
+        SourceAnchor::Synthetic,
+    );
+    let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+    let invocation = graph.add_node(
+        MonoCatNode::CatEval {
+            closure: opaque,
+            arguments: smallvec![argument],
+        },
+        SourceAnchor::Synthetic,
+    );
+    let step_local = graph.add_node(
+        MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64NegChecked,
+            arity: 1,
+        },
+        SourceAnchor::Synthetic,
+    );
+    let inr = graph.add_node(MonoCatNode::CatInr, SourceAnchor::Synthetic);
+    let step = graph.add_node(
+        MonoCatNode::CatCompose {
+            inner: step_local,
+            outer: inr,
+        },
+        SourceAnchor::Synthetic,
+    );
+    let iterate = graph.add_node(
+        MonoCatNode::CatIterate {
+            step,
+            capture_components: 0,
+        },
+        SourceAnchor::Synthetic,
+    );
+    let root = graph.add_node(
+        MonoCatNode::CatCompose {
+            inner: invocation,
+            outer: iterate,
+        },
+        SourceAnchor::Synthetic,
+    );
+    let mut module = MonoCatModule::new(graph);
+    let owner = add_definition(&mut module, root, 1);
+    module.exports.push(owner);
+    module.entry_point = Some(owner);
+    let state = module.callable_signatures.objects.push(SemanticObject::I64);
+    let sum = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Sum(smallvec![state, state]));
+    let bound_protocol = module.callable_signatures.declare(CallableEntrySignature {
+        domain: state,
+        codomain: state,
+        parameter_ownership: OwnershipConvention::Consumed,
+        result_ownership: OwnershipConvention::Produced,
+        effects: module.callable_signatures.pure_effects,
+    });
+    declare(&mut module, owner, state, state);
+    let callable = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Callable(bound_protocol));
+    annotate(&mut module, opaque, state, callable);
+    for node in [argument, invocation, step_local, iterate, root] {
+        annotate(&mut module, node, state, state);
+    }
+    for node in [inr, step] {
+        annotate(&mut module, node, state, sum);
+    }
+    let summary = OperationalSummary {
+        effects: SemanticEffectExpr::Seq(
+            vec![
+                SemanticEffectExpr::Event(SemanticEffectIdentity::StandardOutputWrite),
+                SemanticEffectExpr::Event(SemanticEffectIdentity::ExternalInputRead),
+            ]
+            .into_boxed_slice(),
+        ),
+        failure: FailureAndTotalitySummary {
+            totality: Totality::StatusPartial,
+            ordered_failures: OrderedFailureExpr::Case(RecoverableFailureIdentity::InvalidBounds),
+        },
+        resources: ResourceObservationExpr::Seq(
+            vec![
+                ResourceObservationExpr::Observe(ResourceObservation::ResultPublication),
+                ResourceObservationExpr::Observe(ResourceObservation::InitializedPrefixRollback),
+            ]
+            .into_boxed_slice(),
+        ),
+    };
+    (
+        module,
+        vec![(owner, 1)],
+        DeclaredClaim {
+            protocol: bound_protocol,
+            summary,
+            origin: OperationalBoundClaimOriginKind::DeclaredProtocolContract,
+        },
+    )
+}
+
+fn corpus() -> Vec<PairedInput> {
+    let mut cases = vec![PairedInput::new(
+        "empty",
+        MonoCatModule::new(MonoCatGraph::new()),
+        vec![],
+    )];
+    for with_caller in [false, true] {
+        let (module, ordinals) = super::super::super::tests::checked_cycle_source(with_caller);
+        cases.push(PairedInput::new(
+            if with_caller {
+                "checked_cycle_with_caller"
+            } else {
+                "checked_cycle"
+            },
+            module,
+            ordinals,
+        ));
+    }
+    for option in [true, false] {
+        let (module, ordinals) = super::super::super::super::super::tests::traversal_source(
+            option, true, true, false, false,
+        );
+        cases.push(PairedInput::new(
+            if option {
+                "recursive_option"
+            } else {
+                "recursive_vector"
+            },
+            module,
+            ordinals,
+        ));
+        let (module, ordinals) = super::wrapping_control_source(option);
+        cases.push(PairedInput::new(
+            if option {
+                "wrapping_option"
+            } else {
+                "wrapping_vector"
+            },
+            module,
+            ordinals,
+        ));
+    }
+    let (module, ordinals) = super::super::super::super::super::tests::iteration_source(false);
+    cases.push(PairedInput::new("iterate_no_capture", module, ordinals));
+    let (module, ordinals) = division_source();
+    cases.push(PairedInput::new("checked_division", module, ordinals));
+    let (module, ordinals, claim) = bound_iterate_source();
+    let mut request = PairedInput::new("explicit_bound_iterate", module, ordinals);
+    request.claims = ClaimRequest::Declared(vec![claim]);
+    cases.push(request);
+    cases
+}

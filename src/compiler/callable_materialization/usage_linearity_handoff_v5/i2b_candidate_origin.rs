@@ -13,6 +13,10 @@ use std::collections::VecDeque;
 #[cfg(test)]
 mod owner_range_tests;
 
+#[cfg(test)]
+#[path = "i2b_candidate_origin_transport_lookup_tests.rs"]
+mod transport_lookup_tests;
+
 const MAX_ORIGIN_FLOW_COORDINATES: usize = 262_144;
 const MAX_ORIGIN_FLOW_WORK: usize = 1_048_576;
 const MAX_ORIGIN_MEMBERSHIPS: usize = 1_048_576;
@@ -23,6 +27,7 @@ const MAX_ORIGIN_CANONICAL_BYTES: usize = 67_108_864;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum I2bOriginError {
     MissingTopology,
+    InvalidSourceTransport(&'static str),
     PredecessorReplayFailure,
     UnsupportedProjectionBody,
     MissingOccurrenceState,
@@ -1096,6 +1101,25 @@ fn replay_raw_origins_observed(
     authority_observer: &AuthorityObservationV1,
 ) -> Result<RawOriginReplays, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let source_transports =
+        crate::compiler::source_entry_transport::reconstruct(module, &mut |work, amount| {
+            use crate::compiler::source_entry_transport::TransportWork;
+            let kind = match work {
+                TransportWork::Visit => AuthorityWorkV1::RecordVisit,
+                TransportWork::Operation => AuthorityWorkV1::Operation,
+                TransportWork::Reserve => AuthorityWorkV1::RecordReservation,
+            };
+            authority_observer.charge(kind, amount).map_err(|_| ())
+        })
+        .map_err(|error| match error {
+            crate::compiler::source_entry_transport::TransportError::ObservationInterrupted => {
+                I2bOriginError::Identity(I1Error::ObservationInterrupted)
+            }
+            crate::compiler::source_entry_transport::TransportError::Invalid(reason) => {
+                I2bOriginError::InvalidSourceTransport(reason)
+            }
+            _ => I2bOriginError::InvalidSourceTransport("transport resource limit"),
+        })?;
     let occurrence_paths =
         collect_occurrence_paths(module).map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
     validate_occurrence_index_observed(topology, &occurrence_paths, authority_observer)?;
@@ -1206,6 +1230,19 @@ fn replay_raw_origins_observed(
                 authority_observer,
             )? {
                 Some(OriginFlowTree::closed(protocol, helper, origins)?)
+            } else if let Some(residual) =
+                transport_map_get_observed(&source_transports.uses, &node, authority_observer)?
+            {
+                // This is the actual parameter-read occurrence authenticated by
+                // the complete generated-helper ingress census. Other input
+                // leaves retain Open; no signature-compatible input is promoted.
+                Some(transport_origin_observed(
+                    shadow,
+                    *residual,
+                    session,
+                    budget,
+                    authority_observer,
+                )?)
             } else {
                 match module
                     .graph
@@ -1492,14 +1529,27 @@ fn replay_raw_origins_observed(
                                 budget.path_ordinals(path.len())?;
                             }
                         }
-                        // Call results carry no exact returned-origin contract
-                        // in current CM, so every callable leaf remains Open.
-                        Some(open_target_shape_observed(
-                            module,
-                            projection_definition,
-                            node,
+                        if let Some(residual) = transport_map_get_observed(
+                            &source_transports.results,
+                            &node,
                             authority_observer,
-                        )?)
+                        )? {
+                            Some(transport_origin_observed(
+                                shadow,
+                                *residual,
+                                session,
+                                budget,
+                                authority_observer,
+                            )?)
+                        } else {
+                            // Every unassociated returned callable remains Open.
+                            Some(open_target_shape_observed(
+                                module,
+                                projection_definition,
+                                node,
+                                authority_observer,
+                            )?)
+                        }
                     }
                     MonoCatNode::CatApplyStatic { .. } => {
                         assign!(0, input.clone());
@@ -3135,4 +3185,83 @@ pub(super) fn independently_reconstruct_native_ordinary_origin_replay_observed(
             .validate_observed(authority_observer)?;
     }
     Ok(())
+}
+
+fn transport_lookup_work(entries: usize) -> Result<usize, I2bOriginError> {
+    entries
+        .checked_add(1)
+        .ok_or(I2bOriginError::ResourceCounterOverflow(
+            "source transport map lookup",
+        ))
+}
+
+// Operation owns the bounded BTree comparison mechanics, including a miss.
+// These maps are borrowed; no canonical key or authority record is copied.
+fn transport_map_get_observed<'a, K: Ord, V>(
+    entries: &'a BTreeMap<K, V>,
+    key: &K,
+    observer: &AuthorityObservationV1,
+) -> Result<Option<&'a V>, I2bOriginError> {
+    let work = transport_lookup_work(entries.len())?;
+    observer.charge(AuthorityWorkV1::Operation, work)?;
+    Ok(entries.get(key))
+}
+
+/// Read the exact residual Curry's own I1 construction authority. No V4
+/// candidate population or protocol-equality target search enters this path.
+fn transport_origin_observed(
+    shadow: &ShadowCallableUsageAuthorityV1,
+    residual: crate::compiler::source_entry_transport::ResidualConstruction,
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+    observer: &AuthorityObservationV1,
+) -> Result<OriginFlowTree, I2bOriginError> {
+    let mut selected = None;
+    for relation in &shadow.relations.constructions {
+        observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        if relation.owner == residual.owner && relation.node == residual.node {
+            if selected.is_some()
+                || relation.helper != residual.helper
+                || !relation.path.is_empty()
+                || relation.kind != CallableConstructionKind::Curry
+            {
+                return Err(I2bOriginError::InvalidSourceTransport(
+                    "residual construction association",
+                ));
+            }
+            selected = Some(&relation.construction);
+        }
+    }
+    let construction = selected.ok_or(I2bOriginError::MissingConstructionOrigin)?;
+    let produced = transport_map_get_observed(&shadow.owners, &residual.helper, observer)?
+        .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+    let construction =
+        observer.clone_source_canonical(construction, construction.canonical_bytes().len())?;
+    let produced_definition =
+        observer.clone_source_canonical(produced, produced.canonical_bytes().len())?;
+    let mut payload = Vec::new();
+    authority_observation::emit_canonical_bytes(&mut payload, &[2], observer)?;
+    write_bytes_observed(&mut payload, construction.canonical_bytes(), observer)?;
+    write_bytes_observed(
+        &mut payload,
+        produced_definition.canonical_bytes(),
+        observer,
+    )?;
+    let full = StableCallableCandidateOriginIdentityV1::DOMAIN
+        .len()
+        .checked_add(payload.len())
+        .ok_or(I2bOriginError::CanonicalLengthOverflow)?;
+    budget.canonical_bytes(full)?;
+    let identity = StableCallableCandidateOriginIdentityV1::mint(session, payload)?;
+    observer.charge(AuthorityWorkV1::RecordReservation, 4)?;
+    budget.memberships(1)?;
+    OriginFlowTree::closed(
+        residual.protocol,
+        residual.helper,
+        BTreeSet::from([CallableCandidateOriginV1::Construction {
+            construction,
+            produced_definition,
+            identity,
+        }]),
+    )
 }

@@ -157,6 +157,8 @@ impl EntryV1 {
 pub(in super::super) enum SelectedProfile {
     Baseline(Baseline),
     EntryV1(EntryV1),
+    InvocationV2Baseline(Baseline),
+    InvocationV2Entry(EntryV1),
 }
 
 impl Default for SelectedProfile {
@@ -166,28 +168,45 @@ impl Default for SelectedProfile {
 }
 
 impl SelectedProfile {
+    pub(in super::super) fn with_invocation_v2(self) -> Self {
+        match self {
+            Self::Baseline(value) | Self::InvocationV2Baseline(value) => {
+                Self::InvocationV2Baseline(value)
+            }
+            Self::EntryV1(value) | Self::InvocationV2Entry(value) => Self::InvocationV2Entry(value),
+        }
+    }
+    pub(in super::super) fn meet_rule(&self) -> InvocationCompatibilityRule {
+        match self {
+            Self::Baseline(_) | Self::EntryV1(_) => InvocationCompatibilityRule::V1,
+            Self::InvocationV2Baseline(_) | Self::InvocationV2Entry(_) => {
+                InvocationCompatibilityRule::V2
+            }
+        }
+    }
+
     pub(in super::super) fn entry() -> Self {
         Self::EntryV1(EntryV1::default())
     }
 
     pub(in super::super) fn mode(&self) -> EntryDerivationModeV1 {
         match self {
-            Self::Baseline(_) => EntryDerivationModeV1::Baseline,
-            Self::EntryV1(_) => EntryDerivationModeV1::EntryV1,
+            Self::Baseline(_) | Self::InvocationV2Baseline(_) => EntryDerivationModeV1::Baseline,
+            Self::EntryV1(_) | Self::InvocationV2Entry(_) => EntryDerivationModeV1::EntryV1,
         }
     }
 
     fn check(&self, observer: &AuthorityObservationV1) -> Result<(), I2paErrorV1> {
         match self {
-            Self::Baseline(value) => value.check(observer),
-            Self::EntryV1(value) => value.check(observer),
+            Self::Baseline(value) | Self::InvocationV2Baseline(value) => value.check(observer),
+            Self::EntryV1(value) | Self::InvocationV2Entry(value) => value.check(observer),
         }
     }
 
     fn base(&self) -> &Baseline {
         match self {
-            Self::Baseline(value) => value,
-            Self::EntryV1(value) => &value.base,
+            Self::Baseline(value) | Self::InvocationV2Baseline(value) => value,
+            Self::EntryV1(value) | Self::InvocationV2Entry(value) => &value.base,
         }
     }
 
@@ -197,15 +216,17 @@ impl SelectedProfile {
 
     fn initializer_registry(&self) -> Option<InitializerRegistrySpecV1> {
         match self {
-            Self::Baseline(_) => None,
-            Self::EntryV1(value) => Some(value.initializer_registry()),
+            Self::Baseline(_) | Self::InvocationV2Baseline(_) => None,
+            Self::EntryV1(value) | Self::InvocationV2Entry(value) => {
+                Some(value.initializer_registry())
+            }
         }
     }
 
     fn eligibility(&self) -> &EligibilitySpecV1 {
         match self {
-            Self::Baseline(value) => &value.eligibility,
-            Self::EntryV1(value) => &value.eligibility,
+            Self::Baseline(value) | Self::InvocationV2Baseline(value) => &value.eligibility,
+            Self::EntryV1(value) | Self::InvocationV2Entry(value) => &value.eligibility,
         }
     }
 
@@ -494,8 +515,9 @@ impl<'source> CheckedReservation<'source> {
         observer: &AuthorityObservationV1,
         #[cfg(test)] diagnostic: Option<&Rc<RefCell<capacity_diagnostic::PrepareDiagnosticV1>>>,
     ) -> Result<AuthenticatedFrozenInputs<'context, 'source>, I2paErrorV1> {
-        let inputs = derive_frozen_source_inputs_selected_observed(
+        let inputs = derive_frozen_source_inputs_compatibility_selected_observed(
             self.mode(),
+            self.profile.meet_rule(),
             self.module,
             self.source_mode,
             observer,
@@ -509,8 +531,9 @@ impl<'source> CheckedReservation<'source> {
         };
         #[cfg(test)]
         observer.operation_boundary("P F authentication", false);
-        independently_validate_frozen_source_inputs_selected_observed(
+        independently_validate_frozen_source_inputs_compatibility_selected_observed(
             self.mode(),
+            self.profile.meet_rule(),
             self.module,
             &inputs,
             observer,
@@ -540,6 +563,9 @@ impl<'source> CheckedReservation<'source> {
         // Identical wrapper charge and real D implementation. The selected
         // descriptor supplies both the theorem assumptions and this registry.
         observer.charge(AuthorityWorkV1::Operation, 1)?;
+        if inputs.meets.rule != self.profile.meet_rule() {
+            return Err(I2bDTopologyError::InvalidPredecessorAuthority);
+        }
         derive_with_order_selected_observed(
             self.profile.mode(),
             self.profile.initializer_registry().as_ref(),

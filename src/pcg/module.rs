@@ -44,7 +44,8 @@ pub struct MonoCatModule {
     pub node_semantic_signatures:
         SecondaryMap<MonoCatId, Option<crate::pcg::callable_signature::SemanticMorphismSignature>>,
 
-    /// Sealed semantic producer facts for private projection-body replay only.
+    /// Sealed semantic producer facts for private projection-body replay and
+    /// separately classified, environment-free source argument results.
     /// These are not source-visible invocation signatures or capture-slot authority.
     pub(crate) projection_bodies: crate::compiler::semantic_signature::ProjectionBodies,
 
@@ -58,6 +59,17 @@ pub struct MonoCatModule {
     /// constant-shaped static callable references. Literal constants have no
     /// entry. Consumers must never re-resolve these references by name.
     pub static_definition_targets: SecondaryMap<MonoCatId, Option<DefId>>,
+    /// Raw source producer associations, transported by exact node/definition
+    /// identity. Checked consumers must independently reconstruct authority.
+    pub(crate) source_root_binders: BTreeMap<DefId, BoundId>,
+    pub(crate) source_entries:
+        BTreeMap<DefId, crate::pcg::source_entry::DeclaredSourceEntryV1<MonoCatId, DefId>>,
+    pub(crate) source_entry_references: BTreeMap<MonoCatId, DefId>,
+    pub(crate) source_applications: Vec<crate::pcg::source_entry::SourceApplicationV1<MonoCatId>>,
+    pub(crate) generated_let_bindings:
+        Vec<crate::pcg::source_entry::GeneratedLetBindingV1<MonoCatId>>,
+    pub(crate) source_tail_transfers:
+        Vec<crate::pcg::source_entry::SourceTailTransferV1<MonoCatId>>,
 
     /// Lexical source ordinals established during elaboration for each Curry
     /// capture. This is canonical authority; BoundId remains diagnostic only.
@@ -96,6 +108,12 @@ impl MonoCatModule {
             projection_bodies: Default::default(),
             static_operation_evidence: SecondaryMap::new(),
             static_definition_targets: SecondaryMap::new(),
+            source_root_binders: BTreeMap::new(),
+            source_entries: BTreeMap::new(),
+            source_entry_references: BTreeMap::new(),
+            source_applications: Vec::new(),
+            generated_let_bindings: Vec::new(),
+            source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
             source_identity_context: None,

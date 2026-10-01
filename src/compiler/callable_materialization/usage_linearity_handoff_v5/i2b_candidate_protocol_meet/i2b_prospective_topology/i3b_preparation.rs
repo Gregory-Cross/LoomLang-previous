@@ -92,13 +92,51 @@ fn envelope(
 }
 
 impl Preparation {
+    /// Read the actual sealed absence profile, including its encoded profile
+    /// selector and claim count. This test accessor does not create authority.
+    #[cfg(test)]
+    pub(crate) fn i3d_comparison_profile(
+        &self,
+    ) -> std::result::Result<([&[u8]; 4], u8, u64), &'static str> {
+        fn take<'a>(input: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
+            let (head, tail) = input.split_at_checked(count)?;
+            *input = tail;
+            Some(head)
+        }
+        fn length(input: &mut &[u8]) -> Option<u64> {
+            Some(u64::from_le_bytes(take(input, 8)?.try_into().ok()?))
+        }
+        let identities = self.kernel.identities();
+        let mut remaining: &[u8] = &self.bounds.bytes;
+        if take(&mut remaining, BOUNDS.len()) != Some(BOUNDS)
+            || take(&mut remaining, 2) != Some(&1u16.to_le_bytes()[..])
+        {
+            return Err("V5 preparation bounds domain/version");
+        }
+        for identity in identities {
+            let count = usize::try_from(length(&mut remaining).ok_or("V5 profile frame")?)
+                .map_err(|_| "V5 profile frame overflow")?;
+            if take(&mut remaining, count) != Some(identity) {
+                return Err("V5 sealed profile differs from retained kernel");
+            }
+        }
+        let profile = take(&mut remaining, 1).ok_or("V5 bound profile selector")?[0];
+        let claims = length(&mut remaining).ok_or("V5 explicit claim count")?;
+        if !remaining.is_empty() {
+            return Err("V5 unexpected bounds payload");
+        }
+        Ok((identities, profile, claims))
+    }
     pub fn begin(
         mut inputs: Inputs,
         request: BoundRequest,
         limits: Limits,
     ) -> std::result::Result<Self, PreparationFailure> {
-        if matches!(request, BoundRequest::ExplicitClaimsSupplied) {
-            inputs.rejected_explicit = true;
+        // Exhaustive producer census: a new request kind requires an explicit
+        // source-profile decision here before it can reach EA-4.
+        match request {
+            BoundRequest::NoExplicitClaims => {}
+            BoundRequest::ExplicitClaimsSupplied => inputs.rejected_explicit = true,
         }
         if inputs.rejected_explicit {
             return Err(PreparationFailure {

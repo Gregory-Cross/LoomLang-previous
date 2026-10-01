@@ -21,7 +21,8 @@ use std::convert::Infallible;
 mod entry_review_probes;
 
 /// Constructed only by this semantic producer and retained with the exact
-/// sealed/opened module. A projection interpretation, never a callable domain.
+/// sealed/opened module. Projection interpretation and separately classified
+/// genuine source results; neither supplies a callable domain or capture slot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectionBodies(BTreeMap<DefId, ProjectionBody>);
 
@@ -31,14 +32,21 @@ pub(crate) struct ProjectionBody {
     root: MonoCatId,
     parameters: u16,
     input: SemanticObjectId,
-    results: BTreeMap<MonoCatId, SemanticObjectId>,
+    results: BTreeMap<MonoCatId, ProjectionResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProjectionResult {
+    object: SemanticObjectId,
+    // Issued from the unprojected solved output, never inferred from object shape.
+    source_output: bool,
 }
 
 impl ProjectionBodies {
     pub(crate) fn roots(&self) -> impl Iterator<Item = SemanticObjectId> + '_ {
-        self.0
-            .values()
-            .flat_map(|body| std::iter::once(body.input).chain(body.results.values().copied()))
+        self.0.values().flat_map(|body| {
+            std::iter::once(body.input).chain(body.results.values().map(|r| r.object))
+        })
     }
     pub(crate) fn records(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.0.values().map(|body| body.results.len())
@@ -82,7 +90,13 @@ impl ProjectionBody {
         self.results.len().saturating_add(1)
     }
     pub(crate) fn result(&self, node: MonoCatId) -> Option<SemanticObjectId> {
-        self.results.get(&node).copied()
+        self.results.get(&node).map(|result| result.object)
+    }
+    pub(crate) fn source_result(&self, node: MonoCatId) -> Option<SemanticObjectId> {
+        self.results
+            .get(&node)
+            .filter(|result| result.source_output)
+            .map(|result| result.object)
     }
 }
 
@@ -857,6 +871,7 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
         module.node_signatures[node] = Some(ConcreteMorphismSignature { source, target });
     }
     validate_derived_postconditions(&module, &structures)?;
+    crate::compiler::source_entry_transport::reconstruct_local(&module)?;
     Ok(SemanticallyTypedMonoCatProgram::publish_derived(
         module,
         structures,
@@ -1623,16 +1638,14 @@ impl<'a> Derivation<'a> {
                 "static evidence operation reached semantic signature inference before erasure"
             ),
             MonoCatNode::CatConstant(value) => {
-                if value.parse::<i64>().is_ok() {
-                    SemanticType::I64
-                } else if let Some((definition, kind)) =
-                    checked_static_definition(self.module, node_id)?
-                {
+                if let Some((definition, kind)) = checked_static_definition(self.module, node_id)? {
                     if kind == DefinitionKind::GlobalInitializer {
                         self.infer_definition(definition)?
                     } else {
                         self.callable_type(definition)?
                     }
+                } else if value.parse::<i64>().is_ok() {
+                    SemanticType::I64
                 } else {
                     bail!("unsupported non-numeric constant '{value}'")
                 }
@@ -2076,7 +2089,13 @@ fn build_callable_signatures(
                     &mut callable_interner,
                 )?,
             };
-            results.insert(node, target);
+            results.insert(
+                node,
+                ProjectionResult {
+                    object: target,
+                    source_output: !contains_environment(&types.output),
+                },
+            );
         }
         bodies.0.insert(
             *definition,

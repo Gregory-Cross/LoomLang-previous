@@ -438,7 +438,15 @@ fn cleanup_error(function: LirFunctionId, detail: impl Into<String>) -> Legaliza
 fn backend_instruction_statuses(
     operation: &BackendInstruction,
 ) -> Option<Box<[BackendStatusIdentity]>> {
-    let statuses: &[BackendStatusIdentity] = match operation {
+    backend_instruction_status_slice(operation).map(|statuses| statuses.to_vec().into_boxed_slice())
+}
+
+// Status authority and physical cleanup planning must cover the same operations.
+// The planner only borrows this list; the existing report API still owns its copy.
+fn backend_instruction_status_slice(
+    operation: &BackendInstruction,
+) -> Option<&'static [BackendStatusIdentity]> {
+    let statuses: &'static [BackendStatusIdentity] = match operation {
         BackendInstruction::IAddChecked { .. }
         | BackendInstruction::ISubChecked { .. }
         | BackendInstruction::IMulChecked { .. }
@@ -462,7 +470,7 @@ fn backend_instruction_statuses(
         }
         _ => return None,
     };
-    Some(statuses.to_vec().into_boxed_slice())
+    Some(statuses)
 }
 
 fn origin_value_matches(
@@ -1724,15 +1732,7 @@ fn transfer_consumed_backend_call_arguments(
 }
 
 pub(crate) fn backend_instruction_can_fail_for_report(operation: &BackendInstruction) -> bool {
-    matches!(
-        operation,
-        BackendInstruction::IDivChecked { .. }
-            | BackendInstruction::IModChecked { .. }
-            | BackendInstruction::CallStatic { .. }
-            | BackendInstruction::CallIndirect { .. }
-            | BackendInstruction::AllocateEnvironment { .. }
-            | BackendInstruction::AllocateHeapDictionary { .. }
-    )
+    backend_instruction_status_slice(operation).is_some()
 }
 
 fn cleanup_binding_for_frame(
@@ -3444,6 +3444,76 @@ mod p8a2a_status_tests {
             let statuses = backend_instruction_statuses(&operation).unwrap();
             assert_eq!(statuses.as_ref(), [BackendStatusIdentity::InvalidBounds]);
             assert_eq!(statuses[0].encode().unwrap(), 6);
+        }
+    }
+
+    #[test]
+    fn checked_arithmetic_cleanup_census_matches_exact_status_authority() {
+        // A live result of an earlier curried stage must be cleaned up if
+        // evaluating a later scalar argument takes any recoverable exit.
+        for (operation, expected_statuses) in [
+            (
+                BackendInstruction::IAddChecked {
+                    lhs: value(0),
+                    rhs: value(1),
+                },
+                vec![BackendStatusIdentity::IntegerOverflow],
+            ),
+            (
+                BackendInstruction::ISubChecked {
+                    lhs: value(0),
+                    rhs: value(1),
+                },
+                vec![BackendStatusIdentity::IntegerOverflow],
+            ),
+            (
+                BackendInstruction::IMulChecked {
+                    lhs: value(0),
+                    rhs: value(1),
+                },
+                vec![BackendStatusIdentity::IntegerOverflow],
+            ),
+            (
+                BackendInstruction::INegChecked { value: value(0) },
+                vec![BackendStatusIdentity::IntegerOverflow],
+            ),
+            (
+                BackendInstruction::IDivChecked {
+                    lhs: value(0),
+                    rhs: value(1),
+                },
+                vec![
+                    BackendStatusIdentity::IntegerDivisionByZero,
+                    BackendStatusIdentity::IntegerOverflow,
+                ],
+            ),
+            (
+                BackendInstruction::IModChecked {
+                    lhs: value(0),
+                    rhs: value(1),
+                },
+                vec![BackendStatusIdentity::IntegerDivisionByZero],
+            ),
+            (
+                BackendInstruction::IShiftLeftChecked {
+                    value: value(0),
+                    count: value(1),
+                },
+                vec![BackendStatusIdentity::InvalidBounds],
+            ),
+            (
+                BackendInstruction::IShiftRightChecked {
+                    value: value(0),
+                    count: value(1),
+                },
+                vec![BackendStatusIdentity::InvalidBounds],
+            ),
+        ] {
+            assert_eq!(
+                backend_instruction_statuses(&operation).unwrap().as_ref(),
+                expected_statuses.as_slice()
+            );
+            assert!(backend_instruction_can_fail_for_report(&operation));
         }
     }
 

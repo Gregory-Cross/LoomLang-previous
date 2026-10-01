@@ -61,6 +61,7 @@ pub mod semantic_signature;
 pub mod site_accounting;
 #[cfg(feature = "laminar-matroid-pilot")]
 pub mod site_alternatives;
+pub(crate) mod source_entry_transport;
 pub mod ssa_lowerer;
 pub mod storage_legalizer;
 pub mod target_layout;

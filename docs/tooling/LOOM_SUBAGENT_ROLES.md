@@ -14,7 +14,7 @@ instruction composition, not a new plugin, dispatcher or automatic policy engine
 | [loom_investigator](../../.codex/agents/loom_investigator.toml) | One substantive question across related sources | Read-only; alternatives are not authority decisions |
 | [loom_reviewer](../../.codex/agents/loom_reviewer.toml) | Scrutinize claims, assumptions and counterexamples | Read-only; no approval or repair integration |
 | [loom_finisher](../../.codex/agents/loom_finisher.toml) | Finish an assigned document, fixture, helper or patch | Exclusive assigned writes; exact assigned checks only |
-| [loom_coordinator](../../.codex/agents/loom_coordinator.toml) | Carry one authorized bounded phase through assigned work and child integration | Direct Astra/medium-or-higher only; explicit one-level envelope; no gate/adoption authority |
+| [loom_coordinator](../../.codex/agents/loom_coordinator.toml) | Carry one authorized bounded phase through assigned work and child integration | Direct Astra/high-or-higher only; explicit one-level envelope; no gate/adoption authority |
 
 All roles use the [worker protocol](../../.agents/skills/loom-worker/SKILL.md)
 for input identity, scope compatibility, stops and handoff. They reference
@@ -22,10 +22,8 @@ for input identity, scope compatibility, stops and handoff. They reference
 that skill routes to existing compiler/authority/dependency skills only for their
 actual tasks. Do not preload every possible skill or copy their bodies into roles.
 
-The old model-named roles are replaced, not left as discoverable aliases:
-`loom_luna_extract` -> `loom_extractor`; `loom_terra_trace` -> `loom_tracer`;
-`loom_sol_investigate` -> `loom_investigator`; `loom_astra_review` -> `loom_reviewer`;
-`loom_sol_finish` -> `loom_finisher`. Historical logs, hashes and pilot reports
+The old model-named roles are replaced by the responsibility-named roles above,
+not left as discoverable aliases. Historical logs, hashes and pilot reports
 retain their original names. Reissue an old task card with the current role;
 do not infer that an already running worker reloads a changed template.
 
@@ -61,7 +59,7 @@ postimage. Missing dependencies are reported, not silently read outside scope.
 ## One-level coordinator envelope
 
 The primary may assign `loom_coordinator` to a **direct child** explicitly routed
-to `gpt-6-astra` at `medium`, `high`, `xhigh`, `max` or `ultra`. Astra/low, other
+to `gpt-6-astra` at `high`, `xhigh`, `max` or `ultra`. Astra/low or medium, other
 models and existing read-only/finisher roles remain leaves. A role name is not
 proof of model settings: bind the explicit requested route, report effective
 settings only when exposed, and stop delegation if exposed settings conflict.
@@ -81,10 +79,11 @@ Do not infer eligibility from an agent name or inherited conversation alone.
   Assign scratch outputs explicitly too; never have two owners for the same bytes.
 - The root supplies exact permitted commands and required checks. The coordinator
   may assign a subset, order dependencies and select task-fit leaf models within
-  the approved scope and the model/effort policy below, including the Astra
-  above-high exception. It cannot add heavy matrices, change gates, expand permissions,
-  install, escalate, use network/MCP, mutate Git or approve acceptance. A smaller
-  local check never substitutes for a mandatory final matrix.
+  the approved scope and the model/effort policy below. Difficult leaf assignments
+  may use Astra/xhigh or ultra. It cannot add heavy matrices, change gates, expand permissions,
+  install, escalate, use network/MCP, mutate Git or approve acceptance. Follow the
+  owner's targeted-verification preference in AGENTS.md; preserve applicable
+  checks and acceptance gates without reinstating superseded broad-suite defaults.
 - Return child cards/selection reasons, dispatch outcomes, immutable delivery
   identities and verification evidence to the primary. The primary owns all
   verification; performance logging/assessments remain paused. No self-grades or
@@ -98,90 +97,76 @@ installation requiring its authority. The existing completion-review stop remain
 
 ## Choose model and effort separately
 
-Project role TOMLs omit `model` and `model_reasoning_effort`; the existing
-[project fallback](../../.codex/config.toml) remains Sol/high. Owner direction
-(2026-09-13) supersedes the earlier Astra/xhigh development-lead default: use Sol
-more often, with Astra normally capped at high. Give assignments explicit supported
-pairs rather than inheriting the primary's expensive route. These are practical
-selection hypotheses, not measured cost/quality rankings:
+Current owner direction: use GPT-6.1 Sol for grunt and workhorse tasks, and
+GPT-6 Astra for difficult reasoning. [AGENTS.md](../../AGENTS.md) owns the selection
+table. The [project fallback](../../.codex/config.toml) is `gpt-6.1-sol` / `xhigh`; role TOMLs
+omit model/effort pins so assignments can choose supported pairs explicitly.
+Older families and external providers are not automatic fallbacks. Muse/OpenCode
+remain disabled. Historical role names, logs and pilot reports stay unchanged.
 
-| Task shape | Starting choices |
-|---|---|
-| Exact mechanical facts | Tools; no subagent merely to relay their output |
-| Very easy finite extraction or straightforward bounded cleanup with an explicit oracle | Luna/low or medium; Terra/low or medium when light interpretation is needed |
-| Focused trace with a known endpoint or readily checked small change | Terra/medium or high; Sol/high if nontrivial reasoning remains |
-| Routine substantive implementation, documentation or review with a clear contract | Sol/high; xhigh when several interacting cases need sustained reasoning |
-| Demanding but well-bounded investigation, implementation or review needing sustained reasoning | Sol/xhigh or ultra; use ultra for a concrete additional reasoning burden, not by default |
-| Ambiguous or tightly coupled correctness, authority or proof obligations | Astra/low for a narrow, clearer case; medium or high as the coupling and rework risk increase |
-| Experimental scratch-only helper or prototype with explicit deterministic acceptance checks | Muse/high may be tried narrowly; include critical platform and boundary cases and independently verify the result; one delivery does not establish a route ranking |
+Apply the table by obligation:
 
-Do not classify semantic or authority-bearing documentation as easy merely because
-it is prose. Conversely, a compiler-related task is not automatically difficult.
-Choose the least expensive plausible route for the actual obligation and verification
-cost, without asserting that a cheaper model or lower effort always finishes sooner.
-Treat contract clarity, oracle strength, platform sensitivity and semantic coupling
-as separate inputs. Increase effort for a named residual reasoning burden, not
-to compensate for missing inputs or unspecified acceptance criteria.
-An attributable first-delivery defect prompts a task-card/oracle review: include
-the missed case in the next relevant check and preserve the original delivery.
-It does not by itself justify an automatic model or effort ladder.
+- Use tools directly for exact mechanical facts. Start with Sol 6.1/low for an
+  independent batch of easy extraction or mechanical cleanup with explicit
+  acceptance checks. Choose effort to match any deeper analysis the assignment
+  requires; higher effort is not a substitute for missing inputs.
+- Choose any of `low`, `medium`, `high`, `xhigh` or `max` for `gpt-6.1-sol`
+  according to the task. Low is the starting point for grunt work; medium and
+  high are available for bounded implementation, tracing and review; xhigh and
+  max are available when complexity warrants them. These are starting points,
+  not fixed role restrictions. The project default remains `xhigh` when no
+  explicit effort is selected; choose a task-fit effort explicitly.
+- Use Astra directly for ambiguous, tightly coupled correctness, authority or
+  proof obligations when cheaper attempts would likely create rework. For difficult
+  delegated work, including parallel assignments, use xhigh or ultra as ordinary
+  task-fit choices; no exceptional-case justification or extra approval is needed.
+  Choose high when sufficient; low and medium are excluded by owner preference.
+  This applies to leaf workers and coordinators. Only a direct Astra/high-or-higher
+  coordinator may delegate; effort does not expand scope or delegation authority.
 
-The [September 15 log review](LOOM_DELEGATION_ANALYSIS_2026-09-15.md) extends the
-[September 13 review](LOOM_DELEGATION_ANALYSIS_2026-09-13.md), without establishing
-a model ranking or measured savings. Performance scoring, telemetry collection
-and backlog backfills are paused until the owner explicitly resumes them.
+### Usage and host support
 
-### Usage-conscious assignment
+Evaluate the whole assignment: useful parallel work, context size, latency,
+verification and likely rework. A smaller model at higher effort is not guaranteed
+to finish sooner or use less subscription allowance. API token prices do not
+establish ChatGPT subscription usage ratios or measured Loom savings. These are
+task-fit starting points, not a calibrated cross-model ranking.
 
-- Keep tiny extraction/finishing work local or use deterministic tools. Delegate
-  a coherent independent outcome, not one agent per small question. Parallelism
-  is useful when there is real work for the primary to do concurrently.
-- Supply the smallest sufficient source context and a bounded answer format.
-  Reuse an idle agent only when its context and route fit; do not copy the full
-  conversation or repeatedly ask different agents to rediscover the same chain.
-- For population/accounting, equality or identity work, name the actual consumer,
-  included/excluded fields and relevant negative case. For helper writes, include
-  failure-path output restrictions and platform cases. These were recurring
-  misses even at xhigh/ultra; effort alone does not supply a missing premise.
-- A cheap decisive probe or early vertical slice can expose a mistaken premise
-  before a large helper or report is built. Use that when it reduces expected
-  rework; do not add a universal extra approval gate or duplicate test matrix.
-- Escalate for a concrete unresolved reasoning problem after fixing missing
-  inputs/scope. Use the appropriate Astra route directly for tightly coupled
-  authority/proof work rather than spending multiple cheap attempts first.
-  Neither a model title nor a successful prior task proves this task is safe.
+After the owner-reported app update on 2026-09-30, the local model catalog
+(client 0.159.0) includes `gpt-6.1-sol` with all five owner-selected efforts:
+`low`, `medium`, `high`, `xhigh` and `max`. Catalog availability and
+configured defaults do not prove that a particular dispatched agent used them.
+Always check the current tool's supported pairs, never silently equate API max
+with host ultra, and keep requested settings distinct from exposed runtime facts.
+Do not assume an existing agent changes models when these files change; reuse it
+only if its context and route fit, otherwise dispatch a fresh bounded assignment.
 
-Keep model/effort and a brief task-fit reason in the normal task card, not a
-separate performance record. No routine shadow reviewers, model comparisons or
-score-maintenance agents. Required source-bound reviews remain required.
+Keep task cards small but sufficient. For accounting/identity questions, name the
+consumer, included/excluded fields and negative case; for helper writes, include
+platform cases and failure-output constraints. A cheap decisive probe can avoid
+large rework. Fix missing premises or weak checks before changing effort. An
+attributable delivery defect requires preserving that delivery and strengthening
+the next relevant check, not an automatic model ladder.
 
-**Astra above high is exceptional.** Use xhigh/max/ultra only for a genuinely
-exceptionally difficult assignment, recording the concrete reason: for example,
-novel proof obligations spanning several authority boundaries or conflicting
-semantic constraints that cannot be separated safely. A lead/reviewer title, long
-input, previous use of ultra, or ordinary correctness risk is insufficient. This
-applies to coordinator children too; there is no blanket team boost. Repair missing
-inputs or scope first. A later explicit owner override can select another route.
+Put the selection reason in the ordinary task card. No routine shadow reviewers,
+comparison trials or score-maintenance agents; required source reviews still
+apply. Scoring, telemetry and backlog backfills remain paused; the
+[September 15](LOOM_DELEGATION_ANALYSIS_2026-09-15.md) and
+[September 13](LOOM_DELEGATION_ANALYSIS_2026-09-13.md) analyses remain historical.
+Fast mode requires fresh owner authorization.
 
-A bounded coordinating lead normally uses Astra/medium or high when delegation is
-useful; a leaf implementation lead can use Sol/xhigh or ultra. The existing rule
-that only a direct Astra/medium-or-higher coordinator may delegate is unchanged.
-Medium is an eligibility floor, not a mandate to delegate or escalate effort.
+### Research basis (checked 2026-09-29)
 
-Cross-model effort comparisons such as "Astra/low beats Sol/high" or "Sol/xhigh
-beats Astra/low" are task-dependent hypotheses, not a calibrated ordering. Official
-[Astra](https://developers.openai.com/api/docs/models/gpt-6-astra) and
-[Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol) documentation
-describes capability and supported API effort levels, but does not establish that
-exact interleaving. Use the active host's supported options (including ultra when
-exposed); do not silently equate API max with host ultra. Learn from ordinary
-source-verified deliveries and attributed escapes, not extra comparison trials,
-automatic escalation ladders or pooled incomparable scores.
+- [Official GPT-6 guidance](https://developers.openai.com/api/docs/guides/latest-model)
+  distinguishes Astra's broad capability and Sol's demanding reasoning.
+- [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents)
+  supplies general model/effort guidance; higher effort can increase latency and
+  tokens. The current owner table in AGENTS.md overrides these historical
+  starting points. API and host choices are distinct; current host support
+  governs dispatch.
+- [Customization guidance](https://learn.chatgpt.com/docs/customization/overview)
+  recommends a small AGENTS.md for standing rules, with workflows in skills.
 
-Reuse relevant context without assuming an existing agent changes model/effort
-when these files change. If its route cannot be changed explicitly, use a new
-bounded assignment with the selected route. Keep requested and confirmed settings
-distinct. Do not request fast mode unless the owner explicitly authorizes it again.
 
 ## Host support and limits
 

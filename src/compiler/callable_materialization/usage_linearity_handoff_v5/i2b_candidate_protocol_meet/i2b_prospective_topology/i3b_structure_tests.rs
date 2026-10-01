@@ -214,6 +214,10 @@ fn i3b_ea2_rejected_explicit_claim_cannot_become_absent_on_retry() {
         )
         .unwrap_err();
         assert_eq!(failure.accounting, Accounting::default());
+        assert_eq!(
+            failure.error,
+            Error::Malformed("V5 explicit operational claims are not installed")
+        );
         let error = failure.error;
         let failure = Preparation::begin(
             failure.inputs,

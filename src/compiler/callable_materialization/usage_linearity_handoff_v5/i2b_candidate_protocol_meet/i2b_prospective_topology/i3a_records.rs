@@ -8,7 +8,7 @@ pub(super) const PROFILE: &[u8] = b"LOOM\0EFFECT_AUDIT\0OPERATIONAL_SCC_PROFILE\
 pub(super) const SLICE: &[u8] = b"LOOM\0EFFECT_AUDIT\0CALLABLE_SCC_BEHAVIOR_SLICE\0V3";
 pub(super) const RECORD: &[u8] = b"LOOM\0EFFECT_AUDIT\0CANONICAL_OPERATIONAL_SCC\0V3";
 pub(super) const AUTHORITY: &[u8] = b"LOOM\0EFFECT_AUDIT\0OPERATIONAL_SCC_AUTHORITY\0V3";
-pub(super) const SOURCE: &[u8] = b"LOOM\0EFFECT_AUDIT\0V5_SOURCE_BINDING\0V3";
+pub(super) const SOURCE: &[u8] = b"LOOM\0EFFECT_AUDIT\0V5_SOURCE_BINDING\0V4";
 pub(super) const ENVELOPE: &[u8] = b"LOOM\0EFFECT_AUDIT\0PRIVATE_I3A_SCC_ENVELOPE\0V3";
 
 #[derive(Debug)]
@@ -47,6 +47,15 @@ pub(super) fn v3(
     identity(scope, domain, |b| {
         b.u16(3)?;
         emit(b)
+    })
+}
+
+// Source-only successor. The independently checked P binding already contains
+// complete X bytes. Local operational identities and the envelope remain V3.
+pub(super) fn source_v4(scope: &Scope, binding: &[u8]) -> Result<Identity> {
+    identity(scope, SOURCE, |out| {
+        out.u16(4)?;
+        out.framed(binding)
     })
 }
 fn u32_index(n: usize) -> Result<u32> {

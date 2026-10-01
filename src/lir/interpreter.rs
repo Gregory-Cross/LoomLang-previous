@@ -9,6 +9,8 @@ use crate::lir::ids::{
 };
 use crate::lir::inst::{Instruction, PoisonReason, Terminator};
 use crate::lir::module::LirModule;
+use crate::lir::ownership_validator::{FailureSite, OwnershipValidationReport};
+use crate::lir::provenance::CleanupAction;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
 
@@ -174,6 +176,10 @@ pub struct InterpreterFrame {
     pub function: LirFunctionId,
     pub values: SecondaryMap<ValueId, Option<RuntimeValue>>,
     pub stack_environments: SecondaryMap<StackEnvironmentSlot, Option<EnvironmentHandle>>,
+    // Exact runtime binding of each logical owned atom, refreshed when its
+    // SSA result or block parameter becomes current. Cleanup authority comes
+    // only from the validated program-point report, never from this census.
+    owned_values: SecondaryMap<crate::lir::ids::OwnershipAtomId, Option<ValueId>>,
 }
 
 impl InterpreterFrame {
@@ -183,6 +189,7 @@ impl InterpreterFrame {
             function,
             values: SecondaryMap::new(),
             stack_environments: SecondaryMap::new(),
+            owned_values: SecondaryMap::new(),
         }
     }
 }
@@ -207,6 +214,7 @@ fn binary_i64_operands(
 
 pub struct Interpreter<'a> {
     module: &'a LirModule,
+    ownership_report: OwnershipValidationReport,
     pub heap: InterpreterHeap,
     pub ownership_events: Vec<OwnershipEvent>,
     static_environments: SecondaryMap<ClosurePlanId, Option<EnvironmentHandle>>,
@@ -245,13 +253,14 @@ impl<'a> Interpreter<'a> {
         module: &'a LirModule,
         limits: InterpreterLimits,
     ) -> Result<Self, String> {
-        crate::lir::validator::LirValidator::validate(module)
+        let ownership_report = crate::lir::validator::LirValidator::validate_with_report(module)
             .map_err(|error| format!("LIR validation failed before interpretation: {error:#}"))?;
         if limits.max_call_depth == 0 || limits.max_steps == 0 {
             return Err("interpreter limits must be nonzero".into());
         }
         Ok(Self {
             module,
+            ownership_report,
             heap: InterpreterHeap::new(),
             ownership_events: Vec::new(),
             static_environments: SecondaryMap::new(),
@@ -538,6 +547,105 @@ impl<'a> Interpreter<'a> {
         Ok(())
     }
 
+    fn bind_owned_values(
+        function: &LirFunction,
+        values: &[ValueId],
+        frame: &mut InterpreterFrame,
+    ) -> Result<(), String> {
+        for &value in values {
+            let metadata = &function.values[value];
+            if !matches!(
+                metadata.ownership,
+                crate::lir::function::ValueOwnership::Owned { .. }
+            ) {
+                continue;
+            }
+            let atom = metadata
+                .ownership_atom
+                .expand()
+                .ok_or_else(|| format!("owned runtime value {value:?} has no logical atom"))?;
+            if frame.values[value].is_none() {
+                return Err(format!("owned runtime value {value:?} is uninitialized"));
+            }
+            frame.owned_values[atom] = Some(value);
+        }
+        Ok(())
+    }
+
+    fn cleanup_failed_instruction(
+        &mut self,
+        function: &LirFunction,
+        block: BlockId,
+        instruction: InstId,
+        frame: &mut InterpreterFrame,
+    ) -> Result<(), String> {
+        let report = self
+            .ownership_report
+            .function(frame.function)
+            .ok_or_else(|| "interpreter function has no validated ownership report".to_string())?;
+        let site = FailureSite::Instruction { block, instruction };
+        let Some(cleanup) = report
+            .failure_sites()
+            .iter()
+            .find(|cleanup| cleanup.site() == site)
+        else {
+            // Infallible-instruction errors are interpreter/contract failures;
+            // they do not acquire a recoverable cleanup contract here.
+            return Ok(());
+        };
+        let actions = cleanup.actions().to_vec();
+        // Raw storage and dictionary instructions are not implemented by the
+        // logical interpreter. Refuse their cleanup rather than dropping it.
+        if let Some(action) = actions.iter().find(|action| {
+            !matches!(
+                action,
+                CleanupAction::ReleaseAtom(_) | CleanupAction::EndStackLifetime(_)
+            )
+        }) {
+            return Err(format!(
+                "unsupported logical interpreter cleanup action {action:?}"
+            ));
+        }
+        for action in actions {
+            match action {
+                CleanupAction::ReleaseAtom(atom) => {
+                    let value = frame.owned_values[atom].ok_or_else(|| {
+                        format!("cleanup atom {atom:?} has no exact runtime binding")
+                    })?;
+                    if function.values[value].ownership_atom.expand() != Some(atom)
+                        || !matches!(
+                            function.values[value].ownership,
+                            crate::lir::function::ValueOwnership::Owned { .. }
+                        )
+                    {
+                        return Err(format!("cleanup atom {atom:?} disagrees with {value:?}"));
+                    }
+                    let Some(RuntimeValue::Environment(handle)) = frame.values[value].clone()
+                    else {
+                        return Err(format!(
+                            "cleanup atom {atom:?} has no live environment operand"
+                        ));
+                    };
+                    self.release_handle(handle)?;
+                    frame.values[value] = None;
+                    frame.owned_values[atom] = None;
+                }
+                CleanupAction::EndStackLifetime(slot) => {
+                    let handle = frame.stack_environments[slot].ok_or_else(|| {
+                        format!("cleanup stack slot {slot:?} has no runtime binding")
+                    })?;
+                    if !self.heap.environments[handle].alive {
+                        return Err(format!("cleanup stack slot {slot:?} already expired"));
+                    }
+                    self.expire_stack_environment(handle);
+                    frame.stack_environments[slot] = None;
+                }
+                _ => unreachable!("unsupported cleanup actions refused before execution"),
+            }
+        }
+        Ok(())
+    }
+
     fn execute_block(
         &mut self,
         function: &LirFunction,
@@ -551,10 +659,19 @@ impl<'a> Interpreter<'a> {
                 .clone()
                 .ok_or_else(|| "Block not found".to_string())?;
 
-            // Execute instructions
+            Self::bind_owned_values(function, &block.params, frame)?;
+            // Execute instructions. A recoverable error unwinds the exact
+            // validated failure frame before propagating to the caller.
             for &inst_id in &block.instructions {
                 self.consume_step()?;
-                self.execute_instruction(function, inst_id, frame)?;
+                if let Err(error) = self.execute_instruction(function, inst_id, frame) {
+                    self.cleanup_failed_instruction(function, current_block, inst_id, frame)
+                        .map_err(|cleanup| {
+                            format!("{error}; interpreter cleanup failed: {cleanup}")
+                        })?;
+                    return Err(error);
+                }
+                Self::bind_owned_values(function, &function.instructions[inst_id].results, frame)?;
             }
 
             // Execute terminator

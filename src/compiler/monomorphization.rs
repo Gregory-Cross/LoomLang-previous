@@ -5,6 +5,10 @@ use crate::pcg::ids::{CatId, DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
+use crate::pcg::source_entry::{
+    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, SourceApplicationV1,
+    SourceTailTransferV1,
+};
 use crate::pcg::source_identity::{SourceExecutableDefinitionOriginV1, SourceIdentityError};
 use crate::structure_graph::StructureGraph;
 use anyhow::{Result, anyhow};
@@ -92,6 +96,15 @@ impl Monomorphizer {
                 *slot = mono_node;
             }
             mono_graph.provenance[mono_id] = anchor;
+            // Roots are preallocated before resolve_id. Transport the source
+            // application boundary on every translated node, including roots.
+            if let Some(count) = cat_graph
+                .application_argument_counts
+                .get(cat_id)
+                .and_then(|v| *v)
+            {
+                mono_graph.set_application_argument_count(mono_id, count);
+            }
         }
 
         for (definition, root) in root_definitions {
@@ -147,7 +160,120 @@ impl Monomorphizer {
             }
         }
 
+        self.transport_source_entries(cat_graph, &mut module)?;
+
         Ok(MonomorphizedMonoCatProgram::from_parts(module, structures))
+    }
+
+    fn transport_source_entries(
+        &self,
+        cat_graph: &CatGraph,
+        module: &mut MonoCatModule,
+    ) -> Result<()> {
+        let node = |id: CatId| {
+            self.node_map
+                .get(&id)
+                .copied()
+                .ok_or_else(|| anyhow!("selected source association has unmapped CatId {:?}", id))
+        };
+        let nodes = |ids: &[CatId]| -> Result<Box<[MonoCatId]>> {
+            ids.iter().map(|id| node(*id)).collect()
+        };
+        let definition = |id: CatId| {
+            self.root_definitions
+                .get(&id)
+                .copied()
+                .ok_or_else(|| anyhow!("selected source root {:?} has no exact definition", id))
+        };
+
+        for (root, binder) in &cat_graph.source_root_binders {
+            module
+                .source_root_binders
+                .insert(definition(*root)?, *binder);
+        }
+        for (root, entry) in &cat_graph.source_entries {
+            if *root != entry.root {
+                return Err(anyhow!("selected source entry root/key mismatch"));
+            }
+            let mut stages = Vec::new();
+            for stage in &entry.stages {
+                if !matches!(
+                    cat_graph.get_node(stage.construction),
+                    Some(CatNode::Curry { func, .. }) if *func == stage.helper
+                ) {
+                    return Err(anyhow!("selected source stage is not its exact Cat Curry"));
+                }
+                let construction = node(stage.construction)?;
+                let Some(MonoCatNode::CatCurry { func, .. }) = module.graph.get_node(construction)
+                else {
+                    return Err(anyhow!(
+                        "selected source stage did not become MonoCat Curry"
+                    ));
+                };
+                let helper = *func;
+                if module.definitions[helper].root != node(stage.helper)? {
+                    return Err(anyhow!(
+                        "selected source stage helper changed during transport"
+                    ));
+                }
+                stages.push(DeclaredSourceStageV1 {
+                    construction,
+                    helper,
+                    applied_parameters: stage.applied_parameters.clone(),
+                });
+            }
+            module.source_entries.insert(
+                definition(*root)?,
+                DeclaredSourceEntryV1 {
+                    source_binder: entry.source_binder,
+                    parameter_binders: entry.parameter_binders.clone(),
+                    root: node(entry.root)?,
+                    realization: entry.realization,
+                    stages: stages.into_boxed_slice(),
+                },
+            );
+        }
+        for (reference, target) in &cat_graph.source_entry_references {
+            let reference = node(*reference)?;
+            let target = definition(*target)?;
+            if module.static_definition_targets[reference] != Some(target) {
+                return Err(anyhow!(
+                    "selected source reference lost its exact static target"
+                ));
+            }
+            module.source_entry_references.insert(reference, target);
+        }
+        for application in &cat_graph.source_applications {
+            module.source_applications.push(SourceApplicationV1 {
+                source_owner: application.source_owner,
+                source: application.source,
+                reference: node(application.reference)?,
+                actuals: nodes(&application.actuals)?,
+                stage_calls: nodes(&application.stage_calls)?,
+            });
+        }
+        for binding in &cat_graph.generated_let_bindings {
+            module.generated_let_bindings.push(GeneratedLetBindingV1 {
+                source_owner: binding.source_owner,
+                source: binding.source,
+                binder: binding.binder,
+                value: node(binding.value)?,
+                construction: node(binding.construction)?,
+                invocation: node(binding.invocation)?,
+                parameter_ordinal: binding.parameter_ordinal,
+                uses: nodes(&binding.uses)?,
+            });
+        }
+        for transfer in &cat_graph.source_tail_transfers {
+            module.source_tail_transfers.push(SourceTailTransferV1 {
+                source_owner: transfer.source_owner,
+                source: transfer.source,
+                target: transfer.target,
+                actuals: nodes(&transfer.actuals)?,
+                transfer: node(transfer.transfer)?,
+            });
+        }
+        Ok(())
     }
 
     fn resolve_id(
@@ -311,6 +437,31 @@ impl Monomorphizer {
 mod tests {
     use super::*;
     use crate::pcg::arena::SourceAnchor;
+
+    #[test]
+    fn ei80_root_application_retains_issued_argument_count() {
+        let mut graph = CatGraph::new();
+        let closure = add(&mut graph, CatNode::Constant("f".into()));
+        let argument = add(&mut graph, CatNode::Constant("8".into()));
+        let root = add(
+            &mut graph,
+            CatNode::Eval {
+                closure,
+                arguments: smallvec::smallvec![argument],
+            },
+        );
+        graph.application_argument_counts[root] = Some(1);
+        graph.mark_as_root(root);
+        let program = Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
+            .unwrap();
+        let module = program.module();
+        let root = module.definitions.values().next().unwrap().root;
+        assert_eq!(module.graph.application_argument_counts[root], Some(1));
+        assert!(
+            matches!(module.graph.get_node(root), Some(MonoCatNode::CatEval { arguments, .. }) if arguments.len()==1)
+        );
+    }
 
     fn add(graph: &mut CatGraph, node: CatNode) -> CatId {
         graph.add_node(node, SourceAnchor::default())

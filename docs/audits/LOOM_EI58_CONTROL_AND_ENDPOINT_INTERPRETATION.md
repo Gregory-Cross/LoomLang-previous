@@ -1,8 +1,10 @@
 # EI58: connected control and conservative endpoint interpretation
 
-Date: 2026-09-20. Status: implemented and verified for the admitted private
-subjects. Source-bound I3-B completion review is pending, with the distinct-owner
-two-candidate admission/coverage hold below. No I3-C / EA-4 authority follows.
+Historical subject date: 2026-09-20. This record describes the original admitted
+private subjects and V1 distinct-owner coverage hold. The subsequent
+[C V2 source-review acceptance](LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md)
+closes that blocker and the later accounting hold for its exact finite private
+source. No unrestricted I3-B completion or I3-C / EA-4 authority follows.
 
 ## Result and boundary
 
@@ -118,10 +120,12 @@ complete semantic retention, corruption, staged failure/retry and immediate-owne
 custody. Exact/one-under tests cover failure-case storage and Iterate product
 frames. Each readiness count is separately tampered and rejected.
 
-The two-distinct-callback homogeneous trace control is a finite interpretation of the stored
-binding rule, not an independent execution consumer rejecting arbitrary mixed
-traces. This coverage limit remains explicit; a future positive profile would
-need a separate mixed-target rejection consumer. The shared fixture suite
+The original two-distinct-callback homogeneous trace assertions constructed
+`[callback, callback]` pairs; they illustrated the intended relationship but did
+not consume the stored binding rule. The [third-round correction](LOOM_EI58_R3_ACCOUNTING_AND_BINDING.md)
+replaces them with a finite typed-equation/candidate-coordinate consumer,
+including mixed-target, equal-summary and rule-mutation controls. This remains
+component evidence, not owning two-candidate P admission or arbitrary execution. The shared fixture suite
 continues to own positive pruning, barriers, recursive grounding and profile
 substitution controls. Production no-pruning does not erase those obligations.
 
@@ -167,9 +171,9 @@ subjects, then exercises the shared conservative control kernel and finite
 per-entry binding interpretation. It does **not** produce an owning two-candidate
 P/endpoint result and cannot replace that missing end-to-end evidence.
 
-Source review must retain this coverage hold. A later positive distinct-owner
-route requires an explicit compatibility-contract decision; it is outside this
-bounded D/E connection. Do not describe this increment as unqualified I3-B
+Source review of this original V1 subject retained that coverage hold. A later
+positive distinct-owner route required a separate compatibility-contract decision,
+subsequently recorded for C V2 below. Do not describe this increment as unqualified I3-B
 completion merely because the admitted subjects and negative control pass.
 
 Evidence is external under
@@ -179,9 +183,18 @@ binds HEAD/index preservation and checks unrelated source unchanged. Review
 packaging reopens every member and verifies narrow and accumulated patch round
 trips. Packaging is not acceptance.
 
-## Next
+## Subsequent bounded disposition
 
-Submit the connected private I3-B subject for source-bound completion review.
+The R3 accounting/binding correction was accepted, and the separately bounded
+[C V2 compatibility successor](LOOM_EI58_COMPATIBILITY_SUCCESSOR_PROPOSAL.md)
+was adopted and implemented. The subsequent [source-review acceptance](LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md)
+accepts the corrected C V2 implementation on inventory
+`5353979219945e329b152d41a8630a23a3e0b75662c4251e9405b1eb1ff6c6d2`.
+The former distinct-owner comparison hold and accounting hold are closed for
+that finite private route. The V1 results and matrix above retain their historical
+subjects; they do not transfer to this successor. Corrected P readiness remains
+bound to the accepted source. No new adoption or review cycle is required by
+these findings, and no unqualified I3-B/capacity completion is established.
 Stop before I3-C / EA-4. EI53 remains a separate unfinished scalability workstream;
 both unchanged real 16,384-owner whole routes remain required before I3-E.
 No new Kani/Verus, physical-performance measurement or large-route completion is

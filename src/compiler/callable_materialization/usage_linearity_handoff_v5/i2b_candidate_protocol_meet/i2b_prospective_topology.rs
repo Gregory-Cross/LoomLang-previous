@@ -1612,21 +1612,7 @@ fn invocation_subject_clone_bytes(
 fn parameter_profile_clone_bytes(
     profile: &SemanticParameterUsageProfileV1,
 ) -> Result<usize, I2bDTopologyError> {
-    let parameters = profile
-        .logical_parameters
-        .iter()
-        .try_fold(0usize, |total, parameter| {
-            total
-                .checked_add(parameter.semantic_object.canonical_bytes().len())
-                .ok_or(I2bDTopologyError::ResourceCounterOverflow(
-                    "I2B-D canonical clone census",
-                ))
-        })?;
-    clone_byte_sum([
-        profile.application_convention.canonical_bytes().len(),
-        parameters,
-        profile.identity.canonical_bytes().len(),
-    ])
+    super::canonical_census::parameter_profile_clone_bytes(profile).map_err(c_census_error)
 }
 
 fn argument_relation_clone_bytes(
@@ -2699,232 +2685,79 @@ fn subject_derivation_structural_equality_bound(
     Ok(total)
 }
 
+// Shared pure C buffer census. Keep the historical D overflow variants.
+fn c_census_error(error: I1Error) -> I2bDTopologyError {
+    match error {
+        I1Error::ResourceCounterOverflow(_) => {
+            I2bDTopologyError::ResourceCounterOverflow("I2B-D canonical clone census")
+        }
+        I1Error::CanonicalLengthOverflow => I2bDTopologyError::CanonicalLengthOverflow,
+        other => I2bDTopologyError::from(other),
+    }
+}
+
 fn meet_site_structural_equality_bound(
     value: &CallableProtocolUseSiteV1,
 ) -> Result<usize, I2bDTopologyError> {
-    clone_byte_sum([
-        value.owner.canonical_bytes().len(),
-        value.identity.canonical_bytes().len(),
-    ])
+    super::canonical_census::meet_site_structural_equality_bound(value).map_err(c_census_error)
 }
 
 fn meet_relation_structural_equality_bound(
     value: &PrivateCallableProtocolUseRelationV1,
 ) -> Result<usize, I2bDTopologyError> {
-    match value {
-        PrivateCallableProtocolUseRelationV1::Closed {
-            local_lookup_coordinate: _,
-            use_site,
-            declaration,
-            semantic_protocol,
-            identity,
-        } => clone_byte_sum([
-            use_site.canonical_bytes().len(),
-            declaration.canonical_bytes().len(),
-            semantic_protocol.canonical_bytes().len(),
-            identity.canonical_bytes().len(),
-        ]),
-        PrivateCallableProtocolUseRelationV1::OpenUnresolved {
-            local_lookup_coordinate: _,
-            use_site,
-            semantic_protocol,
-            identity,
-        } => clone_byte_sum([
-            use_site.canonical_bytes().len(),
-            semantic_protocol.canonical_bytes().len(),
-            identity.canonical_bytes().len(),
-        ]),
-    }
+    super::canonical_census::meet_relation_structural_equality_bound(value).map_err(c_census_error)
 }
 
 fn meet_subject_structural_equality_bound(
     value: &CandidateDefinitionSubjectV1,
 ) -> Result<usize, I2bDTopologyError> {
-    let mut total = clone_byte_sum([
-        value.candidate_owner.canonical_bytes().len(),
-        value.flow_occurrence.canonical_bytes().len(),
-        value.candidate_arm.canonical_bytes().len(),
-        value.identity.canonical_bytes().len(),
-    ])?;
-    for contributor in value.contributors.iter() {
-        predecessor_bound_add(&mut total, contributor.canonical_bytes().len())?;
-    }
-    Ok(total)
+    super::canonical_census::meet_subject_structural_equality_bound(value).map_err(c_census_error)
 }
 
 fn meet_fields_structural_equality_bound(value: &MeetFieldsV1) -> Result<usize, I2bDTopologyError> {
-    clone_byte_sum([
-        parameter_profile_clone_bytes(&value.parameter_profile)?,
-        value.result_identity.canonical_bytes().len(),
-    ])
+    super::canonical_census::meet_fields_structural_equality_bound(value).map_err(c_census_error)
 }
 
 fn meet_mismatch_facts_structural_equality_bound(
     values: &[CanonicalMeetMismatchFactV1],
 ) -> Result<usize, I2bDTopologyError> {
-    let mut total = 0;
-    for fact in values {
-        predecessor_bound_add(&mut total, fact.identity.canonical_bytes().len())?;
-        for observation in fact.observations.iter() {
-            predecessor_bound_add(&mut total, observation.participant.len())?;
-            predecessor_bound_add(&mut total, observation.observed_value.len())?;
-            if let Some((_, arm, payload)) = &observation.lifted_candidate {
-                predecessor_bound_add(&mut total, arm.canonical_bytes().len())?;
-                predecessor_bound_add(&mut total, payload.len())?;
-            }
-        }
-    }
-    Ok(total)
+    super::canonical_census::meet_mismatch_facts_structural_equality_bound(values)
+        .map_err(c_census_error)
 }
 
 fn candidate_meet_outcome_structural_equality_bound(
     value: &CandidateDefinitionMeetOutcomeV1,
 ) -> Result<usize, I2bDTopologyError> {
-    // Each variant retains its subject and contributor/declaration collections,
-    // besides its encoded payload and stable identity. No root-size shortcut.
-    match value {
-        CandidateDefinitionMeetOutcomeV1::Requirement(value) => {
-            let mut total = clone_byte_sum([
-                meet_subject_structural_equality_bound(&value.subject)?,
-                value.use_declaration.canonical_bytes().len(),
-                value.semantic_protocol.canonical_bytes().len(),
-                value.producer.canonical_bytes().len(),
-                meet_fields_structural_equality_bound(&value.fields)?,
-                value.canonical_bytes.len(),
-                value.identity.canonical_bytes().len(),
-            ])?;
-            for contributor in value.contributors.iter() {
-                predecessor_bound_add(&mut total, contributor.canonical_bytes().len())?;
-            }
-            for declaration in value.candidate_origin_declarations.iter() {
-                predecessor_bound_add(&mut total, declaration.canonical_bytes().len())?;
-            }
-            Ok(total)
-        }
-        CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(value) => {
-            let mut total = clone_byte_sum([
-                meet_subject_structural_equality_bound(&value.subject)?,
-                value.use_declaration.canonical_bytes().len(),
-                value.semantic_protocol.canonical_bytes().len(),
-                value.producer.canonical_bytes().len(),
-                meet_mismatch_facts_structural_equality_bound(&value.mismatch_facts)?,
-                value.canonical_bytes.len(),
-                value.identity.canonical_bytes().len(),
-            ])?;
-            for contributor in value.contributors.iter() {
-                predecessor_bound_add(&mut total, contributor.canonical_bytes().len())?;
-            }
-            for declaration in value.candidate_origin_declarations.iter() {
-                predecessor_bound_add(&mut total, declaration.canonical_bytes().len())?;
-            }
-            Ok(total)
-        }
-    }
+    super::canonical_census::candidate_meet_outcome_structural_equality_bound(value)
+        .map_err(c_census_error)
 }
 
 fn meet_arm_outcomes_structural_equality_bound(
     values: &[CandidateArmOutcomeV1],
 ) -> Result<usize, I2bDTopologyError> {
-    let mut total = 0;
-    for value in values {
-        predecessor_bound_add(
-            &mut total,
-            clone_byte_sum([
-                value.arm.canonical_bytes().len(),
-                value.candidate.canonical_bytes().len(),
-                candidate_meet_outcome_structural_equality_bound(&value.outcome)?,
-            ])?,
-        )?;
-    }
-    Ok(total)
+    super::canonical_census::meet_arm_outcomes_structural_equality_bound(values)
+        .map_err(c_census_error)
 }
 
 fn closed_meet_outcome_structural_equality_bound(
     value: &ClosedProtocolUseMeetOutcomeV1,
 ) -> Result<usize, I2bDTopologyError> {
-    match value {
-        ClosedProtocolUseMeetOutcomeV1::Requirement(value) => {
-            let mut total = clone_byte_sum([
-                value.use_site.canonical_bytes().len(),
-                value.use_declaration.canonical_bytes().len(),
-                value.semantic_protocol.canonical_bytes().len(),
-                value.producer.canonical_bytes().len(),
-                meet_fields_structural_equality_bound(&value.fields)?,
-                value.canonical_bytes.len(),
-                value.identity.canonical_bytes().len(),
-            ])?;
-            for requirement in value.candidate_requirements.iter() {
-                predecessor_bound_add(&mut total, requirement.canonical_bytes().len())?;
-            }
-            Ok(total)
-        }
-        ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(value) => clone_byte_sum([
-            value.use_site.canonical_bytes().len(),
-            value.use_declaration.canonical_bytes().len(),
-            value.semantic_protocol.canonical_bytes().len(),
-            // These are distinct owned records from enclosing Closed.candidates.
-            meet_arm_outcomes_structural_equality_bound(&value.candidate_outcomes)?,
-            meet_mismatch_facts_structural_equality_bound(&value.mismatch_facts)?,
-            value.canonical_bytes.len(),
-            value.identity.canonical_bytes().len(),
-        ]),
-    }
+    super::canonical_census::closed_meet_outcome_structural_equality_bound(value)
+        .map_err(c_census_error)
 }
 
 fn prospective_meet_outcome_structural_equality_bound(
     value: &ProspectiveUseOutcomeV1,
 ) -> Result<usize, I2bDTopologyError> {
-    match value {
-        ProspectiveUseOutcomeV1::Closed {
-            declaration,
-            relation,
-            candidates,
-            outcome,
-        } => clone_byte_sum([
-            declaration.producer.canonical_bytes().len(),
-            declaration.declaration.canonical_bytes().len(),
-            meet_relation_structural_equality_bound(relation)?,
-            meet_arm_outcomes_structural_equality_bound(candidates)?,
-            closed_meet_outcome_structural_equality_bound(outcome)?,
-        ]),
-        ProspectiveUseOutcomeV1::Open { relation, outcome } => clone_byte_sum([
-            meet_relation_structural_equality_bound(relation)?,
-            outcome.use_site.canonical_bytes().len(),
-            outcome.relation.canonical_bytes().len(),
-            outcome.semantic_protocol.canonical_bytes().len(),
-            outcome.identity.canonical_bytes().len(),
-        ]),
-    }
+    super::canonical_census::prospective_meet_outcome_structural_equality_bound(value)
+        .map_err(c_census_error)
 }
 
 fn candidate_meet_derivation_structural_equality_bound(
     value: &PrivateCandidateProtocolMeetDerivationV1,
 ) -> Result<usize, I2bDTopologyError> {
-    let mut total = clone_byte_sum([
-        value.subject_requirement_root.canonical_bytes().len(),
-        value.root.canonical_bytes().len(),
-    ])?;
-    for record in value.ordinary.iter() {
-        predecessor_bound_add(
-            &mut total,
-            clone_byte_sum([
-                meet_site_structural_equality_bound(&record.site)?,
-                prospective_meet_outcome_structural_equality_bound(&record.outcome)?,
-                record.identity.canonical_bytes().len(),
-            ])?,
-        )?;
-    }
-    for record in value.traversal.iter() {
-        predecessor_bound_add(
-            &mut total,
-            clone_byte_sum([
-                meet_site_structural_equality_bound(&record.site)?,
-                prospective_meet_outcome_structural_equality_bound(&record.outcome)?,
-                record.identity.canonical_bytes().len(),
-            ])?,
-        )?;
-    }
-    Ok(total)
+    super::canonical_census::candidate_meet_derivation_structural_equality_bound(value)
+        .map_err(c_census_error)
 }
 
 fn predecessor_components_canonical_bytes(
@@ -4882,6 +4715,40 @@ fn semantic_signature_observed(
         .ok_or(I2bDTopologyError::MalformedArgumentAuthority)
 }
 
+/// An omitted input/output signature is not evidence that the solved output is
+/// absent. Only the semantic producer's exact owner-bound source classification
+/// can supply that output; a projection-only result is insufficient.
+fn source_argument_result_observed(
+    module: &MonoCatModule,
+    owner: DefId,
+    node: MonoCatId,
+    entry_v1: bool,
+    observer: &AuthorityObservationV1,
+) -> Result<SemanticObjectId, I2bDTopologyError> {
+    observer.charge(AuthorityWorkV1::Operation, 1)?;
+    if let Some(signature) = module.node_semantic_signatures.get(node).and_then(|s| *s) {
+        return Ok(signature.target);
+    }
+    if !entry_v1 {
+        return Err(I2bDTopologyError::MalformedArgumentAuthority);
+    }
+    observer.charge(
+        AuthorityWorkV1::Operation,
+        module.projection_bodies.lookup_work(),
+    )?;
+    // Body header and owning definition are both inspected by body().
+    observer.charge(AuthorityWorkV1::RecordVisit, 2)?;
+    let body = module
+        .projection_bodies
+        .body(module, owner)
+        .map_err(|_| I2bDTopologyError::MalformedArgumentAuthority)?
+        .ok_or(I2bDTopologyError::MalformedArgumentAuthority)?;
+    observer.charge(AuthorityWorkV1::Operation, body.result_lookup_work())?;
+    observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+    body.source_result(node)
+        .ok_or(I2bDTopologyError::MalformedArgumentAuthority)
+}
+
 fn logical_value(
     occurrence: &LanguageCallOccurrenceV5,
     ordinal: usize,
@@ -5099,7 +4966,13 @@ fn explicit_arguments_observed(
         [] if logical_argument_count == 0 => Vec::new(),
         [(node, child_ordinal)] => split_parameter_tuple_observed(
             module,
-            semantic_signature_observed(module, *node, authority_observer)?.target,
+            source_argument_result_observed(
+                module,
+                occurrence.source_definition,
+                *node,
+                shadow.initializer_entries.is_some(),
+                authority_observer,
+            )?,
             logical_argument_count,
             authority_observer,
         )
@@ -5111,7 +4984,13 @@ fn explicit_arguments_observed(
             .iter()
             .map(|(node, child_ordinal)| {
                 Ok((
-                    semantic_signature_observed(module, *node, authority_observer)?.target,
+                    source_argument_result_observed(
+                        module,
+                        occurrence.source_definition,
+                        *node,
+                        shadow.initializer_entries.is_some(),
+                        authority_observer,
+                    )?,
                     *child_ordinal,
                 ))
             })
@@ -9603,6 +9482,7 @@ fn derive_predecessor_bundle_selected_observed(
         subjects,
         meets,
         mode,
+        meets.rule,
         authority_observer,
     )
     .map_err(|_| I2bDTopologyError::InvalidPredecessorAuthority)?;
@@ -9659,6 +9539,9 @@ fn derive_predecessor_bundle_selected_observed(
     // The roots are bytes-first commitments to the complete records retained
     // below; they are not an untyped sortable bag.
     let mut payload = Vec::new();
+    if meets.rule == InvocationCompatibilityRule::V2 {
+        emit_compatibility_version(&mut payload, authority_observer)?;
+    }
     authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
     write_bytes_observed(
         &mut payload,
@@ -21209,6 +21092,8 @@ mod tests {
             stage: MeetMismatchStageV1::ProtocolCandidateMeet,
             field: MeetMismatchFieldV1::ResultMode,
             observations: vec![MeetMismatchObservationV1 {
+                rule: InvocationCompatibilityRule::V1,
+                compatibility: None,
                 participant: vec![1, 2].into_boxed_slice(),
                 observed_value: vec![3, 4, 5].into_boxed_slice(),
                 lifted_candidate: Some((0, arm.clone(), vec![6, 7, 8, 9].into_boxed_slice())),
@@ -22094,7 +21979,14 @@ mod tests {
         )
         .unwrap();
         let meets = derive_candidate_protocol_meets_selected_observed(
-            module, &shadow, &traversal, &ordinary, &subjects, mode, &observer,
+            module,
+            &shadow,
+            &traversal,
+            &ordinary,
+            &subjects,
+            mode,
+            InvocationCompatibilityRule::V1,
+            &observer,
         )
         .unwrap();
         PrivateInputs {

@@ -787,6 +787,51 @@ fn validate_definitions(
     Ok(())
 }
 
+// The helper's shared managed storage carrier does not acquire ownership.
+// Keep this exact conversion separate from callable and dictionary protocols.
+fn permits_borrowed_storage_carrier(
+    representations: &cranelift_entity::PrimaryMap<
+        RepresentationId,
+        crate::lir::module::Representation,
+    >,
+    borrowed_environment: RepresentationId,
+    managed_environment: RepresentationId,
+    input: &BackendValueData,
+    result: &BackendValueData,
+) -> bool {
+    let Some(input_representation) = representations.get(input.representation) else {
+        return false;
+    };
+    let Some(result_representation) = representations.get(result.representation) else {
+        return false;
+    };
+    input.representation == borrowed_environment
+        && result.representation == managed_environment
+        && input.kind == result.kind
+        && matches!(input.kind, BackendValueKind::PublishedEnvironment { .. })
+        && input_representation.ownership == OwnershipClass::BorrowableReference
+        && result_representation.ownership == OwnershipClass::Managed
+        && input_representation.components.as_slice() == [LirType::EnvironmentRef]
+        && input_representation.components == result_representation.components
+        && input_representation.size == result_representation.size
+        && input_representation.alignment == result_representation.alignment
+        && input_representation.passing == result_representation.passing
+        && input.ownership_atom.expand().is_some()
+        && result.ownership_atom.expand().is_some()
+        && matches!(
+            (input.ownership, result.ownership),
+            (
+                crate::lir::function::ValueOwnership::Borrowed { .. },
+                crate::lir::function::ValueOwnership::Borrowed {
+                    source: crate::lir::types::BorrowSource::Projection,
+                }
+            ) | (
+                crate::lir::function::ValueOwnership::Static,
+                crate::lir::function::ValueOwnership::Static
+            )
+        )
+}
+
 fn validate_instruction(
     source: &BackendLegalLirModule,
     function_id: LirFunctionId,
@@ -817,6 +862,13 @@ fn validate_instruction(
                 );
             let input_representation = &source.representations[input.representation];
             let result_representation = &source.representations[result.representation];
+            let exact_borrowed_storage_carrier = permits_borrowed_storage_carrier(
+                &source.representations,
+                source.borrowed_environment_representation,
+                source.managed_environment_representation,
+                input,
+                result,
+            );
             let exact_dictionary_borrow = input_representation.kind.dictionary_schema().is_some()
                 && input_representation.kind.dictionary_schema()
                     == result_representation.kind.dictionary_schema()
@@ -828,6 +880,7 @@ fn validate_instruction(
                 && input_representation.passing == result_representation.passing;
             if input.representation != result.representation
                 && !exact_environment_borrow
+                && !exact_borrowed_storage_carrier
                 && !exact_dictionary_borrow
             {
                 return Err(NativeJitError::UnsupportedValueShape(format!(
@@ -1902,4 +1955,124 @@ fn value<'a>(
     function.values.get(id).ok_or_else(|| {
         NativeJitError::MissingValue(format!("{context} references value {}", id.as_u32()))
     })
+}
+
+#[cfg(test)]
+mod ei80_borrowed_storage_carrier_tests {
+    use super::*;
+    use crate::compiler::target_layout::SelectedTarget;
+    use crate::lir::function::{NativeEnvironmentOrigin, OwnedOrigin, ValueOwnership};
+    use crate::lir::ids::OwnershipAtomId;
+    use crate::lir::module::RepresentationTable;
+    use crate::lir::types::BorrowSource;
+    use crate::pcg::arena::SourceAnchor;
+
+    // These metadata controls exercise the exact gate called by preflight;
+    // they do not construct, seal, or publish executable backend authority.
+    fn fixture() -> (RepresentationTable, BackendValueData, BackendValueData) {
+        let target = SelectedTarget::bootstrap_host();
+        let table = RepresentationTable::bootstrap(target.layout()).unwrap();
+        let value = |representation, source, atom| BackendValueData {
+            representation,
+            kind: BackendValueKind::PublishedEnvironment {
+                origin: Some(NativeEnvironmentOrigin::RcHeap),
+            },
+            ownership: ValueOwnership::Borrowed { source },
+            ownership_atom: Some(OwnershipAtomId::from_u32(atom)).into(),
+            definition: BackendValueDefinition::InstructionResult {
+                instruction: BackendInstId::from_u32(atom),
+                index: 0,
+            },
+            provenance: SourceAnchor::default(),
+        };
+        let input = value(
+            table.builtins.borrowed_environment,
+            BorrowSource::HiddenEnvironment,
+            0,
+        );
+        let result = value(
+            table.builtins.managed_environment,
+            BorrowSource::Projection,
+            1,
+        );
+        (table, input, result)
+    }
+
+    fn permits(
+        table: &RepresentationTable,
+        input: &BackendValueData,
+        result: &BackendValueData,
+    ) -> bool {
+        permits_borrowed_storage_carrier(
+            &table.entries,
+            table.builtins.borrowed_environment,
+            table.builtins.managed_environment,
+            input,
+            result,
+        )
+    }
+
+    #[test]
+    fn accepts_exact_borrowed_or_static_environment_storage_carrier() {
+        let (table, mut input, mut result) = fixture();
+        assert!(permits(&table, &input, &result));
+        input.ownership = ValueOwnership::Static;
+        result.ownership = ValueOwnership::Static;
+        input.kind = BackendValueKind::PublishedEnvironment {
+            origin: Some(NativeEnvironmentOrigin::ImmortalStatic),
+        };
+        result.kind = input.kind;
+        assert!(permits(&table, &input, &result));
+    }
+
+    #[test]
+    fn rejects_changed_storage_layout() {
+        for mutation in 0..4 {
+            let (mut table, input, result) = fixture();
+            let managed = table.builtins.managed_environment;
+            let storage = &mut table.entries[managed];
+            match mutation {
+                0 => storage.size += 1,
+                1 => storage.alignment *= 2,
+                2 => storage.passing = PassingMode::Indirect,
+                3 => storage.components = smallvec::smallvec![LirType::Ptr],
+                _ => unreachable!(),
+            }
+            assert!(
+                !permits(&table, &input, &result),
+                "layout mutation {mutation}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_owned_result_or_lost_borrow_authority() {
+        let (table, input, mut result) = fixture();
+        result.ownership = ValueOwnership::Owned {
+            origin: OwnedOrigin::Retain,
+        };
+        assert!(!permits(&table, &input, &result));
+        result.ownership = ValueOwnership::Borrowed {
+            source: BorrowSource::Projection,
+        };
+        result.ownership_atom = None.into();
+        assert!(!permits(&table, &input, &result));
+    }
+
+    #[test]
+    fn rejects_changed_origin_or_non_environment_kind() {
+        let (table, mut input, mut result) = fixture();
+        result.kind = BackendValueKind::PublishedEnvironment {
+            origin: Some(NativeEnvironmentOrigin::ImmortalStatic),
+        };
+        assert!(!permits(&table, &input, &result));
+        result.kind = BackendValueKind::Scalar(LirType::EnvironmentRef);
+        assert!(!permits(&table, &input, &result));
+        // Equal callable kinds still cannot masquerade as environment carriers.
+        input.kind = BackendValueKind::Callable {
+            origin: Some(NativeEnvironmentOrigin::RcHeap),
+        };
+        result.kind = input.kind;
+        assert!(!permits(&table, &input, &result));
+    }
 }

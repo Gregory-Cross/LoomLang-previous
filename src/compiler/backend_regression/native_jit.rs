@@ -8606,3 +8606,7 @@ fn runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identit
     assert_eq!(audit.retains, 0);
     assert_eq!(audit.releases, 0);
 }
+
+#[cfg(test)]
+#[path = "ei80_native_jit_tests.rs"]
+mod ei80;

@@ -121,10 +121,17 @@ pub(super) fn review_probe_initializer_entry_predecessors(
         assert!(traversal.invocations.is_empty() && ordinary.invocations.is_empty());
     }
     let meets = i2b_candidate_protocol_meet::derive_candidate_protocol_meets_selected_observed(
-        &module, &shadow, &traversal, &ordinary, &subjects, mode, &observer,
+        &module,
+        &shadow,
+        &traversal,
+        &ordinary,
+        &subjects,
+        mode,
+        i2b_candidate_protocol_meet::InvocationCompatibilityRule::V1,
+        &observer,
     )
     .map_err(|e| format!("{e:?}"))?;
-    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_selected_observed(&module, &shadow, &traversal, &ordinary, &subjects, &meets, mode, &observer).map_err(|e| format!("{e:?}"))?;
+    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_selected_observed(&module, &shadow, &traversal, &ordinary, &subjects, &meets, mode, i2b_candidate_protocol_meet::InvocationCompatibilityRule::V1, &observer).map_err(|e| format!("{e:?}"))?;
     assert!(
         i2b_subject_requirement::derive_subject_requirements(
             &module, &shadow, &traversal, &ordinary
@@ -3152,10 +3159,11 @@ mod tests {
             &ordinary,
             &b,
             EntryDerivationModeV1::EntryV1,
+            i2b_candidate_protocol_meet::InvocationCompatibilityRule::V1,
             &observer,
         )
         .unwrap();
-        i2b_candidate_protocol_meet::independently_reconstruct_native_candidate_protocol_meets_selected_observed(&module, &selected, &traversal, &ordinary, &b, &c, EntryDerivationModeV1::EntryV1, &observer).unwrap();
+        i2b_candidate_protocol_meet::independently_reconstruct_native_candidate_protocol_meets_selected_observed(&module, &selected, &traversal, &ordinary, &b, &c, EntryDerivationModeV1::EntryV1, i2b_candidate_protocol_meet::InvocationCompatibilityRule::V1, &observer).unwrap();
         assert!(
             i2b_candidate_protocol_meet::derive_candidate_protocol_meets(
                 &module, &selected, &traversal, &ordinary, &b
@@ -3189,6 +3197,7 @@ mod tests {
                 &ordinary,
                 &mixed,
                 EntryDerivationModeV1::EntryV1,
+                i2b_candidate_protocol_meet::InvocationCompatibilityRule::V1,
                 &observer
             )
             .is_err()

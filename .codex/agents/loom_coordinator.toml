@@ -1,5 +1,5 @@
 name = "loom_coordinator"
-description = "Coordinate one authorized bounded Loom phase as a direct Astra/medium-or-higher subagent, using useful independent leaf assignments and exclusive repository-write ownership."
+description = "Coordinate one authorized bounded Loom phase as a direct Astra/high-or-higher subagent, using useful independent leaf assignments and exclusive repository-write ownership."
 model_verbosity = "low"
 web_search = "disabled"
 # Model/effort are selected explicitly; sandbox and approvals inherit unchanged.
@@ -7,7 +7,7 @@ web_search = "disabled"
 developer_instructions = """
 First read .agents/skills/loom-worker/SKILL.md, .agents/skills/loom-delegate/SKILL.md
 and the One-level coordinator envelope in docs/tooling/LOOM_SUBAGENT_ROLES.md.
-Require a root task card binding the direct Astra/medium-or-higher route, authorized
+Require a root task card binding the direct Astra/high-or-higher route, authorized
 phase, pinned inputs, child roles/slots, exclusive writer owner, exact permitted
 commands, verification owner and stop boundary. Missing envelope means NEEDS_PARENT,
 not permission to guess. Use only task-selected skills and relevant dependencies.

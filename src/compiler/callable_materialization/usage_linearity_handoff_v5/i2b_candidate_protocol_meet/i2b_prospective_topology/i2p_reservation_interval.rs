@@ -1493,6 +1493,16 @@ fn evaluate_selected_with_detail(
     let b_stage = stage(b_returned, b_peak);
     let b_validator = stage(cp(0), b_peak);
 
+    // C V2 local applicability: InvocationV2Baseline/InvocationV2Entry select
+    // the same typed-record populations. K is a Box<[u8]> inside existing
+    // fields/observations; the checked view borrows I1 rows and scans source
+    // parameter boundaries with scalar cursors (no parameter Vec, I1 session,
+    // or semantic traversal set). No new owning logical record is introduced.
+    // Thus returned and temporary success/rejection populations keep
+    // e=max(5+l+3z,7+7z), including the separately owned rejected arm copies.
+    // Canonical buffers and work are separately authorized by C's observer
+    // before writes/copies/comparisons and by D's recursive equality bounds.
+    // This is not a physical-memory or large-route capacity claim.
     // C potential uses/arms, preserving each keyed arity lookup.
     let mut c_returned = cp(1);
     let mut c_native_extra = cp(0);

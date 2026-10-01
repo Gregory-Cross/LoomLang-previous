@@ -1889,3 +1889,41 @@ fn ea4_b_117_external_reference_storage_growth_is_measured() {
     assert!(three / 3 < four / 4);
     println!("EA4B_EXTERNAL_CHAIN_BYTES\t2={two}\t3={three}\t4={four}");
 }
+
+// Both constructors consume the same corrected vertex derivation. This checks
+// kernel record/encoding agreement, not an independent semantic oracle or
+// equality with a pre-correction source inventory.
+#[test]
+fn ea4_b_shared_kernel_matches_legacy_construction_from_corrected_vertices() {
+    for (name, ea3e) in [
+        ("identity", ea3e_identity()),
+        ("closed-candidate", ea3e_closed_candidate()),
+        ("option-map", ea3e_control(PrimitiveId::OptionMap)),
+        ("vector-map", ea3e_control(PrimitiveId::VectorMap)),
+        ("iterate", ea3e_iterate(false)),
+        ("nested-iterate", ea3e_nested_iterate()),
+        ("recursive-traversal", ea3e_recursive_traversal()),
+        ("open-explicit", ea3e_open(true)),
+        ("maximal-unknown", ea3e_maximal_invocation()),
+    ] {
+        let mut legacy_meter = Ea4bMeter::new(Ea4bBudgets::default());
+        let frozen = derive_behavior_core_legacy(&ea3e, &mut legacy_meter, None)
+            .unwrap_or_else(|error| panic!("legacy {name}: {error:?}"));
+        let mut shared_meter = Ea4bMeter::new(Ea4bBudgets::default());
+        let shared = shared_adapter::derive_behavior_core_shared(&ea3e, &mut shared_meter, None)
+            .unwrap_or_else(|error| panic!("shared {name}: {error:?}"));
+        assert_eq!(shared, frozen, "EA-4-B V4 canonical record drift: {name}");
+    }
+}
+
+#[path = "control_failure_tests.rs"]
+mod control_failure_tests;
+
+#[path = "control_accounting_tests.rs"]
+mod control_accounting_tests;
+
+#[path = "coordinate_index_tests.rs"]
+mod coordinate_index_tests;
+
+#[path = "seed_acquisition_tests.rs"]
+mod seed_acquisition_tests;

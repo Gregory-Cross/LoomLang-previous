@@ -23,7 +23,7 @@ skill to edit or generate receipts. Required but disallowed operations go back
 to the parent; identify their affected conclusion and continue independent
 permitted work. Do not pretend a partial procedure completed its required gates.
 Leaf roles never delegate. Only an explicitly authorized direct Astra
-`loom_coordinator` at medium or higher effort may use the one-level envelope in
+`loom_coordinator` at high or higher effort may use the one-level envelope in
 docs/tooling/LOOM_SUBAGENT_ROLES.md and loom-delegate. Neither model capability
 alone nor loading a skill grants that authority. Descendants remain leaves.
 

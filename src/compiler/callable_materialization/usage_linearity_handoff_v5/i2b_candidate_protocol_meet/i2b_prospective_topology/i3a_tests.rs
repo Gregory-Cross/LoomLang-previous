@@ -6,6 +6,10 @@ use cranelift_entity::EntityRef;
 
 #[path = "i3b_input_tests.rs"]
 mod input_tests;
+#[path = "ei84_source_binding_tests.rs"]
+mod source_binding_tests;
+#[path = "ei80_i3a_transport_root_tests.rs"]
+mod transport_root_tests;
 
 pub(super) fn commit(
     session: PrivateI2paConstructionSessionV1,

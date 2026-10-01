@@ -315,3 +315,58 @@ fn i2pa_checked_handoff_actual_p_matches_general_complete_blocked_products() {
     assert!(failure.source.module().callable_topology.is_none());
     trace.borrow().assert_checked_handoff(false);
 }
+
+#[test]
+fn i2b_c_v2_p_authentication_rejects_shadow_and_rule_substitution() {
+    let (module, owner, [a,z]) = crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::opposite_candidate_order_fixture();
+    let source_mode = PrivateI2paSourceModeV1::Fixture([(a, 2), (z, 1), (owner, 3)].into());
+    let observer = AuthorityObservationV1::disabled();
+    for attack in 0..3 {
+        let mut inputs = derive_frozen_source_inputs_compatibility_selected_observed(
+            EntryDerivationModeV1::Baseline,
+            InvocationCompatibilityRule::V2,
+            &module,
+            &source_mode,
+            &observer,
+        )
+        .unwrap();
+        independently_validate_frozen_source_inputs_compatibility_selected_observed(
+            EntryDerivationModeV1::Baseline,
+            InvocationCompatibilityRule::V2,
+            &module,
+            &inputs,
+            &observer,
+        )
+        .unwrap();
+        match attack {
+            0 => {
+                inputs.shadow.definition_usage[0]
+                    .parameter_profile
+                    .logical_parameters[0]
+                    .mode = SemanticParameterUsageMode::Consumed
+            }
+            1 => inputs.meets.rule = InvocationCompatibilityRule::V1,
+            2 => {
+                let wrong = source_authorities_observed(
+                    &module,
+                    &PrivateI2paSourceModeV1::Fixture([(a, 20), (z, 10), (owner, 30)].into()),
+                    &observer,
+                )
+                .unwrap();
+                inputs.sources = Box::new(wrong);
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            independently_validate_frozen_source_inputs_compatibility_selected_observed(
+                EntryDerivationModeV1::Baseline,
+                InvocationCompatibilityRule::V2,
+                &module,
+                &inputs,
+                &observer
+            )
+            .is_err(),
+            "attack {attack}"
+        );
+    }
+}

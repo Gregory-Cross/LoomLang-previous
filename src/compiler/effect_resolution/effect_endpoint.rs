@@ -1976,6 +1976,90 @@ fn stable_definition_identities(
     Ok(result)
 }
 
+/// Source-constructor provenance, not a tag decoded from canonical path bytes.
+/// Definition paths start with a length where the other roots have a marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpressionRootKind {
+    Definition,
+    DetachedInvocation,
+    IterateStep,
+}
+
+struct RootedExpressionPath {
+    bytes: Box<[u8]>,
+    root_kind: ExpressionRootKind,
+}
+
+impl RootedExpressionPath {
+    fn definition(identity: &[u8]) -> Result<Self, EndpointAnalysisError> {
+        let mut path = Vec::new();
+        put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
+        path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        put_bytes(&mut path, identity)?;
+        Ok(Self {
+            bytes: path.into_boxed_slice(),
+            root_kind: ExpressionRootKind::Definition,
+        })
+    }
+
+    fn detached_invocation(
+        caller: &[u8],
+        invocation: &super::InvocationRegionIdentity,
+    ) -> Result<Self, EndpointAnalysisError> {
+        let mut path = Vec::new();
+        put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
+        path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        path.push(0x02);
+        put_bytes(&mut path, caller)?;
+        put_len(&mut path, invocation.call_occurrence_path.len())?;
+        for component in invocation.call_occurrence_path.iter() {
+            path.extend_from_slice(&component.to_le_bytes());
+        }
+        match invocation.dispatch_arm {
+            None => path.push(0x00),
+            Some(arm) => {
+                path.push(0x01);
+                path.extend_from_slice(&arm.to_le_bytes());
+            }
+        }
+        Ok(Self {
+            bytes: path.into_boxed_slice(),
+            root_kind: ExpressionRootKind::DetachedInvocation,
+        })
+    }
+
+    fn iterate_step(
+        iterate: &crate::compiler::effect_preparation::effect_control::CurrentIterateManifest,
+        definitions: &BTreeMap<crate::pcg::ids::DefId, Box<[u8]>>,
+    ) -> Result<Self, EndpointAnalysisError> {
+        let mut path = Vec::new();
+        put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
+        path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        path.push(0x03);
+        encode_occurrence_coordinate(&mut path, &iterate.occurrence, definitions)?;
+        put_len(&mut path, iterate.relative_step_path.len())?;
+        for component in iterate.relative_step_path.iter() {
+            path.extend_from_slice(&component.to_le_bytes());
+        }
+        Ok(Self {
+            bytes: path.into_boxed_slice(),
+            root_kind: ExpressionRootKind::IterateStep,
+        })
+    }
+
+    fn child(
+        &self,
+        edge_kind: u8,
+        ordinal: usize,
+        identity: Option<&[u8]>,
+    ) -> Result<Self, EndpointAnalysisError> {
+        Ok(Self {
+            bytes: extend_expression_path(&self.bytes, edge_kind, ordinal, identity)?,
+            root_kind: self.root_kind,
+        })
+    }
+}
+
 fn stable_expression_access_paths(
     snapshot: &Ea3dSemanticSnapshot,
     definitions: &BTreeMap<crate::pcg::ids::DefId, Box<[u8]>>,
@@ -2007,11 +2091,11 @@ fn stable_expression_access_paths(
                 .map(|member| member.root)
                 .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?,
         };
-        let mut path = Vec::new();
-        put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
-        path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-        put_bytes(&mut path, definition)?;
-        roots.push((definition.clone(), root, path.into_boxed_slice()));
+        roots.push((
+            definition.clone(),
+            root,
+            RootedExpressionPath::definition(definition)?,
+        ));
     }
     for (expression, node) in expressions.iter() {
         let invocation = match node {
@@ -2025,23 +2109,11 @@ fn stable_expression_access_paths(
             let caller = definitions
                 .get(&invocation.caller_definition)
                 .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
-            let mut path = Vec::new();
-            put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
-            path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-            path.push(0x02);
-            put_bytes(&mut path, caller)?;
-            put_len(&mut path, invocation.call_occurrence_path.len())?;
-            for component in invocation.call_occurrence_path.iter() {
-                path.extend_from_slice(&component.to_le_bytes());
-            }
-            match invocation.dispatch_arm {
-                None => path.push(0x00),
-                Some(arm) => {
-                    path.push(0x01);
-                    path.extend_from_slice(&arm.to_le_bytes());
-                }
-            }
-            roots.push((caller.clone(), *expression, path.into_boxed_slice()));
+            roots.push((
+                caller.clone(),
+                *expression,
+                RootedExpressionPath::detached_invocation(caller, invocation)?,
+            ));
         }
     }
     for manifest in snapshot.control_dependencies.iter() {
@@ -2052,16 +2124,11 @@ fn stable_expression_access_paths(
             let owner = definitions
                 .get(&iterate.occurrence.owner_definition)
                 .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
-            let mut path = Vec::new();
-            put_bytes(&mut path, EXPRESSION_ACCESS_DOMAIN)?;
-            path.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-            path.push(0x03);
-            encode_occurrence_coordinate(&mut path, &iterate.occurrence, definitions)?;
-            put_len(&mut path, iterate.relative_step_path.len())?;
-            for component in iterate.relative_step_path.iter() {
-                path.extend_from_slice(&component.to_le_bytes());
-            }
-            roots.push((owner.clone(), iterate.step_expression, path.into_boxed_slice()));
+            roots.push((
+                owner.clone(),
+                iterate.step_expression,
+                RootedExpressionPath::iterate_step(iterate, definitions)?,
+            ));
         }
     }
     roots.sort_by(|left, right| left.0.cmp(&right.0));
@@ -2070,29 +2137,32 @@ fn stable_expression_access_paths(
         .rev()
         .map(|(_, expression, path)| (expression, path))
         .collect::<Vec<_>>();
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let mut paths = BTreeMap::<super::ResolvedOperationalExprId, BTreeSet<Box<[u8]>>>::new();
     while let Some((expression, path)) = pending.pop() {
-        if !seen.insert((expression, path.clone())) {
+        if let Some(previous) = seen.insert((expression, path.bytes.clone()), path.root_kind) {
+            if previous != path.root_kind {
+                return Err(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch);
+            }
             continue;
         }
         let node = expressions
             .get(&expression)
             .ok_or(EndpointAnalysisError::Ea3dSemanticReconstructionMismatch)?;
-        paths.entry(expression).or_default().insert(path.clone());
+        paths
+            .entry(expression)
+            .or_default()
+            .insert(path.bytes.clone());
         match node {
             super::ResolvedOperationalExprNode::Seq(children) => {
                 for (ordinal, child) in children.iter().copied().enumerate().rev() {
-                    pending.push((child, extend_expression_path(&path, 0x10, ordinal, None)?));
+                    pending.push((child, path.child(0x10, ordinal, None)?));
                 }
             }
             super::ResolvedOperationalExprNode::Choice { arms, .. } => {
                 for (ordinal, arm) in arms.iter().enumerate().rev() {
                     let arm_bytes = encode_resolved_arm_identity(&arm.identity)?;
-                    pending.push((
-                        arm.body,
-                        extend_expression_path(&path, 0x20, ordinal, Some(&arm_bytes))?,
-                    ));
+                    pending.push((arm.body, path.child(0x20, ordinal, Some(&arm_bytes))?));
                 }
             }
             super::ResolvedOperationalExprNode::Local { .. }

@@ -343,6 +343,43 @@ fn query_source(
 ) -> Result<(usize, Option<[usize; 2]>, usize), Error> {
     operation(observer, 1)?;
     let mut total = module.definitions.len();
+    // Raw source-entry custody includes every nested operand, even when its
+    // definition has no ordinary/traversal replay sites. Length reads follow
+    // the authorization of the row inspection; nothing is prederived off-meter.
+    for _ in &module.source_root_binders {
+        operation(observer, 1)?;
+        total = add(total, 1)?;
+    }
+    for entry in module.source_entries.values() {
+        operation(observer, 1)?;
+        total = add(total, add(1, entry.parameter_binders.len())?)?;
+        for stage in &entry.stages {
+            operation(observer, 1)?;
+            total = add(total, add(1, stage.applied_parameters.len())?)?;
+        }
+    }
+    for _ in &module.source_entry_references {
+        operation(observer, 1)?;
+        total = add(total, 1)?;
+    }
+    for application in &module.source_applications {
+        operation(observer, 1)?;
+        total = add(
+            total,
+            add(
+                1,
+                add(application.actuals.len(), application.stage_calls.len())?,
+            )?,
+        )?;
+    }
+    for binding in &module.generated_let_bindings {
+        operation(observer, 1)?;
+        total = add(total, add(1, binding.uses.len())?)?;
+    }
+    for transfer in &module.source_tail_transfers {
+        operation(observer, 1)?;
+        total = add(total, add(1, transfer.actuals.len())?)?;
+    }
     for len in [
         module.graph.nodes.len(),
         module.callable_signatures.objects.len(),

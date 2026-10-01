@@ -1,0 +1,333 @@
+//! Frozen EI58 constructor for accounting-only semantic preservation controls.
+//! Copied from HEAD 78702e9750f7393d3c5b6863a22cc1588bf8d4d5, i3b_endpoint.rs.
+//! Only the function name/visibility differs. Shared semantic helpers/encoder
+//! remain unchanged by the correction. This is a before/after regression oracle,
+//! not an independently designed endpoint semantics implementation.
+use super::*;
+
+pub(super) fn construct_ei58(s: &Scope, resolved: &Resolved, independent: bool) -> Result<Overlay> {
+    let mut meter = Meter::new();
+    let profile = profile(s)?;
+    let ea2 = &resolved.predecessor;
+    let mut definitions = Owned::new(s);
+    for (d, def) in ea2.definitions.iter().enumerate() {
+        let mut rows = Owned::new(s);
+        for (r, record) in def.records.iter().enumerate() {
+            meter.charge(s, R::CoordinateInventory, 1)?;
+            meter.charge(s, R::EndpointCoordinates, 1)?;
+            let source = get_row(&resolved.product, d, r)?;
+            for resource in [
+                R::EffectProjection,
+                R::FailureProjection,
+                R::ResourceProjection,
+            ] {
+                meter.charge(s, resource, source.value.projection_work()?)?;
+            }
+            meter.charge(
+                s,
+                R::CompletenessProjection,
+                source
+                    .value
+                    .entries
+                    .len()
+                    .checked_add(source.value.controls.len())
+                    .ok_or(Error::Overflow)?,
+            )?;
+            meter.charge(s, R::TotalityProjection, 1)?;
+            let value = Value::combine(s, &[&source.value], false)?;
+            rows.push(RowView {
+                invocation: None, // EI58 had no retained invocation phase.
+                fact: Fact {
+                    may_execute: r == 0,
+                    may_continue: matches!(record.kind, plan::Kind::Leaf)
+                        | source.control.is_some(),
+                },
+                outcomes: Owned::new(s),
+                value,
+            })?;
+        }
+        let root = &get_row(&resolved.product, d, 0)?.value.summary;
+        let ordered_failures = failures(s, &root.failure.ordered_failures, &mut meter)?;
+        meter.charge(s, R::MayFailureProjection, 1)?;
+        definitions.push(DefinitionView {
+            rows,
+            may_fail: resolved.product.definitions[d].as_ref().unwrap().may_fail,
+            ordered_failures,
+            unknown_outcome: root.failure.totality == Totality::Unknown,
+        })?;
+    }
+    // Each bit moves once from Unknown to May. Reverse scan is a separately
+    // scheduled checker; neither schedule is a proof of termination of Loom.
+    loop {
+        let mut changed = false;
+        for offset in 0..definitions.len() {
+            let d = if independent {
+                definitions.len() - 1 - offset
+            } else {
+                offset
+            };
+            for offset in 0..definitions[d].rows.len() {
+                let r = if independent {
+                    definitions[d].rows.len() - 1 - offset
+                } else {
+                    offset
+                };
+                meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                let record = &ea2.definitions[d].records[r];
+                let source = get_row(&resolved.product, d, r)?;
+                let fact = definitions[d].rows[r].fact;
+                let continuation = match record.kind {
+                    plan::Kind::Leaf | plan::Kind::Traversal(_) | plan::Kind::Iterate { .. } => {
+                        true
+                    }
+                    plan::Kind::Seq => record
+                        .children
+                        .last()
+                        .map_or(true, |x| definitions[d].rows[x.record].fact.may_continue),
+                    plan::Kind::Choice { .. } | plan::Kind::Decision { .. } => {
+                        let skip = usize::from(matches!(record.kind, plan::Kind::Decision { .. }));
+                        rules::choice(record.children.iter().skip(skip).map(|c| {
+                            if definitions[d].rows[c.record].fact.may_continue {
+                                rules::Continuation::May
+                            } else {
+                                rules::Continuation::Unknown
+                            }
+                        })) == rules::Choice::May
+                    }
+                    plan::Kind::Call(_) => {
+                        rules::choice(source.targets.iter().map(|t| match t {
+                            Target::Body { definition, .. }
+                                if definitions[*definition].rows[0].fact.may_continue =>
+                            {
+                                rules::Continuation::May
+                            }
+                            _ => rules::Continuation::Unknown,
+                        })) == rules::Choice::May
+                    }
+                };
+                if continuation && !fact.may_continue {
+                    meter.charge(s, R::FactRefinements, 1)?;
+                    definitions[d].rows[r].fact.may_continue = true;
+                    changed = true;
+                }
+                let mut predecessor = fact;
+                for (ordinal, link) in record.children.iter().enumerate() {
+                    read::<Link>(s)?;
+                    meter.charge(s, R::PredecessorEdges, 1)?;
+                    let sequential = matches!(record.kind, plan::Kind::Seq | plan::Kind::Call(_));
+                    let decision = matches!(record.kind, plan::Kind::Decision { .. });
+                    let prefix = if sequential {
+                        predecessor
+                    } else if decision && ordinal > 0 {
+                        definitions[d].rows[record.children[0].record].fact
+                    } else {
+                        fact
+                    };
+                    let may = rules::predecessor(
+                        prefix.may_execute,
+                        prefix.may_continue,
+                        (sequential && ordinal > 0) || (decision && ordinal > 0),
+                    );
+                    if may && !definitions[d].rows[link.record].fact.may_execute {
+                        meter.charge(s, R::FactRefinements, 1)?;
+                        definitions[d].rows[link.record].fact.may_execute = true;
+                        changed = true;
+                    }
+                    predecessor = definitions[d].rows[link.record].fact;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (d, def) in definitions.iter_mut().enumerate() {
+        for (r, row) in def.rows.iter_mut().enumerate() {
+            if let Some(eq) = &get_row(&resolved.product, d, r)?.control {
+                meter.charge(s, R::ControlRelations, 1)?;
+                for &tag in rules::control_outcomes(eq.kind()) {
+                    meter.charge(s, R::EndpointCoordinates, 1)?;
+                    meter.charge(s, R::EndpointOutcomeConstruction, 1)?;
+                    row.outcomes.push(Outcome {
+                        tag,
+                        fact: Fact {
+                            may_execute: row.fact.may_execute,
+                            may_continue: rules::normal_control_continuation(tag),
+                        },
+                        normal: rules::normal_control_outcome(tag),
+                    })?;
+                }
+            }
+        }
+    }
+    let uses = applicability(s, resolved, independent, &mut meter)?;
+    let mut result = Overlay {
+        profile,
+        definitions,
+        uses,
+        readiness: Readiness::default(),
+        construction_work: meter.counts[R::AggregateWork as usize],
+    };
+    result.readiness = readiness(s, &result)?;
+    identity_gate_ei58(s, resolved, &result)?;
+    Ok(result)
+}
+
+// Frozen pre-EI67 gates/encoding for the existing semantic preservation control.
+fn identity_gate_ei58(s: &Scope, resolved: &Resolved, overlay: &Overlay) -> Result<()> {
+    if overlay.construction_work > rules::limit(R::AggregateWork) {
+        return Err(Error::EndpointLimit {
+            resource: R::AggregateWork,
+            limit: rules::limit(R::AggregateWork),
+        });
+    }
+    s.charge(COMPARE, 2 * size_of::<Readiness>())?;
+    if readiness(s, overlay)? != overlay.readiness {
+        return Err(Error::Malformed("EA-3E readiness populations"));
+    }
+    let expected_profile = profile(s)?;
+    s.equal(&expected_profile, &overlay.profile, "EA-3E foreign profile")?;
+    if overlay.definitions.len() != resolved.product.definitions.len() {
+        return Err(Error::Malformed("EA-3E population"));
+    }
+    for (d, def) in overlay.definitions.iter().enumerate() {
+        let old = resolved.product.definitions[d].as_ref().unwrap();
+        if def.rows.len() != old.rows.len()
+            || s.scalar_cmp(&def.may_fail, &old.may_fail)? != Ordering::Equal
+        {
+            return Err(Error::Malformed("EA-3E failure drift"));
+        }
+        for (r, row) in def.rows.iter().enumerate() {
+            let old = &old.rows[r].as_ref().unwrap().value;
+            s.equal(
+                &row.value.encode(s)?,
+                &old.encode(s)?,
+                "EA-3E semantic drift",
+            )?;
+            s.charge(
+                COMPARE,
+                row.value
+                    .entries
+                    .len()
+                    .checked_add(old.entries.len())
+                    .and_then(|n| n.checked_mul(size_of::<Entry>()))
+                    .ok_or(Error::Overflow)?,
+            )?;
+            s.charge(
+                COMPARE,
+                row.value
+                    .controls
+                    .len()
+                    .checked_add(old.controls.len())
+                    .and_then(|n| n.checked_mul(size_of::<control::Coordinate>()))
+                    .ok_or(Error::Overflow)?,
+            )?;
+            if row.value.unknown != old.unknown
+                || row.value.entries.as_ref() != old.entries.as_ref()
+                || row.value.controls.as_ref() != old.controls.as_ref()
+            {
+                return Err(Error::Malformed("EA-3E completeness drift"));
+            }
+            // Readiness opens every actual requirement, not just a Complete bit.
+            for &entry in row.value.entries.iter() {
+                let mut bytes = Owned::new(s);
+                encode_entry(s, &resolved.predecessor, &mut bytes, entry)?;
+            }
+            for c in row.value.controls.iter() {
+                read::<control::Coordinate>(s)?;
+                if get_row(&resolved.product, c.definition, c.row)?
+                    .control
+                    .is_none()
+                {
+                    return Err(Error::Malformed("EA-3E unready control"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn readiness_ei58(s: &Scope, overlay: &Overlay) -> Result<Readiness> {
+    let mut r = Readiness::default();
+    r.populations[0] = overlay.definitions.len();
+    r.populations[5] = overlay.definitions.len();
+    r.populations[6] = overlay.definitions.len();
+    for def in overlay.definitions.iter() {
+        let n = def
+            .ordered_failures
+            .len()
+            .checked_add(1)
+            .and_then(|n| n.checked_add(usize::from(def.unknown_outcome)))
+            .ok_or(Error::Overflow)?;
+        r.populations[4] = r.populations[4].checked_add(n).ok_or(Error::Overflow)?;
+        for row in def.rows.iter() {
+            read::<Fact>(s)?;
+            r.populations[1] = r.populations[1]
+                .checked_add(usize::from(!row.outcomes.is_empty()))
+                .ok_or(Error::Overflow)?;
+            r.populations[2] = r.populations[2]
+                .checked_add(1)
+                .and_then(|n| n.checked_add(row.outcomes.len()))
+                .ok_or(Error::Overflow)?;
+            r.populations[3] = r.populations[2];
+            r.populations[4] = r.populations[4]
+                .checked_add(row.outcomes.len())
+                .ok_or(Error::Overflow)?;
+        }
+    }
+    Ok(r)
+}
+pub(super) fn identity_ei58(
+    s: &Scope,
+    resolved: &Resolved,
+    overlay: &Overlay,
+) -> Result<records::Identity> {
+    let order = definition_order(s, &resolved.predecessor)?;
+    v1(s, b"LOOM\0EFFECT_AUDIT\0PRIVATE_V5_EA3E_STAGE\0V1", |out| {
+        out.framed(&resolved.identity.bytes)?;
+        out.framed(&overlay.profile)?;
+        out.framed(&overlay.uses.bytes)?;
+        for n in readiness_ei58(s, overlay)?.populations {
+            out.len_field(n)?;
+        }
+        out.len_field(overlay.definitions.len())?;
+        for &d in order.iter() {
+            let def = &overlay.definitions[d];
+            out.framed(&resolved.predecessor.definitions[d].owner)?;
+            out.len_field(def.rows.len())?;
+            for (r, row) in def.rows.iter().enumerate() {
+                let source = &resolved.predecessor.definitions[d].records[r];
+                out.len_field(source.path.len())?;
+                for edge in source.path.iter() {
+                    read::<u16>(s)?;
+                    out.u16(*edge)?;
+                }
+                out.u8(u8::from(row.fact.may_execute))?;
+                out.u8(u8::from(row.fact.may_continue))?;
+                out.len_field(row.outcomes.len())?;
+                for o in row.outcomes.iter() {
+                    read::<Outcome>(s)?;
+                    out.u8(o.tag)?;
+                    out.u8(u8::from(o.fact.may_execute))?;
+                    out.u8(u8::from(o.fact.may_continue))?;
+                    out.u8(u8::from(o.normal))?;
+                }
+                out.framed(&row.value.encode(s)?)?;
+            }
+            out.u8(def.may_fail.bits)?;
+            out.u8(u8::from(def.may_fail.unknown))?;
+            out.u8(1)?; // retained possible normal-return endpoint, not proof
+            out.len_field(def.ordered_failures.len())?;
+            for case in def.ordered_failures.iter() {
+                read::<RecoverableFailureIdentity>(s)?;
+                out.u8(match case {
+                    RecoverableFailureIdentity::IntegerOverflow => 1,
+                    RecoverableFailureIdentity::IntegerDivisionByZero => 2,
+                    RecoverableFailureIdentity::InvalidBounds => 3,
+                    RecoverableFailureIdentity::AllocationFailure => 4,
+                })?;
+            }
+            out.u8(u8::from(def.unknown_outcome))?;
+        }
+        Ok(())
+    })
+}

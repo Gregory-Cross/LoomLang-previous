@@ -641,6 +641,22 @@ impl OperationalBoundClaimOrigin {
 }
 
 impl EffectAuditPreparationSession {
+    /// Borrow the actual selected preparation authority for the private paired
+    /// harness. No reconstruction, new semantic choice, or publication.
+    #[cfg(test)]
+    pub(crate) fn i3d_comparison_profile(&self) -> ([&[u8]; 4], u8) {
+        (
+            [
+                &self.ea1.primitive_registry.canonical_bytes,
+                &self.ea1.node_profile.canonical_bytes,
+                &self.summary_schema.canonical_bytes,
+                &self.origin_schema.canonical_bytes,
+            ],
+            match self.profile {
+                OperationalBoundProfileIdentity::ExactOrMaximalUnknownV1 => 1,
+            },
+        )
+    }
     pub(crate) fn begin(
         source: CallableMaterializedMonoCatProgram,
         budgets: EffectAuditPreparationBudgets,

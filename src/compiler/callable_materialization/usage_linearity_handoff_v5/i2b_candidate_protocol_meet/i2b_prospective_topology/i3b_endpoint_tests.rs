@@ -26,7 +26,7 @@ fn traversal_full(
     let (module, ordinals) = traversal_source(option, two, recursive, nested, wrapper);
     fixture(module, ordinals)
 }
-fn traversal_source(
+pub(super) fn traversal_source(
     option: bool,
     two: bool,
     recursive: bool,
@@ -211,7 +211,7 @@ fn traversal_source(
     }
     (module, ordinals)
 }
-fn iteration_with_capture(capture: bool) -> PrivateCallableMaterializedV5CandidateV1 {
+pub(super) fn iteration_source(capture: bool) -> (MonoCatModule, Vec<(DefId, u32)>) {
     let (mut module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
     let owner = ordinals[1].0;
     let step = module.definitions[owner].root;
@@ -273,9 +273,13 @@ fn iteration_with_capture(capture: bool) -> PrivateCallableMaterializedV5Candida
     });
     module.definitions[owner].root = root;
     module.callable_topology = None;
+    (module, ordinals)
+}
+fn iteration_with_capture(capture: bool) -> PrivateCallableMaterializedV5CandidateV1 {
+    let (module, ordinals) = iteration_source(capture);
     fixture(module, ordinals)
 }
-fn iteration() -> PrivateCallableMaterializedV5CandidateV1 {
+pub(super) fn iteration() -> PrivateCallableMaterializedV5CandidateV1 {
     iteration_with_capture(false)
 }
 
@@ -330,8 +334,16 @@ fn i3b_ea3e_connected_controls_preserve_complete_d_semantics() {
             let r = &endpoint.overlay.readiness.populations;
             assert_eq!(r[0], endpoint.overlay.definitions.len());
             assert_eq!(r[1], controls);
-            assert_eq!(r[2], rows + outcomes);
-            assert_eq!(r[3], rows + outcomes);
+            let phases = endpoint
+                .predecessor
+                .predecessor
+                .definitions
+                .iter()
+                .flat_map(|d| d.records.iter())
+                .filter(|record| matches!(record.kind, plan::Kind::Call(_)))
+                .count();
+            assert_eq!(r[2], rows + outcomes + phases);
+            assert_eq!(r[3], rows + outcomes + phases);
             assert_eq!(
                 r[4],
                 outcomes
@@ -447,6 +459,39 @@ fn i3b_ea3e_distinct_candidate_owners_retain_preexisting_protocol_hold() {
     });
 }
 
+// A finite test consumer. Operational summaries are payloads, never selection
+// identities. Candidate coordinates retain both dense arm and exact edge bytes.
+fn accepts_vector_entries(
+    equation: Option<&control::Equation>,
+    candidates: &[(u32, &[u8])],
+    entries: &[&[(usize, &OperationalSummary)]],
+) -> bool {
+    use crate::compiler::effect_preparation::effect_control::projection::{self, BindingScope};
+    let Some(control::Equation::Vector {
+        binding: BindingScope::PerDynamicTraversalEntry,
+        rule,
+    }) = equation
+    else {
+        return false;
+    };
+    if rule != &projection::VECTOR
+        || candidates.len() != 2
+        || candidates[0] == candidates[1]
+        || entries.is_empty()
+    {
+        return false;
+    }
+    entries.iter().all(|entry| {
+        let Some(((selected, _), rest)) = entry.split_first() else {
+            return false;
+        };
+        *selected < candidates.len()
+            && rest.iter().all(|(next, _)| {
+                *next < candidates.len() && candidates[*next] == candidates[*selected]
+            })
+    })
+}
+
 #[test]
 fn i3b_ea3e_two_callback_binding_component_control_is_not_p_admission() {
     stack512(|| {
@@ -479,14 +524,98 @@ fn i3b_ea3e_two_callback_binding_component_control_is_not_p_admission() {
         let joined = projection::join(callbacks.iter());
         let projected = projection::project(ResolvedControlKind::VectorMap, &joined);
         assert_eq!(projected.failure.totality, Totality::StatusPartial);
-        // Finite equation interpretation only: select once for each entry,
-        // repeat that selection, then reselect on a later entry. This does not
-        // manufacture an owning two-candidate P or endpoint result.
-        let traces: Vec<_> = callbacks.iter().map(|c| [c, c]).collect();
-        assert!(traces.iter().all(|t| t[0] == t[1]));
-        assert_ne!(traces[0], traces[1]);
-        let reentries = [traces[0], traces[1]];
-        assert_ne!(reentries[0][0], reentries[1][0]);
+        // Read the checked typed equation. The two-owner source below remains
+        // Blocked: combining its actual candidate coordinates with this equation
+        // tests only the finite binding rule, not an owning two-candidate route.
+        let equations: Vec<_> = checked
+            .predecessor
+            .product
+            .definitions
+            .iter()
+            .flat_map(|d| d.as_ref().unwrap().rows.iter())
+            .filter_map(|r| r.as_ref().unwrap().control.as_ref())
+            .filter(|e| matches!(e, control::Equation::Vector { .. }))
+            .collect();
+        assert_eq!(equations.len(), 1);
+        let equation = equations[0];
+        let (module, ordinals) = traversal_source(false, true, false, false, false);
+        let session = p::PrivateI2paConstructionSessionV1::fixture(
+            dimension_acquisition::typed_preserving_original(module),
+            ordinals.into_iter().collect(),
+            p::I2paLimitsV1::default(),
+            None,
+        );
+        let p::PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("component control must not manufacture P admission")
+        };
+        assert_eq!(failure.error, p::I2paErrorV1::BlockedSource);
+        let blocked = failure.blocked.unwrap();
+        assert!(matches!(
+            blocked.blockers.as_ref(),
+            [p::CallableTopologyBlockerV1::ClosedUseNoCommonProtocol { .. }]
+        ));
+        let candidates = &blocked.core.candidate_edges;
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].occurrence, candidates[1].occurrence);
+        assert_ne!(candidates[0].target_owner, candidates[1].target_owner);
+        assert_ne!(candidates[0].ordinal, candidates[1].ordinal);
+        assert_ne!(candidates[0].identity, candidates[1].identity);
+        let coordinates: Vec<_> = candidates
+            .iter()
+            .map(|c| (c.ordinal, c.identity.canonical_bytes()))
+            .collect();
+        let ff = [(0, &callbacks[0]), (0, &callbacks[0])];
+        let gg = [(1, &callbacks[1]), (1, &callbacks[1])];
+        let fg = [(0, &callbacks[0]), (1, &callbacks[1])];
+        assert!(accepts_vector_entries(Some(equation), &coordinates, &[&ff]));
+        assert!(accepts_vector_entries(Some(equation), &coordinates, &[&gg]));
+        assert!(!accepts_vector_entries(
+            Some(equation),
+            &coordinates,
+            &[&fg]
+        ));
+        // Each inner slice explicitly represents a new dynamic traversal entry.
+        assert!(accepts_vector_entries(
+            Some(equation),
+            &coordinates,
+            &[&ff, &gg]
+        ));
+        let equal_summaries = [(0, &callbacks[0]), (1, &callbacks[0])];
+        assert_eq!(equal_summaries[0].1, equal_summaries[1].1);
+        assert!(!accepts_vector_entries(
+            Some(equation),
+            &coordinates,
+            &[&equal_summaries]
+        ));
+        assert!(!accepts_vector_entries(None, &coordinates, &[&ff]));
+        let control::Equation::Vector { binding, rule } = equation else {
+            unreachable!()
+        };
+        let mut changed_rule = *rule;
+        changed_rule.allocation_attempts += 1;
+        let changed = control::Equation::Vector {
+            binding: *binding,
+            rule: changed_rule,
+        };
+        assert!(!accepts_vector_entries(
+            Some(&changed),
+            &coordinates,
+            &[&ff]
+        ));
+        let replaced = control::Equation::Option {
+            binding: projection::BindingScope::PerDynamicTraversalEntry,
+            some_invocations: projection::OPTION_SOME_INVOCATIONS,
+        };
+        assert!(!accepts_vector_entries(
+            Some(&replaced),
+            &coordinates,
+            &[&ff]
+        ));
+        assert!(!accepts_vector_entries(
+            Some(equation),
+            &coordinates,
+            &[&[(2, &callbacks[0])]]
+        ));
     });
 }
 
@@ -780,3 +909,544 @@ fn i3b_ea3e_rejects_profile_projection_requirement_and_outcome_tampering() {
         assert!(check::check_identity(s, &expected, &forged).is_err());
     });
 }
+
+#[path = "i3b_endpoint_ei58_preservation.rs"]
+mod preservation;
+
+fn nested_composition(choice: bool) -> PrivateCallableMaterializedV5CandidateV1 {
+    let (mut module, ordinals) = direct_fixture(DirectFixtureKind::TailSelf, 0);
+    let owner = ordinals[0].0;
+    let old = module.definitions[owner].root;
+    let sig = module.node_semantic_signatures[old].clone().unwrap();
+    let mut root = module
+        .graph
+        .add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+    module.node_semantic_signatures[root] = Some(sig.clone());
+    for _ in 0..4 {
+        let leaf = module
+            .graph
+            .add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        module.node_semantic_signatures[leaf] = Some(sig.clone());
+        root = module.graph.add_node(
+            MonoCatNode::CatCompose {
+                inner: root,
+                outer: leaf,
+            },
+            SourceAnchor::Synthetic,
+        );
+        module.node_semantic_signatures[root] = Some(sig.clone());
+    }
+    if choice {
+        let leaf = module
+            .graph
+            .add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+        module.node_semantic_signatures[leaf] = Some(sig.clone());
+        root = module.graph.add_node(
+            MonoCatNode::CatCase {
+                left: root,
+                right: leaf,
+            },
+            SourceAnchor::Synthetic,
+        );
+        let sum =
+            module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Sum(smallvec::smallvec![
+                    sig.source, sig.source
+                ]));
+        module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+            source: sum,
+            target: sig.target,
+        });
+        let old_protocol = module.callable_signatures.by_definition[owner].unwrap();
+        let mut semantic = module
+            .callable_signatures
+            .semantic(old_protocol)
+            .unwrap()
+            .clone();
+        semantic.domain = sum;
+        let protocol = module.callable_signatures.declare(semantic);
+        module.callable_signatures.by_definition[owner] = Some(protocol);
+    }
+    module.definitions[owner].root = root;
+    module.callable_topology = None;
+    fixture(module, ordinals)
+}
+
+#[test]
+fn i3b_ea3e_relation_populations_are_schedule_independent_and_work_is_bounded() {
+    stack512(|| {
+        let resolved = resolve(nested_composition(false));
+        assert_eq!(resolved.predecessor.definitions.len(), 1);
+        assert_eq!(resolved.predecessor.definitions[0].records.len(), 9);
+        let mut lanes = Vec::new();
+        for independent in [false, true] {
+            let s = Scope::new(Limits::default()).unwrap();
+            let mut meter = Meter::new();
+            let overlay = construct_metered(&s, &resolved, independent, &mut meter).unwrap();
+            assert_eq!(meter.counts[R::PredecessorEdges as usize], 8);
+            assert_eq!(meter.counts[R::SequenceRelations as usize], 4);
+            for resource in [
+                R::RegionArmRelations,
+                R::InvocationRelations,
+                R::CallableEquationReferences,
+                R::ControlRelations,
+                R::GeneratedSupportHyperedges,
+                R::PropagationProofWork,
+            ] {
+                assert_eq!(meter.counts[resource as usize], 0, "{resource:?}");
+            }
+            let visits = meter.row_visits;
+            assert_eq!(visits % 9, 0);
+            assert_eq!(
+                meter.counts[R::FixedPointQueueOperations as usize],
+                (visits / 9) * 21
+            );
+            assert!(overlay.definitions[0].rows.iter().all(|r| r.fact
+                == Fact {
+                    may_execute: true,
+                    may_continue: true
+                }));
+            lanes.push((
+                meter.counts,
+                identity(&s, &resolved, &overlay).unwrap().bytes.to_vec(),
+                visits,
+            ));
+            for resource in [
+                R::PredecessorEdges,
+                R::SequenceRelations,
+                R::FixedPointQueueOperations,
+                R::AggregateWork,
+            ] {
+                let exact = meter.counts[resource as usize];
+                for limit in [exact, exact - 1] {
+                    let scope = Scope::new(Limits::default()).unwrap();
+                    let mut bounded = Meter::with_limit(resource, limit);
+                    let result = construct_metered(&scope, &resolved, independent, &mut bounded);
+                    if limit == exact {
+                        assert!(result.is_ok(), "{resource:?} {independent}");
+                    } else {
+                        assert_eq!(
+                            result.unwrap_err(),
+                            Error::EndpointLimit { resource, limit }
+                        );
+                        assert_eq!(scope.snapshot().live, METER_PAYLOAD);
+                        assert!(bounded.counts[R::CoordinateInventory as usize] > 0);
+                    }
+                }
+            }
+        }
+        assert_eq!(lanes[0].1, lanes[1].1);
+        assert_ne!(
+            lanes[0].0[R::FixedPointQueueOperations as usize],
+            lanes[1].0[R::FixedPointQueueOperations as usize]
+        );
+        assert_ne!(lanes[0].2, lanes[1].2);
+        println!(
+            "EI58-R3 nested populations/work: forward={:?}; reverse={:?}",
+            lanes[0].0, lanes[1].0
+        );
+    });
+}
+
+#[test]
+fn i3b_ea3e_relation_guards_cover_choice_invocation_and_callable_requirements() {
+    stack512(|| {
+        for (candidate, resources) in [
+            (nested_composition(true), vec![R::RegionArmRelations]),
+            (nontrivial_chain(), vec![R::InvocationRelations]),
+            (
+                traversal(false, false, true),
+                vec![R::CallableEquationReferences, R::ControlRelations],
+            ),
+        ] {
+            let resolved = resolve(candidate);
+            let mut counts = Vec::new();
+            for independent in [false, true] {
+                let scope = Scope::new(Limits::default()).unwrap();
+                let mut meter = Meter::new();
+                construct_metered(&scope, &resolved, independent, &mut meter).unwrap();
+                counts.push(meter.counts);
+                let (rows, work_per_pass) = match resources[0] {
+                    R::RegionArmRelations => (11, 27),
+                    R::InvocationRelations => (
+                        5,
+                        9 + resolved
+                            .predecessor
+                            .definitions
+                            .iter()
+                            .flat_map(|d| d.records.iter())
+                            .filter(|r| matches!(r.kind, plan::Kind::Call(_)))
+                            .count(),
+                    ),
+                    _ => (0, 0),
+                };
+                if rows != 0 {
+                    assert_eq!(meter.row_visits % rows, 0);
+                    assert_eq!(
+                        meter.counts[R::FixedPointQueueOperations as usize],
+                        (meter.row_visits / rows) * work_per_pass
+                    );
+                }
+                assert_eq!(meter.counts[R::PropagationProofWork as usize], 0);
+                assert_eq!(meter.counts[R::GeneratedSupportHyperedges as usize], 0);
+                for &resource in &resources {
+                    let exact = meter.counts[resource as usize];
+                    assert!(exact > 0, "{resource:?}");
+                    for limit in [exact, exact - 1] {
+                        let scope = Scope::new(Limits::default()).unwrap();
+                        let result = construct_metered(
+                            &scope,
+                            &resolved,
+                            independent,
+                            &mut Meter::with_limit(resource, limit),
+                        );
+                        if limit == exact {
+                            assert!(result.is_ok());
+                        } else {
+                            assert_eq!(
+                                result.unwrap_err(),
+                                Error::EndpointLimit { resource, limit }
+                            );
+                            assert_eq!(scope.snapshot().live, METER_PAYLOAD);
+                        }
+                    }
+                }
+            }
+            for resource in [
+                R::PredecessorEdges,
+                R::SequenceRelations,
+                R::RegionArmRelations,
+                R::InvocationRelations,
+                R::CallableEquationReferences,
+                R::ControlRelations,
+            ] {
+                assert_eq!(counts[0][resource as usize], counts[1][resource as usize]);
+            }
+        }
+    });
+}
+
+#[test]
+fn i3b_ea3e_invocation_phase_preserves_ei58_semantic_projection() {
+    stack512(|| {
+        for candidate in [
+            traversal(true, false, false),
+            traversal(false, false, false),
+            iteration(),
+            iteration_with_capture(true),
+            traversal(false, false, true),
+            traversal_full(false, false, false, true, false),
+            traversal_full(false, false, true, false, true),
+            textual("textual_source_scalar"),
+            textual("forward_call"),
+            nontrivial_chain(),
+            nested_composition(false),
+            nested_composition(true),
+        ] {
+            let resolved = resolve(candidate);
+            for independent in [false, true] {
+                let old_scope = Scope::new(Limits::default()).unwrap();
+                let old = preservation::construct_ei58(&old_scope, &resolved, independent).unwrap();
+                let new_scope = Scope::new(Limits::default()).unwrap();
+                let new = construct(&new_scope, &resolved, independent).unwrap();
+                let old_bytes = preservation::identity_ei58(&old_scope, &resolved, &old).unwrap();
+                let new_bytes = preservation::identity_ei58(&new_scope, &resolved, &new).unwrap();
+                assert_eq!(old_bytes.bytes.as_ref(), new_bytes.bytes.as_ref());
+                let phases: usize = new
+                    .definitions
+                    .iter()
+                    .map(|d| d.rows.iter().filter(|r| r.invocation.is_some()).count())
+                    .sum();
+                let mut expected_readiness = old.readiness;
+                expected_readiness.populations[2] += phases;
+                expected_readiness.populations[3] += phases;
+                assert_eq!(expected_readiness, new.readiness);
+                for (old_def, new_def) in old.definitions.iter().zip(new.definitions.iter()) {
+                    for (old_row, new_row) in old_def.rows.iter().zip(new_def.rows.iter()) {
+                        assert_eq!(old_row.fact, new_row.fact);
+                        assert_eq!(old_row.outcomes.as_ref(), new_row.outcomes.as_ref());
+                        assert_eq!(old_row.value.summary, new_row.value.summary);
+                        assert_eq!(
+                            old_row.value.entries.as_ref(),
+                            new_row.value.entries.as_ref()
+                        );
+                        assert_eq!(
+                            old_row.value.controls.as_ref(),
+                            new_row.value.controls.as_ref()
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Draft insertion in i3b_endpoint_tests.rs after the existing two-callback
+// component-control test. The only future API assumed is
+// SelectedProfile::with_invocation_v2(), as specified by the primary.
+// Keep the old Baseline rejection test: this exercises the separately selected
+// C V2 successor and must not broaden Baseline admission.
+#[test]
+fn i2b_c_v2_genuine_two_owner_owning_endpoint_and_binding() {
+    fn selected(
+        module: MonoCatModule,
+        ordinals: Vec<(DefId, u32)>,
+    ) -> PrivateCallableMaterializedV5CandidateV1 {
+        let mut session = p::PrivateI2paConstructionSessionV1::fixture(
+            dimension_acquisition::typed_preserving_original(module),
+            ordinals.into_iter().collect(),
+            p::I2paLimitsV1::default(),
+            None,
+        );
+        session.derivation_profile = session.derivation_profile.with_invocation_v2();
+        // The existing I3A test helper commits only Prepared P authority and
+        // panics with P's stage/error on rejection.
+        super::super::super::super::super::tests::commit(session)
+    }
+
+    stack512(|| {
+        // Ordinary direct invocation goes through the same selected P -> I3A
+        // -> EA-2 -> EA-3 -> endpoint ownership chain.
+        let (module, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
+        let ordinary = selected(module, ordinals);
+        let ordinary_custody = Custody::take(&ordinary);
+        let ordinary_endpoint = resolve(ordinary).refine().unwrap();
+        assert!(!ordinary_endpoint.overlay.definitions.is_empty());
+        ordinary_custody.check(
+            &ordinary_endpoint
+                .into_resolved()
+                .into_ea2()
+                .into_preparation()
+                .into_inputs()
+                .into_predecessor()
+                .candidate,
+        );
+
+        for (label, option) in [("option", true), ("vector", false)] {
+            let (module, ordinals) = traversal_source(option, true, false, false, false);
+            let candidate = selected(module, ordinals);
+            let edges = &candidate.callable_source.core.candidate_edges;
+            assert_eq!(edges.len(), 2, "{label}: two retained candidate edges");
+            assert_eq!(edges[0].occurrence, edges[1].occurrence);
+            assert_ne!(edges[0].target_owner, edges[1].target_owner);
+            assert_ne!(edges[0].ordinal, edges[1].ordinal);
+            assert_ne!(edges[0].identity, edges[1].identity);
+            // Copy only the already accepted exact coordinates before moving
+            // the owning candidate into I3. No synthetic candidate is made.
+            let coordinates: Vec<_> = edges
+                .iter()
+                .map(|edge| {
+                    (
+                        edge.ordinal,
+                        edge.identity.canonical_bytes().to_vec(),
+                        edge.target_owner.canonical_bytes().to_vec(),
+                    )
+                })
+                .collect();
+            let custody = Custody::take(&candidate);
+            let endpoint = resolve(candidate).refine().unwrap();
+            {
+                let equations: Vec<_> = endpoint
+                    .predecessor
+                    .product
+                    .definitions
+                    .iter()
+                    .flat_map(|definition| definition.as_ref().unwrap().rows.iter())
+                    .filter_map(|row| row.as_ref().unwrap().control.as_ref())
+                    .collect();
+                assert_eq!(equations.len(), 1, "{label}: one actual control");
+                let equation = equations[0];
+                // EA-2 sorts definitions by canonical owner bytes. Match the
+                // retained candidate target identity, never a local DefId or
+                // a guessed definition position.
+                let summaries: Vec<OperationalSummary> = coordinates
+                    .iter()
+                    .map(|(_, _, owner)| {
+                        let definitions: Vec<_> = endpoint
+                            .predecessor
+                            .predecessor
+                            .definitions
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, definition)| &*definition.owner == owner.as_slice())
+                            .collect();
+                        assert_eq!(definitions.len(), 1);
+                        let (index, definition) = definitions[0];
+                        assert_eq!(definition.records.len(), 1);
+                        endpoint.overlay.definitions[index].rows[0]
+                            .value
+                            .summary
+                            .clone()
+                    })
+                    .collect();
+                assert_ne!(summaries[0], summaries[1]);
+                if option {
+                    let control::Equation::Option {
+                        binding,
+                        some_invocations,
+                    } = equation
+                    else {
+                        panic!("{label}: expected Option control")
+                    };
+                    assert_eq!(
+                        *binding,
+                        crate::compiler::effect_preparation::effect_control::projection::BindingScope::PerDynamicTraversalEntry
+                    );
+                    assert_eq!(*some_invocations, 1);
+                } else {
+                    let exact: Vec<(u32, &[u8])> = coordinates
+                        .iter()
+                        .map(|(ordinal, edge, _)| (*ordinal, edge.as_slice()))
+                        .collect();
+                    let first = [(0, &summaries[0]), (0, &summaries[0])];
+                    let second = [(1, &summaries[1]), (1, &summaries[1])];
+                    let mixed = [(0, &summaries[0]), (1, &summaries[1])];
+                    assert!(accepts_vector_entries(Some(equation), &exact, &[&first]));
+                    assert!(accepts_vector_entries(Some(equation), &exact, &[&second]));
+                    assert!(accepts_vector_entries(
+                        Some(equation),
+                        &exact,
+                        &[&first, &second]
+                    ));
+                    assert!(!accepts_vector_entries(Some(equation), &exact, &[&mixed]));
+                    let equal_payloads = [(0, &summaries[0]), (1, &summaries[0])];
+                    assert_eq!(equal_payloads[0].1, equal_payloads[1].1);
+                    assert!(!accepts_vector_entries(
+                        Some(equation),
+                        &exact,
+                        &[&equal_payloads]
+                    ));
+                }
+            }
+            custody.check(
+                &endpoint
+                    .into_resolved()
+                    .into_ea2()
+                    .into_preparation()
+                    .into_inputs()
+                    .into_predecessor()
+                    .candidate,
+            );
+        }
+    });
+}
+
+#[test]
+fn i2b_c_v2_entry_mode_and_rule_are_independent_in_the_owning_chain() {
+    stack512(|| {
+        let (module, ordinals) = traversal_source(false, true, false, false, false);
+        let mut session = p::PrivateI2paConstructionSessionV1::fixture(
+            dimension_acquisition::typed_preserving_original(module),
+            ordinals.into_iter().collect(),
+            p::I2paLimitsV1::default(),
+            None,
+        );
+        session.derivation_profile =
+            dimension_acquisition::complete::SelectedProfile::entry().with_invocation_v2();
+        let candidate = super::super::super::super::super::tests::commit(session);
+        assert_eq!(candidate.callable_source.core.candidate_edges.len(), 2);
+        let custody = Custody::take(&candidate);
+        let endpoint = resolve(candidate).refine().unwrap();
+        custody.check(
+            &endpoint
+                .into_resolved()
+                .into_ea2()
+                .into_preparation()
+                .into_inputs()
+                .into_predecessor()
+                .candidate,
+        );
+    });
+}
+
+#[test]
+fn i2b_c_v2_accounting_owning_output_limit_preserves_source_and_spent_account() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    stack512(|| {
+        let (module, ordinals) = traversal_source(false, true, false, false, false);
+        let source = dimension_acquisition::typed_preserving_original(module);
+        let make_session = |limits| {
+            let mut session = p::PrivateI2paConstructionSessionV1::fixture(
+                source.clone(),
+                ordinals.iter().copied().collect(),
+                limits,
+                None,
+            );
+            session.derivation_profile = session.derivation_profile.with_invocation_v2();
+            session
+        };
+        let mut accepted = make_session(p::I2paLimitsV1::default());
+        let terminal = Rc::new(RefCell::new(None));
+        accepted.terminal = Some(Rc::clone(&terminal));
+        let p::PrivateI2paPrepareResultV1::Prepared(prepared) = accepted.prepare() else {
+            panic!("genuine two-owner V2 fixture must prepare with unchanged defaults")
+        };
+        let counters = terminal.borrow().unwrap();
+        assert_eq!(prepared.adjuncts.readiness.counters, counters);
+        assert_eq!(
+            prepared
+                .adjuncts
+                .readiness
+                .identity
+                .canonical_bytes()
+                .strip_prefix(p::StablePrivateI2paReadinessIdentityV1::DOMAIN)
+                .expect("readiness identity retains its exact domain"),
+            p::independently_encode_readiness_v1(counters)
+                .unwrap()
+                .as_ref(),
+        );
+        println!("C_V2_CORRECTED_P_COUNTERS {counters:?}");
+        let candidate = p::commit_private_candidate(prepared);
+        assert_eq!(candidate.callable_source.core.candidate_edges.len(), 2);
+        let custody = Custody::take(&candidate);
+        let endpoint = resolve(candidate).refine().unwrap();
+        custody.check(
+            &endpoint
+                .into_resolved()
+                .into_ea2()
+                .into_preparation()
+                .into_inputs()
+                .into_predecessor()
+                .candidate,
+        );
+
+        // This finite owning-route limit discriminator is separate from the
+        // independent operation-census tests. It does not prove event coverage.
+        let limit = counters.canonical_output_bytes.checked_sub(1).unwrap();
+        let mut limits = p::I2paLimitsV1::default();
+        limits.canonical_output_bytes = limit;
+        let mut denied = make_session(limits);
+        let spent = Rc::new(RefCell::new(None));
+        denied.terminal = Some(Rc::clone(&spent));
+        let p::PrivateI2paPrepareResultV1::Rejected(failure) = denied.prepare() else {
+            panic!("one-short output budget cannot issue Prepared authority")
+        };
+        assert_eq!(
+            failure.error,
+            p::I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A canonical output bytes",
+                limit,
+            }
+        );
+        assert!(failure.blocked.is_none());
+        assert!(p::semantic_authority_preserved_for_test(
+            &source,
+            &failure.source
+        ));
+        assert!(failure.source.module().callable_topology.is_none());
+        let spent = spent.borrow().unwrap();
+        assert!(spent.canonical_output_bytes > 0);
+        assert!(spent.canonical_output_bytes <= limit);
+        assert!(spent.source_canonical_bytes > 0 && spent.aggregate_work > 0);
+        println!(
+            "C_V2_OUTPUT_DENIAL stage={:?} limit={limit} spent={spent:?}",
+            failure.stage
+        );
+    });
+}
+
+#[path = "i3b_invocation_phase_tests.rs"]
+mod invocation_phase_tests;

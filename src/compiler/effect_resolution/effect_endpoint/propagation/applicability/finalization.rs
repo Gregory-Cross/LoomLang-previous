@@ -13,6 +13,7 @@ use crate::compiler::effect_preparation::{
     OperationalBoundClaimOriginKind, OperationalBoundProfileV1,
     SealedEa1LocalOperationalSemanticsAuthority,
 };
+use crate::compiler::effect_resolution::finalization_rules::*;
 use crate::compiler::effect_resolution::{ResolvedInvocationTarget, ResolvedOperationalExprNode};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
@@ -24,67 +25,6 @@ const CLAIM_CLASSIFICATION_DOMAIN: &[u8] = b"loom.effect-audit.ea4-a.claim-class
 const POLICY_OUTCOME_DOMAIN: &[u8] = b"loom.effect-audit.ea4-a.policy-outcome";
 const READINESS_DOMAIN: &[u8] = b"loom.effect-audit.ea4-a.readiness";
 const EA4A_VERSION: u16 = 1;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum OriginClass {
-    DeclaredProtocolContract,
-    VerifiedCertificate,
-    TrustedPrimitiveContract,
-    ImportedVerifiedContract,
-    ExplicitAdmission,
-}
-
-impl OriginClass {
-    const ALL: [Self; 5] = [
-        Self::DeclaredProtocolContract,
-        Self::VerifiedCertificate,
-        Self::TrustedPrimitiveContract,
-        Self::ImportedVerifiedContract,
-        Self::ExplicitAdmission,
-    ];
-
-    fn from_kind(kind: OperationalBoundClaimOriginKind) -> Self {
-        match kind {
-            OperationalBoundClaimOriginKind::DeclaredProtocolContract => {
-                Self::DeclaredProtocolContract
-            }
-            OperationalBoundClaimOriginKind::VerifiedCertificate => Self::VerifiedCertificate,
-            OperationalBoundClaimOriginKind::TrustedPrimitiveContract(_) => {
-                Self::TrustedPrimitiveContract
-            }
-            OperationalBoundClaimOriginKind::ImportedVerifiedContract => {
-                Self::ImportedVerifiedContract
-            }
-            OperationalBoundClaimOriginKind::ExplicitAdmission => Self::ExplicitAdmission,
-        }
-    }
-
-    fn tag(self) -> u8 {
-        match self {
-            Self::DeclaredProtocolContract => 0x01,
-            Self::VerifiedCertificate => 0x02,
-            Self::TrustedPrimitiveContract => 0x03,
-            Self::ImportedVerifiedContract => 0x04,
-            Self::ExplicitAdmission => 0x05,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProducerReachability {
-    ReachableNamedProductionInsertion,
-    UnreachableInFrozenProduction,
-    UnreachableAsNewProducer,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OriginVerifierAvailability {
-    UnsupportedNoDeclarationWitness,
-    UnsupportedNoCertificatePayloadOrChecker,
-    UnsupportedNoPrimitiveToProtocolDeclarationBridge,
-    UnsupportedPreservationIsNotTruth,
-    UnsupportedNoAdmissionPolicy,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CompletedProfileApplicabilityClass {
@@ -156,21 +96,6 @@ struct Ea4DispositionInventory {
     dispositions: Box<[Ea4UseDisposition]>,
     maximal_unknown: Box<[MaximalUnknownObservation]>,
     unused_declarations: Box<[ExplicitBoundDeclarationId]>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum V1ClaimShape {
-    ExactOrPartiallyExactV1Claim,
-    ComponentInsensitiveV1Claim,
-}
-
-impl V1ClaimShape {
-    fn tag(self) -> u8 {
-        match self {
-            Self::ExactOrPartiallyExactV1Claim => 0x01,
-            Self::ComponentInsensitiveV1Claim => 0x02,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,102 +170,6 @@ struct EffectAuditFinalizationSession {
     budgets: Ea4aBudgets,
     usage: Ea4aUsage,
     readiness: Ea4aReadinessWitness,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Ea4aResource {
-    OriginPolicyRecords,
-    OriginRegistryCanonicalBytes,
-    ProducerCensusRecords,
-    DeclarationsVisited,
-    UsesVisited,
-    DeclarationUseRelationWork,
-    MaximalUnknownObservations,
-    UnusedDeclarationRecords,
-    ClaimClassifications,
-    StagedPolicyRecords,
-    InapplicabilityProofWork,
-    PrimitiveFactReconstructionWork,
-    IndependentReconstructionWork,
-    AggregateWork,
-}
-
-impl Ea4aResource {
-    const ALL: [Self; 14] = [
-        Self::OriginPolicyRecords,
-        Self::OriginRegistryCanonicalBytes,
-        Self::ProducerCensusRecords,
-        Self::DeclarationsVisited,
-        Self::UsesVisited,
-        Self::DeclarationUseRelationWork,
-        Self::MaximalUnknownObservations,
-        Self::UnusedDeclarationRecords,
-        Self::ClaimClassifications,
-        Self::StagedPolicyRecords,
-        Self::InapplicabilityProofWork,
-        Self::PrimitiveFactReconstructionWork,
-        Self::IndependentReconstructionWork,
-        Self::AggregateWork,
-    ];
-
-    fn index(self) -> usize {
-        match self {
-            Self::OriginPolicyRecords => 0,
-            Self::OriginRegistryCanonicalBytes => 1,
-            Self::ProducerCensusRecords => 2,
-            Self::DeclarationsVisited => 3,
-            Self::UsesVisited => 4,
-            Self::DeclarationUseRelationWork => 5,
-            Self::MaximalUnknownObservations => 6,
-            Self::UnusedDeclarationRecords => 7,
-            Self::ClaimClassifications => 8,
-            Self::StagedPolicyRecords => 9,
-            Self::InapplicabilityProofWork => 10,
-            Self::PrimitiveFactReconstructionWork => 11,
-            Self::IndependentReconstructionWork => 12,
-            Self::AggregateWork => 13,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Ea4aBudgets {
-    limits: [usize; 14],
-}
-
-impl Default for Ea4aBudgets {
-    fn default() -> Self {
-        Self {
-            limits: [
-                5,
-                1 << 20,
-                5,
-                65_536,
-                262_144,
-                2_097_152,
-                262_144,
-                65_536,
-                65_536,
-                262_144,
-                1_048_576,
-                1_048_576,
-                128 * 1024 * 1024,
-                256 * 1024 * 1024,
-            ],
-        }
-    }
-}
-
-impl Ea4aBudgets {
-    fn limit(self, resource: Ea4aResource) -> usize {
-        self.limits[resource.index()]
-    }
-
-    #[cfg(test)]
-    fn with_limit(mut self, resource: Ea4aResource, limit: usize) -> Self {
-        self.limits[resource.index()] = limit;
-        self
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -634,31 +463,6 @@ fn reconstruct_origin_registry_in_order(
         canonical_bytes,
         records: records.into_boxed_slice(),
     })
-}
-
-fn policy_for_origin(origin: OriginClass) -> (ProducerReachability, OriginVerifierAvailability) {
-    match origin {
-        OriginClass::DeclaredProtocolContract => (
-            ProducerReachability::ReachableNamedProductionInsertion,
-            OriginVerifierAvailability::UnsupportedNoDeclarationWitness,
-        ),
-        OriginClass::VerifiedCertificate => (
-            ProducerReachability::UnreachableInFrozenProduction,
-            OriginVerifierAvailability::UnsupportedNoCertificatePayloadOrChecker,
-        ),
-        OriginClass::TrustedPrimitiveContract => (
-            ProducerReachability::UnreachableInFrozenProduction,
-            OriginVerifierAvailability::UnsupportedNoPrimitiveToProtocolDeclarationBridge,
-        ),
-        OriginClass::ImportedVerifiedContract => (
-            ProducerReachability::UnreachableAsNewProducer,
-            OriginVerifierAvailability::UnsupportedPreservationIsNotTruth,
-        ),
-        OriginClass::ExplicitAdmission => (
-            ProducerReachability::UnreachableInFrozenProduction,
-            OriginVerifierAvailability::UnsupportedNoAdmissionPolicy,
-        ),
-    }
 }
 
 fn validate_producer_census(
@@ -986,20 +790,6 @@ fn reconstruct_claim_classifications(
     })
 }
 
-fn classify_claim(claim: &OperationalSummary) -> V1ClaimShape {
-    if matches!(claim.effects, SemanticEffectExpr::UnknownOrdered)
-        && matches!(
-            claim.failure.ordered_failures,
-            OrderedFailureExpr::UnknownOrdered
-        )
-        && matches!(claim.resources, ResourceObservationExpr::UnknownOrdered)
-    {
-        V1ClaimShape::ComponentInsensitiveV1Claim
-    } else {
-        V1ClaimShape::ExactOrPartiallyExactV1Claim
-    }
-}
-
 fn reconstruct_policy_outcomes(
     ea3e: &Ea3eReadyOperationalProgram,
     registry: &Ea4OriginPolicyRegistry,
@@ -1316,24 +1106,6 @@ fn encode_policy_outcome(
         }
     }
     Ok(())
-}
-
-fn producer_tag(value: ProducerReachability) -> u8 {
-    match value {
-        ProducerReachability::ReachableNamedProductionInsertion => 0x01,
-        ProducerReachability::UnreachableInFrozenProduction => 0x02,
-        ProducerReachability::UnreachableAsNewProducer => 0x03,
-    }
-}
-
-fn verifier_tag(value: OriginVerifierAvailability) -> u8 {
-    match value {
-        OriginVerifierAvailability::UnsupportedNoDeclarationWitness => 0x01,
-        OriginVerifierAvailability::UnsupportedNoCertificatePayloadOrChecker => 0x02,
-        OriginVerifierAvailability::UnsupportedNoPrimitiveToProtocolDeclarationBridge => 0x03,
-        OriginVerifierAvailability::UnsupportedPreservationIsNotTruth => 0x04,
-        OriginVerifierAvailability::UnsupportedNoAdmissionPolicy => 0x05,
-    }
 }
 
 fn totality_tag(value: Totality) -> u8 {

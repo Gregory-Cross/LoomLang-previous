@@ -897,19 +897,19 @@ fn classify_invocation_execution_authority(
 ) -> Result<Box<[InvocationExecutionAuthority]>, EndpointApplicabilityError> {
     let mut structurally_reached_expressions = BTreeSet::new();
     for relation in propagation.topology.invocations.iter() {
-        let (expression, access_path) = expression_anchor(propagation, relation.expression)?;
-        if !is_detached_invocation_root(access_path)? {
+        let (expression, _) = expression_anchor(propagation, relation.expression)?;
+        if relation.root_kind != ExpressionRootKind::DetachedInvocation {
             structurally_reached_expressions.insert(expression);
         }
     }
 
     let mut authority = Vec::with_capacity(propagation.topology.invocations.len());
     for relation in propagation.topology.invocations.iter() {
-        let (expression, access_path) = expression_anchor(propagation, relation.expression)?;
+        let (expression, _) = expression_anchor(propagation, relation.expression)?;
         let node = snapshot_expression(&propagation.base.source_binding.snapshot, expression)?;
         authority.push(if relation_is_control_owned_traversal(propagation, node)? {
             InvocationExecutionAuthority::ControlOwnedTraversal
-        } else if !is_detached_invocation_root(access_path)? {
+        } else if relation.root_kind != ExpressionRootKind::DetachedInvocation {
             InvocationExecutionAuthority::StructuralExecutable
         } else if structurally_reached_expressions.contains(&expression) {
             InvocationExecutionAuthority::DetachedCoverageOnly
@@ -918,14 +918,6 @@ fn classify_invocation_execution_authority(
         });
     }
     Ok(authority.into_boxed_slice())
-}
-
-fn is_detached_invocation_root(path: &[u8]) -> Result<bool, EndpointApplicabilityError> {
-    let mut prefix = Vec::new();
-    put_c_bytes(&mut prefix, EXPRESSION_ACCESS_DOMAIN)?;
-    prefix.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-    prefix.push(0x02);
-    Ok(path.starts_with(&prefix))
 }
 
 fn relation_is_control_owned_traversal(
