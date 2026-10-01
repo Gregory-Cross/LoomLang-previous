@@ -16,6 +16,12 @@ use smallvec::SmallVec;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 
+mod iterate_authority;
+pub use iterate_authority::IterateCaptureKind;
+pub(crate) use iterate_authority::IterateSemanticAuthorityV1;
+#[cfg(test)]
+pub(crate) use iterate_authority::tamper_iterate_authority_for_test;
+
 #[cfg(test)]
 #[path = "semantic_entry_review_probes.rs"]
 mod entry_review_probes;
@@ -184,6 +190,8 @@ pub(crate) enum ExistingSemanticSignatureError {
     },
     #[error("initializer {0:?} lacks a consistent Unit-to-result semantic entry")]
     InvalidInitializerEntry(DefId),
+    #[error("semantic fixture supplied derivation-only Iterate authority")]
+    SuppliedIterateSemanticAuthority,
 }
 
 #[cfg(test)]
@@ -670,6 +678,7 @@ fn validate_derived_postconditions(
             }
         }
     }
+    iterate_authority::validate_published(module)?;
     Ok(())
 }
 
@@ -846,11 +855,16 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
         derivation.derive_all()?
     };
 
-    let (callable_signatures, node_semantic_signatures, projection_bodies) =
-        build_callable_signatures(&module, &signatures, &node_types)?;
+    let (
+        callable_signatures,
+        node_semantic_signatures,
+        projection_bodies,
+        iterate_semantic_authorities,
+    ) = build_callable_signatures(&module, &signatures, &node_types)?;
     module.callable_signatures = callable_signatures;
     module.node_semantic_signatures = node_semantic_signatures;
     module.projection_bodies = projection_bodies;
+    module.iterate_semantic_authorities = iterate_semantic_authorities;
     if !module.callable_signatures.entries.is_empty()
         && !structures
             .nodes
@@ -893,6 +907,10 @@ pub(crate) fn validate_existing(
     use crate::pcg::callable_signature::CallableSignatureState;
 
     let (module, structures) = program.open_for_semantic_pass(SemanticPassAccess::new());
+
+    if iterate_authority::has_supplied_authority(&module.iterate_semantic_authorities) {
+        return Err(ExistingSemanticSignatureError::SuppliedIterateSemanticAuthority);
+    }
 
     if module
         .callable_signatures
@@ -1983,6 +2001,7 @@ fn build_callable_signatures(
     CallableSignatureTable,
     SecondaryMap<MonoCatId, Option<SemanticMorphismSignature>>,
     ProjectionBodies,
+    SecondaryMap<MonoCatId, Option<IterateSemanticAuthorityV1>>,
 )> {
     let mut table = CallableSignatureTable::new();
     let mut callable_interner = HashMap::new();
@@ -2108,7 +2127,16 @@ fn build_callable_signatures(
             },
         );
     }
-    Ok((table, node_signatures, bodies))
+    // Hidden Iterate authority is a separate producer output. Its object roots
+    // append only after all legacy and projection objects have been published.
+    let iterate_authorities = iterate_authority::publish(
+        module,
+        node_types,
+        &node_signatures,
+        &mut table,
+        &mut callable_interner,
+    )?;
+    Ok((table, node_signatures, bodies, iterate_authorities))
 }
 
 fn projection_type(semantic: SemanticType) -> SemanticType {

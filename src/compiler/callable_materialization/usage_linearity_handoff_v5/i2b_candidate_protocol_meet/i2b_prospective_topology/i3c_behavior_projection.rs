@@ -319,6 +319,7 @@ fn control_coordinate(
         control::Equation::Iterate {
             step,
             capture_count,
+            capture_kind,
             components,
             result,
             state,
@@ -338,7 +339,10 @@ fn control_coordinate(
                 let bytes = semantic_object(s, ea2, id)?;
                 context.framed(&bytes)?;
             }
-            context.u8(2)?;
+            context.u8(match capture_kind {
+                crate::compiler::semantic_signature::IterateCaptureKind::SourceProduct => 2,
+                crate::compiler::semantic_signature::IterateCaptureKind::HiddenClosureEnvironment => 3,
+            })?;
         }
     }
     records::identity(s, COORDINATE, |out| {

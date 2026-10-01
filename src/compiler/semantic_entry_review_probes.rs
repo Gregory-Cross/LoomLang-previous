@@ -56,7 +56,7 @@ fn published(kind: DefinitionKind, parameters: Vec<SemanticType>) -> (MonoCatMod
             output: SemanticType::I64,
         },
     )];
-    let (table, nodes, bodies) = build_callable_signatures(
+    let (table, nodes, bodies, iterate_authorities) = build_callable_signatures(
         &module,
         &[(definition, input, SemanticType::I64)],
         &node_types,
@@ -65,6 +65,7 @@ fn published(kind: DefinitionKind, parameters: Vec<SemanticType>) -> (MonoCatMod
     module.callable_signatures = table;
     module.node_semantic_signatures = nodes;
     module.projection_bodies = bodies;
+    module.iterate_semantic_authorities = iterate_authorities;
     (module, definition)
 }
 
@@ -171,11 +172,12 @@ fn projection_body_nested_payload_keeps_the_lexical_projection_path() {
     let inferred_input = derivation.definition_types(owner).unwrap().input;
     derivation.solver.unify(inferred_input, input).unwrap();
     let (definitions, nodes) = derivation.derive_all().unwrap();
-    let (table, signatures, bodies) =
+    let (table, signatures, bodies, iterate_authorities) =
         build_callable_signatures(&module, &definitions, &nodes).unwrap();
     module.callable_signatures = table;
     module.node_semantic_signatures = signatures;
     module.projection_bodies = bodies;
+    module.iterate_semantic_authorities = iterate_authorities;
     let body = module
         .projection_bodies
         .body(&module, owner)
@@ -255,7 +257,7 @@ fn projection_body_does_not_certify_indexed_capture_from_a_solved_result() {
             },
         ),
     ];
-    let (_, _, bodies) =
+    let (_, _, bodies, _) =
         build_callable_signatures(&module, &[(owner, input, SemanticType::I64)], &nodes).unwrap();
     assert!(bodies.body(&module, owner).unwrap().is_none());
 }
@@ -305,7 +307,7 @@ fn ei77_source_results_distinguish_solved_output_from_projection() {
             ),
         ];
         // A concrete producer probe, not an alternative textual-source proof.
-        let (table, signatures, bodies) = build_callable_signatures(
+        let (table, signatures, bodies, _) = build_callable_signatures(
             &module,
             &[(owner, input.clone(), SemanticType::I64)],
             &nodes,
@@ -522,7 +524,7 @@ fn entry_review_environment_removal_commutes_with_substitution() {
             output: SemanticType::I64,
         },
     )];
-    let (table, _, _) = build_callable_signatures(
+    let (table, _, _, _) = build_callable_signatures(
         &module,
         &[(definition, resolved_input, SemanticType::I64)],
         &solved_node,

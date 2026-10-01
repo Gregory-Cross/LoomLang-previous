@@ -25,6 +25,7 @@ use crate::compiler::effect_structure::{
     CallbackCardinality, OperationalArmIdentity, OperationalOccurrenceKey,
     OperationalStructureExpr, StructuralRegionIdentity, TraversalStructure,
 };
+use crate::compiler::semantic_signature::IterateCaptureKind;
 use crate::pcg::callable_signature::SemanticObject;
 use crate::pcg::callable_topology::{CallableCandidateKnowledge, CanonicalDefinitionIdentity};
 use crate::pcg::ids::{CallableIterationId, DefId, MonoCatId, SemanticObjectId};
@@ -107,6 +108,7 @@ struct ResolvedIterateRecurrence {
     relative_step_path: Box<[u16]>,
     step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
     capture_components: u16,
+    capture_kind: IterateCaptureKind,
     capture_authority: Box<[SemanticObjectId]>,
     state_components: Box<[SemanticObjectId]>,
     state_authority: SemanticObjectId,
@@ -290,6 +292,7 @@ pub(crate) struct CurrentIterateManifest {
     pub(crate) relative_step_path: Box<[u16]>,
     pub(crate) step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
     pub(crate) capture_components: u16,
+    pub(crate) capture_kind: IterateCaptureKind,
     pub(crate) capture_authority: Box<[SemanticObjectId]>,
     pub(crate) state_components: Box<[SemanticObjectId]>,
     pub(crate) result_authority: SemanticObjectId,
@@ -1370,6 +1373,7 @@ impl ControlResolutionTransaction {
                     relative_step_path: value.relative_step_path.clone(),
                     step_expression: value.step_expression,
                     capture_components: value.capture_components,
+                    capture_kind: value.capture_kind,
                     capture_authority: value.capture_authority.clone(),
                     state_components: value.state_components.clone(),
                     result_authority: value.result_authority,
@@ -1513,27 +1517,80 @@ impl ControlResolutionTransaction {
         let iterate_signature = module
             .node_semantic_signatures
             .get(coordinate.node)
-            .and_then(Option::as_ref)
-            .ok_or(ControlResolutionError::IterateCaptureStateMismatch)?;
+            .and_then(Option::as_ref);
         let step_signature = module
             .node_semantic_signatures
             .get(prepared.step.node)
-            .and_then(Option::as_ref)
-            .ok_or(ControlResolutionError::IterateCaptureStateMismatch)?;
-        if iterate_signature.source != step_signature.source {
-            return Err(ControlResolutionError::IterateCaptureStateMismatch);
-        }
-        let flattened =
-            flatten_semantic_product(module, iterate_signature.source, &mut self.meter)?;
-        let capture_count = usize::from(prepared.capture_components);
-        if flattened.len() <= capture_count {
-            return Err(ControlResolutionError::IterateCaptureStateMismatch);
-        }
-        let capture_authority = flattened[..capture_count].to_vec().into_boxed_slice();
-        let state_components = flattened[capture_count..].to_vec().into_boxed_slice();
-        let (left_exit_authority, right_continue_authority) =
-            semantic_sum_pair(module, step_signature.target)?;
-        if left_exit_authority != iterate_signature.target
+            .and_then(Option::as_ref);
+        let hidden = module
+            .iterate_semantic_authorities
+            .get(coordinate.node)
+            .and_then(Option::as_ref);
+        let (
+            capture_kind,
+            capture_authority,
+            state_components,
+            result_authority,
+            left_exit_authority,
+            right_continue_authority,
+        ) = match (iterate_signature, step_signature, hidden) {
+            (Some(iterate), Some(step), None) => {
+                if iterate.source != step.source {
+                    return Err(ControlResolutionError::IterateCaptureStateMismatch);
+                }
+                let flattened = flatten_semantic_product(module, iterate.source, &mut self.meter)?;
+                let captures = usize::from(prepared.capture_components);
+                if flattened.len() <= captures {
+                    return Err(ControlResolutionError::IterateCaptureStateMismatch);
+                }
+                let (exit, again) = semantic_sum_pair(module, step.target)?;
+                (
+                    IterateCaptureKind::SourceProduct,
+                    flattened[..captures].to_vec().into_boxed_slice(),
+                    flattened[captures..].to_vec().into_boxed_slice(),
+                    iterate.target,
+                    exit,
+                    again,
+                )
+            }
+            (None, None, Some(record)) => {
+                let owner = module
+                    .definitions
+                    .get(record.owner())
+                    .ok_or(ControlResolutionError::IterateCaptureStateMismatch)?;
+                if record.kind() != IterateCaptureKind::HiddenClosureEnvironment
+                    || record.owner() != w1.owner_definition
+                    || owner.kind != crate::pcg::module::DefinitionKind::Closure
+                    || owner.root != coordinate.node
+                    || record.iterate() != coordinate.node
+                    || record.step() != *node_step
+                    || prepared.capture_components != 1
+                    || record.capture_prefix().len() != usize::from(prepared.capture_components)
+                    || record.step_exit() != record.result()
+                    || record.step_continue() != record.state()
+                    || module
+                        .callable_signatures
+                        .objects
+                        .get(record.result())
+                        .is_none()
+                {
+                    return Err(ControlResolutionError::IterateCaptureStateMismatch);
+                }
+                charge_hidden_iterate_prefix(module, record, &mut self.meter)?;
+                let state = flatten_semantic_product(module, record.state(), &mut self.meter)?;
+                (
+                    record.kind(),
+                    record.capture_prefix().to_vec().into_boxed_slice(),
+                    state.into_boxed_slice(),
+                    record.result(),
+                    record.step_exit(),
+                    record.step_continue(),
+                )
+            }
+            _ => return Err(ControlResolutionError::IterateCaptureStateMismatch),
+        };
+        if state_components.is_empty()
+            || left_exit_authority != result_authority
             || !semantic_state_matches(module, right_continue_authority, state_components.as_ref())?
         {
             return Err(ControlResolutionError::IterateCaptureStateMismatch);
@@ -1547,10 +1604,11 @@ impl ControlResolutionTransaction {
             relative_step_path: prepared.relative_step_path.clone(),
             step_expression,
             capture_components: prepared.capture_components,
+            capture_kind,
             capture_authority,
             state_components,
             state_authority: right_continue_authority,
-            result_authority: iterate_signature.target,
+            result_authority,
             left_exit_authority,
             right_continue_authority,
             recurrence_backedge: equation,
@@ -2713,6 +2771,8 @@ impl ControlResolutionTransaction {
                         || iterate.step_expression != projection.step_expression
                         || iterate.relative_step_path.is_empty()
                         || iterate.state_components.is_empty()
+                        || (iterate.capture_kind == IterateCaptureKind::HiddenClosureEnvironment
+                            && iterate.capture_components != 1)
                         || usize::from(iterate.capture_components)
                             != iterate.capture_authority.len()
                         || iterate.state_authority != iterate.right_continue_authority
@@ -2765,6 +2825,22 @@ fn reconstruct_vector_may_failure(
         known_cases: known_cases.into_boxed_slice(),
         contains_unknown,
     }
+}
+
+fn charge_hidden_iterate_prefix(
+    module: &crate::pcg::module::MonoCatModule,
+    record: &crate::compiler::semantic_signature::IterateSemanticAuthorityV1,
+    meter: &mut BudgetMeter,
+) -> Result<(), ControlResolutionError> {
+    // A hidden Unit payload still occupies one capture position.
+    // Authorize each component before reading/copying it.
+    for id in record.capture_prefix() {
+        meter.charge(ControlResolutionResource::IterateSemanticComponents, 1)?;
+        if module.callable_signatures.objects.get(*id).is_none() {
+            return Err(ControlResolutionError::IterateCaptureStateMismatch);
+        }
+    }
+    Ok(())
 }
 
 fn flatten_semantic_product(
@@ -3815,6 +3891,84 @@ mod tests {
         assert_ne!(first, second);
         let set = [first, second].into_iter().collect::<BTreeSet<_>>();
         assert_eq!(set.len(), 2);
+    }
+
+    #[test]
+    fn hidden_iterate_prefix_budget_is_exact_and_precedes_object_lookup() {
+        use crate::compiler::linker::Linker;
+        use crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram;
+        use crate::pcg::source_identity::SourceCompilationIdentityContextV1;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/lir/iterate_countdown.loom");
+        let context = SourceCompilationIdentityContextV1::new(
+            vec!["LoomRegression".into()],
+            vec!["EaHiddenPrefixBudget".into()],
+            Vec::new(),
+        )
+        .unwrap();
+        let parsed = Linker::new()
+            .link_unclassified_with_source_identity(path.to_str().unwrap(), context)
+            .unwrap();
+        let typed = crate::compiler::semantic_signature::derive(
+            EvidenceErasedMonoCatProgram::validate(parsed).unwrap(),
+        )
+        .unwrap();
+        let module = typed.module();
+        let records = module
+            .iterate_semantic_authorities
+            .values()
+            .filter_map(Option::as_ref)
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), 1);
+        let record = records[0];
+        assert_eq!(record.kind(), IterateCaptureKind::HiddenClosureEnvironment);
+        assert_eq!(record.capture_prefix().len(), 1);
+        assert_eq!(
+            module.callable_signatures.objects[record.capture_prefix()[0]],
+            SemanticObject::Unit
+        );
+
+        let resource = ControlResolutionResource::IterateSemanticComponents;
+        let meter_for = |limit| {
+            let mut meter = BudgetMeter::new(
+                Ea3dControlResolutionLimits::default().with_resource_limit(resource, limit),
+            );
+            meter
+                .charge(ControlResolutionResource::ControlReferences, 3)
+                .unwrap();
+            meter
+        };
+        let mut exact = meter_for(1);
+        assert_eq!(
+            charge_hidden_iterate_prefix(module, record, &mut exact),
+            Ok(())
+        );
+        assert_eq!(exact.usage(resource), 1);
+        assert_eq!(exact.usage(ControlResolutionResource::ControlReferences), 3);
+
+        // Retain the genuine producer-issued record, then invalidate its object
+        // table only in a clone: zero budget must win over the missing-object error.
+        let mut missing_object = module.clone();
+        missing_object.callable_signatures.objects = PrimaryMap::new();
+        let mut one_short = meter_for(0);
+        assert_eq!(
+            charge_hidden_iterate_prefix(&missing_object, record, &mut one_short),
+            Err(ControlResolutionError::BudgetExceeded { resource, limit: 0 })
+        );
+        assert_eq!(
+            one_short.usage(ControlResolutionResource::ControlReferences),
+            3
+        );
+        assert_eq!(one_short.usage(ControlResolutionResource::AggregateWork), 3);
+        // BudgetMeter records the attempted resource debit before refusal.
+        assert_eq!(one_short.usage(resource), 1);
+        let mut funded_missing = meter_for(1);
+        assert_eq!(
+            charge_hidden_iterate_prefix(&missing_object, record, &mut funded_missing),
+            Err(ControlResolutionError::IterateCaptureStateMismatch)
+        );
+        assert_eq!(funded_missing.usage(resource), 1);
     }
 
     #[test]
@@ -5208,6 +5362,7 @@ pub(crate) enum ComparisonControlBody<'a> {
         relative_step_path: &'a [u16],
         step_expression: crate::compiler::effect_resolution::ResolvedOperationalExprId,
         capture_components: u16,
+        capture_kind: IterateCaptureKind,
         capture_authority: &'a [SemanticObjectId],
         state_components: &'a [SemanticObjectId],
         state_authority: SemanticObjectId,
@@ -5429,7 +5584,8 @@ impl ControlResolutionTransaction {
                     2 * (std::mem::size_of::<ControlRecurrenceKind>()
                         + std::mem::size_of::<ResolvedControlEquationId>()
                         + 2 * std::mem::size_of::<SemanticObjectId>()
-                        + std::mem::size_of::<DefId>()),
+                        + std::mem::size_of::<DefId>()
+                        + std::mem::size_of::<IterateCaptureKind>()),
                 )?;
                 let same_scalar = value.recurrence
                     == ControlRecurrenceKind::PotentiallyUnboundedStateRecurrence
@@ -5443,7 +5599,9 @@ impl ControlResolutionTransaction {
                 m.charge(Resource::ComparedBytes, 3 * std::mem::size_of::<usize>())?;
                 let expected_len = usize::from(value.capture_components);
                 let valid_lengths = value.capture_authority.len() == expected_len
-                    && !value.state_components.is_empty();
+                    && !value.state_components.is_empty()
+                    && (value.capture_kind != IterateCaptureKind::HiddenClosureEnvironment
+                        || value.capture_components == 1);
                 m.read::<usize>()?;
                 m.read::<usize>()?;
                 let step_path = value.step_occurrence.structural_path.as_ref();
@@ -5467,6 +5625,7 @@ impl ControlResolutionTransaction {
                     relative_step_path: &value.relative_step_path,
                     step_expression: value.step_expression,
                     capture_components: value.capture_components,
+                    capture_kind: value.capture_kind,
                     capture_authority: &value.capture_authority,
                     state_components: &value.state_components,
                     state_authority: value.state_authority,

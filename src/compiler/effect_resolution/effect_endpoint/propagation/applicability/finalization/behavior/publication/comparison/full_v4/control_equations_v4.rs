@@ -491,6 +491,7 @@ impl EffectAuditedMonoCatProgram {
                     relative_step_path,
                     step_expression,
                     capture_components,
+                    capture_kind,
                     capture_authority,
                     state_components,
                     state_authority,
@@ -527,7 +528,10 @@ impl EffectAuditedMonoCatProgram {
                         )?;
                         continue;
                     }
-                    value.tag(3, m)?;
+                    value.tag(match capture_kind {
+                        crate::compiler::semantic_signature::IterateCaptureKind::SourceProduct => 3,
+                        crate::compiler::semantic_signature::IterateCaptureKind::HiddenClosureEnvironment => 4,
+                    }, m)?;
                     value.path(&step_occurrence.structural_path, m)?;
                     value.path(relative_step_path, m)?;
                     value.u64(u64::from(capture_components), m)?;

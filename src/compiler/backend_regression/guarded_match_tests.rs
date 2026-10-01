@@ -8,7 +8,7 @@ use crate::compiler::linker::Linker;
 use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
 use crate::compiler::pipeline::{
     BackendRegressionPipeline, CompilationSession, CompilerPipeline, CompilerPipelineError,
-    CompilerPipelineStage, EffectAuditPipelineStage,
+    CompilerPipelineStage,
 };
 use crate::compiler::storage_legalizer::legalize_storage;
 use crate::compiler::target_layout::SelectedTarget;
@@ -334,29 +334,6 @@ fn assert_production_stop(row: &Control) {
     );
 }
 
-fn assert_recursive_preexisting_effect_stop(row: &Control) {
-    // Native paired execution against unchanged EI84 reproduces this earlier
-    // boundary. Backend success is not production effect-audit authority.
-    let program = acquire(row, "ProductionRecursiveBoundary");
-    let session = session();
-    let error = match CompilerPipeline::new(&session).lower_to_lir(program) {
-        Ok(_) => panic!("recursive match unexpectedly published production LIR"),
-        Err(error) => error,
-    };
-    let CompilerPipelineError::EffectAudit(error) = error else {
-        panic!("{} wrong production boundary: {error:?}", row.label);
-    };
-    assert_eq!(error.stage(), EffectAuditPipelineStage::CallableResolution);
-    assert_eq!(
-        error.to_string(),
-        "effect-audit pipeline failed during CallableResolution: combined EA-3C/EA-3D control resolution failed: Iterate capture prefix or evolving-state authority is inconsistent"
-    );
-    println!(
-        "A0_PRODUCTION case={} result=EffectAudit.CallableResolution detail=IterateCaptureStateMismatch predecessor_reproduced=1 lir_published=0",
-        row.label
-    );
-}
-
 #[test]
 fn guarded_match_textual_backend_controls_preserve_outcomes_and_production_stop() {
     // One test, one 64 MiB worker, all acquisitions and invocations serial.
@@ -373,10 +350,10 @@ fn guarded_match_textual_backend_controls_preserve_outcomes_and_production_stop(
             for row in &rows {
                 execute(row);
             }
-            // Keep the actual two production boundaries distinct. The recursive
-            // fixture does not reach UsageLinearity in the predecessor either.
+            // F-PRE closes the separate predecessor Iterate refusal. Preserve
+            // the real production audit and UsageLinearity cutoff on both.
             assert_production_stop(&rows[0]);
-            assert_recursive_preexisting_effect_stop(rows.last().unwrap());
+            assert_production_stop(rows.last().unwrap());
         })
         .unwrap()
         .join()

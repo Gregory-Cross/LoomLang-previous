@@ -44,6 +44,14 @@ pub struct MonoCatModule {
     pub node_semantic_signatures:
         SecondaryMap<MonoCatId, Option<crate::pcg::callable_signature::SemanticMorphismSignature>>,
 
+    /// Derivation-issued authority for supported environment-bearing Iterate
+    /// roots. The hidden capture prefix is positional and never supplies a
+    /// source-visible invocation signature.
+    pub(crate) iterate_semantic_authorities: SecondaryMap<
+        MonoCatId,
+        Option<crate::compiler::semantic_signature::IterateSemanticAuthorityV1>,
+    >,
+
     /// Sealed semantic producer facts for private projection-body replay and
     /// separately classified, environment-free source argument results.
     /// These are not source-visible invocation signatures or capture-slot authority.
@@ -107,6 +115,7 @@ impl MonoCatModule {
             dictionary_schemas: DictionarySchemaTable::default(),
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),
+            iterate_semantic_authorities: SecondaryMap::new(),
             projection_bodies: Default::default(),
             static_operation_evidence: SecondaryMap::new(),
             static_definition_targets: SecondaryMap::new(),

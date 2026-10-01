@@ -344,6 +344,16 @@ fn resident(extents: &[usize; 16]) -> Result<usize, Error> {
         .try_fold(add(2, extents[6])?, |sum, value| add(sum, *value))
 }
 
+#[cfg(test)]
+pub(super) fn fpre_source_record_census_for_test(
+    module: &MonoCatModule,
+    observer: &AuthorityObservationV1,
+) -> std::result::Result<usize, String> {
+    query_source(module, &PrivateI2paSourceModeV1::Production, observer)
+        .map(|(records, _, _)| records)
+        .map_err(|error| format!("{error:?}"))
+}
+
 fn query_source(
     module: &MonoCatModule,
     mode: &PrivateI2paSourceModeV1,
@@ -420,6 +430,12 @@ fn query_source(
     for (_, slot) in module.node_semantic_signatures.iter() {
         operation(observer, 1)?;
         total = add(total, usize::from(slot.is_some()))?;
+    }
+    for (_, slot) in module.iterate_semantic_authorities.iter() {
+        operation(observer, 1)?;
+        if let Some(record) = slot {
+            total = add(total, add(9, record.capture_prefix().len())?)?;
+        }
     }
     for results in module.projection_bodies.records() {
         operation(observer, 1)?;

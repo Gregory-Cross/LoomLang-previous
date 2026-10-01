@@ -1581,7 +1581,13 @@ impl V5View<'_> {
                         control::Kind::Iterate => 3,
                     };
                     let mut value = Encoder::new();
-                    value.tag(role, m)?;
+                    // The coordinate role remains Iterate=3. This wire tag
+                    // distinguishes hidden captures without changing legacy rows.
+                    let wire_role = match equation {
+                        control::Equation::Iterate { capture_kind: crate::compiler::semantic_signature::IterateCaptureKind::HiddenClosureEnvironment, .. } => 4,
+                        _ => role,
+                    };
+                    value.tag(wire_role, m)?;
                     let mut unmapped_protocol = false;
                     match equation {
                         control::Equation::Option { binding, .. }
@@ -1934,6 +1940,7 @@ impl V5View<'_> {
                         control::Equation::Iterate {
                             step,
                             capture_count,
+                            capture_kind,
                             components,
                             result,
                             state,
@@ -1962,9 +1969,17 @@ impl V5View<'_> {
                                     .and_then(|n| n.checked_mul(size_of::<u16>()))
                                     .ok_or(c::Error::Overflow)?,
                             )?;
-                            m.charge(c::Resource::ComparedBytes, 2 * size_of::<usize>())?;
+                            m.charge(
+                                c::Resource::ComparedBytes,
+                                2 * (size_of::<usize>()
+                                    + size_of::<
+                                        crate::compiler::semantic_signature::IterateCaptureKind,
+                                    >()
+                                    + size_of::<u16>()),
+                            )?;
                             if !step_row.path.starts_with(&row.path)
                                 || components.len() <= usize::from(*capture_count)
+                                || (*capture_kind == crate::compiler::semantic_signature::IterateCaptureKind::HiddenClosureEnvironment && *capture_count != 1)
                             {
                                 return Err(c::Error::DifferentUniverse(
                                     "V5 iterate equation shape",

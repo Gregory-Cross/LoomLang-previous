@@ -1897,13 +1897,10 @@ mod tests {
         assert!(phases.contains("#[cfg(test)]\n    pub(crate) fn open_for_optimization("));
     }
 
-    // Insert inside the existing pipeline.rs::tests module, before its final `}`.
-    // Diagnostic characterization only: both named recursion observations are
-    // allowed; neither grants production LIR or recursion-completion authority.
+    // F-PRE closes the previously observed Iterate authority refusal. Both
+    // subjects must reach the existing UsageLinearity stop; neither publishes LIR.
     #[test]
     fn n1_unary_countdown_production_boundary_without_match() {
-        use crate::compiler::effect_preparation::effect_control::ControlResolutionError;
-        use crate::compiler::effect_resolution::CallableResolutionError;
         use crate::pcg::source_entry::SourceEntryRealizationV1;
         use crate::pcg::source_identity::independently_validate_module_source_authority;
 
@@ -1911,11 +1908,6 @@ mod tests {
             .name("n1_countdown_production_boundary".into())
             .stack_size(64 * 1024 * 1024)
             .spawn(|| {
-                let same_refusal_detail =
-                    CallableResolutionError::CombinedControlResolution(
-                        ControlResolutionError::IterateCaptureStateMismatch.to_string(),
-                    )
-                    .to_string();
                 let subjects = [
                     (
                         "nonrecursive",
@@ -2001,15 +1993,6 @@ mod tests {
                         })
                     );
                     let observation = match &error {
-                        CompilerPipelineError::EffectAudit(inner) if recursive => {
-                            assert_eq!(error.stage(), CompilerPipelineStage::EffectAudit);
-                            assert_eq!(inner.stage(), EffectAuditPipelineStage::CallableResolution);
-                            // The production wrapper erases the typed inner cause.
-                            // Compare its exact detail against the existing variants'
-                            // Display, not the full pipeline Display decoration.
-                            assert_eq!(inner.detail, same_refusal_detail, "{label}: {error:?}");
-                            "same_a0_iterate_capture_state_refusal"
-                        }
                         CompilerPipelineError::UsageLinearityAuditUnavailable { effect_audited } => {
                             assert_eq!(error.stage(), CompilerPipelineStage::UsageLinearityAudit);
                             assert!(!effect_audited.program_identity_bytes().is_empty());

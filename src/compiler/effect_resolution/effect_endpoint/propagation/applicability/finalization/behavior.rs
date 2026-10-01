@@ -955,7 +955,10 @@ fn control_coordinate(
                 let encoded = encode_semantic_object(materialized, object)?;
                 put_b_bytes(&mut context, &encoded)?;
             }
-            context.push(0x02);
+            context.push(match iterate.capture_kind {
+                crate::compiler::semantic_signature::IterateCaptureKind::SourceProduct => 2,
+                crate::compiler::semantic_signature::IterateCaptureKind::HiddenClosureEnvironment => 3,
+            });
         }
     }
     let mut bytes = Vec::new();

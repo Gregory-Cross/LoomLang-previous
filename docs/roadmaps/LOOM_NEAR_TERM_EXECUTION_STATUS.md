@@ -30,7 +30,7 @@ complete a gate.
 | Real large-source P admission - EI79 screens accepted; no schedule demonstrated to fit both routes | [EI79 acceptance](../audits/LOOM_EI79_VALIDATION_SCHEDULE_AND_RECURSIVE_ENTRY.md#source-review-acceptance-and-delivery-r1-2026-09-30) and the [September 30 decisions](LOOM_FOUNDATION_DECISIONS_2026-09-30.md#large-routes-selected-decision-procedure) preserve independent feeds and partial-prefix qualifications. The October 1 [complete A account](C:/Users/grego/.codex/reviews/2026-10-01-LR1A-COMPLETE-ACCOUNT/COMPLETE_ACCOUNT.md) rejects Schedule A: source canonical reads are at least 159,270,969 (chain) / 143,988,956 (cycle) against 134,217,728. B rejects the chain by 9,815,609; the cycle's 4,189,039 optimistic room leaves its fit UNKNOWN. The [typed-section TS1 design](C:/Users/grego/.codex/reviews/2026-10-01-LRL4-DESIGN-FEASIBILITY/DESIGN_AND_FEASIBILITY.md) needs at least 153,466,045 / 141,230,899, and the [specific C12 screen retaining one charged V4 regression comparison](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-B-C12-CAPACITY-SCREEN/C12_CAPACITY_SCREEN.md) at least 146,692,838 / 134,391,800 | No fitting schedule is known. On October 1 the owner selected LR-PATH Option A: one bounded representation/validation redesign (C2/C3/C4, then C12 as a real replacement for V4-derived authority, then the D/P feeds). The capacity successor requires an independently reviewed complete account before its Rust implementation; no other candidate search | The complete sixteen-counter/six-horizon account remains unclosed; computed components retain their values and missing operands remain UNKNOWN. These candidate-specific paper lower bounds are not native refusals or a rejection of C12 generally. No descriptor Rust, B12 credit, quota change or native capacity; both real routes and EI53 remain required before I3-E |
 | Production V4 root classification - EI76 and EI77 accepted | [EI76 acceptance](../audits/LOOM_EI76_V4_ROOT_PROVENANCE.md) and [EI77 further concurrence](../audits/LOOM_EI77_SOURCE_ARGUMENT_AUTHORITY_AND_INLINE_ACCOUNT.md#further-concurrence-and-diagnostic-continuation-2026-09-30) retain their exact subjects; production root-provenance code is unchanged | Corrected Delivery R1 is independently review-accepted; the separator verifier defect is closed. Preserve normal and long-TMP results, original archive and historical failed-verifier observation | No EI77 implementation or delivery hold remains. No identity redesign or phase advancement |
 | EI84 S4 accepted; EI80 forward_call capacity hold closed | [Bounded acceptance](../audits/LOOM_EI84_SOURCE_BINDING_V4.md) binds inventory a0f11012f33684531e7b3b06e12a3249ace566659aab3d2abfde89622e704cdc. Genuine forward_call has 85 records per side, 24 endpoints, fifteen equal channels and zero gaps. Preserve 216 passes, one ignored and one upstream nonpass | [Native make_adder diagnosis](../audits/LOOM_MAKE_ADDER_PREPARE_DIAGNOSTIC_2026-10-01.md) identifies a canonical-byte refusal at D's V4-correspondence root mint: 134,109,764 already charged, 1,172,429 requested, cap 134,217,728. Carry the complete remaining cost into the capacity/B12 account; the original assertion remains a nonpass | No fresh whole-EI80 acceptance, unrestricted I3-D/capacity completion, UL bypass or I3-E. EI53, both large routes and the borrowed-record execution gap remain separate |
-| B12 production independence - N1 and bounded C2 implemented; weighting and independence remain open | [C2 generated-form completeness](../audits/LOOM_C2_GENERATED_FORM_COMPLETENESS_2026-10-01.md) passes 118 targeted native tests. The separate source census closes the coordinated generated-Let/application deletion gap, checks nested layers and source closure classification, and enters exact-source evidence without changing behavior-fed identities. The genuine forward_call comparison still agrees on all fifteen channels. Predecessor N1 evidence and its admission brackets remain historical; C2 prices additional seal, root-map and classification work | Next: reviewed C3 origin weighting (c′/K′ with path-distinct local origins), then the per-owner use census required before retiring V4 count checks. Keep the C2 evidence-scope omissions and R5 resource profile explicit; raw transported FM-S-1 remains distinct from textual mixed-call and C8 conformance evidence | No global reservation-sufficiency proof, completed C2 conformance/capacity, B12 independence, current-ledger saving or cutover. Both real large routes, make_adder and EI53 remain open. A owns source/build integration |
+| B12 production independence - N1 and bounded C2 implemented; weighting and independence remain open | [C2 generated-form completeness](../audits/LOOM_C2_GENERATED_FORM_COMPLETENESS_2026-10-01.md) passes 118 targeted native tests. The separate source census closes the coordinated generated-Let/application deletion gap, checks nested layers and source closure classification, and enters exact-source evidence without changing behavior-fed identities. The genuine forward_call comparison still agrees on all fifteen channels. Predecessor N1 evidence and its admission brackets remain historical; C2 prices additional seal, root-map and classification work | Next: C3 R1/R2 origin weighting with B’s reviewed search/lifetime corrections (c′/K′ with path-distinct local origins), then the per-owner use census required before retiring V4 count checks. Keep the C2 evidence-scope omissions and R5 resource profile explicit; raw transported FM-S-1 remains distinct from textual mixed-call and C8 conformance evidence | No global reservation-sufficiency proof, completed C2 conformance/capacity, B12 independence, current-ledger saving or cutover. Both real large routes, make_adder and EI53 remain open. A owns source/build integration |
 | Bounded verification portfolio | The [accepted accounting correction](../audits/LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md) uses its documented task-specific targeted profile. Native results are supplied execution evidence; the reviewer independently checked the archive/source/deltas/command bindings and reran seven Python controls in normal/-O/-OO modes | Retain corrected-source receipts and P readiness; historical EI58 full matrices do not verify later postimages. No further review cycle is required by the closed findings | Omitted full suites remain omitted. Legacy manifest exit 1, HEAD-whitespace exit 2 and failed opt0 stack probe remain nonpasses. No new Kani/Verus, physical-performance or large-route completion claim |
 
 The September 29 Codex/Claude split keeps Codex as the active repository writer.
@@ -76,12 +76,24 @@ in an un-routed addendum. The fresh route check passes **41/41**, and `i2pa-r1`
 context is `PASSED`. No route, verifier or lane pin changed. This verifies the
 routed records, not full W0-B installation or compiler conformance.
 
-One local checkpoint is proposed for C2 and the reviewed documentation, including
-S-1. Preparation only is authorized; the exact external path/hash list requires
-owner approval before commit. No push, tag or freeze. A next settles F-PRE's
-bounded scope from Claude B's design and C's independent review, then implements
-with targeted tests and patch/conformance reviews. C3 waits for B's delta
-re-review; C2's CF3/CF4/CF5 refinements remain separate follow-up controls.
+The owner approved and A completed the exact 52-path local C2/documentation
+checkpoint `14a9880`; no push, tag or freeze followed. The bounded
+[F-PRE implementation](../audits/LOOM_F_PRE_UNARY_ITERATE_2026-10-01.md#bounded-implementation-evidence-october-1)
+now passes 83 targeted tests: plain countdown and A0 recursion reach the existing
+UsageLinearity stop. Codex C's final source/native/documentary checks found no
+remaining patch blocker, and Claude B's design-conformance review conforms at the
+bounded scope. Private countdown comparison remains NOT_REACHED at C's
+B-reconstruction budget; nested-source and source-only preservation/kind-separation
+limits stay explicit. The owner selected local checkpoint preparation after this
+conformance review, with exact paths and owner approval before commit. C3 starts
+only after that checkpoint; no commit or push is authorized by preparation.
+
+C3 R2's substantive corrections passed B's delta review. A adopted the explicit
+seed lower-bound loop/end guard, M_reached lookup wording and post-reverse in-place
+array conversion in the [integration receipt](C:/Users/grego/.codex/reviews/2026-10-01-F-PRE-IMPLEMENTATION/C3_R2_RECEIPT.md).
+Q1-Q6 are not selected by that receipt, no V4 check retires, and no capacity fit is
+claimed. C3 implementation follows this bounded F-PRE checkpoint; C2's
+CF3/CF4/CF5 refinements remain separate follow-up controls.
 
 ### Advance specification: the next implementation increments
 
@@ -126,13 +138,14 @@ not a measured ceiling. The bounded C2 repair below supersedes O1 and these exac
 B's UL-A1 accounting/refusal supplement remains a proposal, with no implemented
 permission.
 
-[F-PRE](../audits/LOOM_F_PRE_UNARY_ITERATE_2026-10-01.md) is now a confirmed
-pre-existing Foundation-path defect: plain unary tail-recursive countdown, with
-no match, refuses at production EffectAudit/CallableResolution with
-IterateCaptureStateMismatch. Its nonrecursive counterpart reaches retained
-UsageLinearity. Track a bounded environment-bearing Iterate authority repair;
-do not narrow the selected preview or extrapolate to every recursive function.
-This does not reopen A0 or turn its diagnostic pass into recursion completion.
+[F-PRE](../audits/LOOM_F_PRE_UNARY_ITERATE_2026-10-01.md) has a bounded repair:
+the original plain countdown and A0 recursive subject now pass production
+EffectAudit and reach retained UsageLinearity. Hidden-environment authority remains
+separate from source-visible signatures. Private countdown stops later in C's
+B-reconstruction window, so its common-row comparison remains NOT_REACHED.
+FP3/FP4 nested-source limits and broader recursion coverage remain explicit.
+Bounded design conformance is recorded; the preview is not narrowed and A0
+acceptance is not reopened.
 
 C's producer-audit corrections are incorporated into the bounded C2 implementation:
 zero-arity lambdas remain in the census, layer ordinals follow application order,

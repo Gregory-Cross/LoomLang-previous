@@ -15,14 +15,14 @@ use crate::pcg::source_identity::{
 };
 use paired_inputs::{ClaimRequest, OperationalProfile, PreparationObservation};
 
-struct TextualCase {
+struct TextualCase<'a> {
     name: &'static str,
-    path: &'static str,
+    path: &'a str,
     text: &'static str,
     sha256: &'static str,
 }
 
-const TEXTUAL: [TextualCase; 2] = [
+const TEXTUAL: [TextualCase<'static>; 2] = [
     TextualCase {
         name: "textual_source_scalar",
         path: "tools/tests/semantic_boundary/textual_source_scalar.loom",
@@ -303,7 +303,7 @@ fn ei77_recursive_texts_preserve_exact_entry_dispositions_and_custody() {
 }
 
 fn typed_text(
-    case: &TextualCase,
+    case: &TextualCase<'_>,
 ) -> std::result::Result<SemanticallyTypedMonoCatProgram, RouteError> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(case.path);
     let check_bytes = || -> std::result::Result<(), RouteError> {
@@ -356,6 +356,15 @@ fn check_typed_join(
     assert_eq!(a.source_identity_context, b.source_identity_context);
     assert_eq!(a.exports, b.exports);
     assert_eq!(a.entry_point, b.entry_point);
+    assert_eq!(
+        a.iterate_semantic_authorities.default_value(),
+        b.iterate_semantic_authorities.default_value()
+    );
+    assert!(
+        a.iterate_semantic_authorities
+            .iter()
+            .eq(b.iterate_semantic_authorities.iter())
+    );
     assert!(a.graph.nodes.iter().eq(b.graph.nodes.iter()));
     assert!(
         a.node_semantic_signatures
@@ -845,3 +854,7 @@ pub(super) fn i3d69_forward_call_pair_for_test()
 #[cfg(test)]
 #[path = "ei80_source_entry_tests.rs"]
 mod ei80;
+
+#[cfg(test)]
+#[path = "fpre_route_tests.rs"]
+mod fpre_route_tests;

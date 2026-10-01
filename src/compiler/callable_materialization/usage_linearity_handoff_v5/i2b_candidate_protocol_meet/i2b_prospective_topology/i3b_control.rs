@@ -1,6 +1,7 @@
 //! Checked owner/path controls, built within A/C, not after its return.
 use super::*;
 use crate::compiler::effect_preparation::effect_control as shared;
+use crate::compiler::semantic_signature::{IterateCaptureKind, IterateSemanticAuthorityV1};
 use crate::pcg::callable_signature::SemanticObject;
 use crate::pcg::ids::SemanticObjectId;
 pub(super) use shared::ResolvedControlKind as Kind;
@@ -24,6 +25,7 @@ pub(super) enum Equation {
     Iterate {
         step: usize,
         capture_count: u16,
+        capture_kind: IterateCaptureKind,
         components: Owned<SemanticObjectId>,
         result: SemanticObjectId,
         state: SemanticObjectId,
@@ -104,6 +106,7 @@ pub(super) fn equal(s: &Scope, a: &Option<Equation>, b: &Option<Equation>) -> Re
             Some(Equation::Iterate {
                 step: a,
                 capture_count: c,
+                capture_kind: ka,
                 components: e,
                 result: g,
                 state: i,
@@ -111,6 +114,7 @@ pub(super) fn equal(s: &Scope, a: &Option<Equation>, b: &Option<Equation>) -> Re
             Some(Equation::Iterate {
                 step: b,
                 capture_count: d,
+                capture_kind: kb,
                 components: f,
                 result: h,
                 state: j,
@@ -123,7 +127,7 @@ pub(super) fn equal(s: &Scope, a: &Option<Equation>, b: &Option<Equation>) -> Re
                     .and_then(|n| n.checked_mul(size_of::<SemanticObjectId>()))
                     .ok_or(Error::Overflow)?,
             )?;
-            a == b && c == d && e.as_ref() == f.as_ref() && g == h && i == j
+            a == b && c == d && ka == kb && e.as_ref() == f.as_ref() && g == h && i == j
         }
         _ => false,
     };
@@ -162,6 +166,29 @@ pub(super) fn coordinate(
     out.u8(tag)
 }
 
+/// Appends the checked hidden record's positional prefix through this Scope.
+/// The caller retains authority selection/owner/step checks; this loop validates
+/// each referenced object and precharges its read and owned storage.
+pub(super) fn append_hidden_prefix(
+    s: &Scope,
+    module: &crate::pcg::module::MonoCatModule,
+    record: &IterateSemanticAuthorityV1,
+    components: &mut Owned<SemanticObjectId>,
+    meter: &mut Meter,
+) -> Result<()> {
+    for id in record.capture_prefix() {
+        read::<SemanticObjectId>(s)?;
+        s.charge(LOOKUP, 1)?;
+        read::<SemanticObject>(s)?;
+        if module.callable_signatures.objects.get(*id).is_none() {
+            return Err(Error::Malformed("EA-3D hidden prefix"));
+        }
+        meter.charge(Resource::IterateSemanticComponents, 1)?;
+        components.push(*id)?;
+    }
+    Ok(())
+}
+
 pub(super) fn build(
     s: &Scope,
     ea2: &StageResult,
@@ -179,156 +206,244 @@ pub(super) fn build(
     if input.node != row.node || input.plan.kind != row.kind {
         return Err(Error::Malformed("EA-3D exact input"));
     }
-    let equation = match kind {
-        Kind::OptionMap | Kind::VectorMap => {
-            if !matches!(
-                input.binding,
-                Binding::Call {
-                    authority: CallAuthority::ProtocolUse(_),
-                    ..
-                }
-            ) || !row.children.is_empty()
-            {
-                return Err(Error::Malformed("EA-3D callback binding"));
-            }
-            meter.charge(Resource::CallbackBindings, 1)?;
-            if kind == Kind::OptionMap {
-                meter.charge(Resource::OptionEquations, 1)?;
-                Equation::Option {
-                    binding: BindingScope::PerDynamicTraversalEntry,
-                    some_invocations: projection::OPTION_SOME_INVOCATIONS,
-                }
-            } else {
-                // EA-2 independently reconstructed this exact intrinsic from
-                // EA-1 and the primitive. The projection consumes it once.
-                meter.charge(Resource::VectorEquations, 1)?;
-                meter.charge(Resource::IntrinsicAtomValidation, 3)?;
-                meter.charge(Resource::FiniteRecurrenceReferences, 2)?;
-                meter.charge(Resource::CallbackOutcomeEdges, 3)?;
-                Equation::Vector {
-                    binding: BindingScope::PerDynamicTraversalEntry,
-                    rule: projection::VECTOR,
-                }
-            }
-        }
-        Kind::Iterate => {
-            meter.charge(Resource::IterateEquations, 1)?;
-            meter.charge(Resource::IterateRecurrenceReferences, 2)?;
-            let plan::Kind::Iterate {
-                step,
-                capture_components,
-            } = row.kind
-            else {
-                unreachable!()
-            };
-            let [link] = row.children.as_ref() else {
-                return Err(Error::Malformed("EA-3D iteration child"));
-            };
-            let child = &def.records[link.record];
-            if child.node != step || !matches!(input.binding, Binding::Iteration { .. }) {
-                return Err(Error::Malformed("EA-3D iteration binding"));
-            }
-            let module = ea2.preparation.inputs.predecessor.candidate.source.module();
-            s.charge(LOOKUP, 2)?;
-            s.charge(
-                READ,
-                2 * size_of::<crate::pcg::callable_signature::SemanticMorphismSignature>(),
-            )?;
-            let outer = module
-                .node_semantic_signatures
-                .get(row.node)
-                .and_then(Option::as_ref)
-                .ok_or(Error::Malformed("EA-3D iterate signature"))?;
-            let inner = module
-                .node_semantic_signatures
-                .get(step)
-                .and_then(Option::as_ref)
-                .ok_or(Error::Malformed("EA-3D step signature"))?;
-            if outer.source != inner.source {
-                return Err(Error::Malformed("EA-3D invariant captures"));
-            }
-            let mut components = Owned::new(s);
-            let mut stack = Owned::new(s);
-            let mut active = Owned::new(s);
-            meter.charge(Resource::IterateReconstructionWork, 1)?;
-            stack.push((outer.source, false))?;
-            while let Some((id, leave)) = stack.pop()? {
-                if leave {
-                    if active.pop()? != Some(id) {
-                        return Err(Error::Malformed("EA-3D semantic stack"));
+    let equation =
+        match kind {
+            Kind::OptionMap | Kind::VectorMap => {
+                if !matches!(
+                    input.binding,
+                    Binding::Call {
+                        authority: CallAuthority::ProtocolUse(_),
+                        ..
                     }
-                    continue;
+                ) || !row.children.is_empty()
+                {
+                    return Err(Error::Malformed("EA-3D callback binding"));
                 }
+                meter.charge(Resource::CallbackBindings, 1)?;
+                if kind == Kind::OptionMap {
+                    meter.charge(Resource::OptionEquations, 1)?;
+                    Equation::Option {
+                        binding: BindingScope::PerDynamicTraversalEntry,
+                        some_invocations: projection::OPTION_SOME_INVOCATIONS,
+                    }
+                } else {
+                    // EA-2 independently reconstructed this exact intrinsic from
+                    // EA-1 and the primitive. The projection consumes it once.
+                    meter.charge(Resource::VectorEquations, 1)?;
+                    meter.charge(Resource::IntrinsicAtomValidation, 3)?;
+                    meter.charge(Resource::FiniteRecurrenceReferences, 2)?;
+                    meter.charge(Resource::CallbackOutcomeEdges, 3)?;
+                    Equation::Vector {
+                        binding: BindingScope::PerDynamicTraversalEntry,
+                        rule: projection::VECTOR,
+                    }
+                }
+            }
+            Kind::Iterate => {
+                meter.charge(Resource::IterateEquations, 1)?;
+                meter.charge(Resource::IterateRecurrenceReferences, 2)?;
+                let plan::Kind::Iterate {
+                    step,
+                    capture_components,
+                } = row.kind
+                else {
+                    unreachable!()
+                };
+                let [link] = row.children.as_ref() else {
+                    return Err(Error::Malformed("EA-3D iteration child"));
+                };
+                let child = &def.records[link.record];
+                if child.node != step || !matches!(input.binding, Binding::Iteration { .. }) {
+                    return Err(Error::Malformed("EA-3D iteration binding"));
+                }
+                let module = ea2.preparation.inputs.predecessor.candidate.source.module();
+                // Both visible slots and the hidden slot are read before selection.
+                s.charge(LOOKUP, 3)?;
+                s.charge(READ,
+                2 * size_of::<Option<crate::pcg::callable_signature::SemanticMorphismSignature>>()
+                + size_of::<Option<IterateSemanticAuthorityV1>>())?;
+                let outer = module
+                    .node_semantic_signatures
+                    .get(row.node)
+                    .and_then(Option::as_ref);
+                let inner = module
+                    .node_semantic_signatures
+                    .get(step)
+                    .and_then(Option::as_ref);
+                let hidden = module
+                    .iterate_semantic_authorities
+                    .get(row.node)
+                    .and_then(Option::as_ref);
+                let mut components = Owned::new(s);
+                let (capture_kind, flattened_root, result, visible_sum, hidden_outputs) =
+                    match (outer, inner, hidden) {
+                        (Some(outer), Some(inner), None) => {
+                            s.charge(COMPARE, 2 * size_of::<SemanticObjectId>())?;
+                            if outer.source != inner.source {
+                                return Err(Error::Malformed("EA-3D invariant captures"));
+                            }
+                            (
+                                IterateCaptureKind::SourceProduct,
+                                outer.source,
+                                outer.target,
+                                Some(inner.target),
+                                None,
+                            )
+                        }
+                        (None, None, Some(record)) => {
+                            s.charge(LOOKUP, 1)?;
+                            read::<crate::pcg::module::MonoCatDefinition>(s)?;
+                            let owner = module
+                                .definitions
+                                .get(record.owner())
+                                .ok_or(Error::Malformed("EA-3D hidden owner"))?;
+                            s.charge(
+                                COMPARE,
+                                2 * (size_of::<IterateCaptureKind>()
+                                    + size_of::<crate::pcg::module::DefinitionKind>()
+                                    + size_of::<DefId>()
+                                    + 3 * size_of::<MonoCatId>()
+                                    + size_of::<u16>()
+                                    + size_of::<usize>()
+                                    + 2 * size_of::<SemanticObjectId>()),
+                            )?;
+                            if record.kind() != IterateCaptureKind::HiddenClosureEnvironment
+                                || record.owner() != def.definition
+                                || owner.kind != crate::pcg::module::DefinitionKind::Closure
+                                || owner.root != row.node
+                                || record.iterate() != row.node
+                                || record.step() != step
+                                || capture_components != 1
+                                || record.capture_prefix().len() != usize::from(capture_components)
+                                || record.step_exit() != record.result()
+                                || record.step_continue() != record.state()
+                            {
+                                return Err(Error::Malformed("EA-3D hidden association"));
+                            }
+                            s.charge(LOOKUP, 1)?;
+                            read::<SemanticObject>(s)?;
+                            if module
+                                .callable_signatures
+                                .objects
+                                .get(record.result())
+                                .is_none()
+                            {
+                                return Err(Error::Malformed("EA-3D hidden result"));
+                            }
+                            append_hidden_prefix(s, module, record, &mut components, meter)?;
+                            (
+                                record.kind(),
+                                record.state(),
+                                record.result(),
+                                None,
+                                Some((record.step_exit(), record.step_continue())),
+                            )
+                        }
+                        _ => return Err(Error::Malformed("EA-3D iterate authority selection")),
+                    };
+                let mut stack = Owned::new(s);
+                let mut active = Owned::new(s);
+                meter.charge(Resource::IterateReconstructionWork, 1)?;
+                stack.push((flattened_root, false))?;
+                while let Some((id, leave)) = stack.pop()? {
+                    if leave {
+                        if active.pop()? != Some(id) {
+                            return Err(Error::Malformed("EA-3D semantic stack"));
+                        }
+                        continue;
+                    }
+                    s.charge(LOOKUP, 1)?;
+                    read::<SemanticObject>(s)?;
+                    match module
+                        .callable_signatures
+                        .objects
+                        .get(id)
+                        .ok_or(Error::Malformed("EA-3D semantic object"))?
+                    {
+                        SemanticObject::Unit => (),
+                        SemanticObject::Product(fields) => {
+                            s.charge(
+                                COMPARE,
+                                active
+                                    .len()
+                                    .checked_mul(2 * size_of::<SemanticObjectId>())
+                                    .ok_or(Error::Overflow)?,
+                            )?;
+                            if active.contains(&id) {
+                                return Err(Error::Malformed("EA-3D cyclic product"));
+                            }
+                            meter.charge(
+                                Resource::IterateReconstructionWork,
+                                fields.len().checked_add(1).ok_or(Error::Overflow)?,
+                            )?;
+                            active.push(id)?;
+                            stack.push((id, true))?;
+                            for field in fields.iter().rev() {
+                                read::<SemanticObjectId>(s)?;
+                                stack.push((*field, false))?;
+                            }
+                        }
+                        _ => {
+                            meter.charge(Resource::IterateSemanticComponents, 1)?;
+                            components.push(id)?;
+                        }
+                    }
+                }
+                let n = usize::from(capture_components);
+                if components.len() <= n {
+                    return Err(Error::Malformed("EA-3D empty state"));
+                }
+                // Keep SourceProduct's prior flatten/empty-state refusal before
+                // its sum validation; the hidden record already proved its arms.
+                let (exit, again) = match (visible_sum, hidden_outputs) {
+                    (Some(sum), None) => {
+                        s.charge(LOOKUP, 1)?;
+                        read::<SemanticObject>(s)?;
+                        s.charge(READ, 2 * size_of::<SemanticObjectId>())?;
+                        shared::semantic_sum_pair(module, sum)
+                            .map_err(|_| Error::Malformed("EA-3D step sum"))?
+                    }
+                    (None, Some(pair)) => pair,
+                    _ => return Err(Error::Malformed("EA-3D step authority selection")),
+                };
                 s.charge(LOOKUP, 1)?;
                 read::<SemanticObject>(s)?;
-                match module
-                    .callable_signatures
-                    .objects
-                    .get(id)
-                    .ok_or(Error::Malformed("EA-3D semantic object"))?
+                // semantic_state_matches reads the complete product field slice.
+                s.charge(
+                    READ,
+                    components
+                        .len()
+                        .checked_sub(n)
+                        .and_then(|len| len.checked_mul(size_of::<SemanticObjectId>()))
+                        .ok_or(Error::Overflow)?,
+                )?;
+                s.charge(
+                    COMPARE,
+                    // Exit/result plus the complete evolving-state operands.
+                    // Capture-prefix length is not credit for these comparisons.
+                    components
+                        .len()
+                        .checked_sub(n)
+                        .and_then(|len| len.checked_add(1))
+                        .and_then(|len| len.checked_mul(2 * size_of::<SemanticObjectId>()))
+                        .ok_or(Error::Overflow)?,
+                )?;
+                if exit != result
+                    || !shared::semantic_state_matches(module, again, &components[n..])
+                        .map_err(|_| Error::Malformed("EA-3D state relationship"))?
                 {
-                    SemanticObject::Unit => (),
-                    SemanticObject::Product(fields) => {
-                        s.charge(
-                            COMPARE,
-                            active
-                                .len()
-                                .checked_mul(2 * size_of::<SemanticObjectId>())
-                                .ok_or(Error::Overflow)?,
-                        )?;
-                        if active.contains(&id) {
-                            return Err(Error::Malformed("EA-3D cyclic product"));
-                        }
-                        meter.charge(
-                            Resource::IterateReconstructionWork,
-                            fields.len().checked_add(1).ok_or(Error::Overflow)?,
-                        )?;
-                        active.push(id)?;
-                        stack.push((id, true))?;
-                        for field in fields.iter().rev() {
-                            read::<SemanticObjectId>(s)?;
-                            stack.push((*field, false))?;
-                        }
-                    }
-                    _ => {
-                        meter.charge(Resource::IterateSemanticComponents, 1)?;
-                        components.push(id)?;
-                    }
+                    return Err(Error::Malformed("EA-3D exit/state relationship"));
+                }
+                Equation::Iterate {
+                    step: link.record,
+                    capture_count: capture_components,
+                    capture_kind,
+                    components,
+                    result: exit,
+                    state: again,
                 }
             }
-            let n = usize::from(capture_components);
-            if components.len() <= n {
-                return Err(Error::Malformed("EA-3D empty state"));
-            }
-            s.charge(LOOKUP, 2)?;
-            s.charge(
-                READ,
-                2 * size_of::<SemanticObject>() + 2 * size_of::<SemanticObjectId>(),
-            )?;
-            let (left, right) = shared::semantic_sum_pair(module, inner.target)
-                .map_err(|_| Error::Malformed("EA-3D step sum"))?;
-            s.charge(
-                COMPARE,
-                components
-                    .len()
-                    .checked_mul(2 * size_of::<SemanticObjectId>())
-                    .ok_or(Error::Overflow)?,
-            )?;
-            if left != outer.target
-                || !shared::semantic_state_matches(module, right, &components[n..])
-                    .map_err(|_| Error::Malformed("EA-3D state relationship"))?
-            {
-                return Err(Error::Malformed("EA-3D exit/state relationship"));
-            }
-            Equation::Iterate {
-                step: link.record,
-                capture_count: capture_components,
-                components,
-                result: left,
-                state: right,
-            }
-        }
-    };
+        };
     Ok(Some(equation))
 }
 
@@ -367,6 +482,7 @@ pub(super) fn encode(
         Equation::Iterate {
             step,
             capture_count,
+            capture_kind,
             ..
         } => {
             out.u16(*capture_count)?;
@@ -376,8 +492,14 @@ pub(super) fn encode(
                 read::<u16>(s)?;
                 out.u16(*edge)?;
             }
-            out.u8(0)?;
-            out.u8(1)?; // left exits, right carries state back
+            // Combined Iterate discriminator: [0,1] is legacy SourceProduct;
+            // [1,1] is HiddenClosureEnvironment. Both retain checked left exit
+            // and right continuation; this does not reinterpret the branch rule.
+            out.u8(match capture_kind {
+                IterateCaptureKind::SourceProduct => 0,
+                IterateCaptureKind::HiddenClosureEnvironment => 1,
+            })?;
+            out.u8(1)?;
         }
     }
     Ok(())
