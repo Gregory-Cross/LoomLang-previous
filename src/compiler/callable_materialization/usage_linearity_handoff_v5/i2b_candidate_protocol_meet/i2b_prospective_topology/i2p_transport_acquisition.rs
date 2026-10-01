@@ -5,6 +5,14 @@ use crate::pcg::mono_cat_node::MonoCatNode;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Extents {
     pub selected: bool,
+    pub definitions: usize,
+    pub source_authority: bool,
+    pub origin_slots: usize,
+    pub origins: usize,
+    pub census_lets: usize,
+    pub census_lambdas: usize,
+    pub census_lambda_layers: usize,
+    pub layers: usize,
     pub graph_nodes: usize,
     pub occurrences: usize,
     pub child_edges: usize,
@@ -109,13 +117,60 @@ pub(super) fn query(
             || !module.source_entry_references.is_empty()
             || !module.source_applications.is_empty()
             || !module.generated_let_bindings.is_empty()
-            || !module.source_tail_transfers.is_empty(),
+            || !module.source_tail_transfers.is_empty()
+            || !module.nested_closure_layers.is_empty(),
+        definitions: module.definitions.len(),
+        source_authority: module.has_source_declaration_authority(),
+        layers: module.nested_closure_layers.len(),
         graph_nodes: module.graph.nodes.len(),
         roots: module.source_root_binders.len(),
         references: module.source_entry_references.len(),
         bindings: module.generated_let_bindings.len(),
         ..Extents::default()
     };
+    // Inspect every populated origin, including orphan slots and all-zero
+    // censuses. The checker owns rejection; acquisition must not omit them.
+    let mut origins = module.source_definition_origins.iter();
+    while let Some((_, slot)) = if reverse {
+        origins.next_back()
+    } else {
+        origins.next()
+    } {
+        visit(observer, 1)?;
+        operation(observer, 4)?;
+        out.origin_slots = add(out.origin_slots, 1)?;
+        let Some(origin) = slot.as_ref() else {
+            continue;
+        };
+        operation(observer, 16)?;
+        let census = origin.bound().generated_form_census();
+        out.origins = add(out.origins, 1)?;
+        out.census_lets = add(out.census_lets, census.let_count())?;
+        out.census_lambdas = add(out.census_lambdas, census.lambda_parameters().len())?;
+        let mut parameters = census.lambda_parameters().iter();
+        while let Some(arity) = if reverse {
+            parameters.next_back()
+        } else {
+            parameters.next()
+        } {
+            visit(observer, 1)?;
+            operation(observer, 4)?;
+            out.census_lambda_layers = add(out.census_lambda_layers, usize::from(*arity))?;
+        }
+    }
+    out.selected |= out.census_lets != 0 || out.census_lambdas != 0;
+    if out.source_authority {
+        let mut definitions = module.definitions.values();
+        while let Some(definition) = if reverse {
+            definitions.next_back()
+        } else {
+            definitions.next()
+        } {
+            visit(observer, 1)?;
+            operation(observer, 2)?;
+            out.selected |= definition.kind == crate::pcg::module::DefinitionKind::Closure;
+        }
+    }
     if !out.selected {
         return Ok(out);
     }
@@ -230,3 +285,161 @@ pub(super) fn query(
 #[cfg(test)]
 #[path = "i2p_transport_acquisition_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod c2_tests {
+    use super::*;
+    use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+    use crate::pcg::ids::DefId;
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+    use crate::pcg::source_identity::{
+        BoundRootDeclarationAuthorityV1, SourceCompilationIdentityContextV1,
+        SourceExecutableDefinitionOriginV1, SourceRootDeclarationOriginV1,
+    };
+    use cranelift_entity::EntityRef;
+
+    fn source(lets: usize, lambdas: &[u16]) -> MonoCatModule {
+        let mut module = MonoCatModule::new(MonoCatGraph::new());
+        let root = module
+            .graph
+            .add_node(MonoCatNode::CatUnit, SourceAnchor::Synthetic);
+        let owner = module.definitions.push(MonoCatDefinition {
+            name: "c2-census-only".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 0,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        let context = SourceCompilationIdentityContextV1::new(
+            vec!["C2".into()],
+            vec!["reader".into()],
+            vec![],
+        )
+        .unwrap();
+        let source = SourceRootDeclarationOriginV1::named_root(
+            &context,
+            context.entry_unit().clone(),
+            "inactive".into(),
+        )
+        .unwrap();
+        let bound = BoundRootDeclarationAuthorityV1::bind_with_generated_forms(
+            &context, source, 0, lets, lambdas,
+        )
+        .unwrap();
+        module.source_definition_origins[owner] =
+            Some(SourceExecutableDefinitionOriginV1::monomorphic(bound).unwrap());
+        module.source_identity_context = Some(context);
+        module
+    }
+
+    #[test]
+    fn c2_transport_census_reads_zero_arity_and_inactive_origins_in_both_orders() {
+        for (lets, lambdas, selected, layers) in [
+            (0, vec![], false, 0),
+            (1, vec![], true, 0),
+            (0, vec![0], true, 0),
+            (2, vec![2, 0, 3], true, 5),
+        ] {
+            let module = source(lets, &lambdas);
+            let observer = AuthorityObservationV1::disabled();
+            let forward = query(
+                &module,
+                false,
+                0,
+                Allowance {
+                    scratch_bytes: 1024,
+                },
+                &observer,
+            )
+            .unwrap();
+            let reverse = query(
+                &module,
+                true,
+                0,
+                Allowance {
+                    scratch_bytes: 1024,
+                },
+                &observer,
+            )
+            .unwrap();
+            assert_eq!(forward, reverse);
+            assert_eq!(forward.selected, selected);
+            assert_eq!(
+                (forward.origins, forward.origin_slots, forward.definitions),
+                (1, 1, 1)
+            );
+            assert_eq!(forward.census_lets, lets);
+            assert_eq!(forward.census_lambdas, lambdas.len());
+            assert_eq!(forward.census_lambda_layers, layers);
+            assert_eq!(forward.occurrences, usize::from(selected));
+        }
+    }
+
+    #[test]
+    fn c2_transport_census_counts_orphan_origin_slots_without_admitting_them() {
+        let mut module = source(1, &[0, 2]);
+        let origin = module.source_definition_origins[DefId::new(0)].clone();
+        module.source_definition_origins[DefId::new(3)] = origin;
+        module.source_identity_context = None;
+        let observer = AuthorityObservationV1::disabled();
+        let forward = query(
+            &module,
+            false,
+            0,
+            Allowance {
+                scratch_bytes: 1024,
+            },
+            &observer,
+        )
+        .unwrap();
+        let reverse = query(
+            &module,
+            true,
+            0,
+            Allowance {
+                scratch_bytes: 1024,
+            },
+            &observer,
+        )
+        .unwrap();
+        assert_eq!(forward, reverse);
+        assert!(!forward.source_authority);
+        assert_eq!((forward.origin_slots, forward.origins), (4, 2));
+        assert_eq!(
+            (
+                forward.census_lets,
+                forward.census_lambdas,
+                forward.census_lambda_layers
+            ),
+            (2, 4, 4)
+        );
+        // This is a raw reader test. G0 must separately reject missing context
+        // and the origin without a corresponding executable definition.
+    }
+
+    #[test]
+    fn c2_transport_closure_selection_requires_source_authority() {
+        let mut module = source(0, &[]);
+        module.definitions[DefId::new(0)].kind = DefinitionKind::Closure;
+        let observer = AuthorityObservationV1::disabled();
+        assert!(
+            query(
+                &module,
+                false,
+                0,
+                Allowance {
+                    scratch_bytes: 1024
+                },
+                &observer
+            )
+            .unwrap()
+            .selected
+        );
+        module.source_identity_context = None;
+        let raw = query(&module, false, 0, Allowance { scratch_bytes: 0 }, &observer).unwrap();
+        assert!(!raw.selected);
+        assert_eq!(raw.origins, 1); // Presence is still counted for G0's refusal.
+        assert_eq!(raw.occurrences, 0);
+    }
+}

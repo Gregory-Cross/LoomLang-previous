@@ -1,4 +1,5 @@
-//! Independent source-derived byte/order account for the six association families.
+//! Independent byte/order account for raw V1's six association families and
+//! source-authority V2's seven families, including nested closure layers.
 //! Does not call the projection writer or consume stored X. Complete borrowed
 //! identities and structural coordinates are matched bijectively to the fresh
 //! independent projection. Census work has its own precharged account.
@@ -13,6 +14,7 @@ use crate::pcg::source_entry::SourceEntryRealizationV1;
 use std::collections::BTreeMap;
 
 const EXPECTED_HEADER: &[u8] = b"LOOM\0SOURCE_ENTRY_TRANSPORT_PROJECTION\0V1";
+const C2_EXPECTED_HEADER: &[u8] = b"LOOM\0SOURCE_ENTRY_TRANSPORT_PROJECTION\0V2";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CensusWork {
@@ -330,9 +332,17 @@ impl<'a> Row<'a> {
         let word = u64::try_from(value).map_err(|_| EncodingAccountError::Overflow)?;
         self.push(Contents::Scalar(word), 8, m)
     }
-    fn small(&mut self, value: u16, width: usize, m: &mut Meter<'_, '_>) -> Result<()> {
+    fn small(&mut self, value: u32, width: usize, m: &mut Meter<'_, '_>) -> Result<()> {
         m.op(2)?;
-        check(width == 1 || width == 2, "census small integer width")?;
+        check(
+            match width {
+                1 => u8::try_from(value).is_ok(),
+                2 => u16::try_from(value).is_ok(),
+                4 => true,
+                _ => false,
+            },
+            "census small integer width",
+        )?;
         self.push(Contents::Scalar(u64::from(value)), width, m)
     }
     fn identity(&mut self, bytes: &'a [u8], m: &mut Meter<'_, '_>) -> Result<()> {
@@ -476,6 +486,11 @@ fn rows<'a>(
                 m.visit()?;
                 let mut row = Row::new(m)?;
                 row.owner(ix.root(b.source_owner, m)?, owners, m)?;
+                if module.has_source_declaration_authority()
+                    || !module.nested_closure_layers.is_empty()
+                {
+                    row.small(b.occurrence, 4, m)?;
+                }
                 for node in [b.value, b.construction, b.invocation] {
                     m.visit()?;
                     row.coordinate(node, ix, owners, m)?;
@@ -483,7 +498,7 @@ fn rows<'a>(
                 let relation = ix.construction(b.construction, None, m)?;
                 row.identity(relation.construction.canonical_bytes(), m)?;
                 row.owner(relation.helper, owners, m)?;
-                row.small(b.parameter_ordinal, 2, m)?;
+                row.small(u32::from(b.parameter_ordinal), 2, m)?;
                 row.number(b.uses.len(), m)?;
                 for node in &b.uses {
                     m.visit()?;
@@ -504,6 +519,28 @@ fn rows<'a>(
                     m.visit()?;
                     row.coordinate(*node, ix, owners, m)?;
                 }
+                retain!(row);
+            }
+        }
+        6 => {
+            for layer in &module.nested_closure_layers {
+                m.visit()?;
+                let mut row = Row::new(m)?;
+                row.owner(ix.root(layer.source_owner, m)?, owners, m)?;
+                row.small(layer.lambda_ordinal, 4, m)?;
+                row.small(u32::from(layer.layer_ordinal), 2, m)?;
+                row.small(
+                    match layer.realization {
+                        SourceEntryRealizationV1::CurriedStages => 1u32,
+                        SourceEntryRealizationV1::SaturatedUnaryIterate => 2u32,
+                    },
+                    1,
+                    m,
+                )?;
+                row.coordinate(layer.construction, ix, owners, m)?;
+                let relation = ix.construction(layer.construction, Some(layer.helper), m)?;
+                row.identity(relation.construction.canonical_bytes(), m)?;
+                row.owner(layer.helper, owners, m)?;
                 retain!(row);
             }
         }
@@ -557,12 +594,13 @@ pub(super) fn independently_count_encoding(
         occurrences: 0,
         path_copies: 0,
     };
-    m.op(6)?;
+    m.op(7)?;
     let selected = !module.source_entries.is_empty()
         || !module.source_entry_references.is_empty()
         || !module.source_applications.is_empty()
         || !module.generated_let_bindings.is_empty()
-        || !module.source_tail_transfers.is_empty();
+        || !module.source_tail_transfers.is_empty()
+        || !module.nested_closure_layers.is_empty();
     if !selected {
         check(
             fresh_independent_projection.is_none(),
@@ -575,12 +613,22 @@ pub(super) fn independently_count_encoding(
     ))?;
     let ix = source_index(module, relations, &mut m)?;
     let mut cursor = Cursor { rest: bytes };
-    cursor.literal(EXPECTED_HEADER, &mut m)?;
-    check(cursor.number(&mut m)? == 6, "independent section count")?;
+    let c2 = module.has_source_declaration_authority() || !module.nested_closure_layers.is_empty();
+    let header = if c2 {
+        C2_EXPECTED_HEADER
+    } else {
+        EXPECTED_HEADER
+    };
+    let sections = if c2 { 7usize } else { 6usize };
+    cursor.literal(header, &mut m)?;
+    check(
+        cursor.number(&mut m)? == sections,
+        "independent section count",
+    )?;
     let mut total_rows = 0;
     let mut total_width = 0;
     let mut result = EncodingCost::default();
-    for family in 0..6u8 {
+    for family in 0..sections as u8 {
         m.visit()?;
         let source_rows = rows(family, module, owners, &ix, &mut m)?;
         let n = source_rows.len();
@@ -643,8 +691,11 @@ pub(super) fn independently_count_encoding(
         cursor.rest.is_empty(),
         "trailing independent projection bytes",
     )?;
-    // H + u64 family count + 6*(u8 tag + u64 row count) + framing + rows.
-    let envelope = add(add(EXPECTED_HEADER.len(), 8 + 6 * 9)?, mul(8, total_rows)?)?;
+    // H + u64 family count + sections*(u8 tag + u64 row count) + framing + rows.
+    let envelope = add(
+        add(header.len(), add(8, mul(sections, 9)?)?)?,
+        mul(8, total_rows)?,
+    )?;
     let projection_len = add(envelope, total_width)?;
     check(
         bytes.len() == projection_len,

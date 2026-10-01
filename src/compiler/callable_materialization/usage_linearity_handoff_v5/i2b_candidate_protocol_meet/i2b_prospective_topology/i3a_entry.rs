@@ -182,18 +182,23 @@ pub(super) fn check(s: &Scope, c: &PrivateCallableMaterializedV5CandidateV1) -> 
         |out| {
             out.u32(schema)?;
             out.u32(5)?;
-            s.charge(LOOKUP, 1)?;
-            match c.exact_witness.source_transport.as_deref() {
-                None => {
-                    out.u8(1)?;
-                    out.framed(e.identity.canonical_bytes())
-                }
-                Some(transport) => {
-                    out.u8(2)?;
-                    out.framed(e.identity.canonical_bytes())?;
-                    out.framed(transport)
-                }
+            s.charge(LOOKUP, 2)?;
+            let transport = c.exact_witness.source_transport.as_deref();
+            let forms = c.exact_witness.generated_forms.as_deref();
+            out.u8(match (transport, forms) {
+                (None, None) => 1,
+                (Some(_), None) => 2,
+                (None, Some(_)) => 3,
+                (Some(_), Some(_)) => 4,
+            })?;
+            out.framed(e.identity.canonical_bytes())?;
+            if let Some(transport) = transport {
+                out.framed(transport)?;
             }
+            if let Some(forms) = forms {
+                out.framed(forms)?;
+            }
+            Ok(())
         },
     )?;
     let binding = &c.source_behavior_binding;

@@ -68,6 +68,8 @@ pub struct MonoCatModule {
     pub(crate) source_applications: Vec<crate::pcg::source_entry::SourceApplicationV1<MonoCatId>>,
     pub(crate) generated_let_bindings:
         Vec<crate::pcg::source_entry::GeneratedLetBindingV1<MonoCatId>>,
+    pub(crate) nested_closure_layers:
+        Vec<crate::pcg::source_entry::NestedClosureLayerV1<MonoCatId, DefId>>,
     pub(crate) source_tail_transfers:
         Vec<crate::pcg::source_entry::SourceTailTransferV1<MonoCatId>>,
 
@@ -113,6 +115,7 @@ impl MonoCatModule {
             source_entry_references: BTreeMap::new(),
             source_applications: Vec::new(),
             generated_let_bindings: Vec::new(),
+            nested_closure_layers: Vec::new(),
             source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),

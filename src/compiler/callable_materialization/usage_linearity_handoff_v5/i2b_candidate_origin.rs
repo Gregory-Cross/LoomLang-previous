@@ -17,6 +17,10 @@ mod owner_range_tests;
 #[path = "i2b_candidate_origin_transport_lookup_tests.rs"]
 mod transport_lookup_tests;
 
+#[cfg(test)]
+#[path = "i2b_candidate_origin_fms1_tests.rs"]
+mod fms1_tests;
+
 const MAX_ORIGIN_FLOW_COORDINATES: usize = 262_144;
 const MAX_ORIGIN_FLOW_WORK: usize = 1_048_576;
 const MAX_ORIGIN_MEMBERSHIPS: usize = 1_048_576;

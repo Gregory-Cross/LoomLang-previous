@@ -13,6 +13,7 @@ use crate::pcg::source_entry::SourceEntryRealizationV1;
 use std::collections::{BTreeMap, BTreeSet};
 
 const HEADER: &[u8] = b"LOOM\0SOURCE_ENTRY_TRANSPORT_PROJECTION\0V1";
+const C2_HEADER: &[u8] = b"LOOM\0SOURCE_ENTRY_TRANSPORT_PROJECTION\0V2";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum BindingWork {
@@ -592,6 +593,26 @@ pub(super) fn source_transport_record_census_observed(
         visit!();
         total = add(total, add(1, t.actuals.len())?)?;
     }
+    for _ in &module.nested_closure_layers {
+        visit!();
+        total = add(total, 1)?;
+    }
+    for (_, origin) in module.source_definition_origins.iter() {
+        visit!();
+        if let Some(origin) = origin {
+            total = add(
+                total,
+                add(
+                    1,
+                    origin
+                        .bound()
+                        .generated_form_census()
+                        .lambda_parameters()
+                        .len(),
+                )?,
+            )?;
+        }
+    }
     Ok(total)
 }
 
@@ -629,15 +650,17 @@ pub(super) fn source_transport_projection_observed<'a>(
         || !module.source_entry_references.is_empty()
         || !module.source_applications.is_empty()
         || !module.generated_let_bindings.is_empty()
-        || !module.source_tail_transfers.is_empty();
+        || !module.source_tail_transfers.is_empty()
+        || !module.nested_closure_layers.is_empty();
     if !present {
         return Ok(None);
     }
-    m.event(BindingWork::Operation, 6)?;
+    m.event(BindingWork::Operation, 7)?;
+    let c2 = module.has_source_declaration_authority() || !module.nested_closure_layers.is_empty();
     let ix = indexes(module, relations, &mut m)?;
     let mut out = Vec::new();
-    m.fresh(&mut out, HEADER)?;
-    m.len(&mut out, 6)?;
+    m.fresh(&mut out, if c2 { C2_HEADER } else { HEADER })?;
+    m.len(&mut out, if c2 { 7 } else { 6 })?;
     let mut rows = Vec::new();
     for (id, _) in &module.source_root_binders {
         m.visit()?;
@@ -746,6 +769,9 @@ pub(super) fn source_transport_projection_observed<'a>(
         let root = ix.source_root(b.source_owner, &mut m)?;
         let mut row = Vec::new();
         owner(&mut row, root, owners, &mut m)?;
+        if c2 {
+            m.fresh(&mut row, &b.occurrence.to_le_bytes())?;
+        }
         for node in [b.value, b.construction, b.invocation] {
             coordinate(&mut row, ix.site(node, root, &mut m)?, owners, &mut m)?;
         }
@@ -781,6 +807,36 @@ pub(super) fn source_transport_projection_observed<'a>(
         store_row(&mut rows, row, &mut m)?;
     }
     append_section(&mut out, 5, &mut rows, &mut m)?;
+    if c2 {
+        rows.clear();
+        for layer in &module.nested_closure_layers {
+            m.visit()?;
+            let root = ix.source_root(layer.source_owner, &mut m)?;
+            let mut row = Vec::new();
+            owner(&mut row, root, owners, &mut m)?;
+            m.fresh(&mut row, &layer.lambda_ordinal.to_le_bytes())?;
+            m.fresh(&mut row, &layer.layer_ordinal.to_le_bytes())?;
+            m.tag(
+                &mut row,
+                match layer.realization {
+                    SourceEntryRealizationV1::CurriedStages => 1,
+                    SourceEntryRealizationV1::SaturatedUnaryIterate => 2,
+                },
+            )?;
+            let coordinate_value = ix.site(layer.construction, root, &mut m)?;
+            coordinate(&mut row, coordinate_value, owners, &mut m)?;
+            let relation = ix.construction(
+                coordinate_value,
+                layer.construction,
+                Some(layer.helper),
+                &mut m,
+            )?;
+            m.predecessor_bytes(&mut row, relation.construction.canonical_bytes())?;
+            owner(&mut row, layer.helper, owners, &mut m)?;
+            store_row(&mut rows, row, &mut m)?;
+        }
+        append_section(&mut out, 6, &mut rows, &mut m)?;
+    }
     // The Vec's canonical bytes were charged on each write above. Boxing moves
     // that one logical owner; no second semantic byte buffer is retained here.
     m.reserve(1)?;
@@ -904,6 +960,7 @@ mod tests {
         module.generated_let_bindings.push(GeneratedLetBindingV1 {
             source_owner: binder,
             source: binder,
+            occurrence: 0,
             binder: parameter,
             value: leaf,
             construction: root,
@@ -964,8 +1021,8 @@ mod tests {
             EntryDerivationModeV1::Baseline,
         )
         .unwrap();
-        let absent = exact_source_payload(&root, None).unwrap();
-        let present = exact_source_payload(&root, Some(&[6, 7])).unwrap();
+        let absent = exact_source_payload(&root, None, None).unwrap();
+        let present = exact_source_payload(&root, Some(&[6, 7]), None).unwrap();
         assert_eq!(absent[8], 1);
         assert_eq!(present[8], 2);
         assert_eq!(&absent[9..], &present[9..absent.len()]);

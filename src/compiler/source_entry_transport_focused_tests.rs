@@ -208,7 +208,9 @@ fn ei80_transport_omitted_declared_tables_cannot_select_empty_fast_path() {
                 }
                 4 => {
                     raw.generated_let_bindings.clear();
-                    "unresolved source application"
+                    // C2 detects the sealed-census omission before resolving
+                    // this missing binding's downstream application.
+                    "missing generated binding"
                 }
                 _ => unreachable!(),
             };
@@ -255,7 +257,7 @@ fn ei80_transport_same_count_declared_associations_reject() {
         same_count(
             INTERNAL_LET,
             "root_binder_swap",
-            "binding declared owner",
+            "generated binding census ordinal",
             |m| {
                 let main = named(m, "main");
                 let recur = named(m, "recur");
@@ -342,12 +344,17 @@ fn ei80_transport_same_count_declared_associations_reject() {
                 row.actuals.swap(0, 1);
             },
         );
-        same_count(INTERNAL_LET, "let_owner", "binding declared owner", |m| {
-            let wrong = m.source_root_binders[&named(m, "main")];
-            let i = selected_binding(m);
-            assert_ne!(m.generated_let_bindings[i].source_owner, wrong);
-            m.generated_let_bindings[i].source_owner = wrong;
-        });
+        same_count(
+            INTERNAL_LET,
+            "let_owner",
+            "generated binding census ordinal",
+            |m| {
+                let wrong = m.source_root_binders[&named(m, "main")];
+                let i = selected_binding(m);
+                assert_ne!(m.generated_let_bindings[i].source_owner, wrong);
+                m.generated_let_bindings[i].source_owner = wrong;
+            },
+        );
         same_count(
             INTERNAL_LET,
             "let_parameter",

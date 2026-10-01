@@ -385,6 +385,38 @@ input to `StableSourceDeclarationIdentityV1`. The same source declaration may
 therefore retain one source identity while receiving different bound authority
 when compiled under different entry-unit scopes.
 
+### 3.5.1 Selected C2 generated-form source census (October 1 implementation)
+
+The selected C2 completeness repair retains a sibling `GeneratedFormCensusV1`
+beside bound authority. It does not extend the bound identity payload above or
+the executable identity below. Its domain is
+`LOOM\0SOURCE_GENERATED_FORM_CENSUS\0V1`; the payload contains a schema byte `1`,
+the complete length-framed bound-authority bytes, a checked `u32` Let count,
+a checked `u32` nested-lambda count, and their ordered `u16` parameter counts.
+All-zero censuses are present. A zero-parameter nested lambda contributes one
+census element and no curried helper layer.
+
+Binding enumerates the completed declaration body in structural preorder,
+excluding the declaration's own Lambda and not following binder, capture or
+reference edges. Let and nested-lambda coordinates are root-relative ordinals.
+Elaboration and monomorphization carry the exact construction/helper association;
+curried layer zero is outermost, while an Iterate realization carries its actual
+parameter boundary in one layer. Arena coordinates remain diagnostic associations.
+
+The transport checker independently validates every populated origin's seal
+before its empty return, reconciles the complete census with retained rows, then
+requires each source-scope Closure to have one checked declared-stage, Let or
+nested-lambda classification. The classification is temporary; it supplies no
+C8 capability permission. Required-root membership remains independently checked.
+
+Only the exact-source witness binds this sibling and its complete associations.
+It is excluded from callable-owner, occurrence, protocol, graph, SCC and behavior
+identity inputs. A coherently relabelled source census can remain internally
+consistent; its exact-source bytes must differ without acquiring independent
+source provenance. Implementation and targeted review evidence are tracked under
+`C:\Users\grego\.codex\reviews\2026-10-01-C2-IMPLEMENTATION`.
+This selected implementation contract is not a completed review or cutover claim.
+
 ### 3.6 `StableSemanticSpecializationIdentityV1`
 
 Source declaration identity and executable specialization identity remain

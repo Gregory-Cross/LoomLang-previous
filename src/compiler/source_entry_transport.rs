@@ -10,6 +10,8 @@ use crate::pcg::source_entry::SourceEntryRealizationV1;
 use cranelift_entity::EntityRef;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod completeness;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransportWork {
     Visit,
@@ -272,30 +274,6 @@ fn parameter_uses(
     }
 }
 
-fn source_owner(
-    module: &MonoCatModule,
-    mut owner: DefId,
-    parents: &BTreeMap<DefId, Option<DefId>>,
-    meter: &mut Meter<'_>,
-) -> Result<DefId, TransportError> {
-    for _ in 0..=module.definitions.len() {
-        meter.visit()?;
-        let data = module
-            .definitions
-            .get(owner)
-            .ok_or(TransportError::Invalid("source owner"))?;
-        if data.kind != DefinitionKind::Closure {
-            return Ok(owner);
-        }
-        meter.lookup(parents.len())?;
-        owner = parents
-            .get(&owner)
-            .and_then(|x| *x)
-            .ok_or(TransportError::Invalid("generated source owner ingress"))?;
-    }
-    Err(TransportError::Invalid("generated owner cycle"))
-}
-
 fn require_source_entry_presence(
     module: &MonoCatModule,
     meter: &mut Meter<'_>,
@@ -463,8 +441,7 @@ fn expected_tail_transfers(
 
 fn check_present_let_rows(
     module: &MonoCatModule,
-    bound_roots: &BTreeMap<crate::pcg::ids::BoundId, DefId>,
-    parents: &BTreeMap<DefId, Option<DefId>>,
+    completeness: &mut completeness::Completeness,
     census: &CensusIndex,
     meter: &mut Meter<'_>,
 ) -> Result<(), TransportError> {
@@ -486,10 +463,10 @@ fn check_present_let_rows(
                 && exact_owner(binding.value, meter)? == owner,
             "generated binding owner",
         )?;
-        meter.lookup(bound_roots.len())?;
-        let declared_owner = source_owner(module, owner, parents, meter)?;
+        let declared_owner = completeness.source_owner(module, owner, meter)?;
+        meter.lookup(completeness.bound_roots.len())?;
         require(
-            bound_roots.get(&binding.source_owner) == Some(&declared_owner),
+            completeness.bound_roots.get(&binding.source_owner) == Some(&declared_owner),
             "binding declared owner",
         )?;
         let Some(MonoCatNode::CatCurry { func: helper, .. }) =
@@ -527,7 +504,7 @@ fn check_present_let_rows(
             meter.visit()?;
             let use_owner = exact_owner(*node, meter)?;
             require(
-                source_owner(module, use_owner, parents, meter)? == declared_owner,
+                completeness.source_owner(module, use_owner, meter)? == declared_owner,
                 "binding use source owner",
             )?;
             // Captured uses can be in nested helpers for unselected values.
@@ -552,8 +529,9 @@ pub(crate) fn reconstruct(
         records: 0,
     };
     let mut checked = CheckedSourceTransports::default();
+    let mut completeness = completeness::Completeness::prepare(module, &mut meter)?;
     require_source_entry_presence(module, &mut meter)?;
-    if module.source_entries.is_empty() && module.generated_let_bindings.is_empty() {
+    if !completeness.selected() {
         require(
             module.source_entry_references.is_empty()
                 && module.source_applications.is_empty()
@@ -607,41 +585,9 @@ pub(crate) fn reconstruct(
             _ => Err(TransportError::Invalid("selected occurrence multiplicity")),
         }
     };
-    let mut parents = BTreeMap::<DefId, Option<DefId>>::new();
-    for (node, value) in module.graph.nodes.iter() {
-        meter.visit()?;
-        if let MonoCatNode::CatCurry { func, .. } = value {
-            if let Some((owner, 1)) = census.occurrence(node, &mut meter)? {
-                meter.lookup(parents.len())?;
-                meter.store(2)?;
-                if parents.contains_key(func) {
-                    parents.insert(*func, None);
-                } else {
-                    parents.insert(*func, owner);
-                }
-            }
-        }
-    }
+    completeness.check_graph(module, &census, &mut meter)?;
     let mut stages = BTreeMap::<(DefId, usize), ResidualConstruction>::new();
-    let mut bound_roots = BTreeMap::new();
-    for (root, binder) in &module.source_root_binders {
-        meter.visit()?;
-        require(
-            module
-                .source_definition_origins
-                .get(*root)
-                .and_then(Option::as_ref)
-                .is_some(),
-            "source root binder authority",
-        )?;
-        meter.lookup(bound_roots.len())?;
-        meter.store(2)?;
-        require(
-            bound_roots.insert(*binder, *root).is_none(),
-            "duplicate source root binder",
-        )?;
-    }
-    check_present_let_rows(module, &bound_roots, &parents, &census, &mut meter)?;
+    check_present_let_rows(module, &mut completeness, &census, &mut meter)?;
     for (entry_id, entry) in &module.source_entries {
         meter.visit()?;
         let data = module
@@ -660,9 +606,9 @@ pub(crate) fn reconstruct(
                 .is_some(),
             "entry declaration authority",
         )?;
-        meter.lookup(bound_roots.len())?;
+        meter.lookup(completeness.bound_roots.len())?;
         require(
-            bound_roots.get(&entry.source_binder) == Some(entry_id),
+            completeness.bound_roots.get(&entry.source_binder) == Some(entry_id),
             "declared binder association",
         )?;
         require(
@@ -800,8 +746,9 @@ pub(crate) fn reconstruct(
     let mut expected_tails = expected_tail_transfers(module, &mut meter)?;
     for tail in &module.source_tail_transfers {
         meter.visit()?;
-        meter.lookup(bound_roots.len())?;
-        let target = *bound_roots
+        meter.lookup(completeness.bound_roots.len())?;
+        let target = *completeness
+            .bound_roots
             .get(&tail.target)
             .ok_or(TransportError::Invalid("tail declaration"))?;
         let entry = module
@@ -883,10 +830,14 @@ pub(crate) fn reconstruct(
             )?;
 
             let owner = exact_owner(application.reference, &mut meter)?;
-            meter.lookup(bound_roots.len())?;
+            let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+            meter.lookup(completeness.bound_roots.len())?;
             require(
-                bound_roots.get(&application.source_owner).copied()
-                    == Some(source_owner(module, owner, &parents, &mut meter)?),
+                completeness
+                    .bound_roots
+                    .get(&application.source_owner)
+                    .copied()
+                    == Some(declared_owner),
                 "application declared owner",
             )?;
             let mut previous = application.reference;
@@ -969,10 +920,11 @@ pub(crate) fn reconstruct(
                 return Err(TransportError::Invalid("generated binding construction"));
             };
             let owner = exact_owner(binding.invocation, &mut meter)?;
-            meter.lookup(bound_roots.len())?;
+            let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+            meter.lookup(completeness.bound_roots.len())?;
             require(
-                bound_roots.get(&binding.source_owner).copied()
-                    == Some(source_owner(module, owner, &parents, &mut meter)?),
+                completeness.bound_roots.get(&binding.source_owner).copied()
+                    == Some(declared_owner),
                 "binding declared owner",
             )?;
             require(
@@ -1131,3 +1083,7 @@ mod n1_index_tests;
 #[cfg(test)]
 #[path = "source_entry_transport_n1_corpus_tests.rs"]
 mod n1_corpus_tests;
+
+#[cfg(test)]
+#[path = "source_entry_transport_c2_baseline_tests.rs"]
+mod c2_baseline_tests;

@@ -68,6 +68,7 @@ fn expected() -> Extents {
     // Independent occurrence tree: c,b,a,a,b,a,a. Six edges, depth sum 10.
     Extents {
         selected: true,
+        definitions: 1,
         graph_nodes: 3,
         occurrences: 7,
         child_edges: 6,
@@ -78,6 +79,7 @@ fn expected() -> Extents {
         application_calls: 1,
         bindings: 0,
         binding_uses: 0,
+        ..Extents::default()
     }
 }
 
@@ -131,6 +133,8 @@ fn roomy() -> (AuthorityObservationV1, Rc<RefCell<Meter>>) {
 
 fn third_growth_prefix(reverse: bool) -> Vec<(AuthorityWorkV1, usize, bool)> {
     use AuthorityWorkV1::{Operation as W, RecordVisit as V};
+    // raw() has no origin slots and no source context: C2's origin loop and
+    // authority-only definition scan issue no events before this old dense walk.
     // Existing enclosing work is spent on the very same shared handle.
     let mut events = vec![
         (W, 7, true),
@@ -157,6 +161,9 @@ fn third_growth_prefix(reverse: bool) -> Vec<(AuthorityWorkV1, usize, bool)> {
 #[test]
 fn n1_transport_raw_census_forward_reverse_and_unreachable_node() {
     let mut module = raw();
+    assert!(!module.has_source_declaration_authority());
+    assert!(module.source_definition_origins.iter().next().is_none());
+    assert!(module.nested_closure_layers.is_empty());
     for reverse in [false, true] {
         let (obs, meter) = roomy();
         assert_eq!(
@@ -465,6 +472,7 @@ fn n1_transport_selected_zero_output_operands_and_empty_selection() {
     });
     let selected = Extents {
         selected: true,
+        definitions: 1,
         graph_nodes: 3,
         occurrences: 7,
         child_edges: 6,
@@ -486,12 +494,13 @@ fn n1_transport_selected_zero_output_operands_and_empty_selection() {
         selected
     );
     assert_eq!((meter.borrow().work, meter.borrow().visits), (357, 21));
-    // The inspected census operands give H=5*3+6+1+2=24 and K=0;
+    // The inspected census operands give H=4*3+6+1+2+3*1=24 and K=0;
     // this checks reader operands only, not the evaluator's capped arithmetic.
     module.source_tail_transfers.clear();
     for module in [module, MonoCatModule::new(MonoCatGraph::new())] {
         let (obs, meter) = roomy();
         let expected = Extents {
+            definitions: module.definitions.len(),
             graph_nodes: module.graph.nodes.len(),
             roots: module.source_root_binders.len(),
             ..Extents::default()

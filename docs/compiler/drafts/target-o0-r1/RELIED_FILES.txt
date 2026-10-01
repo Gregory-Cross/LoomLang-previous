@@ -1,0 +1,102 @@
+# Relied files: Claude A target/O0 drafts, R1 revision, 2026-10-01 (read-only leaf pass)
+# Worktree: C:\Users\grego\Loom-release-repair  branch codex/w1-cm-t-r2
+# HEAD at start and end of R1: 6e6b22a03f81a55b917ad31cb53cef6c8197024c (unchanged during R1).
+# Index SHA-256 (.git/index) at start: 16f109e094979a846bafb7fbedcc749cd3c1ae1347622a9260bffae8d27fcf46.
+# Porcelain entries at start: 34 (27 tracked modified, 7 untracked: Codex A's C2 work plus .idea/).
+#   During R1 another agent's work added one tracked modified path,
+#   src/compiler/source_entry_transport_focused_tests.rs (35 entries). It is not a relied file.
+#   The end state is reported in the handback.
+# Binding method: for each path, the SHA-256 of `git cat-file blob HEAD:<path>` is compared with the SHA-256 of the
+#   worktree file, and the path is checked against `git status --porcelain=v1`. Every relied file below is EQUAL to its
+#   HEAD blob and CLEAN. Worktree reads therefore equal HEAD-blob reads; HEAD-blob copies were also written to the
+#   session scratchpad. No relied file needed a separate dirty-file read.
+# The original pass's RELIED_FILES.txt (b5e84985f3e47111b5ef34848198c154fe23543639bded8c4207ccc759da454c) remains the
+#   binding for every unchanged citation. Every hash it lists for a repository file that R1 re-hashed is unchanged, and
+#   it matches REVIEW_BINDINGS.json.
+# Format: sha256 | lines | HEAD-equal | dirty | path | R1 use
+
+## Governance and authority (repository)
+f023e533425079e5f7c708ddd138bd69402c8cc48c7a43e20d7399e9168c15a3 | 120 | =HEAD | clean | AGENTS.md | full (instructions)
+7a1a74f579cab368b591fe5b5144b248bb0b3abdd0a126dbb48313f07d8d1344 | 337 | =HEAD | clean | docs/roadmaps/LOOM_FOUNDATION_DECISIONS_2026-09-30.md | L225-310 (X-6/X-7/X-8 L245; X-5 L263-264; R6a/R7 L276-277; R6b L238); grep for X-8/regression/C10
+bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b | 3212 | =HEAD | clean | docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.5.0-review.2.md | L366-387, L1536-1575 (L1547, L1553, L1563, L1566, L1572), L1645-1666, L2130-2204 (L2150, L2158, L2196)
+5b83dc46c7352d26965882a7f26275ec9a3674557c58f54c960c1a63b0ebeeda | 100 | =HEAD | clean | docs/compiler/CERTIFIED_OPTIMIZER_PHASE_CONTRACT.md | full (L20-22 pins; L48-50; L67-69)
+5c1c1c003f7faf719ec43c3f8dad0773ae868694a4e3052d501780cd379a8c74 | 313 | =HEAD | clean | docs/compiler/pipeline-typestate-v1.0.md | not re-read in R1 (the review confirmed T1-T10; R1 changes only proposed wording)
+75b37d13c027279a39138b7ecc93b8e71261e7f87426af64219e314c1c28a3ef | 1030 | =HEAD | clean | docs/compiler/USAGE_LINEARITY_AUDIT.md | L815-899 (L836, L844, L846-847, L863, L876-881)
+3ea616867e5adc80dbcf866a973fc74f864df30f139ff9c3a988a22a42a1aa99 | 19 | =HEAD | clean | docs/audits/LOOM_DERIVED_CONTRACT_DISPOSITIONS_v0.4.0-draft.5.tsv | D08 (line 9), D09 (line 10), D10 (line 11): parsed fields
+17d799f8e144d950c715e81c0d586525ec83d88e100a77fa9e0fab1e3a898830 | 436 | =HEAD | clean | docs/audits/LOOM_OWNER_ADOPTION_RECORD_v0.4.0-draft.5.md | L185-199 (L193), L384-393 (L390)
+61f8164156c22a3e2030f8c7df6c452105348e5ef7fbb954b0c7ae02f4d380a4 | 79 | =HEAD | clean | docs/audits/RUNTIME_ABI_W0RT0.md | hash only (unchanged citation)
+c831834409e2958f12fcfad97b63f04e6d0b249bc2aa6e5249849f0bc3a83284 | 60 | =HEAD | clean | docs/roadmaps/LOOM_DEVELOPMENT_GATE_REGISTRY_v0.4-review.2.tsv | hash only (unchanged citation)
+
+## Rust source and build (repository)
+784c3cf0e8315988e13b992232607d1f2cd81eb0cc3d6ec46bf8ecf7b87f2a06 | 76 | =HEAD | clean | Cargo.toml | full (features L10-18)
+ae719adf3f05473eff7d882d9aac082c89e8ed2bf91ab3afe94758e45dca2802 | 92 | =HEAD | clean | src/lib.rs | hash only
+1b199cdea6790b1e181fab6c0d4e2d51798554a1f22ae0d649301ad069c0e1b1 | 92 | =HEAD | clean | src/compiler/mod.rs | full (module visibility and feature gates: L12-13, L45, L48-49, L57)
+44dd68a6d5705a83d2c293f9969b77465cfd5edab114af5d15e89acdc0b5ca68 | 2037 | =HEAD | clean | src/compiler/pipeline.rs | L1-930, L1030-1200, L1490-1905
+8996a3ff219349f11add4e296752ae40ef246bbb00519639fa3f80eaa5e12eb2 | 3776 | =HEAD | clean | src/compiler/categorical_egraph.rs | L1-140, L155-195, L296-665, L1735-1760, L1780-1910, L3095-3245; grep (cfg markers, SignatureValidation, default config)
+d7859cbec29312b1775f76f0932126c7703aaab1a34f2c658fa8633f963b1ad0 | 1804 | =HEAD | clean | src/compiler/representation_classifier.rs | L1-769, L905-964
+f0ed065b5a63d9a130627982417b0dc79942fd8f592af0d0132cbf31e91e05a3 | 341 | =HEAD | clean | src/compiler/mono_cat_phase.rs | full
+e6f389e63b905098a335419fb45200b47a5cbf80a77788e6969462f7734b8c0a | 1478 | =HEAD | clean | src/compiler/closure_plan.rs | L90-189, L420-539
+6266f693425b7257cb1ab0577423300d4d9507b93220b69ed04ba3b8b844557d | 726 | =HEAD | clean | src/compiler/target_layout.rs | L1-440, L500-549, L700-726
+354a27438f29d3f4be200c02acfd5a1c32de240778f3b7a98f0edcf5aabfcd5a | 226 | =HEAD | clean | src/compiler/runtime_contract.rs | L1-155
+6d8c8d8db0488ec20f99b3c9512b7918c23c54249993ab737af148ff3503460c | 492 | =HEAD | clean | src/compiler/primitive_semantics.rs | hash only (unchanged citations L129-157)
+1c612b601ac1f652fc1f129faac8b1ef42f8f40ba4b104ecc6e52b5653faaf26 | 210 | =HEAD | clean | src/compiler/operational_semantics.rs | full (R1 addition: S20)
+fec4fb6db462105f006256e38f67839510fecf517d2276e91b7b289ff38cb793 | 775 | =HEAD | clean | src/compiler/optimizer_fingerprint.rs | hash only (unchanged citations)
+842a7b4d3a1560b188ffe317d12d3982cf0e87a55eae9200f6a7c436c2c6462a | 1305 | =HEAD | clean | src/compiler/evidence.rs | cfg(test) scope check (L779 for L1218/L1223)
+46a6697a9562ec9c5edc69c62bd239fd59dd3c33234a1a209a0c10371b1df9ee | 1609 | =HEAD | clean | src/compiler/linker.rs | L118-192
+788ca14e8ad943c0dfb7c2acba55e29d053ebe95cd4b6ba93f1cfed58b64ec6e | 19 | =HEAD | clean | src/compiler/layout_translator.rs | full
+35b9a0b41d716585c5f0de574f7253ce456014a6f40ea078149275642fa2b5c5 | 146 | =HEAD | clean | src/compiler/errors.rs | L100-146
+54dbc9cbf298064f7b4f77231757a952fefcf51f8bca36e0d1dd989c82b2ac65 | 10955 | =HEAD | clean | src/compiler/callable_materialization.rs | L385-424 (verify_topology_preserved L402-416)
+de962f957bc48c078ea3013b5e9765486a15b1c978eef00924df4e292b1ec7c4 | 1837 | =HEAD | clean | src/compiler/option_fusion.rs | cfg(test) scope check (L928 for L1477/L1482); grep
+fd2dcc60c0b46bbe40f71a00a3077fa185c19cc327b9397f6ef475a832ae168b | 6476 | =HEAD | clean | src/compiler/ssa_lowerer.rs | cfg(test) scope check (L4618 for L4703-4750); grep
+96c92ff2f26fd65971b4df93b20b1d495c0a978e4ae560f901d7d4e6238378b8 | 1187 | =HEAD | clean | src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication.rs | L300-359, L610-649
+5fe37b9f62362b92b6d29083544790a85dfd41708d385880043dedde82ae3273 | 1192 | =HEAD | clean | src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3c_publication.rs | L240-269
+59808d7f9a2efc252408b29b68d07349476ea0a887e52a0cccd633d81bc64be3 | 18 | =HEAD | clean | src/compiler/backend_regression/mod.rs | hash only
+7e44f48f52982171b1810217a11b50bf3dbe074638249fec73273af91504d70c | 8612 | =HEAD | clean | src/compiler/backend_regression/native_jit.rs | grep only (L12, L127, L129, L363, L365)
+f41a8b543f7760bd5f9a03a0c4acb758cde2ed6fce5a0b4a64878bbd5fb2a528 | 212 | =HEAD | clean | src/compiler/backend_regression/storage_legalization.rs | grep only (L3, L53)
+71ad9f59503eb72229702a0b87a277f4957a5e9f525c3e31035273ddf689c1a1 | 386 | =HEAD | clean | src/compiler/backend_regression/characterization.rs | grep only (L55, L59)
+9c813924a6943371c0b142ba1bd942ae88714bfbff0637192f3074e5b1c56931 | 630 | =HEAD | clean | src/compiler/backend_regression/lir_golden.rs | grep only (L262, L264)
+449fe52c94e49ee4d53ea219945507fc694fee7ccd398f1ce70fdbe183609b06 | 384 | =HEAD | clean | src/compiler/backend_regression/guarded_match_tests.rs | grep only (L10, L168)
+d1d3d5c27b3d0fd136a4879cb72b3649d3ee9c7492a38b920eb0a8b2aee1bff4 | 476 | =HEAD | clean | src/compiler/backend_regression/ei80_native_jit_tests.rs | grep only (L7, L162, L374)
+b3869f5c4fdd37a9ae22736397008512349bbc36a30dbec7cd3e7a6e94549e4a | 1593 | =HEAD | clean | src/compiler/backend_regression/categorical_egraph_benchmark.rs | grep only (L1267, L1370, L1371)
+6b7ca763ef35dcc82041a4776d6eec9dedd17c621b14b35f2644ecfa90d267fc | 598 | =HEAD | clean | tests/foundation_source_boundary.rs | L1-30, L180-224; grep (default sessions)
+91c7a2d311b4968c2b0339654fccd1e204fb71e63cc55a9448e4059ade602673 | 104 | =HEAD | clean | tools/tests/semantic_boundary/textual_source_probe.rs | grep only (L64, L75, L77)
+
+## Search-only evidence (git grep at HEAD; R1)
+# `TargetSignedMonoCatProgram::validate(`: 12 sites; `RepresentationClassifier::classify(`: 11 sites (list in association S16).
+#   No indirect uses (`git grep -E "RepresentationClassifier::classify[^_(]|..."` returned nothing).
+# `EGraphOptimizationReports`: carriers at representation_classifier.rs:316, :365, :441; categorical_egraph.rs:366, :405,
+#   :455, :482; pipeline.rs:356, :397, :483, :600; seals :1709, :1727.
+# `ClosurePlanner::(analyze|finalize)` outside closure_plan.rs: only representation_classifier.rs:434 and :923.
+# `MissingOwner` (closure-plan variant): closure_plan.rs:387 and :468 only; no test asserts it at any stage.
+# `OperationalSemanticPolicy`: only its definition, operational_semantics.rs:118.
+# `CompilationSession::(host_default|for_target)(` and `CategoricalEGraphConfig::default()` sites: association S19.
+# `BackendRegressionPipeline`: association S16.
+# Untracked C2 files were checked with the Grep tool for the successor/regression symbols; none was found outside the
+#   tracked files listed above.
+
+## External inputs (outside the repository; read-only)
+f482bb24f9424f3fd7496740b741b172f601af31258e134e382e4e738887a40b | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\TARGET_SIGNING_ASSOCIATION_DRAFT.md | revised in R1
+f9b1c2ab9d517ab422a3c46402535ffe78e0b8324df2ff6a17c13155dd7892e3 | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\ORIGINAL_RETAINED_AMENDMENT_DRAFT.md | revised in R1
+7eed0d792636e9c68d10d635bf64623fa6251f538b6c5038d0d7650f3debbd2e | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\TRANSITION_REJECTION_MATRIX_DRAFT.md | revised in R1
+3c6fb9f8dd425b0b15a190309608e2c611088a30ad9476a0a30a2157bc9e6c28 | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\TYPESTATE_DOC_CORRECTIONS.md | revised in R1
+b5e84985f3e47111b5ef34848198c154fe23543639bded8c4207ccc759da454c | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\RELIED_FILES.txt | superseded for R1 citations by this file
+85644fccb4ec87329615f65981c5d8a9cfc00108a546ed3b29e1ec0f6f3e132d | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\STOPS_AND_GAPS.md | revised in R1
+cc9c1b646bfc8e8c45e178616fa4330fdd9783e337bd3979e5f41126b2868f2e | - | 2026-10-01-CLAUDE-A-TARGET-O0-DRAFTS\HANDOFF.md | hashed at start (card: hash it)
+086c681fbf3e89ea7ba185cd427018d9a0c22afc98d0b120711057085c542874 | - | 2026-10-01-CLAUDE-B-REVIEW-TARGET-O0\REVIEW.md | full
+48e4d9655f70d4084a3507875304b995979b29eb627e9a0caa485a17d8bddb88 | - | 2026-10-01-CLAUDE-B-REVIEW-TARGET-O0\HANDOFF.md | full
+ee6aed5397eb011e2eb4dc0674e5ca342d34f3725837970826f24110fbd8e39b | - | 2026-10-01-CLAUDE-B-REVIEW-TARGET-O0\REVIEW_BINDINGS.json | full
+995a6afcb6bb78f6109f90274bbcc5787c112e7d1e2a95ac753fdc4cfc04137c | 198 | 2026-10-01-NEXT-INCREMENT-PLAN\NEXT_INCREMENT_PLAN.md | full (work order L141-169)
+c426689ad6c78d8eed25f3cdb7b9bcc3d6b93bee1b255622af9c402c5da535a1 | 303 | 2026-09-30-W1FND-DISPATCH-1\P-L5\PIPELINE_TYPESTATE_SUCCESSOR_PROPOSAL.md | L200-303 (Part C; context for D-F1a option ii)
+1731ebf030a6b4fc962d25a63605996457f83b7cb065f887da086b9887bad769 | 142 | 2026-09-30-W1FND-PARALLEL-PREP\claude-output\02_OWNER_DECISION_QUEUE.md | L74-78 (X-8 question; context only)
+5ac363203df86b51bec58b9c8cbdd3f10c20ddd70b293b511a9d667730d78f94 | 147 | 2026-09-30-W1FND-CAPACITY-PREP-R2\OWNER_DECISION_QUEUE.v3.md | L52-56 (X-8 concurrence; context only)
+5ab4d47a11f62458c294188ed97da160a325dcf717ce67ab63c4e63f2aa6921b | 271 | 2026-09-30-W1FND-PARALLEL-PREP\claude-output\lanes\L4_I3E_CUTOVER_PREDRAFTS.md | L194-197 (X-8 framing; context only)
+# Skills read (methods, not authority): .agents/skills/loom-worker/SKILL.md, loom-architecture/SKILL.md, loom-adversarial-review/SKILL.md.
+
+## Checks performed / not performed (R1)
+# Performed: file reads; ripgrep (Grep tool) and `git grep` searches at HEAD; SHA-256 through Python (`python -B`,
+#   PYTHONIOENCODING=utf-8); read-only git (rev-parse, status --porcelain, cat-file blob, grep). HEAD-blob copies
+#   went only to the session scratchpad.
+# NOT RUN: every cargo build, test, doctest and compile_fail; every test sketch and seal in the drafts; loom_dev.py
+#   (forbidden by the card, so loom-architecture's context step was not run); xtask; every verifier; network; Git
+#   mutation; archives.
+# No repository file was written. Neither input folder was modified. Outputs exist only in the R1 folder.

@@ -44,6 +44,13 @@ pub(super) fn production_i2pa_roundtrip_for_test(
     i2b_prospective_topology::production_i2pa_roundtrip_for_test(source)
 }
 
+#[cfg(test)]
+pub(super) fn cc1_production_prepare_receipt_for_test(
+    source: crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
+) -> serde_json::Value {
+    i2b_prospective_topology::cc1_production_prepare_receipt_for_test(source)
+}
+
 const MAX_USE_SITES: usize = 262_144;
 const MAX_DECLARATION_PRODUCERS: usize = 262_144;
 const MAX_CLOSED_DECLARATIONS: usize = 262_144;

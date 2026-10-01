@@ -4,6 +4,14 @@
 
 use crate::pcg::ids::BoundId;
 
+/// Root-relative structural preorder coordinates issued by binding. Variable
+/// references never revisit their declaration, parameter or capture targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GeneratedFormCoordinateV1 {
+    Let { ordinal: u32 },
+    Lambda { ordinal: u32 },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourceEntryRealizationV1 {
     CurriedStages,
@@ -45,6 +53,7 @@ pub(crate) struct SourceApplicationV1<N> {
 pub(crate) struct GeneratedLetBindingV1<N> {
     pub(crate) source_owner: BoundId,
     pub(crate) source: BoundId,
+    pub(crate) occurrence: u32,
     pub(crate) binder: BoundId,
     pub(crate) value: N,
     pub(crate) construction: N,
@@ -52,6 +61,20 @@ pub(crate) struct GeneratedLetBindingV1<N> {
     pub(crate) parameter_ordinal: u16,
     /// Actual projections emitted for uses of this exact BoundId.
     pub(crate) uses: Box<[N]>,
+}
+
+/// Exact generated closure layers for one nested source lambda. These are raw
+/// associations; application order starts with the outermost construction at 0.
+/// A zero-parameter lambda has a census occurrence but generates no layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NestedClosureLayerV1<N, D> {
+    pub(crate) source_owner: BoundId,
+    pub(crate) source: BoundId,
+    pub(crate) lambda_ordinal: u32,
+    pub(crate) layer_ordinal: u16,
+    pub(crate) realization: SourceEntryRealizationV1,
+    pub(crate) construction: N,
+    pub(crate) helper: D,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

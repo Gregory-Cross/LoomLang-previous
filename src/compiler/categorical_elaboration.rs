@@ -5,8 +5,8 @@ use crate::pcg::cat_node::CatNode;
 use crate::pcg::ids::{BoundId, CatId};
 use crate::pcg::primitive::PrimitiveId;
 use crate::pcg::source_entry::{
-    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, SourceApplicationV1,
-    SourceEntryRealizationV1, SourceTailTransferV1,
+    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedFormCoordinateV1, GeneratedLetBindingV1,
+    NestedClosureLayerV1, SourceApplicationV1, SourceEntryRealizationV1, SourceTailTransferV1,
 };
 use crate::pcg::types::Intrinsic;
 use cranelift_entity::SecondaryMap;
@@ -129,6 +129,14 @@ pub enum ElaborationError {
 
     #[error("selected source application {node:?} has no source-authorized declaration owner")]
     MissingSelectedSourceOwner { node: BoundId },
+
+    #[error(
+        "generated form {node:?} in source root {source_owner:?} has no matching binding coordinate"
+    )]
+    InvalidGeneratedFormCoordinate {
+        source_owner: BoundId,
+        node: BoundId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,6 +373,62 @@ impl<'a> ElabCtx<'a> {
         Ok(())
     }
 
+    fn record_nested_closure_layers(
+        &mut self,
+        source: BoundId,
+        parameter_count: usize,
+        root: CatId,
+        realization: SourceEntryRealizationV1,
+    ) -> Result<(), ElaborationError> {
+        let Some(source_owner) = self.active_source_root else {
+            return Ok(());
+        };
+        // Every declaration root, including zero-arity initializers, is outside
+        // the nested-lambda census. No later display-name lookup is involved.
+        if source == source_owner {
+            return Ok(());
+        }
+        let Some(GeneratedFormCoordinateV1::Lambda { ordinal }) =
+            self.src.generated_form_coordinates.get(&source)
+        else {
+            return Err(ElaborationError::InvalidGeneratedFormCoordinate {
+                source_owner,
+                node: source,
+            });
+        };
+        let lambda_ordinal = *ordinal;
+        let layer_count = match realization {
+            SourceEntryRealizationV1::CurriedStages => parameter_count,
+            SourceEntryRealizationV1::SaturatedUnaryIterate => 1,
+        };
+        let mut construction = root;
+        for ordinal in 0..layer_count {
+            let Some(CatNode::Curry { func, .. }) = self.out.get_node(construction) else {
+                return Err(ElaborationError::MissingGeneratedCatNode {
+                    source_node: source,
+                    node: construction,
+                });
+            };
+            let helper = *func;
+            self.out.nested_closure_layers.push(NestedClosureLayerV1 {
+                source_owner,
+                source,
+                lambda_ordinal,
+                layer_ordinal: u16::try_from(ordinal).map_err(|_| {
+                    ElaborationError::ParameterCountOverflow {
+                        node: source,
+                        count: ordinal,
+                    }
+                })?,
+                realization,
+                construction,
+                helper,
+            });
+            construction = helper;
+        }
+        Ok(())
+    }
+
     fn add_cat(&mut self, node: CatNode, anchor: SourceAnchor) -> CatId {
         self.out.add_node(node, anchor)
     }
@@ -552,12 +616,15 @@ impl<'a> ElabCtx<'a> {
                 }
                 let current_recursive = (is_recursive && name.is_some()).then_some(node_id);
                 if params.is_empty() {
-                    return self.abstract_node_with_tail(
-                        body,
-                        env,
-                        tail_context,
-                        current_recursive,
-                    );
+                    let result =
+                        self.abstract_node_with_tail(body, env, tail_context, current_recursive)?;
+                    self.record_nested_closure_layers(
+                        node_id,
+                        0,
+                        result,
+                        SourceEntryRealizationV1::CurriedStages,
+                    )?;
+                    return Ok(result);
                 }
 
                 let mut current_env = env.clone();
@@ -629,6 +696,12 @@ impl<'a> ElabCtx<'a> {
                             SourceEntryRealizationV1::SaturatedUnaryIterate,
                         )?;
                     }
+                    self.record_nested_closure_layers(
+                        node_id,
+                        params.len(),
+                        result,
+                        SourceEntryRealizationV1::SaturatedUnaryIterate,
+                    )?;
                     return Ok(result);
                 }
 
@@ -706,6 +779,12 @@ impl<'a> ElabCtx<'a> {
                         SourceEntryRealizationV1::CurriedStages,
                     )?;
                 }
+                self.record_nested_closure_layers(
+                    node_id,
+                    params.len(),
+                    result,
+                    SourceEntryRealizationV1::CurriedStages,
+                )?;
 
                 if tail_context.is_some() {
                     let inr = self.add_cat(CatNode::Inr, anchor.clone());
@@ -1089,9 +1168,18 @@ impl<'a> ElabCtx<'a> {
                 );
                 if let Some(source_owner) = self.active_source_root {
                     let uses = self.let_uses.remove(&pattern).unwrap_or_default();
+                    let Some(GeneratedFormCoordinateV1::Let { ordinal }) =
+                        self.src.generated_form_coordinates.get(&node_id)
+                    else {
+                        return Err(ElaborationError::InvalidGeneratedFormCoordinate {
+                            source_owner,
+                            node: node_id,
+                        });
+                    };
                     self.out.generated_let_bindings.push(GeneratedLetBindingV1 {
                         source_owner,
                         source: node_id,
+                        occurrence: *ordinal,
                         binder: pattern,
                         value: abs_value,
                         construction: curried_body,

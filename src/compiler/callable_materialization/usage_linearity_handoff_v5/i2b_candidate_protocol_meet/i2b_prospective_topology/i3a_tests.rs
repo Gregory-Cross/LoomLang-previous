@@ -1,3 +1,5 @@
+#[path = "i3a_tests/c2_identity_control.rs"]
+mod c2_identity_control;
 use super::super::super::tests::{acyclic_direct_chain_fixture, cyclic_direct_fixture};
 use super::*;
 use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::static_reference_origin_fixture;

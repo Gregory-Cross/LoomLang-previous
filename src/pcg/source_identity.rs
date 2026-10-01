@@ -23,6 +23,9 @@ pub(crate) enum SourceIdentityObservationV1 {
     Operation,
     Ordering,
     RecordReservation,
+    /// Checked 2 * byte extent: allocation plus eventual byte-buffer cleanup
+    /// charged before allocation. Never a logical authority-record debit.
+    TemporaryByteReservation,
 }
 
 #[derive(Debug)]
@@ -65,6 +68,7 @@ const UNIT_DOMAIN: &[u8] = b"LOOM\0SOURCE_COMPILATION_UNIT\0V1";
 const BINDING_SCOPE_DOMAIN: &[u8] = b"LOOM\0BINDING_SCOPE\0V1";
 const DECLARATION_DOMAIN: &[u8] = b"LOOM\0SOURCE_DECLARATION\0V1";
 const BOUND_DOMAIN: &[u8] = b"LOOM\0BOUND_DECLARATION_AUTHORITY\0V1";
+const GENERATED_FORM_CENSUS_DOMAIN: &[u8] = b"LOOM\0SOURCE_GENERATED_FORM_CENSUS\0V1";
 const SPECIALIZATION_DOMAIN: &[u8] = b"LOOM\0SEMANTIC_SPECIALIZATION\0V1";
 const EXECUTABLE_DOMAIN: &[u8] = b"LOOM\0EXECUTABLE_DEFINITION\0V1";
 const SEMANTIC_OBJECT_DOMAIN: &[u8] = b"LOOM\0SEMANTIC_OBJECT\0V1";
@@ -923,7 +927,20 @@ impl SourceRootDeclarationOriginV1 {
         if exact_name.is_empty() || exact_name == "_" {
             return Err(SourceIdentityError::AnonymousSourceDeclaration.into());
         }
-        let unit_identity = context.unit_identity(&logical_unit)?.clone();
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let unit = context.unit_identity(&logical_unit)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            unit.canonical_bytes().len(),
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            unit.canonical_bytes().len(),
+        )?;
+        let unit_identity = unit.clone();
         let kind = SourceDeclarationKindV1::NamedRootFunction;
         let mut payload = Vec::new();
         emit_bytes_observed(&mut payload, &[1, kind.tag()], observer)?;
@@ -946,6 +963,33 @@ impl SourceRootDeclarationOriginV1 {
         context: &SourceCompilationIdentityContextV1,
         observer: &mut SourceIdentityObserverV1<'_>,
     ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        let coordinate_bytes = self
+            .logical_unit
+            .segments()
+            .iter()
+            .try_fold(self.exact_name.len(), |n, segment| {
+                n.checked_add(segment.len())
+            })
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::RecordReservation,
+            self.logical_unit
+                .segments()
+                .len()
+                .checked_add(1)
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            coordinate_bytes,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            coordinate_bytes,
+        )?;
         Self::named_root_observed(
             context,
             self.logical_unit.clone(),
@@ -968,6 +1012,214 @@ impl BoundDeclarationKindV1 {
     }
 }
 
+/// Source-only producer census, sealed as a sibling of bound authority.
+/// It never contributes bytes to existing bound or executable identities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GeneratedFormCensusV1 {
+    let_count: u32,
+    lambda_parameters: Box<[u16]>,
+    identity: StableIdentityV1,
+}
+
+impl GeneratedFormCensusV1 {
+    pub(crate) fn let_count(&self) -> usize {
+        self.let_count as usize
+    }
+
+    pub(crate) fn lambda_parameters(&self) -> &[u16] {
+        &self.lambda_parameters
+    }
+
+    pub(crate) fn canonical_bytes(&self) -> &[u8] {
+        self.identity.canonical_bytes()
+    }
+
+    fn payload_extent(
+        bound: &StableBoundDeclarationAuthorityV1,
+        let_count: usize,
+        lambda_parameters: &[u16],
+    ) -> Result<(u32, u32, usize), SourceIdentityError> {
+        let lets =
+            u32::try_from(let_count).map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+        let lambdas = u32::try_from(lambda_parameters.len())
+            .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+        let extent = 1usize
+            .checked_add(8)
+            .and_then(|n| n.checked_add(bound.canonical_bytes().len()))
+            .and_then(|n| n.checked_add(4 + 4))
+            .and_then(|n| {
+                lambda_parameters
+                    .len()
+                    .checked_mul(2)
+                    .and_then(|v| n.checked_add(v))
+            })
+            .ok_or(SourceIdentityError::CanonicalLengthOverflow)?;
+        let complete = GENERATED_FORM_CENSUS_DOMAIN
+            .len()
+            .checked_add(extent)
+            .ok_or(SourceIdentityError::CanonicalLengthOverflow)?;
+        enforce_limit("canonical bytes", complete, MAX_CANONICAL_BYTES)?;
+        Ok((lets, lambdas, extent))
+    }
+
+    fn mint_identity(
+        bound: &StableBoundDeclarationAuthorityV1,
+        let_count: usize,
+        lambda_parameters: &[u16],
+    ) -> Result<StableIdentityV1, SourceIdentityError> {
+        let (lets, lambdas, extent) = Self::payload_extent(bound, let_count, lambda_parameters)?;
+        let mut payload = Vec::with_capacity(extent);
+        payload.push(1);
+        write_bytes(&mut payload, bound.canonical_bytes())?;
+        payload.extend_from_slice(&lets.to_le_bytes());
+        payload.extend_from_slice(&lambdas.to_le_bytes());
+        for parameters in lambda_parameters {
+            payload.extend_from_slice(&parameters.to_le_bytes());
+        }
+        StableIdentityV1::mint(GENERATED_FORM_CENSUS_DOMAIN, payload)
+    }
+
+    fn mint(
+        bound: &StableBoundDeclarationAuthorityV1,
+        let_count: usize,
+        lambda_parameters: &[u16],
+    ) -> Result<Self, SourceIdentityError> {
+        let identity = Self::mint_identity(bound, let_count, lambda_parameters)?;
+        Ok(Self {
+            let_count: u32::try_from(let_count)
+                .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?,
+            lambda_parameters: lambda_parameters.to_vec().into_boxed_slice(),
+            identity,
+        })
+    }
+
+    // Borrowed counts are streamed directly into the payload. This path does
+    // not clone the lambda vector (SET G0 only needs the reminted identity).
+    fn mint_identity_observed(
+        bound: &StableBoundDeclarationAuthorityV1,
+        let_count: usize,
+        lambda_parameters: &[u16],
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<StableIdentityV1, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let (lets, lambdas, extent) = Self::payload_extent(bound, let_count, lambda_parameters)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::TemporaryByteReservation,
+            extent
+                .checked_mul(2)
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 2)?;
+        let mut payload = Vec::with_capacity(extent);
+        emit_bytes_observed(&mut payload, &[1], observer)?;
+        write_bytes_observed(&mut payload, bound.canonical_bytes(), observer)?;
+        emit_bytes_observed(&mut payload, &lets.to_le_bytes(), observer)?;
+        emit_bytes_observed(&mut payload, &lambdas.to_le_bytes(), observer)?;
+        for parameters in lambda_parameters {
+            observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+            observe_source_identity(observer, SourceIdentityObservationV1::CanonicalByteRead, 2)?;
+            emit_bytes_observed(&mut payload, &parameters.to_le_bytes(), observer)?;
+        }
+        // Reserve the temporary canonical bytes separately from logical
+        // records, and precharge both allocation and eventual cleanup.
+        // The shared mint accounts for hashing; also charge reading the payload
+        // and domain for the canonical copy before it performs that copy.
+        let complete = GENERATED_FORM_CENSUS_DOMAIN
+            .len()
+            .checked_add(extent)
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::TemporaryByteReservation,
+            complete
+                .checked_mul(2)
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 2)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            complete,
+        )?;
+        StableIdentityV1::mint_observed(GENERATED_FORM_CENSUS_DOMAIN, payload, observer)
+    }
+
+    fn mint_observed(
+        bound: &StableBoundDeclarationAuthorityV1,
+        let_count: usize,
+        lambda_parameters: &[u16],
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::RecordReservation,
+            lambda_parameters
+                .len()
+                .checked_add(1)
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        let identity = Self::mint_identity_observed(bound, let_count, lambda_parameters, observer)?;
+        let lambda_bytes = lambda_parameters
+            .len()
+            .checked_mul(2)
+            .ok_or(SourceIdentityError::CanonicalLengthOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::TemporaryByteReservation,
+            lambda_bytes
+                .checked_mul(2)
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 2)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            lambda_bytes,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            lambda_bytes,
+        )?;
+        Ok(Self {
+            let_count: u32::try_from(let_count)
+                .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?,
+            lambda_parameters: lambda_parameters.to_vec().into_boxed_slice(),
+            identity,
+        })
+    }
+
+    fn validate_observed(
+        &self,
+        bound: &StableBoundDeclarationAuthorityV1,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<(), ObservedSourceIdentityErrorV1> {
+        self.identity.validate_observed(observer)?;
+        let expected = Self::mint_identity_observed(
+            bound,
+            self.let_count(),
+            self.lambda_parameters(),
+            observer,
+        )?;
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let comparison_bytes = self
+            .canonical_bytes()
+            .len()
+            .checked_add(expected.canonical_bytes().len())
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            comparison_bytes,
+        )?;
+        if expected != self.identity {
+            return Err(SourceIdentityError::ReconstructionMismatch.into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BoundRootDeclarationAuthorityV1 {
     source: SourceRootDeclarationOriginV1,
@@ -975,6 +1227,7 @@ pub(crate) struct BoundRootDeclarationAuthorityV1 {
     bound_kind: BoundDeclarationKindV1,
     logical_parameter_count: u16,
     authority: StableBoundDeclarationAuthorityV1,
+    generated_forms: GeneratedFormCensusV1,
 }
 
 impl BoundRootDeclarationAuthorityV1 {
@@ -982,6 +1235,16 @@ impl BoundRootDeclarationAuthorityV1 {
         context: &SourceCompilationIdentityContextV1,
         source: SourceRootDeclarationOriginV1,
         logical_parameter_count: usize,
+    ) -> Result<Self, SourceIdentityError> {
+        Self::bind_with_generated_forms(context, source, logical_parameter_count, 0, &[])
+    }
+
+    pub(crate) fn bind_with_generated_forms(
+        context: &SourceCompilationIdentityContextV1,
+        source: SourceRootDeclarationOriginV1,
+        logical_parameter_count: usize,
+        let_count: usize,
+        lambda_parameters: &[u16],
     ) -> Result<Self, SourceIdentityError> {
         let logical_parameter_count = u16::try_from(logical_parameter_count)
             .map_err(|_| SourceIdentityError::ParameterCountOverflow(logical_parameter_count))?;
@@ -1001,12 +1264,15 @@ impl BoundRootDeclarationAuthorityV1 {
         }
         let authority =
             StableBoundDeclarationAuthorityV1(StableIdentityV1::mint(BOUND_DOMAIN, payload)?);
+        let generated_forms =
+            GeneratedFormCensusV1::mint(&authority, let_count, lambda_parameters)?;
         Ok(Self {
             source,
             binding_scope,
             bound_kind,
             logical_parameter_count,
             authority,
+            generated_forms,
         })
     }
 
@@ -1026,24 +1292,57 @@ impl BoundRootDeclarationAuthorityV1 {
         &self.authority
     }
 
+    pub(crate) fn generated_form_census(&self) -> &GeneratedFormCensusV1 {
+        &self.generated_forms
+    }
+
+    pub(crate) fn validate_generated_forms_observed(
+        &self,
+        observer: &mut SourceIdentityObserverV1<'_>,
+    ) -> Result<(), ObservedSourceIdentityErrorV1> {
+        self.generated_forms
+            .validate_observed(&self.authority, observer)
+    }
+
     fn reconstruct(
         &self,
         context: &SourceCompilationIdentityContextV1,
     ) -> Result<Self, SourceIdentityError> {
+        self.generated_forms.identity.validate()?;
         let source = self.source.reconstruct(context)?;
-        Self::bind(context, source, usize::from(self.logical_parameter_count))
+        Self::bind_with_generated_forms(
+            context,
+            source,
+            usize::from(self.logical_parameter_count),
+            self.generated_forms.let_count(),
+            self.generated_forms.lambda_parameters(),
+        )
     }
 
     fn bind_observed(
         context: &SourceCompilationIdentityContextV1,
         source: SourceRootDeclarationOriginV1,
         logical_parameter_count: usize,
+        let_count: usize,
+        lambda_parameters: &[u16],
         observer: &mut SourceIdentityObserverV1<'_>,
     ) -> Result<Self, ObservedSourceIdentityErrorV1> {
         observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
         let logical_parameter_count = u16::try_from(logical_parameter_count)
             .map_err(|_| SourceIdentityError::ParameterCountOverflow(logical_parameter_count))?;
         let bound_kind = BoundDeclarationKindV1::NamedRootFunction;
+        let scope_bytes = context.binding_scope_identity().canonical_bytes().len();
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            scope_bytes,
+        )?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteWrite,
+            scope_bytes,
+        )?;
         let binding_scope = context.binding_scope_identity().clone();
         let mut payload = Vec::new();
         emit_bytes_observed(&mut payload, &[1, bound_kind.tag()], observer)?;
@@ -1069,12 +1368,19 @@ impl BoundRootDeclarationAuthorityV1 {
             payload,
             observer,
         )?);
+        let generated_forms = GeneratedFormCensusV1::mint_observed(
+            &authority,
+            let_count,
+            lambda_parameters,
+            observer,
+        )?;
         Ok(Self {
             source,
             binding_scope,
             bound_kind,
             logical_parameter_count,
             authority,
+            generated_forms,
         })
     }
 
@@ -1083,11 +1389,14 @@ impl BoundRootDeclarationAuthorityV1 {
         context: &SourceCompilationIdentityContextV1,
         observer: &mut SourceIdentityObserverV1<'_>,
     ) -> Result<Self, ObservedSourceIdentityErrorV1> {
+        self.generated_forms.identity.validate_observed(observer)?;
         let source = self.source.reconstruct_observed(context, observer)?;
         Self::bind_observed(
             context,
             source,
             usize::from(self.logical_parameter_count),
+            self.generated_forms.let_count(),
+            self.generated_forms.lambda_parameters(),
             observer,
         )
     }
@@ -1359,6 +1668,34 @@ impl SourceExecutableDefinitionOriginV1 {
         self.bound.source().kind()
     }
 
+    /// Coherent test-only census relabel. Existing owner/executable bytes remain
+    /// fixed; independent acquisition is needed to detect a coherent false claim.
+    #[cfg(test)]
+    pub(crate) fn test_remint_generated_forms(
+        &mut self,
+        let_count: usize,
+        lambda_parameters: &[u16],
+    ) -> Result<(), SourceIdentityError> {
+        self.bound.generated_forms =
+            GeneratedFormCensusV1::mint(&self.bound.authority, let_count, lambda_parameters)?;
+        Ok(())
+    }
+
+    /// Deliberately leave the seal stale for checker negative controls.
+    #[cfg(test)]
+    pub(crate) fn test_mutate_generated_forms_counts(
+        &mut self,
+        let_count: usize,
+        lambda_parameters: &[u16],
+    ) -> Result<(), SourceIdentityError> {
+        GeneratedFormCensusV1::payload_extent(&self.bound.authority, let_count, lambda_parameters)?;
+        self.bound.generated_forms.let_count =
+            u32::try_from(let_count).map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+        self.bound.generated_forms.lambda_parameters =
+            lambda_parameters.to_vec().into_boxed_slice();
+        Ok(())
+    }
+
     fn reconstruct(
         &self,
         context: &SourceCompilationIdentityContextV1,
@@ -1420,9 +1757,162 @@ pub(crate) struct SourceIdentityReadinessV1 {
     pub parameter_binders: usize,
     pub binding_scope_records: usize,
     pub specialization_entries: usize,
+    pub generated_form_records: usize,
+    pub generated_form_lambdas: usize,
+    pub required_roots: usize,
+    pub origin_slots: usize,
     pub identity_work: usize,
     pub canonical_bytes: usize,
     pub aggregate_work: usize,
+}
+
+// Account the complete derived equality, including retained noncanonical source
+// coordinates and census vectors, before comparing either origin. This borrows
+// all identity slices; it creates no canonical clones.
+fn observe_origin_comparison(
+    first: &SourceExecutableDefinitionOriginV1,
+    second: &SourceExecutableDefinitionOriginV1,
+    observer: &mut SourceIdentityObserverV1<'_>,
+) -> Result<(), ObservedSourceIdentityErrorV1> {
+    let mut total = 0usize;
+    for origin in [first, second] {
+        for identity in [
+            &origin.bound.source.unit_identity.0,
+            &origin.bound.source.declaration_identity.0,
+            &origin.bound.binding_scope.0,
+            &origin.bound.authority.0,
+            &origin.bound.generated_forms.identity,
+            &origin.specialization.identity.0,
+            &origin.executable.0,
+        ] {
+            total = total
+                .checked_add(identity.canonical_bytes().len())
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        }
+        total = total
+            .checked_add(origin.bound.source.exact_name.len())
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::RecordVisit,
+            origin.bound.source.logical_unit.segments().len(),
+        )?;
+        for segment in origin.bound.source.logical_unit.segments() {
+            total = total
+                .checked_add(segment.len())
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        }
+        let lambda_bytes = origin
+            .bound
+            .generated_forms
+            .lambda_parameters
+            .len()
+            .checked_mul(2)
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        total = total
+            .checked_add(lambda_bytes)
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        if let SemanticSpecializationCanonicalFormV1::ExplicitSemanticSubstitutionV1(entries) =
+            &origin.specialization.form
+        {
+            observe_source_identity(
+                observer,
+                SourceIdentityObservationV1::RecordVisit,
+                entries.len(),
+            )?;
+            for entry in entries.iter() {
+                total = total
+                    .checked_add(entry.semantic_object.0.canonical_bytes().len())
+                    .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+            }
+        }
+    }
+    observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+    observe_source_identity(
+        observer,
+        SourceIdentityObservationV1::CanonicalByteRead,
+        total,
+    )
+}
+
+fn account_origin_readiness(
+    readiness: &mut SourceIdentityReadinessV1,
+    origin: &SourceExecutableDefinitionOriginV1,
+) -> Result<(), SourceIdentityError> {
+    readiness.declarations = readiness
+        .declarations
+        .checked_add(1)
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    readiness.specialization_entries = readiness
+        .specialization_entries
+        .checked_add(1)
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    readiness.parameter_binders = readiness
+        .parameter_binders
+        .checked_add(usize::from(origin.bound.logical_parameter_count))
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    readiness.generated_form_records = readiness
+        .generated_form_records
+        .checked_add(1)
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    readiness.generated_form_lambdas = readiness
+        .generated_form_lambdas
+        .checked_add(origin.bound.generated_forms.lambda_parameters.len())
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    readiness.identity_work = readiness
+        .identity_work
+        .checked_add(7)
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    for identity in [
+        &origin.bound.source.unit_identity.0,
+        &origin.bound.source.declaration_identity.0,
+        &origin.bound.binding_scope.0,
+        &origin.bound.authority.0,
+        &origin.bound.generated_forms.identity,
+        &origin.specialization.identity.0,
+        &origin.executable.0,
+    ] {
+        readiness.canonical_bytes = readiness
+            .canonical_bytes
+            .checked_add(identity.canonical_bytes().len())
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    }
+    enforce_limit("declarations", readiness.declarations, MAX_DECLARATIONS)?;
+    enforce_limit(
+        "specialization entries",
+        readiness.specialization_entries,
+        MAX_DECLARATIONS,
+    )?;
+    enforce_limit(
+        "parameter binder records",
+        readiness.parameter_binders,
+        MAX_PARAMETER_BINDERS,
+    )?;
+    enforce_limit("identity work", readiness.identity_work, MAX_IDENTITY_WORK)?;
+    enforce_limit(
+        "canonical bytes",
+        readiness.canonical_bytes,
+        MAX_CANONICAL_BYTES,
+    )?;
+    readiness.aggregate_work = readiness
+        .source_units
+        .checked_add(readiness.import_edges)
+        .and_then(|n| n.checked_add(readiness.binding_scope_records))
+        .and_then(|n| n.checked_add(readiness.required_roots))
+        .and_then(|n| n.checked_add(readiness.origin_slots))
+        .and_then(|n| n.checked_add(readiness.declarations))
+        .and_then(|n| n.checked_add(readiness.specialization_entries))
+        .and_then(|n| n.checked_add(readiness.parameter_binders))
+        .and_then(|n| n.checked_add(readiness.generated_form_records))
+        .and_then(|n| n.checked_add(readiness.generated_form_lambdas))
+        .and_then(|n| n.checked_add(readiness.identity_work))
+        .and_then(|n| n.checked_add(readiness.canonical_bytes))
+        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+    enforce_limit(
+        "aggregate source identity work",
+        readiness.aggregate_work,
+        MAX_AGGREGATE_WORK,
+    )
 }
 
 pub(crate) fn independently_validate_module_source_authority(
@@ -1436,24 +1926,35 @@ pub(crate) fn independently_validate_module_source_authority(
         source_units: context.unit_identities.len(),
         import_edges: context.imports.len(),
         binding_scope_records: 1,
+        required_roots: module.source_definition_authority_required.len(),
+        origin_slots: module.source_definition_origins.values().len(),
         ..SourceIdentityReadinessV1::default()
     };
     let mut identities = Vec::new();
     let mut declaration_keys = BTreeSet::new();
-    for definition in module
-        .source_definition_authority_required
-        .iter()
-        .rev()
-        .copied()
-    {
-        let Some(origin) = module
-            .source_definition_origins
-            .get(definition)
-            .and_then(Option::as_ref)
-        else {
+    // Required-root membership and populated-origin validation are separate:
+    // an optional populated origin is still source authority and must be checked.
+    for definition in module.source_definition_authority_required.iter().copied() {
+        if module.definitions.get(definition).is_none()
+            || module
+                .source_definition_origins
+                .get(definition)
+                .and_then(Option::as_ref)
+                .is_none()
+        {
             return Err(SourceIdentityError::MissingDefinitionOrigin(definition));
+        }
+    }
+    for (definition, slot) in module.source_definition_origins.iter() {
+        let Some(origin) = slot.as_ref() else {
+            continue;
         };
-        let data = &module.definitions[definition];
+        let Some(data) = module.definitions.get(definition) else {
+            return Err(SourceIdentityError::SourceOriginWithoutDefinition(
+                definition,
+            ));
+        };
+
         if origin.bound().source().exact_name() != data.name {
             return Err(SourceIdentityError::DefinitionNameMismatch(definition));
         }
@@ -1466,35 +1967,25 @@ pub(crate) fn independently_validate_module_source_authority(
                 definition,
             ));
         }
+        account_origin_readiness(&mut readiness, origin)?;
         let reconstructed = origin.reconstruct(context)?;
         if reconstructed != *origin {
             return Err(SourceIdentityError::ReconstructionMismatch);
         }
         if !declaration_keys.insert((
-            origin.bound().binding_scope().canonical_bytes().to_vec(),
-            origin.bound().source().exact_name().as_bytes().to_vec(),
+            origin.bound().binding_scope().canonical_bytes(),
+            origin.bound().source().exact_name(),
         )) {
             return Err(SourceIdentityError::DuplicateBoundName(
                 origin.bound().source().exact_name().to_string(),
             ));
         }
-        readiness.declarations = readiness
-            .declarations
-            .checked_add(1)
-            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
-        readiness.specialization_entries = readiness
-            .specialization_entries
-            .checked_add(1)
-            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
-        readiness.parameter_binders = readiness
-            .parameter_binders
-            .checked_add(usize::from(origin.bound().logical_parameter_count()))
-            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
         identities.extend([
             &origin.bound().source().unit_identity.0,
             &origin.bound().source().declaration_identity.0,
             &origin.bound().binding_scope.0,
             &origin.bound().authority.0,
+            &origin.bound().generated_forms.identity,
             &origin.specialization.identity.0,
             &origin.executable.0,
         ]);
@@ -1529,6 +2020,10 @@ pub(crate) fn independently_validate_module_source_authority(
         .and_then(|value| value.checked_add(readiness.declarations))
         .and_then(|value| value.checked_add(readiness.binding_scope_records))
         .and_then(|value| value.checked_add(readiness.specialization_entries))
+        .and_then(|value| value.checked_add(readiness.generated_form_records))
+        .and_then(|value| value.checked_add(readiness.generated_form_lambdas))
+        .and_then(|value| value.checked_add(readiness.required_roots))
+        .and_then(|value| value.checked_add(readiness.origin_slots))
         .and_then(|value| value.checked_add(readiness.parameter_binders))
         .and_then(|value| value.checked_add(readiness.identity_work))
         .and_then(|value| value.checked_add(readiness.canonical_bytes))
@@ -1557,6 +2052,8 @@ pub(crate) fn independently_validate_module_source_authority_observed(
         source_units: context.unit_identities.len(),
         import_edges: context.imports.len(),
         binding_scope_records: 1,
+        required_roots: module.source_definition_authority_required.len(),
+        origin_slots: module.source_definition_origins.values().len(),
         ..SourceIdentityReadinessV1::default()
     };
     observe_source_identity(
@@ -1570,21 +2067,28 @@ pub(crate) fn independently_validate_module_source_authority_observed(
     )?;
     let mut identities = Vec::new();
     let mut declaration_keys = BTreeSet::new();
-    for definition in module
-        .source_definition_authority_required
-        .iter()
-        .rev()
-        .copied()
-    {
+    for definition in module.source_definition_authority_required.iter().copied() {
         observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
-        let Some(origin) = module
-            .source_definition_origins
-            .get(definition)
-            .and_then(Option::as_ref)
-        else {
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 2)?;
+        if module.definitions.get(definition).is_none()
+            || module
+                .source_definition_origins
+                .get(definition)
+                .and_then(Option::as_ref)
+                .is_none()
+        {
             return Err(SourceIdentityError::MissingDefinitionOrigin(definition).into());
+        }
+    }
+    for (definition, slot) in module.source_definition_origins.iter() {
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordVisit, 1)?;
+        let Some(origin) = slot.as_ref() else {
+            continue;
         };
-        let data = &module.definitions[definition];
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        let Some(data) = module.definitions.get(definition) else {
+            return Err(SourceIdentityError::SourceOriginWithoutDefinition(definition).into());
+        };
         observe_source_identity(
             observer,
             SourceIdentityObservationV1::CanonicalByteRead,
@@ -1602,27 +2106,10 @@ pub(crate) fn independently_validate_module_source_authority_observed(
                 SourceIdentityError::UnsupportedProductionSpecialization(definition).into(),
             );
         }
+        observe_source_identity(observer, SourceIdentityObservationV1::Operation, 1)?;
+        account_origin_readiness(&mut readiness, origin)?;
         let reconstructed = origin.reconstruct_observed(context, observer)?;
-        let origin_identity_bytes = [
-            origin.bound().source().unit_identity().canonical_bytes(),
-            origin
-                .bound()
-                .source()
-                .declaration_identity()
-                .canonical_bytes(),
-            origin.bound().binding_scope().canonical_bytes(),
-            origin.bound().authority().canonical_bytes(),
-            origin.specialization().canonical_bytes(),
-            origin.executable().canonical_bytes(),
-        ]
-        .into_iter()
-        .try_fold(0usize, |total, bytes| total.checked_add(bytes.len()))
-        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
-        observe_source_identity(
-            observer,
-            SourceIdentityObservationV1::CanonicalByteRead,
-            origin_identity_bytes,
-        )?;
+        observe_origin_comparison(origin, &reconstructed, observer)?;
         if reconstructed != *origin {
             return Err(SourceIdentityError::ReconstructionMismatch.into());
         }
@@ -1636,40 +2123,56 @@ pub(crate) fn independently_validate_module_source_authority_observed(
                 .checked_add(name_bytes.len())
                 .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
         )?;
+        // Borrow complete keys: no canonical-byte/name clones are retained.
+        // Precharge the current and stored keys before the tree's comparisons.
         observe_source_identity(
             observer,
-            SourceIdentityObservationV1::CanonicalByteWrite,
-            scope_bytes
-                .len()
-                .checked_add(name_bytes.len())
+            SourceIdentityObservationV1::RecordVisit,
+            declaration_keys.len(),
+        )?;
+        let existing_key_bytes = declaration_keys
+            .iter()
+            .try_fold(0usize, |total, (scope, name): &(&[u8], &[u8])| {
+                total
+                    .checked_add(scope.len())
+                    .and_then(|n| n.checked_add(name.len()))
+            })
+            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::CanonicalByteRead,
+            existing_key_bytes
+                .checked_add(
+                    scope_bytes
+                        .len()
+                        .checked_add(name_bytes.len())
+                        .and_then(|n| n.checked_mul(declaration_keys.len()))
+                        .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+                )
                 .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
         )?;
-        observe_source_identity(observer, SourceIdentityObservationV1::Ordering, 1)?;
+        observe_source_identity(
+            observer,
+            SourceIdentityObservationV1::Ordering,
+            declaration_keys
+                .len()
+                .checked_add(1)
+                .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
+        )?;
         observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 1)?;
-        if !declaration_keys.insert((scope_bytes.to_vec(), name_bytes.to_vec())) {
+        if !declaration_keys.insert((scope_bytes, name_bytes)) {
             return Err(SourceIdentityError::DuplicateBoundName(
                 origin.bound().source().exact_name().to_string(),
             )
             .into());
         }
-        readiness.declarations = readiness
-            .declarations
-            .checked_add(1)
-            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
-        readiness.specialization_entries = readiness
-            .specialization_entries
-            .checked_add(1)
-            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
-        readiness.parameter_binders = readiness
-            .parameter_binders
-            .checked_add(usize::from(origin.bound().logical_parameter_count()))
-            .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
-        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 6)?;
+        observe_source_identity(observer, SourceIdentityObservationV1::RecordReservation, 7)?;
         identities.extend([
             &origin.bound().source().unit_identity.0,
             &origin.bound().source().declaration_identity.0,
             &origin.bound().binding_scope.0,
             &origin.bound().authority.0,
+            &origin.bound().generated_forms.identity,
             &origin.specialization.identity.0,
             &origin.executable.0,
         ]);
@@ -1704,6 +2207,10 @@ pub(crate) fn independently_validate_module_source_authority_observed(
         .and_then(|value| value.checked_add(readiness.declarations))
         .and_then(|value| value.checked_add(readiness.binding_scope_records))
         .and_then(|value| value.checked_add(readiness.specialization_entries))
+        .and_then(|value| value.checked_add(readiness.generated_form_records))
+        .and_then(|value| value.checked_add(readiness.generated_form_lambdas))
+        .and_then(|value| value.checked_add(readiness.required_roots))
+        .and_then(|value| value.checked_add(readiness.origin_slots))
         .and_then(|value| value.checked_add(readiness.parameter_binders))
         .and_then(|value| value.checked_add(readiness.identity_work))
         .and_then(|value| value.checked_add(readiness.canonical_bytes))
@@ -1767,7 +2274,11 @@ fn collision_check_observed<'a>(
             observe_source_identity(
                 observer,
                 SourceIdentityObservationV1::CanonicalByteRead,
-                identity.canonical_bytes().len(),
+                identity
+                    .canonical_bytes()
+                    .len()
+                    .checked_add(previous.len())
+                    .ok_or(SourceIdentityError::ResourceCounterOverflow)?,
             )?;
             if previous != identity.canonical_bytes() {
                 return Err(SourceIdentityError::StableDigestCollision.into());
@@ -1829,6 +2340,8 @@ pub enum SourceIdentityError {
     ReconstructionMismatch,
     #[error("definition {0:?} has no preserved source/executable origin")]
     MissingDefinitionOrigin(DefId),
+    #[error("source/executable origin {0:?} has no corresponding definition")]
+    SourceOriginWithoutDefinition(DefId),
     #[error("definition {0:?} changed its source application boundary")]
     ExecutableBoundaryMismatch(DefId),
     #[error("definition {0:?} changed its exact source declaration name")]
@@ -1885,6 +2398,303 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    fn census_origin(
+        context: &SourceCompilationIdentityContextV1,
+        name: &str,
+        lets: usize,
+        lambdas: &[u16],
+    ) -> SourceExecutableDefinitionOriginV1 {
+        let source = SourceRootDeclarationOriginV1::named_root(
+            context,
+            context.entry_unit().clone(),
+            name.into(),
+        )
+        .unwrap();
+        SourceExecutableDefinitionOriginV1::monomorphic(
+            BoundRootDeclarationAuthorityV1::bind_with_generated_forms(
+                context, source, 0, lets, lambdas,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn census_module() -> (MonoCatModule, DefId, DefId) {
+        use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+        use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+        use crate::pcg::mono_cat_node::MonoCatNode;
+        let context = context("A");
+        let mut module = MonoCatModule::new(MonoCatGraph::new());
+        let root = module
+            .graph
+            .add_node(MonoCatNode::CatUnit, SourceAnchor::Unknown);
+        let mut definitions = Vec::new();
+        for name in ["required", "optional"] {
+            let definition = module.definitions.push(MonoCatDefinition {
+                name: name.into(),
+                kind: DefinitionKind::Function,
+                user_parameter_count: 0,
+                root,
+                signature: None,
+                provenance: SourceAnchor::Unknown,
+            });
+            module.source_definition_origins[definition] =
+                Some(census_origin(&context, name, 1, &[0, 2]));
+            definitions.push(definition);
+        }
+        module
+            .source_definition_authority_required
+            .insert(definitions[0]);
+        module.source_identity_context = Some(context);
+        (module, definitions[0], definitions[1])
+    }
+
+    fn observation_index(event: SourceIdentityObservationV1) -> usize {
+        match event {
+            SourceIdentityObservationV1::RecordVisit => 0,
+            SourceIdentityObservationV1::CanonicalByteRead => 1,
+            SourceIdentityObservationV1::CanonicalByteWrite => 2,
+            SourceIdentityObservationV1::Operation => 3,
+            SourceIdentityObservationV1::Ordering => 4,
+            SourceIdentityObservationV1::RecordReservation => 5,
+            SourceIdentityObservationV1::TemporaryByteReservation => 6,
+        }
+    }
+
+    #[test]
+    fn c2_identity_sibling_preserves_bound_and_executable_bytes() {
+        let context = context("A");
+        let source = SourceRootDeclarationOriginV1::named_root(
+            &context,
+            context.entry_unit().clone(),
+            "owner".into(),
+        )
+        .unwrap();
+        let legacy = BoundRootDeclarationAuthorityV1::bind(&context, source.clone(), 2).unwrap();
+        let populated = BoundRootDeclarationAuthorityV1::bind_with_generated_forms(
+            &context,
+            source,
+            2,
+            3,
+            &[0, 2],
+        )
+        .unwrap();
+        assert_eq!(legacy.authority(), populated.authority());
+        assert_eq!(legacy.binding_scope(), populated.binding_scope());
+        assert_eq!(legacy.source(), populated.source());
+        assert_eq!(legacy.generated_form_census().let_count(), 0);
+        assert!(
+            legacy
+                .generated_form_census()
+                .lambda_parameters()
+                .is_empty()
+        );
+        assert_ne!(
+            legacy.generated_form_census(),
+            populated.generated_form_census()
+        );
+        let old = SourceExecutableDefinitionOriginV1::monomorphic(legacy).unwrap();
+        let new = SourceExecutableDefinitionOriginV1::monomorphic(populated).unwrap();
+        assert_eq!(old.executable(), new.executable());
+        assert_eq!(old.source_declaration(), new.source_declaration());
+        assert_eq!(old.specialization(), new.specialization());
+        assert_eq!(new.reconstruct(&context).unwrap(), new);
+        let mut observer = |_: SourceIdentityObservationV1, _: usize| Ok(());
+        assert_eq!(
+            new.reconstruct_observed(&context, &mut observer).unwrap(),
+            new
+        );
+    }
+
+    #[test]
+    fn c2_identity_census_retains_zero_arity_order_and_owner_binding() {
+        let context = context("A");
+        let empty = census_origin(&context, "owner", 0, &[]);
+        let zero = census_origin(&context, "owner", 0, &[0]);
+        let ordered = census_origin(&context, "owner", 0, &[0, 2]);
+        let reversed = census_origin(&context, "owner", 0, &[2, 0]);
+        let other_owner = census_origin(&context, "other", 0, &[0, 2]);
+        assert_ne!(empty.bound.generated_forms, zero.bound.generated_forms);
+        assert_ne!(
+            ordered.bound.generated_forms,
+            reversed.bound.generated_forms
+        );
+        assert_ne!(
+            ordered.bound.generated_forms,
+            other_owner.bound.generated_forms
+        );
+        assert_eq!(zero.bound.generated_forms.lambda_parameters(), &[0]);
+        let mut wrong_owner = other_owner;
+        wrong_owner.bound.generated_forms = ordered.bound.generated_forms;
+        let mut observer = |_: SourceIdentityObservationV1, _: usize| Ok(());
+        assert!(matches!(
+            wrong_owner
+                .bound
+                .validate_generated_forms_observed(&mut observer),
+            Err(ObservedSourceIdentityErrorV1::Semantic(
+                SourceIdentityError::ReconstructionMismatch
+            ))
+        ));
+    }
+
+    #[test]
+    fn c2_identity_stale_census_rejected_and_coherent_relabel_is_source_only() {
+        let context = context("A");
+        let original = census_origin(&context, "owner", 1, &[1]);
+        let mut stale = original.clone();
+        stale.test_mutate_generated_forms_counts(0, &[0]).unwrap();
+        let mut observer = |_: SourceIdentityObservationV1, _: usize| Ok(());
+        assert!(matches!(
+            stale.bound.validate_generated_forms_observed(&mut observer),
+            Err(ObservedSourceIdentityErrorV1::Semantic(
+                SourceIdentityError::ReconstructionMismatch
+            ))
+        ));
+        let mut corrupt = original.clone();
+        corrupt.bound.generated_forms.identity.digest = stable_digest(b"corrupt-census");
+        assert!(matches!(
+            corrupt
+                .bound
+                .validate_generated_forms_observed(&mut observer),
+            Err(ObservedSourceIdentityErrorV1::Semantic(
+                SourceIdentityError::CorruptStoredIdentity
+            ))
+        ));
+        let mut coherent = original.clone();
+        coherent.test_remint_generated_forms(0, &[0]).unwrap();
+        coherent
+            .bound
+            .validate_generated_forms_observed(&mut observer)
+            .unwrap();
+        assert_eq!(coherent.reconstruct(&context).unwrap(), coherent);
+        assert_eq!(original.bound.authority(), coherent.bound.authority());
+        assert_eq!(original.executable(), coherent.executable());
+        assert_ne!(
+            original.bound.generated_forms,
+            coherent.bound.generated_forms
+        );
+        // This is an internally coherent raw relabel, not a claim of textual
+        // equivalence or proof that the census describes the original source.
+    }
+
+    #[test]
+    fn c2_identity_census_observation_limits_exact_and_one_short() {
+        let context = context("A");
+        let original = census_origin(&context, "owner", 2, &[0, 2]);
+        let mut totals = [0usize; 7];
+        original
+            .bound
+            .validate_generated_forms_observed(&mut |event, amount| {
+                let index = observation_index(event);
+                totals[index] = totals[index].checked_add(amount).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(totals[0], 2); // streamed entries, including the zero
+        let payload = 17 + original.bound.authority().canonical_bytes().len() + 2 * 2;
+        let canonical = GENERATED_FORM_CENSUS_DOMAIN.len() + payload;
+        assert_eq!(totals[5], 0); // no logical census/arity records copied by G0
+        assert_eq!(totals[6], 2 * (payload + canonical)); // allocation + cleanup, no vector clone
+        assert_eq!(
+            totals[1],
+            5 * canonical + original.bound.authority().canonical_bytes().len() + 4
+        );
+        assert_eq!(totals[2], payload + canonical);
+        assert_eq!(totals[3], 8);
+        assert_eq!(totals[4], 0);
+        for selected in [0, 1, 2, 3, 6] {
+            assert!(totals[selected] > 0);
+            for limit in [totals[selected], totals[selected] - 1] {
+                let mut consumed = 0usize;
+                let result =
+                    original
+                        .bound
+                        .validate_generated_forms_observed(&mut |event, amount| {
+                            if observation_index(event) == selected {
+                                let next = consumed.checked_add(amount).ok_or(())?;
+                                if next > limit {
+                                    return Err(());
+                                }
+                                consumed = next;
+                            }
+                            Ok(())
+                        });
+                if limit == totals[selected] {
+                    result.unwrap();
+                    assert_eq!(consumed, limit);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(ObservedSourceIdentityErrorV1::ObservationInterrupted)
+                    ));
+                }
+            }
+        }
+        let pristine = census_origin(&context, "owner", 2, &[0, 2]);
+        assert_eq!(original, pristine);
+    }
+
+    #[test]
+    fn c2_identity_all_populated_origins_and_required_membership_are_checked() {
+        let (module, required, optional) = census_module();
+        let expected = independently_validate_module_source_authority(&module).unwrap();
+        assert_eq!(expected.declarations, 2);
+        assert_eq!(expected.generated_form_records, 2);
+        assert_eq!(expected.generated_form_lambdas, 4);
+        assert_eq!(expected.identity_work, 14);
+        assert_eq!(expected.required_roots, 1);
+        assert_eq!(expected.origin_slots, 2);
+        let mut observer = |_: SourceIdentityObservationV1, _: usize| Ok(());
+        assert_eq!(
+            independently_validate_module_source_authority_observed(&module, &mut observer,)
+                .unwrap(),
+            expected
+        );
+        let mut stale_optional = module.clone();
+        stale_optional.source_definition_origins[optional]
+            .as_mut()
+            .unwrap()
+            .test_mutate_generated_forms_counts(0, &[])
+            .unwrap();
+        assert_eq!(
+            independently_validate_module_source_authority(&stale_optional),
+            Err(SourceIdentityError::ReconstructionMismatch)
+        );
+        assert!(matches!(
+            independently_validate_module_source_authority_observed(&stale_optional, &mut observer,),
+            Err(ObservedSourceIdentityErrorV1::Semantic(
+                SourceIdentityError::ReconstructionMismatch
+            ))
+        ));
+        let mut missing = module.clone();
+        missing.source_definition_origins[required] = None;
+        assert_eq!(
+            independently_validate_module_source_authority(&missing),
+            Err(SourceIdentityError::MissingDefinitionOrigin(required))
+        );
+        assert!(
+            matches!(independently_validate_module_source_authority_observed(
+            &missing, &mut observer,
+        ), Err(ObservedSourceIdentityErrorV1::Semantic(SourceIdentityError::MissingDefinitionOrigin(id)))
+            if id == required)
+        );
+        use cranelift_entity::EntityRef;
+        let orphan = DefId::new(module.definitions.len());
+        let mut orphaned = module;
+        orphaned.source_definition_origins[orphan] =
+            orphaned.source_definition_origins[optional].clone();
+        assert_eq!(
+            independently_validate_module_source_authority(&orphaned),
+            Err(SourceIdentityError::SourceOriginWithoutDefinition(orphan))
+        );
+        assert!(
+            matches!(independently_validate_module_source_authority_observed(
+            &orphaned, &mut observer,
+        ), Err(ObservedSourceIdentityErrorV1::Semantic(SourceIdentityError::SourceOriginWithoutDefinition(id)))
+            if id == orphan)
+        );
     }
 
     #[test]

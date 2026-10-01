@@ -1142,6 +1142,7 @@ impl SourceOwnerAuthoritySetV1 {
                 SourceWork::Operation => AuthorityWorkV1::Operation,
                 SourceWork::Ordering => AuthorityWorkV1::Ordering,
                 SourceWork::RecordReservation => AuthorityWorkV1::RecordReservation,
+                SourceWork::TemporaryByteReservation => AuthorityWorkV1::Operation,
             };
             authority_observer.charge(work, amount).map_err(|_| ())
         };
@@ -2989,6 +2990,9 @@ pub(super) fn production_i2pa_roundtrip_for_test(
 }
 
 #[cfg(test)]
+mod cc1_entrance_baselines;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
@@ -4591,7 +4595,7 @@ mod tests {
         (module, owner, helper)
     }
 
-    fn recursive_current_origin_fixture() -> (MonoCatModule, DefId, DefId) {
+    pub(super) fn recursive_current_origin_fixture() -> (MonoCatModule, DefId, DefId) {
         let mut graph = MonoCatGraph::new();
         let current = graph.add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
         let argument = graph.add_node(MonoCatNode::CatSnd, SourceAnchor::Synthetic);

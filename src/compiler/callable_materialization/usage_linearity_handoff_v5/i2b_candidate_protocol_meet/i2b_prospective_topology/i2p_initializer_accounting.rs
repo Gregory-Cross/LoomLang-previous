@@ -36,6 +36,13 @@ pub(super) struct SourceTransportPeakCensusCostV1 {
 pub(super) struct SourceTransportPeakOperandsV1 {
     selected: bool,
     definitions: usize,
+    source_authority: bool,
+    origin_slots: usize,
+    origins: usize,
+    census_lets: usize,
+    census_lambdas: usize,
+    census_lambda_layers: usize,
+    layers: usize,
     graph_nodes: usize,
     roots: usize,
     entries: usize,
@@ -130,14 +137,17 @@ fn source_transport_peak_operands_observed(
     meter: &mut I2paMeterV1,
 ) -> Result<SourceTransportPeakOperandsV1, I2paErrorV1> {
     use I2paMeteredResourceV1::{ReconstructionWork, SourceRecords};
-    // Five selection predicates and nine fixed source/header extents.
-    transport_peak_census_charge(meter, ReconstructionWork, 14)?;
+    // Fixed source/header reads and selection checks, before reading inputs.
+    transport_peak_census_charge(meter, ReconstructionWork, 20)?;
     let mut out = SourceTransportPeakOperandsV1 {
         selected: !module.source_entries.is_empty()
             || !module.source_entry_references.is_empty()
             || !module.source_applications.is_empty()
             || !module.generated_let_bindings.is_empty()
-            || !module.source_tail_transfers.is_empty(),
+            || !module.source_tail_transfers.is_empty()
+            || !module.nested_closure_layers.is_empty(),
+        source_authority: module.has_source_declaration_authority(),
+        layers: module.nested_closure_layers.len(),
         definitions: module.definitions.len(),
         graph_nodes: module.graph.nodes.len(),
         roots: module.source_root_binders.len(),
@@ -149,7 +159,42 @@ fn source_transport_peak_operands_observed(
         constructions: construction_rows,
         ..SourceTransportPeakOperandsV1::default()
     };
-    // The strengthened empty checker uses scalar source-presence censuses only.
+    // Read the source owner table itself, not just definition-selected slots.
+    // Orphans are counted here and rejected by the independent checker.
+    for (_, slot) in module.source_definition_origins.iter() {
+        transport_peak_census_charge(meter, SourceRecords, 1)?;
+        transport_peak_census_charge(meter, ReconstructionWork, 4)?;
+        out.origin_slots = checked_sum("C2 origin slot census", [out.origin_slots, 1])?;
+        let Some(origin) = slot.as_ref() else {
+            continue;
+        };
+        transport_peak_census_charge(meter, ReconstructionWork, 16)?;
+        let census = origin.bound().generated_form_census();
+        out.origins = checked_sum("C2 origin census", [out.origins, 1])?;
+        out.census_lets = checked_sum("C2 Let census", [out.census_lets, census.let_count()])?;
+        out.census_lambdas = checked_sum(
+            "C2 Lambda census",
+            [out.census_lambdas, census.lambda_parameters().len()],
+        )?;
+        for arity in census.lambda_parameters() {
+            transport_peak_census_charge(meter, SourceRecords, 1)?;
+            transport_peak_census_charge(meter, ReconstructionWork, 4)?;
+            out.census_lambda_layers = checked_sum(
+                "C2 Lambda layer census",
+                [out.census_lambda_layers, usize::from(*arity)],
+            )?;
+        }
+    }
+    out.selected |= out.census_lets != 0 || out.census_lambdas != 0;
+    if out.source_authority {
+        for definition in module.definitions.values() {
+            transport_peak_census_charge(meter, SourceRecords, 1)?;
+            transport_peak_census_charge(meter, ReconstructionWork, 2)?;
+            out.selected |= definition.kind == crate::pcg::module::DefinitionKind::Closure;
+        }
+    }
+    // Prefix maps and the generated-form component may still exist when dense
+    // checking is absent. Their bound is evaluated separately below.
     if !out.selected {
         return Ok(out);
     }
@@ -229,8 +274,11 @@ fn source_transport_peak_operands_observed(
 fn source_transport_peak_bound(
     x: SourceTransportPeakOperandsV1,
 ) -> Result<[usize; 2], I2paErrorV1> {
+    // Prefix G0 reuses one bound-root map before the dense early return.
+    // Generated-form byte buffers and borrowed ordering views have separate
+    // work charges; neither is a logical authority record under section 15.2.
     if !x.selected {
-        return Ok([0; 2]);
+        return Ok([x.roots; 2]);
     }
     let sum = |parts: &[usize]| checked_sum("EI80 transport canonical peak", parts.iter().copied());
     let values = sum(&[x.references, x.application_calls, x.binding_uses])?;
@@ -240,8 +288,14 @@ fn source_transport_peak_bound(
         x.graph_nodes, // dense incoming headers
         1,             // dense index owner
         x.child_edges, // retained incoming rows
-        x.graph_nodes, // parent index (at most one key per Curry node)
-        x.roots,
+        x.roots,       // reused prefix bound-root map, counted exactly once
+        x.origins,     // complete source-owner census map
+        x.census_lets,
+        x.census_lambdas, // zero-arity lambdas retain a facts entry
+        x.census_lambda_layers,
+        x.definitions, // exact constructor/parent/ambiguity entries
+        x.definitions, // classification flags
+        x.definitions, // memoized source-owner states
         x.stages,
         x.parameters,
         values,
@@ -263,6 +317,7 @@ fn source_transport_peak_bound(
         x.applications,
         x.bindings,
         x.tails,
+        x.layers, // seventh transport family; occurrence is a field, not a row
     ])?;
     let projection = sum(&[
         x.occurrences,
@@ -295,15 +350,20 @@ fn independently_count_transport_peak_bound(
     x: SourceTransportPeakOperandsV1,
 ) -> Result<[usize; 2], I2paErrorV1> {
     if !x.selected {
-        return Ok([0; 2]);
+        return Ok([x.roots; 2]);
     }
     let checker = checked_sum(
         "EI80 independent transport peak",
         [
             1,
             x.child_edges,
-            transport_peak_mul(5, x.graph_nodes)?,
+            transport_peak_mul(4, x.graph_nodes)?,
             x.roots,
+            x.origins,
+            x.census_lets,
+            x.census_lambdas,
+            x.census_lambda_layers,
+            transport_peak_mul(3, x.definitions)?,
             x.stages,
             x.parameters,
             transport_peak_mul(2, x.references)?,
@@ -325,6 +385,7 @@ fn independently_count_transport_peak_bound(
             x.applications,
             x.bindings,
             x.tails,
+            x.layers,
         ],
     )?;
     let encoding_census = checked_sum(
@@ -338,6 +399,7 @@ fn independently_count_transport_peak_bound(
             transport_peak_mul(2, x.applications)?,
             transport_peak_mul(2, x.bindings)?,
             transport_peak_mul(2, x.tails)?,
+            transport_peak_mul(2, x.layers)?,
         ],
     )?;
     let construction = checker.max(projection);
@@ -350,7 +412,8 @@ fn independently_count_transport_peak_census(
     // D root frame visits + N pop/read visits + C child visits/pushes;
     // N=D+C on an accepted complete occurrence census. Keep the unsimplified
     // formula independent of the walk's accumulation implementation.
-    let source_records = if x.selected {
+    let authority_definitions = if x.source_authority { x.definitions } else { 0 };
+    let dense_records = if x.selected {
         checked_sum(
             "EI80 peak census records",
             [
@@ -365,19 +428,38 @@ fn independently_count_transport_peak_census(
     } else {
         0
     };
-    let reconstruction_work = if x.selected {
+    let source_records = checked_sum(
+        "C2 peak census records",
+        [
+            dense_records,
+            x.origin_slots,
+            x.census_lambdas,
+            authority_definitions,
+        ],
+    )?;
+    let dense_work = if x.selected {
         checked_sum(
             "EI80 peak census work",
             [
-                14,
                 transport_peak_mul(2, x.entries)?,
                 x.applications,
                 x.bindings,
             ],
         )?
     } else {
-        14
+        0
     };
+    let reconstruction_work = checked_sum(
+        "C2 peak census work",
+        [
+            20,
+            dense_work,
+            transport_peak_mul(4, x.origin_slots)?,
+            transport_peak_mul(16, x.origins)?,
+            transport_peak_mul(4, x.census_lambdas)?,
+            transport_peak_mul(2, authority_definitions)?,
+        ],
+    )?;
     Ok(SourceTransportPeakCensusCostV1 {
         source_records: transport_peak_mul(2, source_records)?,
         reconstruction_work: transport_peak_mul(2, reconstruction_work)?,
@@ -537,6 +619,7 @@ mod source_transport_peak_tests {
         module.generated_let_bindings.push(GeneratedLetBindingV1 {
             source_owner: BoundId::new(0),
             source: BoundId::new(1),
+            occurrence: 0,
             binder: BoundId::new(2),
             value: leaf,
             construction: root,
@@ -547,12 +630,184 @@ mod source_transport_peak_tests {
         module
     }
 
+    fn with_generated_census(
+        mut module: MonoCatModule,
+        lets: usize,
+        lambdas: &[u16],
+    ) -> MonoCatModule {
+        use crate::pcg::source_identity::{
+            BoundRootDeclarationAuthorityV1, SourceCompilationIdentityContextV1,
+            SourceExecutableDefinitionOriginV1, SourceRootDeclarationOriginV1,
+        };
+        let context =
+            SourceCompilationIdentityContextV1::new(vec!["C2".into()], vec!["peak".into()], vec![])
+                .unwrap();
+        let source = SourceRootDeclarationOriginV1::named_root(
+            &context,
+            context.entry_unit().clone(),
+            "inactive".into(),
+        )
+        .unwrap();
+        let bound = BoundRootDeclarationAuthorityV1::bind_with_generated_forms(
+            &context, source, 0, lets, lambdas,
+        )
+        .unwrap();
+        module.source_definition_origins[crate::pcg::ids::DefId::new(0)] =
+            Some(SourceExecutableDefinitionOriginV1::monomorphic(bound).unwrap());
+        module.source_identity_context = Some(context);
+        module
+    }
+
+    #[test]
+    fn c2_transport_peak_census_zero_arity_exact_and_one_short() {
+        let mut module = shared_source_for_census();
+        module.generated_let_bindings.clear();
+        let module = with_generated_census(module, 2, &[0, 2]);
+        // One origin slot + two lambda entries + one authority definition,
+        // followed by D*2 + N + C*2 = 2 + 3 + 4 dense source visits.
+        // Work: 20 headers + 4 slot + 16 origin + 8 lambdas + 2 definition.
+        let mut limits = I2paLimitsV1::default();
+        limits.source_records = 13;
+        limits.reconstruction_work = 50;
+        let mut meter = I2paMeterV1::new(limits);
+        let source = source_transport_peak_operands_observed(&module, 0, &mut meter).unwrap();
+        assert!(source.selected);
+        assert_eq!(
+            (
+                source.origins,
+                source.census_lets,
+                source.census_lambdas,
+                source.census_lambda_layers
+            ),
+            (1, 2, 2, 2)
+        );
+        assert_eq!(
+            meter.source_transport_peak_census_cost,
+            SourceTransportPeakCensusCostV1 {
+                source_records: 13,
+                reconstruction_work: 50,
+            }
+        );
+        assert_eq!(
+            independently_count_transport_peak_census(source).unwrap(),
+            SourceTransportPeakCensusCostV1 {
+                source_records: 26,
+                reconstruction_work: 100,
+            }
+        );
+        for (records, work, resource, limit, spent_records, spent_work) in [
+            (12, 50, "I2-P-A source records", 12, 12, 50),
+            (13, 49, "I2-P-A reconstruction work", 49, 4, 48),
+        ] {
+            let mut limits = I2paLimitsV1::default();
+            limits.source_records = records;
+            limits.reconstruction_work = work;
+            let mut meter = I2paMeterV1::new(limits);
+            assert_eq!(
+                source_transport_peak_operands_observed(&module, 0, &mut meter),
+                Err(I2paErrorV1::ResourceLimitExceeded { resource, limit })
+            );
+            // Source12 stops at the final (13th) occurrence-census visit.
+            // Work49 stops the two-unit definition debit after four visits
+            // and 48 work units, before the dense walk starts.
+            assert_eq!(meter.counters.source_records, spent_records);
+            assert_eq!(meter.counters.reconstruction_work, spent_work);
+            assert_eq!(
+                meter.source_transport_peak_census_cost,
+                SourceTransportPeakCensusCostV1 {
+                    source_records: spent_records,
+                    reconstruction_work: spent_work,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn c2_transport_peak_scalar_source_keeps_prefix_without_dense_tables() {
+        let mut module = shared_source_for_census();
+        module.generated_let_bindings.clear();
+        module
+            .source_root_binders
+            .insert(crate::pcg::ids::DefId::new(0), BoundId::new(0));
+        let module = with_generated_census(module, 0, &[]);
+        let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
+        let source = source_transport_peak_operands_observed(&module, 0, &mut meter).unwrap();
+        assert!(!source.selected);
+        assert_eq!(
+            (source.origins, source.roots, source.occurrences),
+            (1, 1, 0)
+        );
+        // Only the one reused binder-map record lives before the scalar return.
+        // Census byte buffers and the later borrowed sort view are excluded.
+        assert_eq!(source_transport_peak_bound(source).unwrap(), [1, 1]);
+        assert_eq!(
+            independently_count_transport_peak_bound(source).unwrap(),
+            [1, 1]
+        );
+        assert_eq!(
+            meter.source_transport_peak_census_cost,
+            SourceTransportPeakCensusCostV1 {
+                source_records: 2,
+                reconstruction_work: 42,
+            }
+        );
+        assert_eq!(
+            independently_count_transport_peak_census(source).unwrap(),
+            SourceTransportPeakCensusCostV1 {
+                source_records: 4,
+                reconstruction_work: 84,
+            }
+        );
+        let adjusted = with_source_transport_peak_boundaries([10; 11], [1, 1]).unwrap();
+        assert_eq!((adjusted[3], adjusted[7]), (11, 11));
+        let mut limits = I2paLimitsV1::default();
+        limits.peak_live_authority_records = 10;
+        let mut short = I2paMeterV1::new(limits);
+        short.observe_peak(10).unwrap();
+        assert_eq!(
+            short.observe_peak(adjusted[3]),
+            Err(I2paErrorV1::ResourceLimitExceeded {
+                resource: "I2-P-A peak live authority records",
+                limit: 10,
+            })
+        );
+        assert_eq!(short.counters.peak_live_authority_records, 10);
+    }
+
+    #[test]
+    fn c2_transport_peak_layer_rows_and_census_records_have_distinct_lifetimes() {
+        // Source inventory: D=2, N=1, B=R=1, L=2, Q=2 (one zero-arity),
+        // A=3 and ten raw layer rows. This is an accounting-only malformed
+        // source population; the checker must reject extra rows separately.
+        let source = SourceTransportPeakOperandsV1 {
+            selected: true,
+            definitions: 2,
+            graph_nodes: 1,
+            occurrences: 1,
+            roots: 1,
+            origins: 1,
+            census_lets: 2,
+            census_lambdas: 2,
+            census_lambda_layers: 3,
+            layers: 10,
+            ..SourceTransportPeakOperandsV1::default()
+        };
+        // Checker: 4 node tables + owner + B + R + L + Q + A + 3D = 20.
+        // Projection: 2Nocc + 2B + D + U = 16.
+        // Independent descriptors/membership: 2Nocc + 3B + 2U = 25.
+        assert_eq!(source_transport_peak_bound(source).unwrap(), [20, 25]);
+        assert_eq!(
+            independently_count_transport_peak_bound(source).unwrap(),
+            [20, 25]
+        );
+    }
+
     #[test]
     fn i2pa_transport_peak_census_exact_and_one_short_precharges() {
         let module = shared_source_for_census();
         let mut exact_limits = I2paLimitsV1::default();
         exact_limits.source_records = 10;
-        exact_limits.reconstruction_work = 15;
+        exact_limits.reconstruction_work = 21;
         let mut exact = I2paMeterV1::new(exact_limits);
         let operands = source_transport_peak_operands_observed(&module, 0, &mut exact).unwrap();
         assert_eq!(
@@ -569,20 +824,20 @@ mod source_transport_peak_tests {
             exact.source_transport_peak_census_cost,
             SourceTransportPeakCensusCostV1 {
                 source_records: 10,
-                reconstruction_work: 15
+                reconstruction_work: 21
             }
         );
         assert_eq!(
             independently_count_transport_peak_census(operands).unwrap(),
             SourceTransportPeakCensusCostV1 {
                 source_records: 20,
-                reconstruction_work: 30
+                reconstruction_work: 42
             }
         );
-        assert_eq!(source_transport_peak_bound(operands).unwrap(), [23, 23]);
+        assert_eq!(source_transport_peak_bound(operands).unwrap(), [24, 24]);
         assert_eq!(
             independently_count_transport_peak_bound(operands).unwrap(),
-            [23, 23]
+            [24, 24]
         );
 
         let mut short_limits = I2paLimitsV1::default();
@@ -599,13 +854,13 @@ mod source_transport_peak_tests {
         assert_eq!(short.source_transport_peak_census_cost.source_records, 9);
 
         let mut short_limits = I2paLimitsV1::default();
-        short_limits.reconstruction_work = 14;
+        short_limits.reconstruction_work = 20;
         let mut short = I2paMeterV1::new(short_limits);
         assert!(matches!(
             source_transport_peak_operands_observed(&module, 0, &mut short),
-            Err(I2paErrorV1::ResourceLimitExceeded { limit: 14, .. })
+            Err(I2paErrorV1::ResourceLimitExceeded { limit: 20, .. })
         ));
-        assert_eq!(short.counters.reconstruction_work, 14);
+        assert_eq!(short.counters.reconstruction_work, 20);
     }
 
     #[test]
@@ -694,7 +949,7 @@ mod source_transport_peak_tests {
             meter.source_transport_peak_census_cost,
             SourceTransportPeakCensusCostV1 {
                 source_records: 0,
-                reconstruction_work: 14
+                reconstruction_work: 20
             }
         );
     }

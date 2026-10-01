@@ -111,6 +111,26 @@ fn declared_full_and_external_let_partial_preserve_exact_unary_stages() {
         false,
     );
 
+    // This hand-built fixture owns one Let occurrence in main. Declare its
+    // census and coordinate explicitly; production does not infer missing rows.
+    let old_authority = graph.source_root_authorities[&main].clone();
+    let authority = BoundRootDeclarationAuthorityV1::bind_with_generated_forms(
+        graph.source_identity_context.as_ref().unwrap(),
+        old_authority.source().clone(),
+        usize::from(old_authority.logical_parameter_count()),
+        1,
+        &[],
+    )
+    .unwrap();
+    graph.source_root_authorities.insert(main, authority);
+    assert_eq!(
+        graph.generated_form_coordinates.insert(
+            binding,
+            crate::pcg::source_entry::GeneratedFormCoordinateV1::Let { ordinal: 0 }
+        ),
+        None
+    );
+
     let cat = elaborate(&graph).unwrap();
     assert_eq!(cat.source_entries.len(), 1);
     let entry = cat.source_entries.values().next().unwrap();
@@ -178,6 +198,8 @@ fn declared_full_and_external_let_partial_preserve_exact_unary_stages() {
     assert_eq!(transport.binder, q);
     assert_eq!(transport.uses.as_ref(), &[residual_application.reference]);
     assert_eq!(transport.parameter_ordinal, 0);
+    assert_eq!(transport.occurrence, 0);
+    assert!(cat.nested_closure_layers.is_empty());
     assert!(
         matches!(cat.get_node(transport.invocation), Some(CatNode::Eval { closure, arguments })
         if *closure == transport.construction && arguments.as_slice() == [transport.value])
@@ -190,6 +212,8 @@ fn declared_full_and_external_let_partial_preserve_exact_unary_stages() {
     assert_eq!(module.source_root_binders.len(), 2);
     assert_eq!(module.source_applications.len(), 3);
     assert_eq!(module.generated_let_bindings.len(), 1);
+    assert_eq!(module.generated_let_bindings[0].occurrence, 0);
+    assert!(module.nested_closure_layers.is_empty());
     let mono_entry = module.source_entries.values().next().unwrap();
     for stage in &mono_entry.stages {
         assert!(

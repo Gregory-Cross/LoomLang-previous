@@ -1,6 +1,7 @@
 use crate::pcg::arena::{BoundGraph, SurfaceGraph};
 use crate::pcg::bound_node::BoundNode;
 use crate::pcg::ids::{BoundId, SurfaceId};
+use crate::pcg::source_entry::GeneratedFormCoordinateV1;
 use crate::pcg::source_identity::{BoundRootDeclarationAuthorityV1, SourceIdentityError};
 use crate::pcg::surface_node::SurfaceNode;
 use crate::pcg::types::{DelimiterPair, EscapeAnalysis, Intrinsic};
@@ -163,8 +164,15 @@ impl BindingResolver {
                     Some(BoundNode::Lambda { params, .. }) => params.len(),
                     _ => return Err(SourceIdentityError::UnsupportedSourceRoot.into()),
                 };
-                let authority =
-                    BoundRootDeclarationAuthorityV1::bind(context, source, parameter_count)?;
+                let (let_count, lambda_parameters) =
+                    Self::generated_form_census(&mut poly_graph, bound_root)?;
+                let authority = BoundRootDeclarationAuthorityV1::bind_with_generated_forms(
+                    context,
+                    source,
+                    parameter_count,
+                    let_count,
+                    &lambda_parameters,
+                )?;
                 poly_graph
                     .source_root_authorities
                     .insert(bound_root, authority);
@@ -175,6 +183,92 @@ impl BindingResolver {
         }
 
         Ok(poly_graph)
+    }
+
+    /// Walk the completed bound root's body, excluding its declaration Lambda.
+    /// Binding has already copied structural source occurrences into distinct
+    /// BoundIds. Binder/reference/capture edges are not structural children.
+    fn generated_form_census(graph: &mut BoundGraph, root: BoundId) -> Result<(usize, Vec<u16>)> {
+        let Some(BoundNode::Lambda { body, .. }) = graph.get_node(root) else {
+            return Err(SourceIdentityError::UnsupportedSourceRoot.into());
+        };
+        let mut pending = vec![*body];
+        let mut let_count = 0usize;
+        let mut lambda_parameters = Vec::new();
+        while let Some(id) = pending.pop() {
+            let node = graph
+                .get_node(id)
+                .ok_or_else(|| anyhow!("generated-form census has missing bound node {id:?}"))?;
+            let mut children = Vec::new();
+            let coordinate = match node {
+                BoundNode::Let { value, body, .. } => {
+                    let ordinal = u32::try_from(let_count)
+                        .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+                    let_count = let_count
+                        .checked_add(1)
+                        .ok_or(SourceIdentityError::ResourceCounterOverflow)?;
+                    children.extend([*value, *body]);
+                    Some(GeneratedFormCoordinateV1::Let { ordinal })
+                }
+                BoundNode::Lambda { params, body, .. } => {
+                    let ordinal = u32::try_from(lambda_parameters.len())
+                        .map_err(|_| SourceIdentityError::CanonicalLengthOverflow)?;
+                    let parameter_count = u16::try_from(params.len())
+                        .map_err(|_| SourceIdentityError::ParameterCountOverflow(params.len()))?;
+                    // Zero-parameter nested lambdas remain source occurrences,
+                    // although categorical elaboration emits no Curry for them.
+                    lambda_parameters.push(parameter_count);
+                    children.push(*body);
+                    Some(GeneratedFormCoordinateV1::Lambda { ordinal })
+                }
+                BoundNode::Structure { head, body, .. } => {
+                    children.push(*head);
+                    children.extend(body.iter().copied());
+                    None
+                }
+                BoundNode::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    children.extend([*condition, *then_branch, *else_branch]);
+                    None
+                }
+                BoundNode::Apply { func, args } => {
+                    children.extend([*func, *args]);
+                    None
+                }
+                BoundNode::Constructor { fields, .. } => {
+                    children.extend(fields.iter().copied());
+                    None
+                }
+                BoundNode::Metadata { target, .. } => {
+                    children.push(*target);
+                    None
+                }
+                BoundNode::Drop { value, cascade } | BoundNode::RcInc { value, cascade } => {
+                    children.push(*value);
+                    children.extend(cascade.iter().copied());
+                    None
+                }
+                BoundNode::Variable(_)
+                | BoundNode::Binder(_)
+                | BoundNode::HIR(_)
+                | BoundNode::Literal(_) => None,
+            };
+            if let Some(coordinate) = coordinate
+                && graph
+                    .generated_form_coordinates
+                    .insert(id, coordinate)
+                    .is_some()
+            {
+                return Err(anyhow!(
+                    "generated source occurrence {id:?} has multiple structural owners"
+                ));
+            }
+            pending.extend(children.into_iter().rev());
+        }
+        Ok((let_count, lambda_parameters))
     }
 
     #[allow(clippy::too_many_arguments)]

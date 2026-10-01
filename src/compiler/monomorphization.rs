@@ -6,8 +6,8 @@ use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use crate::pcg::source_entry::{
-    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, SourceApplicationV1,
-    SourceTailTransferV1,
+    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, NestedClosureLayerV1,
+    SourceApplicationV1, SourceEntryRealizationV1, SourceTailTransferV1,
 };
 use crate::pcg::source_identity::{SourceExecutableDefinitionOriginV1, SourceIdentityError};
 use crate::structure_graph::StructureGraph;
@@ -256,12 +256,67 @@ impl Monomorphizer {
             module.generated_let_bindings.push(GeneratedLetBindingV1 {
                 source_owner: binding.source_owner,
                 source: binding.source,
+                occurrence: binding.occurrence,
                 binder: binding.binder,
                 value: node(binding.value)?,
                 construction: node(binding.construction)?,
                 invocation: node(binding.invocation)?,
                 parameter_ordinal: binding.parameter_ordinal,
                 uses: nodes(&binding.uses)?,
+            });
+        }
+        for layer in &cat_graph.nested_closure_layers {
+            if !matches!(
+                cat_graph.get_node(layer.construction),
+                Some(CatNode::Curry { func, .. }) if *func == layer.helper
+            ) {
+                return Err(anyhow!("nested source layer is not its exact Cat Curry"));
+            }
+            let construction = node(layer.construction)?;
+            let Some(MonoCatNode::CatCurry { func, .. }) = module.graph.get_node(construction)
+            else {
+                return Err(anyhow!("nested source layer did not become MonoCat Curry"));
+            };
+            // A Cat helper can participate in more than one construction.
+            // Resolve the exact helper DefId from this transported Curry.
+            let helper = *func;
+            let definition = module
+                .definitions
+                .get(helper)
+                .ok_or_else(|| anyhow!("nested source layer has no exact helper definition"))?;
+            if definition.kind != DefinitionKind::Closure || definition.root != node(layer.helper)?
+            {
+                return Err(anyhow!(
+                    "nested source layer helper changed during transport"
+                ));
+            }
+            let user_parameter_count = match layer.realization {
+                SourceEntryRealizationV1::CurriedStages => 1,
+                SourceEntryRealizationV1::SaturatedUnaryIterate => {
+                    let Some(CatNode::Iterate {
+                        state_components, ..
+                    }) = cat_graph.get_node(layer.helper)
+                    else {
+                        return Err(anyhow!(
+                            "nested Iterate layer lost its exact Iterate helper"
+                        ));
+                    };
+                    *state_components
+                }
+            };
+            if definition.user_parameter_count != user_parameter_count {
+                return Err(anyhow!(
+                    "nested source layer changed its helper parameter count"
+                ));
+            }
+            module.nested_closure_layers.push(NestedClosureLayerV1 {
+                source_owner: layer.source_owner,
+                source: layer.source,
+                lambda_ordinal: layer.lambda_ordinal,
+                layer_ordinal: layer.layer_ordinal,
+                realization: layer.realization,
+                construction,
+                helper,
             });
         }
         for transfer in &cat_graph.source_tail_transfers {

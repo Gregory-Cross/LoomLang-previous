@@ -14651,6 +14651,13 @@ pub(super) fn production_i2pa_roundtrip_for_test(
 }
 
 #[cfg(test)]
+pub(super) fn cc1_production_prepare_receipt_for_test(
+    source: crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
+) -> serde_json::Value {
+    i2p_private_candidate::cc1_production_prepare_receipt_for_test(source)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};

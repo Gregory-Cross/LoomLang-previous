@@ -255,6 +255,21 @@ fn typed_source(
     Ok(typed)
 }
 
+#[cfg(test)]
+pub(super) fn raw_forward_call_for_c2()
+-> crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram {
+    let case = CORPUS
+        .iter()
+        .find(|case| case.name == "forward_call")
+        .unwrap();
+    let path = pinned_path(case);
+    let raw = Linker::new()
+        .link_unclassified_with_source_identity(path.to_str().unwrap(), context())
+        .expect("fixed C2 forward_call source acquisition");
+    assert_source_context(raw.module());
+    raw
+}
+
 pub(super) fn typed_positive_for_i3a(name: &str) -> SemanticallyTypedMonoCatProgram {
     assert!(matches!(
         name,

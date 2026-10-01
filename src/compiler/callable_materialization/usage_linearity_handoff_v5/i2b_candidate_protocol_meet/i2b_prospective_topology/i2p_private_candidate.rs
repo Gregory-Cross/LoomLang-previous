@@ -30,6 +30,8 @@ mod source_eligibility;
 #[path = "i2p_dimension_acquisition.rs"]
 mod dimension_acquisition;
 
+#[path = "i2p_generated_forms.rs"]
+mod generated_forms;
 #[path = "i2p_source_transport.rs"]
 mod source_transport;
 #[path = "i2p_source_transport_encoding_account.rs"]
@@ -665,6 +667,7 @@ impl I2paLiveAuthorityCensusV1 {
 struct ExactCallableTopologyV5SourceWitnessV1 {
     source_identity: EligibleTopologyRootV1,
     source_transport: Option<Box<[u8]>>,
+    generated_forms: Option<Box<[u8]>>,
     identity: ExactSourceWitnessRootV1,
 }
 
@@ -1024,6 +1027,7 @@ fn identity_set_size<T>(
 fn exact_source_payload_size(
     source: &EligibleTopologyRootV1,
     transport: Option<&[u8]>,
+    forms: Option<&[u8]>,
 ) -> Result<usize, I2paErrorV1> {
     checked_sum(
         "I2-P-A canonical output bytes",
@@ -1033,6 +1037,7 @@ fn exact_source_payload_size(
             1,
             framed_size(source.canonical_bytes())?,
             transport.map(framed_size).transpose()?.unwrap_or(0),
+            forms.map(framed_size).transpose()?.unwrap_or(0),
         ],
     )
 }
@@ -1102,16 +1107,50 @@ fn encode_identity_set<T>(
 fn exact_source_payload(
     source: &EligibleTopologyRootV1,
     transport: Option<&[u8]>,
+    forms: Option<&[u8]>,
 ) -> Result<Vec<u8>, I2paErrorV1> {
-    let mut payload = Vec::new();
+    let mut payload = if forms.is_some() {
+        Vec::with_capacity(exact_source_payload_size(source, transport, forms)?)
+    } else {
+        Vec::new()
+    };
     payload.extend_from_slice(&selected_p_schema(source.mode()).to_le_bytes());
     payload.extend_from_slice(&SOURCE_TOPOLOGY_SCHEMA.to_le_bytes());
-    payload.push(if transport.is_some() { 2 } else { 1 });
+    payload.push(1 + u8::from(transport.is_some()) + 2 * u8::from(forms.is_some()));
     append_bytes(&mut payload, source.canonical_bytes())?;
     if let Some(bytes) = transport {
         append_bytes(&mut payload, bytes)?;
     }
+    if let Some(bytes) = forms {
+        append_bytes(&mut payload, bytes)?;
+    }
     Ok(payload)
+}
+
+fn exact_source_payload_observed(
+    source: &EligibleTopologyRootV1,
+    transport: Option<&[u8]>,
+    forms: Option<&[u8]>,
+    meter: &mut I2paMeterV1,
+) -> Result<Vec<u8>, I2paErrorV1> {
+    if forms.is_some() {
+        meter.charge(I2paMeteredResourceV1::ReconstructionWork, 16)?;
+    }
+    let size = exact_source_payload_size(source, transport, forms)?;
+    meter.charge(I2paMeteredResourceV1::CanonicalOutputBytes, size)?;
+    meter.charge_aggregate_only(1)?;
+    entry_root_read(source.mode(), source.canonical_bytes().len(), meter)?;
+    if let Some(forms) = forms {
+        meter.charge(I2paMeteredResourceV1::SourceCanonicalBytes, forms.len())?;
+        // A distinct buffer from the generated-form projection: authorize its
+        // single exact allocation and cleanup before the payload writer runs.
+        meter.charge(
+            I2paMeteredResourceV1::ReconstructionWork,
+            size.checked_mul(2)
+                .ok_or(I2paErrorV1::CanonicalLengthOverflow)?,
+        )?;
+    }
+    exact_source_payload(source, transport, forms)
 }
 
 fn reconstruct_transport_for_x(
@@ -1197,6 +1236,7 @@ fn derive_exact_source_witness(
 ) -> Result<ExactCallableTopologyV5SourceWitnessV1, I2paErrorV1> {
     let source_transport =
         reconstruct_transport_for_x(module, source, SourceTransportPeakPhaseV1::Exact, meter)?;
+    let generated_forms = generated_forms::project(module, meter)?;
     let mode = source.core.identity.mode();
     entry_root_validate_precharge(
         mode,
@@ -1252,23 +1292,18 @@ fn derive_exact_source_witness(
     {
         return Err(I2paErrorV1::ExactWitnessMismatch);
     }
-    meter.charge(
-        I2paMeteredResourceV1::CanonicalOutputBytes,
-        exact_source_payload_size(&source.identity, source_transport.as_deref())?,
-    )?;
-    meter.charge_aggregate_only(1)?;
-    entry_root_read(mode, source.identity.canonical_bytes().len(), meter)?;
-    let identity = ExactSourceWitnessRootV1::mint_metered(
-        session,
-        exact_source_payload(&source.identity, source_transport.as_deref())?,
-        mode,
+    let payload = exact_source_payload_observed(
+        &source.identity,
+        source_transport.as_deref(),
+        generated_forms.as_deref(),
         meter,
-        false,
     )?;
+    let identity = ExactSourceWitnessRootV1::mint_metered(session, payload, mode, meter, false)?;
     entry_root_copy(mode, source.identity.canonical_bytes().len(), meter)?;
     Ok(ExactCallableTopologyV5SourceWitnessV1 {
         source_identity: source.identity.clone(),
         source_transport,
+        generated_forms,
         identity,
     })
 }
@@ -1602,6 +1637,7 @@ fn behavior_payload(
 fn independently_encode_exact_source(
     source: &EligibleTopologyRootV1,
     transport: Option<&[u8]>,
+    forms: Option<&[u8]>,
     meter: &mut I2paMeterV1,
 ) -> Result<Vec<u8>, I2paErrorV1> {
     let mut bytes = Vec::new();
@@ -1611,10 +1647,19 @@ fn independently_encode_exact_source(
         meter,
     )?;
     reconstruction_append(&mut bytes, &5u32.to_le_bytes(), meter)?;
-    reconstruction_push(&mut bytes, if transport.is_some() { 2 } else { 1 }, meter)?;
+    let tag = match (transport.is_some(), forms.is_some()) {
+        (false, false) => 1,
+        (true, false) => 2,
+        (false, true) => 3,
+        (true, true) => 4,
+    };
+    reconstruction_push(&mut bytes, tag, meter)?;
     reconstruction_bytes(&mut bytes, source.canonical_bytes(), meter)?;
     if let Some(transport) = transport {
         reconstruction_bytes(&mut bytes, transport, meter)?;
+    }
+    if let Some(forms) = forms {
+        reconstruction_bytes(&mut bytes, forms, meter)?;
     }
     Ok(bytes)
 }
@@ -2849,6 +2894,25 @@ fn source_canonical_census(
 
 fn independently_count_source_records(module: &MonoCatModule) -> Result<usize, I2paErrorV1> {
     let mut count = 0usize;
+    for (_, origin) in module.source_definition_origins.iter().rev() {
+        if let Some(origin) = origin {
+            count = checked_sum(
+                "C2 source census records",
+                [
+                    count,
+                    1,
+                    origin
+                        .bound()
+                        .generated_form_census()
+                        .lambda_parameters()
+                        .len(),
+                ],
+            )?;
+        }
+    }
+    for _ in module.nested_closure_layers.iter().rev() {
+        count = checked_sum("C2 source layer records", [count, 1])?;
+    }
     // Independently enumerate every raw association and nested operand. Do not
     // use the forward transport census as the expected result.
     for transfer in module.source_tail_transfers.iter().rev() {
@@ -5185,12 +5249,23 @@ fn independently_validate_provisional(
         expected_transport.as_deref(),
         meter,
     )?;
+    let expected_forms = generated_forms::project(module, meter)?;
+    generated_forms::independently_validate(module, expected_forms.as_deref(), meter)?;
+    match (exact.generated_forms.as_deref(), expected_forms.as_deref()) {
+        (None, None) => {}
+        (Some(actual), Some(expected)) => {
+            independently_compare_bytes(actual, expected, meter, I2paErrorV1::ExactWitnessMismatch)?
+        }
+        _ => return Err(I2paErrorV1::ExactWitnessMismatch),
+    }
     let expected_exact_payload = independently_encode_exact_source(
         &eligible.identity,
         expected_transport.as_deref(),
+        expected_forms.as_deref(),
         meter,
     )?;
     drop(expected_transport);
+    drop(expected_forms);
     meter.charge(I2paMeteredResourceV1::ReconstructionWork, 1)?;
     let expected_exact = ExactSourceWitnessRootV1::mint_metered(
         &mut session,
@@ -6687,6 +6762,7 @@ fn semantic_authority_parts_preserved_for_test(
         source_entry_references,
         source_applications,
         generated_let_bindings,
+        nested_closure_layers,
         source_tail_transfers,
         capture_source_authorities,
         recursive_callable_sites,
@@ -6744,6 +6820,7 @@ fn semantic_authority_parts_preserved_for_test(
         && source_entry_references == &b.source_entry_references
         && source_applications == &b.source_applications
         && generated_let_bindings == &b.generated_let_bindings
+        && nested_closure_layers == &b.nested_closure_layers
         && source_tail_transfers == &b.source_tail_transfers
         && structures.iter().eq(after_structures.nodes.iter())
         && secondary_map_preserved_for_test(carrier_applications, &after_structures.carrier_applications)
@@ -6872,6 +6949,77 @@ fn i2pa_semantic_restoration_projection_detects_same_count_mutations() {
             ),
             "missed mutation {mutation}"
         );
+    }
+}
+
+#[cfg(test)]
+pub(super) fn cc1_production_prepare_receipt_for_test(
+    source: SemanticallyTypedMonoCatProgram,
+) -> serde_json::Value {
+    // This is a single real production-mode prepare, with no fixture authority,
+    // injected failure, alternative limits, or roundtrip error-string shortcut.
+    let original = source.clone();
+    let terminal = Rc::new(RefCell::new(None));
+    let mut session = PrivateI2paConstructionSessionV1::new(source);
+    let entry_family = format!("{:?}", session.derivation_profile.mode());
+    let invocation_compatibility = format!("{:?}", session.derivation_profile.meet_rule());
+    session.terminal = Some(Rc::clone(&terminal));
+    let outcome = session.prepare();
+    let terminal_receipt = terminal
+        .borrow()
+        .as_ref()
+        .map(|snapshot| format!("{snapshot:?}"));
+    match outcome {
+        PrivateI2paPrepareResultV1::Prepared(prepared) => {
+            let preserved = semantic_authority_preserved_for_test(&original, &prepared.source);
+            assert!(
+                preserved,
+                "CC1 production prepare changed the returned sealed source"
+            );
+            assert_eq!(
+                original.module().has_source_declaration_authority(),
+                prepared.source.module().has_source_declaration_authority()
+            );
+            serde_json::json!({
+                "actual":"Prepared","first_error_stage":null,
+                "entry_family":entry_family,"invocation_compatibility":invocation_compatibility,
+                "source_mode":"Production","limits":"I2paLimitsV1::default",
+                "has_source_declaration_authority":prepared.source.module().has_source_declaration_authority(),
+                "source_preserved":preserved,"terminal":terminal_receipt,
+                "commit":"NOT RUN: preparation/custody diagnostic only",
+                "semantic_equivalence":"NOT CLAIMED"
+            })
+        }
+        PrivateI2paPrepareResultV1::Rejected(failure) => {
+            let preserved = semantic_authority_preserved_for_test(&original, &failure.source);
+            assert!(
+                preserved,
+                "CC1 production refusal lost sealed-source custody"
+            );
+            assert_eq!(
+                original.module().has_source_declaration_authority(),
+                failure.source.module().has_source_declaration_authority()
+            );
+            let named_check = match &failure.error {
+                I2paErrorV1::SourceAuthority(I1Error::MissingRecursiveCurrentOrigin) => {
+                    "MissingRecursiveCurrentOrigin"
+                }
+                _ => "other existing error; CC1a/S2R are not implemented",
+            };
+            serde_json::json!({
+                "actual":"Rejected","first_error_stage":format!("{:?}",failure.stage),
+                "entry_family":entry_family,"invocation_compatibility":invocation_compatibility,
+                "error_variant":format!("{:?}",failure.error),
+                "error_text":format!("{:?}",failure.error),"named_check":named_check,
+                "source_mode":"Production","limits":"I2paLimitsV1::default",
+                "has_source_declaration_authority":failure.source.module().has_source_declaration_authority(),
+                "source_preserved":preserved,"terminal":terminal_receipt,
+                "terminal_status":if terminal.borrow().is_some() {"meter dropped and captured"}
+                    else {"NOT RUN: refusal occurred before meter construction"},
+                "later_stages":"NOT RUN after actual prepare refusal",
+                "commit":"NOT RUN","semantic_equivalence":"NOT CLAIMED"
+            })
+        }
     }
 }
 
@@ -8297,9 +8445,11 @@ pub(super) fn architecture_guard_for_test() {
     }
 
     let exact = struct_body(production, "ExactCallableTopologyV5SourceWitnessV1");
-    assert_eq!(exact.matches(':').count(), 2);
+    assert_eq!(exact.matches(':').count(), 4);
     assert!(exact.contains("source_identity: EligibleTopologyRootV1"));
     assert!(exact.contains("identity: ExactSourceWitnessRootV1"));
+    assert!(exact.contains("source_transport: Option<Box<[u8]>>"));
+    assert!(exact.contains("generated_forms: Option<Box<[u8]>>"));
     for forbidden in [
         "behavior",
         "binding",
@@ -8314,12 +8464,13 @@ pub(super) fn architecture_guard_for_test() {
     let exact_payload = function_slice(
         production,
         "fn exact_source_payload(",
-        "fn derive_exact_source_witness(",
+        "fn exact_source_payload_observed(",
     );
     for required in [
         "selected_p_schema(source.mode())",
         "SOURCE_TOPOLOGY_SCHEMA",
-        "payload.push(1)",
+        "u8::from(transport.is_some())",
+        "2 * u8::from(forms.is_some())",
         "source.canonical_bytes()",
     ] {
         assert!(exact_payload.contains(required));

@@ -25,6 +25,14 @@ pub enum SourceMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TransportInput {
     pub selected: bool,
+    pub definitions: u64,
+    pub source_authority: bool,
+    pub origin_slots: u64,
+    pub origins: u64,
+    pub census_lets: u64,
+    pub census_lambdas: u64,
+    pub census_lambda_layers: u64,
+    pub layers: u64,
     pub graph_nodes: u64,
     pub occurrences: u64,
     pub child_edges: u64,
@@ -853,8 +861,8 @@ pub fn selected_evaluation_work_bound(
     input: &ReservationInput<'_>,
     profile: DerivationProfile,
 ) -> Result<u64, InputError> {
-    // One H/K construction, four raw-workspace insertions and scalar plumbing.
-    let baseline = checked_add_bound(evaluation_work_bound(input)?, 128, "N1 evaluation work")?;
+    // C2 prefix/dense H, unchanged K, four workspace insertions and scalar plumbing.
+    let baseline = checked_add_bound(evaluation_work_bound(input)?, 256, "C2/N1 evaluation work")?;
     match profile {
         DerivationProfile::Baseline => Ok(baseline),
         DerivationProfile::EntryV1 => {
@@ -1018,13 +1026,24 @@ impl AMode {
 }
 
 fn transport_workspace(x: TransportInput) -> (Cap, Cap) {
+    // The reused bound-root map exists before the dense-selection return.
+    // Empty raw modules have no such entries and keep zero logical allocation.
+    let prefix = cp(x.roots);
     if !x.selected {
-        return (cp(0), cp(0));
+        return (prefix, cp(0));
     }
-    let checker = times(5, cp(x.graph_nodes))
+    // C2 deletes the old Curry-parent map (one graph_nodes term). The new
+    // census and three definition tables coexist with the remaining checker.
+    // Byte buffers, map fields/descriptors and borrowed views are not records.
+    let checker = times(4, cp(x.graph_nodes))
         .add(cp(x.child_edges))
         .add(cp(1))
-        .add(cp(x.roots))
+        .add(prefix)
+        .add(cp(x.origins))
+        .add(cp(x.census_lets))
+        .add(cp(x.census_lambdas))
+        .add(cp(x.census_lambda_layers))
+        .add(times(3, cp(x.definitions)))
         .add(cp(x.stages))
         .add(cp(x.parameters))
         .add(times(2, cp(x.references)))
@@ -2365,18 +2384,36 @@ mod tests {
             (TransportInput::default(), 0, 0),
             (
                 TransportInput {
-                    selected: true,
-                    graph_nodes: 17,
                     roots: 2,
+                    origins: 2,
+                    definitions: 2,
+                    source_authority: true,
                     ..TransportInput::default()
                 },
-                88,
+                2,
                 0,
             ),
             (
                 TransportInput {
                     selected: true,
                     graph_nodes: 17,
+                    definitions: 2,
+                    roots: 2,
+                    ..TransportInput::default()
+                },
+                77,
+                0,
+            ),
+            (
+                TransportInput {
+                    selected: true,
+                    graph_nodes: 17,
+                    definitions: 2,
+                    origins: 2,
+                    census_lets: 3,
+                    census_lambdas: 3,
+                    census_lambda_layers: 4,
+                    layers: 4,
                     occurrences: 14,
                     child_edges: 12,
                     roots: 2,
@@ -2386,8 +2423,9 @@ mod tests {
                     application_calls: 6,
                     bindings: 7,
                     binding_uses: 8,
+                    ..TransportInput::default()
                 },
-                187,
+                188,
                 39,
             ),
         ];

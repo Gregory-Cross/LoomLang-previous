@@ -107,6 +107,8 @@ pub struct BoundGraph {
     pub(crate) source_identity_context: Option<SourceCompilationIdentityContextV1>,
     pub(crate) source_root_authorities: BTreeMap<BoundId, BoundRootDeclarationAuthorityV1>,
     pub(crate) source_authority_required_roots: BTreeSet<BoundId>,
+    pub(crate) generated_form_coordinates:
+        BTreeMap<BoundId, crate::pcg::source_entry::GeneratedFormCoordinateV1>,
 }
 
 impl BoundGraph {
@@ -118,6 +120,7 @@ impl BoundGraph {
             source_identity_context: None,
             source_root_authorities: BTreeMap::new(),
             source_authority_required_roots: BTreeSet::new(),
+            generated_form_coordinates: BTreeMap::new(),
         }
     }
 
@@ -129,6 +132,7 @@ impl BoundGraph {
             source_identity_context: None,
             source_root_authorities: BTreeMap::new(),
             source_authority_required_roots: BTreeSet::new(),
+            generated_form_coordinates: BTreeMap::new(),
         }
     }
 
@@ -190,6 +194,8 @@ pub struct CatGraph {
     pub(crate) source_entry_references: BTreeMap<CatId, CatId>,
     pub(crate) source_applications: Vec<crate::pcg::source_entry::SourceApplicationV1<CatId>>,
     pub(crate) generated_let_bindings: Vec<crate::pcg::source_entry::GeneratedLetBindingV1<CatId>>,
+    pub(crate) nested_closure_layers:
+        Vec<crate::pcg::source_entry::NestedClosureLayerV1<CatId, CatId>>,
     pub(crate) source_tail_transfers: Vec<crate::pcg::source_entry::SourceTailTransferV1<CatId>>,
     /// Owner-relative lexical source ordinals for Curry captures. Raw BoundIds
     /// remain diagnostic only and never define canonical callable identity.
@@ -217,6 +223,7 @@ impl CatGraph {
             source_entry_references: BTreeMap::new(),
             source_applications: Vec::new(),
             generated_let_bindings: Vec::new(),
+            nested_closure_layers: Vec::new(),
             source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
@@ -240,6 +247,7 @@ impl CatGraph {
             source_entry_references: BTreeMap::new(),
             source_applications: Vec::new(),
             generated_let_bindings: Vec::new(),
+            nested_closure_layers: Vec::new(),
             source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::with_capacity(capacity),

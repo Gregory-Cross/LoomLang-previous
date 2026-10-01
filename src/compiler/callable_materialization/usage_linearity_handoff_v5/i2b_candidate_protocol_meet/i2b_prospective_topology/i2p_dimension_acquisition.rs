@@ -384,6 +384,27 @@ fn query_source(
         operation(observer, 1)?;
         total = add(total, add(1, binding.uses.len())?)?;
     }
+    for _ in &module.nested_closure_layers {
+        operation(observer, 1)?;
+        total = add(total, 1)?;
+    }
+    for (_, slot) in module.source_definition_origins.iter() {
+        operation(observer, 1)?;
+        if let Some(origin) = slot.as_ref() {
+            operation(observer, 4)?;
+            total = add(
+                total,
+                add(
+                    1,
+                    origin
+                        .bound()
+                        .generated_form_census()
+                        .lambda_parameters()
+                        .len(),
+                )?,
+            )?;
+        }
+    }
     for transfer in &module.source_tail_transfers {
         operation(observer, 1)?;
         total = add(total, add(1, transfer.actuals.len())?)?;
@@ -528,7 +549,7 @@ impl Acquired<'_> {
             observer,
         )?;
         let transport = transport::query(self.module, true, retained, self.allowance, observer)?;
-        operation(observer, 11)?;
+        operation(observer, 19)?;
         if (s, c, f)
             != (
                 self.extents.source_records,
@@ -712,7 +733,7 @@ fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
     let (module, ordinals) = acyclic_direct_chain_fixture(2);
     let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
     let observer = AuthorityObservationV1::disabled();
-    for field in 0..11 {
+    for field in 0..19 {
         let mut acquired = acquire(
             &module,
             None,
@@ -737,6 +758,14 @@ fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
             8 => t.application_calls += 1,
             9 => t.bindings += 1,
             10 => t.binding_uses += 1,
+            11 => t.definitions += 1,
+            12 => t.source_authority = !t.source_authority,
+            13 => t.origin_slots += 1,
+            14 => t.origins += 1,
+            15 => t.census_lets += 1,
+            16 => t.census_lambdas += 1,
+            17 => t.census_lambda_layers += 1,
+            18 => t.layers += 1,
             _ => unreachable!(),
         }
         assert_eq!(
