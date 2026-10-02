@@ -257,14 +257,21 @@ from [B's reviewed brief](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-B-LR-PA
 - No limit changes, fresh per-definition/per-SCC meters, moved prerequisites or
   another codec series are selected. No fitting schedule is known.
 
+The bounded LR-PATH pass has now [returned unclosed to the owner](C:/Users/grego/.codex/reviews/2026-10-01-CODEX-B-LR-PATH-RESIDUAL-BLOCKER/FINAL/OWNER_BRIEF.md).
+The specified inline C12 construction fails the read-byte bound even without
+regression events; the unchanged comparison/P-feed schedule also exceeds the cap
+before positive-cost C12. These are conditional paper bounds, not a rejection of
+every checked-reference or validation design. The next LR-PATH choice is pending;
+no additional investigation, limit change or milestone change is selected.
+
 C9's authorized paper carrier design and [Claude B's review](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-B-REVIEW-C9-CARRIER/HANDOFF.md)
-are delivered. The later [owner decision relayed by Claude A](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-A-C9-DECISION-RELAY-R2/OWNER_DECISION.md)
-selects **not now; revisit later**, superseding the earlier paper-work assignment.
-Preserve the design, review and any partial revision; no further carrier revision
-or carrier-only diagnostic is assigned now. C9 remains OPEN and crucible 8 remains
-required before I3-E. Revisit when the LR-PATH Option A successor account closes
-or is returned to the owner unclosed, or earlier if an independently useful callable
-interface with a lawful ownership path is admitted. At that point the owner chooses
+are delivered. The R2 revisit trigger fired on that unclosed LR-PATH return. The
+[October 1 R3 owner decision](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-A-C9-DECISION-RELAY-R3/OWNER_DECISION.md)
+selects **keep waiting** and re-arms the trigger for the end of the next LR-PATH
+step, or earlier admission of an independently useful callable interface with a
+lawful ownership path. Preserve the design, review and any partial revision; no
+carrier revision or carrier-only diagnostic is assigned now. C9 remains OPEN and
+crucible 8 remains required before I3-E. At the next revisit the owner chooses
 feature admission with F1-F6 resolved or an explicit contract amendment. No carrier,
 syntax, schema, profile admission, C8 rule change or completion waiver is selected.
 
@@ -276,7 +283,8 @@ front-end/encoding/accounting additions; and retain exposed E at downstream uses
 rather than recover stronger internal G. None of these is an executed positive.
 
 **Open decisions.** Defaults remain proposals except the explicitly selected
-paper-work routes above; the C9 revisit and other pending decisions remain open.
+paper-work routes above. C9 is held under R3; the next LR-PATH choice and other
+pending decisions remain open.
 
 | ID | Decision | Owner | Proposed default |
 |---|---|---|---|
@@ -286,7 +294,7 @@ paper-work routes above; the C9 revisit and other pending decisions remain open.
 | NL-1 | A selected `let` use captured in a nested closure rejects the whole module at derivation | Codex A (the owner if C7's scope widens) | Treat captured uses as Open now (N-a). Add capture transport (N-b) only if the managed-callable family needs it |
 | F-PRE | The scope of the environment-bearing Iterate authority repair | Codex A | A bounded repair after a design card. Do not narrow the preview |
 | N1-SPARSE | Dense storage counts all allocated nodes and can refuse sparse modules earlier | Owner, with Codex A | Retain the bounded implementation with its admission qualification. The predecessor setup-only refusal at 74,898 is historical. C2 completes the selected 15,000/20,000-node raw subjects; 74,895 completes setup then refuses a root stack, and 74,896 refuses setup after the source prefix. Neither bracket is a universal full-completion or textual-module ceiling. Revisit with R5 measurements |
-| C9 | A legitimate route to the required behavior-equivalent guarantee positive (crucible 8) | Owner, at a revisit trigger | OPEN and required before I3-E under the [cutover contract section 18](../compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md#18-required-contract-crucibles) and September 30 C9. Paper design and review delivered; the later October 1 owner relay selects not now. Revisit when LR-PATH closes or returns unclosed to the owner, or when an independently useful callable interface is admitted. Then admit with F1-F6 resolved or amend explicitly. No test-only weakening, vacuity or implied waiver |
+| C9 | A legitimate route to the required behavior-equivalent guarantee positive (crucible 8) | Owner, at a revisit trigger | OPEN and required before I3-E under the [cutover contract section 18](../compiler/USAGE_LINEARITY_CM_I2_P_I3_ATOMIC_CUTOVER.md#18-required-contract-crucibles) and September 30 C9. Paper design and review delivered. The R2 trigger fired on the unclosed LR-PATH return; the October 1 R3 owner relay selects keep waiting. Revisit at the end of the next LR-PATH step, or earlier if an independently useful callable interface with a lawful ownership path is admitted. Then admit with F1-F6 resolved or amend explicitly. No test-only weakening, vacuity or implied waiver |
 | Q7 / Q8 | Observability of environment-allocation failure; a language-wide application order (ADR-004) | Owner | Not needed for the current increments |
 
 **Agent roles and first assignments (redefined October 1).**
