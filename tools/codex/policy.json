@@ -25,6 +25,22 @@
         "freeze-check": ["focused-i2pa", "production-preservation", "ignored-admission", "all-targets", "all-features", "check-all-features", "fmt", "spec-manifest", "git-diff-check", "git-show-check", "git-clean"]
       },
       "freeze_prerequisites": ["independent_review_decision", "approved_package_subject_match", "clean_worktree", "reviewed_commit_binding", "current_receipts"]
+    },
+    "v05-w0b-install": {
+      "active_brief": "docs/audits/LOOM_AUTHORITY_INSTALLATION_v0.5.0-foundation.1.md",
+      "stop_rules": [
+        "Pin-only lane: no implementation, conformance, gate completion, freeze or phase advancement is authorized.",
+        "Pinned installation documents change only through a new reviewed installation transaction with owner approval.",
+        "A PASSED context result alone does not check the two TSVs; combined readiness also requires direct M-3/M-4 hashes against the reviewed values and M-2 declarations."
+      ],
+      "authority": [
+        {"path": "docs/audits/LOOM_AUTHORITY_INSTALLATION_v0.5.0-foundation.1.md", "heading": "Loom authority installation record", "purpose": "v0.5 W0-B installation record (documentary routing only)", "sha256": "c030bd1d4446b78f39153508e221530abe37a221b6494e8471a35531bdd84788"},
+        {"path": "docs/compiler/USAGE_LINEARITY_CM_I2B_D_EI77_PRODUCER_AMENDMENT.md", "heading": "I2B-D EI77 producer amendment", "purpose": "S-1 carrier of the owner-approved EI77 text", "sha256": "70fed71cb42cce45d3874471eaf32f802a33827dd0ea95d335eb9ec570bfd9d8"},
+        {"path": "docs/compiler/USAGE_LINEARITY_CM_I2_P_A_C2_GRAMMAR_ADDENDUM.md", "heading": "I2-P-A C2 exact-source grammar addendum", "purpose": "P38 carrier of the C2 exact-source grammar", "sha256": "79399e897204d9ee11351e14d8ff961006715eda3037107c4692f31bd2bf9166"},
+        {"path": "docs/audits/LOOM_S1_P38_DOCUMENT_PLACEMENT_2026-10-01.md", "heading": "S-1 and P38", "purpose": "placement record for both carriers", "sha256": "ab0fb40382477ee841114787ab9fdcbe4e528f7b9cd145284de835b44b51c318"}
+      ],
+      "profiles": {},
+      "freeze_prerequisites": []
     }
   },
   "commands": {
