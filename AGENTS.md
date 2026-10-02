@@ -4,8 +4,12 @@
 
 Discover the actual worktree, branch, HEAD, index and dirty files first. Preserve
 existing changes and the real index; never reset to a previously reported commit.
-Commit, push, tag, stash, clean, branch switches, destructive/paid/external actions
-and compiler phase advancement require applicable owner authorization.
+Owner standing authorization (2026-10-01): create local commits for authorized
+work without requesting commit approval again. Verify the exact staged scope and
+preserve unrelated changes. This does not waive required reviews or other
+authority boundaries. Push, tag, stash, clean, branch switches, destructive/paid/
+external actions and compiler phase advancement require applicable owner
+authorization.
 
 Act on requests, accepted recommendations and positive reviews that clear an
 authorized next task. Existing explicit or standing authorization counts; do not
