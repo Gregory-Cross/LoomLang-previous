@@ -72,6 +72,17 @@ Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`:
 `loom-review-package` only for explicitly requested archive delivery. Packaging
 grants no approval or freeze.
 
+Additional local helpers:
+
+- [loom-git-guardrails](.agents/skills/loom-git-guardrails/SKILL.md): inspect the
+  Claude Code Git guardrail or perform explicitly authorized hook setup. Tracking
+  the skill does not install the hook or authorize settings changes.
+- [loom-owner-questionnaire](.agents/skills/loom-owner-questionnaire/SKILL.md):
+  present genuine owner-only decisions in plain language and record exact answers.
+  Settle factual questions yourself; honor existing authorization and delegation.
+- [loom-wait-what](.agents/skills/loom-wait-what/SKILL.md): when the owner asks for
+  a clearer explanation, restate the context and decision without changing scope.
+
 Keep private source local. Put logs, receipts, scratch repositories and archives
 outside source; do not hide them with `.gitignore`. Alternate-source builds follow
 `docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`.
