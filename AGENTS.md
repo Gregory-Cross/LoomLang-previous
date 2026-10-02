@@ -2,6 +2,8 @@
 
 ## Scope and authority
 
+New-session recovery: read [COORDINATION_STATE.md](C:/Users/grego/.codex/reviews/COORDINATION_STATE.md), then check current HEAD/status and your lane's latest hash-bound HANDOFF. The state file is operational only; repository authority and HANDOFFs take precedence. Claude A maintains it; send corrections rather than editing it.
+
 Discover the actual worktree, branch, HEAD, index and dirty files first. Preserve
 existing changes and the real index; never reset to a previously reported commit.
 Owner standing authorization (2026-10-01): create local commits for authorized
