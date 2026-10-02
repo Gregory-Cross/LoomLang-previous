@@ -655,7 +655,9 @@ fn inspect_preparation_selected(
                         && trace.prospective_derived
                 );
                 if case.name == "textual_source_scalar" {
-                    assert_eq!(trace.authorizer_operand, Some(231));
+                    // Resident source/root/origin census 15 + fresh V4 9 + fixed 16,
+                    // plus the independently counted max stage 59 + 134, is 233.
+                    assert_eq!(trace.authorizer_operand, Some(233));
                 }
             }
             assert!(
