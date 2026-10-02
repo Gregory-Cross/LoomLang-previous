@@ -16,6 +16,9 @@ use super::*;
 use crate::pcg::primitive::PrimitiveId;
 
 mod accounting_v2;
+#[cfg(test)]
+#[path = "i2b_candidate_protocol_meet_c3_entrance_tests.rs"]
+mod c3_entrance_tests;
 mod canonical_census;
 mod i2b_prospective_topology;
 mod invocation_compatibility_v2;

@@ -39,6 +39,57 @@ pub(crate) struct ResidualConstruction {
     pub(crate) stage: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TransportSeedKind {
+    Result,
+    Use,
+}
+
+/// A provisional complete association. B12 must compare capture and source
+/// requery before issuing these coordinates as retained census authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TransportSeedV1 {
+    pub(crate) dest_owner: DefId,
+    pub(crate) key: MonoCatId,
+    pub(crate) key_kind: TransportSeedKind,
+    pub(crate) origin_owner: DefId,
+    pub(crate) origin_node: MonoCatId,
+    pub(crate) helper: DefId,
+    pub(crate) protocol: CallableEntrySignatureId,
+    pub(crate) entry: DefId,
+    pub(crate) stage: usize,
+}
+
+impl TransportSeedV1 {
+    fn from_residual(
+        dest_owner: DefId,
+        key: MonoCatId,
+        key_kind: TransportSeedKind,
+        residual: ResidualConstruction,
+    ) -> Self {
+        Self {
+            dest_owner,
+            key,
+            key_kind,
+            origin_owner: residual.owner,
+            origin_node: residual.node,
+            helper: residual.helper,
+            protocol: residual.protocol,
+            entry: residual.entry,
+            stage: residual.stage,
+        }
+    }
+}
+
+/// Storage belongs to the acquisition caller and must already be authorized.
+/// Callbacks append without growing, make no observations of their own, and
+/// return Limit before writing if their exact-capacity buffer is exhausted.
+/// Contents remain provisional even when a later checker operation refuses.
+pub(crate) trait TransportSeedSink {
+    fn capture(&mut self, seed: TransportSeedV1) -> Result<(), TransportError>;
+    fn requery(&mut self, seed: TransportSeedV1) -> Result<(), TransportError>;
+}
+
 #[derive(Default)]
 pub(crate) struct CheckedSourceTransports {
     /// Checked references to the existing declared root Curry, not new helper definitions.
@@ -523,6 +574,24 @@ pub(crate) fn reconstruct(
     module: &MonoCatModule,
     observer: &mut dyn FnMut(TransportWork, usize) -> Result<(), ()>,
 ) -> Result<CheckedSourceTransports, TransportError> {
+    reconstruct_inner(module, observer, None)
+}
+
+/// Capture checked insertions and independently requery the completed maps.
+/// Successful reconstruction alone does not finalize the caller's seed sink.
+pub(crate) fn reconstruct_with_seeds(
+    module: &MonoCatModule,
+    observer: &mut dyn FnMut(TransportWork, usize) -> Result<(), ()>,
+    sink: &mut dyn TransportSeedSink,
+) -> Result<CheckedSourceTransports, TransportError> {
+    reconstruct_inner(module, observer, Some(sink))
+}
+
+fn reconstruct_inner(
+    module: &MonoCatModule,
+    observer: &mut dyn FnMut(TransportWork, usize) -> Result<(), ()>,
+    mut sink: Option<&mut dyn TransportSeedSink>,
+) -> Result<CheckedSourceTransports, TransportError> {
     let mut meter = Meter {
         observer,
         visits: 0,
@@ -889,6 +958,15 @@ pub(crate) fn reconstruct(
                     meter.lookup(checked.results.len())?;
                     meter.store(8)?;
                     checked.results.insert(*call, next);
+                    if let Some(sink) = sink.as_mut() {
+                        meter.store(9)?;
+                        sink.capture(TransportSeedV1::from_residual(
+                            owner,
+                            *call,
+                            TransportSeedKind::Result,
+                            next,
+                        ))?;
+                    }
                     meter.lookup(values.len())?;
                     meter.store(8)?;
                     values.insert(*call, next);
@@ -1022,6 +1100,15 @@ pub(crate) fn reconstruct(
                 meter.lookup(checked.uses.len())?;
                 meter.store(8)?;
                 checked.uses.insert(*node, residual);
+                if let Some(sink) = sink.as_mut() {
+                    meter.store(9)?;
+                    sink.capture(TransportSeedV1::from_residual(
+                        *helper,
+                        *node,
+                        TransportSeedKind::Use,
+                        residual,
+                    ))?;
+                }
             }
             meter.lookup(checked.inputs.len())?;
             meter.store(8)?;
@@ -1063,6 +1150,23 @@ pub(crate) fn reconstruct(
             }
         }
     }
+    if let Some(sink) = sink.as_mut() {
+        // Only completed, checked maps are requeried. Destination custody is
+        // recovered from the occurrence index, never from captured tuples.
+        for (kind, map) in [
+            (TransportSeedKind::Result, &checked.results),
+            (TransportSeedKind::Use, &checked.uses),
+        ] {
+            for (key, residual) in map {
+                meter.visit()?;
+                let dest_owner = exact_owner(*key, &mut meter)?;
+                meter.store(10)?;
+                sink.requery(TransportSeedV1::from_residual(
+                    dest_owner, *key, kind, *residual,
+                ))?;
+            }
+        }
+    }
     Ok(checked)
 }
 
@@ -1087,3 +1191,7 @@ mod n1_corpus_tests;
 #[cfg(test)]
 #[path = "source_entry_transport_c2_baseline_tests.rs"]
 mod c2_baseline_tests;
+
+#[cfg(test)]
+#[path = "source_entry_transport/c3_seed_tests.rs"]
+mod c3_seed_tests;

@@ -1,0 +1,616 @@
+//! Owning BC controls. Synthetic mutation probes never issue authenticated F.
+use super::*;
+use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests as fixtures;
+use crate::compiler::source_entry_transport::TransportSeedKind;
+use crate::pcg::ids::CallableEntrySignatureId;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+fn shadow(module: &MonoCatModule) -> ShadowCallableUsageAuthorityV1 {
+    let owners = module
+        .definitions
+        .keys()
+        .enumerate()
+        .map(|(i, owner)| (owner, i as u32))
+        .collect::<Vec<_>>();
+    derive_shadow(module, &fixtures::sources(module, &owners)).unwrap()
+}
+
+// Independent source-form count walk, preserving path multiplicity.
+fn retained(module: &MonoCatModule) -> Retained {
+    let mut out = Retained {
+        ord: vec![0; module.definitions.len()],
+        trav: vec![0; module.definitions.len()],
+        current: vec![0; module.definitions.len()],
+        total: 0,
+        seeds: vec![],
+    };
+    for (owner, definition) in module.definitions.iter() {
+        let mut pending = vec![definition.root];
+        while let Some(node) = pending.pop() {
+            let value = &module.graph.nodes[node];
+            match value {
+                MonoCatNode::CatEval { closure, .. }
+                    if !matches!(module.graph.nodes[*closure], MonoCatNode::CatCurrentClosure) =>
+                {
+                    out.ord[owner.index()] += 1;
+                    out.total += 1;
+                }
+                MonoCatNode::CatPrimitive {
+                    primitive: PrimitiveId::OptionMap | PrimitiveId::VectorMap,
+                    ..
+                } => {
+                    out.trav[owner.index()] += 1;
+                    out.total += 1;
+                }
+                MonoCatNode::CatCurrentClosure => out.current[owner.index()] = 1,
+                _ => {}
+            }
+            value.visit_children(|child| pending.push(child));
+        }
+    }
+    out
+}
+
+fn products(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> (
+    PrivateCandidateOriginReplayV1,
+    PrivateOrdinaryOriginReplayV1,
+) {
+    (
+        i2b_candidate_origin::derive_origin_replay(module, shadow).unwrap(),
+        i2b_candidate_origin::derive_ordinary_origin_replay(module, shadow).unwrap(),
+    )
+}
+
+#[test]
+fn c3_boundary_local_current_open_and_empty_products() {
+    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    assert!(!traversal.invocations.is_empty());
+    check(
+        retained(&module),
+        &module,
+        &authority,
+        &traversal,
+        &ordinary,
+        &AuthorityObservationV1::disabled(),
+    )
+    .unwrap();
+
+    let (module, _, helper) = fixtures::recursive_current_origin_fixture();
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    assert!(
+        traversal
+            .invocations
+            .iter()
+            .any(|row| row.owner_definition == helper)
+    );
+    let mut without_current = retained(&module);
+    without_current.current[helper.index()] = 0;
+    assert!(matches!(
+        check(
+            without_current,
+            &module,
+            &authority,
+            &traversal,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+    check(
+        retained(&module),
+        &module,
+        &authority,
+        &traversal,
+        &ordinary,
+        &AuthorityObservationV1::disabled(),
+    )
+    .unwrap();
+
+    let (module, _) = fixtures::open_ordinary_indirect_origin_fixture();
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    assert!(matches!(
+        ordinary.invocations[0].candidates,
+        OriginAwareCandidateKnowledgeV1::Open
+    ));
+    check(
+        retained(&module),
+        &module,
+        &authority,
+        &traversal,
+        &ordinary,
+        &AuthorityObservationV1::disabled(),
+    )
+    .unwrap();
+    let mut module = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let authority = shadow(&module);
+    let (empty_traversal, empty_ordinary) = products(&module, &authority);
+    let empty = Retained {
+        ord: vec![],
+        trav: vec![],
+        current: vec![],
+        total: 0,
+        seeds: vec![],
+    };
+    let observer = AuthorityObservationV1::new(|_, _| {
+        panic!("empty route must not run a census/search access")
+    });
+    check(
+        empty,
+        &module,
+        &authority,
+        &empty_traversal,
+        &empty_ordinary,
+        &observer,
+    )
+    .unwrap();
+}
+
+#[test]
+fn c3_boundary_count_path_and_membership_mutations_refuse() {
+    let (module, owner) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    let mut too_small = retained(&module);
+    assert!(too_small.trav[owner.index()] > 0);
+    too_small.trav[owner.index()] -= 1;
+    assert!(matches!(
+        check(
+            too_small,
+            &module,
+            &authority,
+            &traversal,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::B12CountMismatch { .. })
+    ));
+    let mut too_large = retained(&module);
+    too_large.trav[owner.index()] += 1;
+    assert!(matches!(
+        check(
+            too_large,
+            &module,
+            &authority,
+            &traversal,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::B12CountMismatch {
+            mode: "traversal completion",
+            ..
+        })
+    ));
+    let mut changed = traversal.clone();
+    changed.invocations[0].structural_occurrence = Box::new([u16::MAX]);
+    assert!(matches!(
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &changed,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::B12CountMismatch { .. })
+    ));
+    changed = traversal.clone();
+    changed.invocations[0].callback_component_path = Box::new([1]);
+    assert!(matches!(
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &changed,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::B12CountMismatch {
+            mode: "traversal membership",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn c3_boundary_produced_owner_and_arm_mismatches_refuse() {
+    let (module, owner) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    let mut changed = traversal.clone();
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = &mut changed.invocations[0].candidates
+    else {
+        panic!("closed source fixture");
+    };
+    assert_ne!(arms[0].definition, owner);
+    let CallableCandidateOriginV1::Construction {
+        produced_definition,
+        ..
+    } = &mut arms[0].origins[0]
+    else {
+        panic!("construction producer");
+    };
+    *produced_definition = authority.owners.get(&owner).unwrap().clone();
+    assert!(matches!(
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &changed,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+    let mut changed = traversal.clone();
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = &mut changed.invocations[0].candidates
+    else {
+        panic!("closed source fixture");
+    };
+    arms[0].definition = owner;
+    assert!(matches!(
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &changed,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+}
+
+#[test]
+fn c3_boundary_missing_relation_and_owner_stop_at_owning_step() {
+    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let mut authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    let mut missing = authority.clone();
+    missing.relations.constructions = Box::new([]);
+    let visited_lookup = Rc::new(Cell::new(false));
+    let flag = visited_lookup.clone();
+    let owners_work = authority.owners.len() + 1;
+    let observer = AuthorityObservationV1::new(move |work, amount| {
+        if work == AuthorityWorkV1::Operation && amount == owners_work {
+            flag.set(true);
+        }
+        Ok(())
+    });
+    // Isolate containment, so no path-walk debit can resemble a lookup debit.
+    let record = &traversal.invocations[0];
+    assert!(matches!(
+        containment(
+            &module,
+            &missing,
+            &retained(&module),
+            record.owner_definition,
+            &record.candidates,
+            &observer
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+    assert!(!visited_lookup.get());
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = &record.candidates else {
+        panic!("closed source fixture");
+    };
+    let helper = arms[0].definition;
+    assert!(authority.owners.remove(&helper).is_some());
+    let lookup_work = authority.owners.len() + 1;
+    let calls = Rc::new(RefCell::new(vec![]));
+    let log = calls.clone();
+    let observer = AuthorityObservationV1::new(move |work, amount| {
+        log.borrow_mut().push((work, amount));
+        Ok(())
+    });
+    assert!(matches!(
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &traversal,
+            &ordinary,
+            &observer
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+    assert_eq!(
+        calls.borrow().last().copied(),
+        Some((AuthorityWorkV1::Operation, lookup_work))
+    );
+}
+
+#[test]
+fn c3_boundary_transported_seed_protocol_and_removal_mutations() {
+    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let mut authority = shadow(&module);
+    let (traversal, _) = products(&module, &authority);
+    let record = &traversal.invocations[0];
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = &record.candidates else {
+        panic!("closed source fixture");
+    };
+    let CallableCandidateOriginV1::Construction { construction, .. } = &arms[0].origins[0] else {
+        panic!("construction producer");
+    };
+    // Private mutation harness isolates T: these altered shadow/census values
+    // never pass source acquisition and never issue an authenticated product.
+    let r = authority
+        .relations
+        .constructions
+        .iter_mut()
+        .find(|r| r.construction == *construction)
+        .unwrap();
+    r.path = Box::new([]);
+    assert_eq!(r.kind, CallableConstructionKind::Curry);
+    let destination = r.helper;
+    assert_ne!(destination, r.owner);
+    let transport = TransportSeedV1 {
+        dest_owner: destination,
+        key: r.node,
+        key_kind: TransportSeedKind::Result,
+        origin_owner: r.owner,
+        origin_node: r.node,
+        helper: r.helper,
+        protocol: r.protocol_ref.local,
+        entry: r.owner,
+        stage: 0,
+    };
+    let mut census = retained(&module);
+    census.current[destination.index()] = 0;
+    census.seeds = vec![transport];
+    let knowledge = OriginAwareCandidateKnowledgeV1::Closed {
+        arms: vec![arms[0].clone()].into_boxed_slice(),
+    };
+    // Each arm may contain several origins; isolate the one relation mutated.
+    let OriginAwareCandidateKnowledgeV1::Closed { arms: mut selected } = knowledge else {
+        unreachable!()
+    };
+    selected[0].origins = vec![selected[0].origins[0].clone()].into_boxed_slice();
+    let knowledge = OriginAwareCandidateKnowledgeV1::Closed { arms: selected };
+    containment(
+        &module,
+        &authority,
+        &census,
+        destination,
+        &knowledge,
+        &AuthorityObservationV1::disabled(),
+    )
+    .unwrap();
+    census.seeds[0].protocol = CallableEntrySignatureId::new(census.seeds[0].protocol.index() + 1);
+    assert!(matches!(
+        containment(
+            &module,
+            &authority,
+            &census,
+            destination,
+            &knowledge,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+    census.seeds.clear();
+    assert!(matches!(
+        containment(
+            &module,
+            &authority,
+            &census,
+            destination,
+            &knowledge,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::ReservationUniverseViolation { .. })
+    ));
+}
+
+fn allowance(resource: &'static str, limit: usize) -> (AuthorityObservationV1, Rc<Cell<usize>>) {
+    let used = Rc::new(Cell::new(0));
+    let spent = used.clone();
+    (
+        AuthorityObservationV1::new(move |work, amount| {
+            let selected = (resource == "C3 canonical"
+                && work == AuthorityWorkV1::CanonicalByteRead)
+                || (resource == "C3 operation" && work == AuthorityWorkV1::Operation);
+            if selected {
+                if amount > limit - spent.get() {
+                    return Err(
+                        authority_observation::AuthorityObservationFailureV1::Limit {
+                            resource,
+                            limit,
+                        },
+                    );
+                }
+                spent.set(spent.get() + amount);
+            }
+            Ok(())
+        }),
+        used,
+    )
+}
+
+#[test]
+fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
+    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    for resource in ["C3 canonical", "C3 operation"] {
+        let (measure, measured) = allowance(resource, usize::MAX);
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &traversal,
+            &ordinary,
+            &measure,
+        )
+        .unwrap();
+        let total = measured.get();
+        assert!(total > 0);
+        let (exact, spent) = allowance(resource, total);
+        check(
+            retained(&module),
+            &module,
+            &authority,
+            &traversal,
+            &ordinary,
+            &exact,
+        )
+        .unwrap();
+        assert_eq!(spent.get(), total);
+        let (short, spent) = allowance(resource, total - 1);
+        assert!(
+            matches!(check(retained(&module), &module, &authority, &traversal, &ordinary, &short), Err(I2paErrorV1::ResourceLimitExceeded { resource: actual, limit }) if actual == resource && limit == total - 1)
+        );
+        assert!(spent.get() <= total - 1);
+    }
+}
+
+#[test]
+fn c3_seed_lower_bound_empty_singleton_uneven_edges_misses_and_denials() {
+    fn row(n: usize) -> TransportSeedV1 {
+        TransportSeedV1 {
+            dest_owner: DefId::new(n),
+            key: MonoCatId::new(n),
+            key_kind: TransportSeedKind::Result,
+            origin_owner: DefId::new(0),
+            origin_node: MonoCatId::new(0),
+            helper: DefId::new(0),
+            protocol: CallableEntrySignatureId::new(0),
+            entry: DefId::new(0),
+            stage: 0,
+        }
+    }
+    for values in [
+        vec![],
+        vec![row(2)],
+        vec![row(2), row(4), row(6)],
+        vec![row(2), row(4), row(6), row(8), row(10)],
+    ] {
+        for target in 0..=12 {
+            let key = (
+                DefId::new(target),
+                DefId::new(0),
+                DefId::new(0),
+                MonoCatId::new(0),
+            );
+            let (observer, spent) = allowance("C3 operation", usize::MAX);
+            let result = seed(&values, key, &observer, DefId::new(0), 0, 0);
+            assert_eq!(
+                result.is_ok(),
+                values.iter().any(|value| seed_prefix(value) == key)
+            );
+            let lambda = if values.is_empty() {
+                0
+            } else {
+                (usize::BITS - values.len().leading_zeros()) as usize
+            };
+            assert!(spent.get() <= 5 * lambda + 4);
+            if result.is_ok() {
+                let total = spent.get();
+                let (exact, _) = allowance("C3 operation", total);
+                seed(&values, key, &exact, DefId::new(0), 0, 0).unwrap();
+                let (short, _) = allowance("C3 operation", total - 1);
+                assert!(matches!(
+                    seed(&values, key, &short, DefId::new(0), 0, 0),
+                    Err(I2paErrorV1::ResourceLimitExceeded { .. })
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn c3_relation_lower_bound_source_edges_misses_and_denials() {
+    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let all = authority.relations.constructions.to_vec();
+    assert!(all.len() >= 2);
+    for extent in 0..=all.len() {
+        let mut subset = authority.clone();
+        subset.relations.constructions = all[..extent].to_vec().into_boxed_slice();
+        for target in all.iter() {
+            for resource in ["C3 operation", "C3 canonical"] {
+                let (observer, spent) = allowance(resource, usize::MAX);
+                let result = relation(
+                    &subset,
+                    &target.construction,
+                    &observer,
+                    DefId::new(0),
+                    0,
+                    0,
+                );
+                assert_eq!(
+                    result.is_ok(),
+                    subset
+                        .relations
+                        .constructions
+                        .iter()
+                        .any(|value| value.construction == target.construction)
+                );
+                if result.is_ok() {
+                    let total = spent.get();
+                    assert!(total > 0);
+                    let (exact, _) = allowance(resource, total);
+                    relation(&subset, &target.construction, &exact, DefId::new(0), 0, 0).unwrap();
+                    let (short, _) = allowance(resource, total - 1);
+                    assert!(matches!(
+                        relation(&subset, &target.construction, &short, DefId::new(0), 0, 0),
+                        Err(I2paErrorV1::ResourceLimitExceeded { .. })
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn c3_relation_lower_bound_uneven_below_between_above_and_work_bound() {
+    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    // Canonical lookup probes deliberately remain private: these minted keys
+    // do not represent source constructions and cannot issue authenticated F.
+    let mut session = I1Session::new(I1Limits::default());
+    let keys = (0u8..=12)
+        .map(|value| StableCallableConstructionIdentityV5::mint(&mut session, vec![value]).unwrap())
+        .collect::<Vec<_>>();
+    for positions in [vec![], vec![2], vec![2, 4, 6], vec![2, 4, 6, 8, 10]] {
+        let mut subset = authority.clone();
+        subset.relations.constructions = positions
+            .iter()
+            .map(|index| {
+                let mut r = authority.relations.constructions[0].clone();
+                r.construction = keys[*index].clone();
+                r
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let lambda = if positions.is_empty() {
+            0
+        } else {
+            (usize::BITS - positions.len().leading_zeros()) as usize
+        };
+        for (target, key) in keys.iter().enumerate() {
+            let (observer, spent) = allowance("C3 operation", usize::MAX);
+            let result = relation(&subset, key, &observer, DefId::new(0), 0, 0);
+            assert_eq!(result.is_ok(), positions.contains(&target));
+            assert!(spent.get() <= lambda);
+            if result.is_ok() {
+                let total = spent.get();
+                let (exact, _) = allowance("C3 operation", total);
+                relation(&subset, key, &exact, DefId::new(0), 0, 0).unwrap();
+                let (short, _) = allowance("C3 operation", total - 1);
+                assert!(matches!(
+                    relation(&subset, key, &short, DefId::new(0), 0, 0),
+                    Err(I2paErrorV1::ResourceLimitExceeded { .. })
+                ));
+            }
+        }
+    }
+}

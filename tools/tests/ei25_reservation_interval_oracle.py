@@ -65,12 +65,19 @@ def requirement_count(definition: Mapping[str, Any]) -> int:
 
 def transport_bounds(source: Mapping[str, Any]) -> tuple[int, int]:
     transport = source.get("transport")
-    if transport is None or not transport["selected"]:
+    if transport is None:
         return 0, 0
+    modern = "b12_kinds" in transport
+    if modern:
+        validate_c3_transport(transport)
+    if not transport["selected"]:
+        # C2's root-map prefix exists even without selected generated forms.
+        # Missing b12_kinds denotes an explicitly historical pre-C2 replay.
+        return (transport["roots"] if modern else 0), 0
     # Dense checker population includes every allocated graph node. Occurrence
     # multiplicity is acquired separately, but only child_edges enters H.
     checker = (
-        5 * transport["graph_nodes"]
+        (4 if modern else 5) * transport["graph_nodes"]
         + transport["child_edges"]
         + 1
         + transport["roots"]
@@ -81,6 +88,12 @@ def transport_bounds(source: Mapping[str, Any]) -> tuple[int, int]:
         + 4 * transport["bindings"]
         + 3 * transport["binding_uses"]
     )
+    if modern:
+        checker += (
+            transport["origins"] + transport["census_lets"]
+            + transport["census_lambdas"] + transport["census_lambda_layers"]
+            + 3 * transport["definitions"]
+        )
     retained = (
         transport["references"]
         + 2 * transport["application_calls"]
@@ -88,6 +101,40 @@ def transport_bounds(source: Mapping[str, Any]) -> tuple[int, int]:
         + transport["binding_uses"]
     )
     return checker, retained
+
+
+def validate_c3_transport(transport: Mapping[str, Any]) -> None:
+    """Presence of b12_kinds selects complete C2/C3 primitive operands.
+
+    Historical records lack this marker and retain their historical equations;
+    they cannot supply native C2/C3 evidence. No reported allowance is an input.
+    """
+    kinds = transport["b12_kinds"]
+    if not isinstance(kinds, (list, tuple)) or len(kinds) != 3:
+        raise ValueError("C3 b12_kinds requires exactly three u64 extents")
+    if any(type(kind) is not int or not 0 <= kind < 2**64 for kind in kinds):
+        raise ValueError("C3 b12_kinds requires exactly three u64 extents")
+    for name in ("definitions", "origins", "census_lets", "census_lambdas",
+                 "census_lambda_layers", "roots", "application_calls", "binding_uses"):
+        if name not in transport:
+            raise ValueError(f"C3 primitive transport extent missing: {name}")
+        value = transport[name]
+        if type(value) is not int or not 0 <= value < 2**64:
+            raise ValueError(f"C3 primitive transport extent is not u64: {name}")
+    if type(transport["selected"]) is not bool:
+        raise ValueError("C3 selected must be boolean")
+
+
+def b12_retained_bound(source: Mapping[str, Any]) -> int:
+    transport = source.get("transport")
+    if transport is None or "b12_kinds" not in transport:
+        if transport is not None and "b12_retained_allowance" in transport:
+            raise ValueError("C3 allowance diagnostic requires b12_kinds marker")
+        return 0  # Explicitly historical record, before C3's resident allowance.
+    validate_c3_transport(transport)
+    arrays = 3 * transport["definitions"] + 1 if any(transport["b12_kinds"]) else 0
+    seeds = transport["application_calls"] + transport["binding_uses"] if transport["selected"] else 0
+    return arrays + seeds
 
 
 def evaluate_a(
@@ -712,6 +759,7 @@ def evaluate_input(
         + new_resident
         + 16
         + data["fixture_ordinals"]
+        + b12_retained_bound(source)
     )
     top_terms = {
         "top.U_F": frozen_stage.peak,
@@ -805,6 +853,12 @@ def verify_record(record: Mapping[str, Any]) -> tuple[int, int]:
         if ("amplifying_fanouts" in definition) != (schema != SCHEMA):
             raise AssertionError("amplification dimension must match the explicitly versioned schema")
     expected = evaluate_input(record["input"], profile)
+    transport = record["input"]["source"].get("transport")
+    if transport is not None and "b12_retained_allowance" in transport:
+        independent_allowance = cap(b12_retained_bound(record["input"]["source"]))
+        reported = transport["b12_retained_allowance"]
+        if type(reported) is not int or reported != independent_allowance:
+            raise AssertionError("reported b12_retained_allowance differs from primitive extents")
     output = record["output"]
     names = [entry["name"] for entry in output]
     if len(names) != len(set(names)):

@@ -286,6 +286,8 @@ pub(in super::super) enum Mutation {
     DuplicateUseForward,
     /// Numeric evaluation exists, but required final checking must still fail.
     LateCheck,
+    /// Fault after complete checker/requery; changes no population count.
+    B12SeedField,
 }
 
 #[cfg(test)]
@@ -294,6 +296,7 @@ pub(in super::super) struct Trace {
     pub(in super::super) computed: Option<usize>,
     pub(in super::super) checked: bool,
     pub(in super::super) authorizer_operand: Option<usize>,
+    pub(in super::super) b12_authorizer_operand: Option<usize>,
     pub(in super::super) protected_entered: bool,
     pub(in super::super) frozen_inputs_derived: bool,
     pub(in super::super) frozen_inputs_validated: bool,
@@ -335,6 +338,7 @@ pub(in super::super) struct CheckedReservation<'a> {
     source_mode: &'a PrivateI2paSourceModeV1,
     profile: &'a SelectedProfile,
     value: usize,
+    census: Option<super::b12::Retained>,
     #[cfg(test)]
     trace: &'a Rc<RefCell<Trace>>,
 }
@@ -358,6 +362,8 @@ fn error(error: Error, scratch_bytes: usize) -> I2paErrorV1 {
         Error::Cycle => FailureKind::ConsultedCycle,
         Error::SummaryMismatch => FailureKind::SummaryMismatch,
         Error::ExtentMismatch => FailureKind::ExtentMismatch,
+        Error::InvalidSourceTransport(reason) => FailureKind::InvalidSourceTransport(reason),
+        Error::SeedRequeryMismatch => FailureKind::SeedRequeryMismatch,
     };
     I2paErrorV1::AcquisitionCandidate(kind)
 }
@@ -385,7 +391,7 @@ pub(in super::super) fn export_oracle_before_prepare_selected(
     let allowance = Allowance {
         scratch_bytes: Options::default().scratch_bytes,
     };
-    let acquired = acquire_selected(
+    let mut acquired = acquire_selected(
         &module,
         original.as_ref(),
         mode,
@@ -394,6 +400,8 @@ pub(in super::super) fn export_oracle_before_prepare_selected(
         selected == EntryDerivationModeV1::EntryV1,
     )
     .unwrap();
+    acquired.b12 =
+        Some(super::b12::acquire(&acquired, &observer, &mut authorize_b12_stage).unwrap());
     if selected == EntryDerivationModeV1::Baseline {
         assert_eq!(acquired.extents.projection_seed_nodes, 0);
     } else if module.projection_bodies.roots().next().is_some() {
@@ -418,6 +426,7 @@ pub(in super::super) fn acquire_checked<'a>(
     mode: &'a PrivateI2paSourceModeV1,
     observer: &AuthorityObservationV1,
     policy: &'a Policy,
+    authorize_b12: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
     #[cfg(test)] options: &'a Options,
 ) -> Result<CheckedReservation<'a>, I2paErrorV1> {
     policy.profile.check(observer)?;
@@ -433,7 +442,7 @@ pub(in super::super) fn acquire_checked<'a>(
         scratch_bytes: policy.scratch_bytes,
     };
     let result = (|| {
-        let acquired = acquire_selected(
+        let mut acquired = acquire_selected(
             module,
             original,
             mode,
@@ -442,7 +451,21 @@ pub(in super::super) fn acquire_checked<'a>(
             policy.selected_mode == EntryDerivationModeV1::EntryV1,
         )?;
         #[cfg(test)]
-        let mut acquired = acquired;
+        let seed_fault = options.mutation == Mutation::B12SeedField;
+        #[cfg(not(test))]
+        let seed_fault = false;
+        acquired.b12 = Some(if seed_fault {
+            #[cfg(test)]
+            {
+                super::b12::acquire_with_seed_fault(&acquired, observer, authorize_b12)?
+            }
+            #[cfg(not(test))]
+            {
+                unreachable!("test-only seed fault")
+            }
+        } else {
+            super::b12::acquire(&acquired, observer, authorize_b12)?
+        });
         // The checked leaf table was released by acquire. Only its scalar
         // maximum overlaps the following source catalogues.
         let catalogue = catalogue::read_unchecked(&acquired, observer, allowance)?;
@@ -486,15 +509,21 @@ pub(in super::super) fn acquire_checked<'a>(
         {
             options.trace.borrow_mut().checked = true;
         }
-        Ok(value)
+        let census = acquired
+            .b12
+            .take()
+            .ok_or(Error::ExtentMismatch)?
+            .finish(observer)?;
+        Ok((value, census))
     })();
-    let value = result.map_err(|e| error(e, policy.scratch_bytes))?;
+    let (value, census) = result.map_err(|e| error(e, policy.scratch_bytes))?;
     Ok(CheckedReservation {
         module,
         _original: original,
         source_mode: mode,
         profile: &policy.profile,
         value,
+        census: Some(census),
         #[cfg(test)]
         trace: &options.trace,
     })
@@ -514,16 +543,20 @@ impl<'source> CheckedReservation<'source> {
     /// P calls this only after reservation authorization, using its one observer
     /// for production, validation, D, censuses and terminal consumption.
     pub(in super::super) fn produce_authenticated_inputs<'context>(
-        &'context self,
+        &'context mut self,
         observer: &AuthorityObservationV1,
         #[cfg(test)] diagnostic: Option<&Rc<RefCell<capacity_diagnostic::PrepareDiagnosticV1>>>,
     ) -> Result<AuthenticatedFrozenInputs<'context, 'source>, I2paErrorV1> {
-        let inputs = derive_frozen_source_inputs_compatibility_selected_observed(
+        let census = self.census.take().ok_or(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ExtentMismatch,
+        ))?;
+        let inputs = derive_frozen_source_inputs_with_census_observed(
             self.mode(),
             self.profile.meet_rule(),
             self.module,
             self.source_mode,
             observer,
+            Some(census),
         )?;
         #[cfg(test)]
         let inputs = {
@@ -694,3 +727,7 @@ mod tests;
 #[cfg(test)]
 #[path = "i2p_checked_handoff_tests.rs"]
 mod checked_handoff_tests;
+
+#[cfg(test)]
+#[path = "i2p_complete_reservation_c3_raw_weighting_tests.rs"]
+mod c3_raw_weighting_tests;

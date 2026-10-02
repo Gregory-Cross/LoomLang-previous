@@ -3,7 +3,9 @@
 //! It reads only the frozen source module and its freshly rebuilt V4 topology. I1 and
 //! I2B A/B/C/D products are not inputs.
 
-use super::super::super::{AuthorityObservationV1, EntryDerivationModeV1, PrivateI2paSourceModeV1};
+use super::super::super::{
+    AuthorityObservationV1, AuthorityWorkV1, EntryDerivationModeV1, PrivateI2paSourceModeV1,
+};
 use super::super::{Acquired, Allowance, Error, add, operation, reserve};
 use super::reservation_interval::{
     self, AInputs, DInput, DefinitionInput, DirectInput, Evaluation, IndexInput, InputError,
@@ -385,6 +387,12 @@ fn scan_storage_bound(acquired: &Acquired<'_>, population: Population) -> Result
         size_of::<Catalogue>(),
         mul(o, size_of::<DefinitionInput>())?,
         mul(o, size_of::<u64>())?, // recursive-origin counts by DefId
+        // C3's borrowed non-current construction view reserves at most one
+        // entry per stored construction; CurrentClosure entries are omitted.
+        mul(
+            acquired.extents.fresh[3],
+            size_of::<WeightedConstruction<'_>>(),
+        )?,
         mul(population.direct, size_of::<DirectKey>())?,
         mul(population.direct, size_of::<DirectInput>())?,
         mul(population.uses()?, size_of::<OwnedUse>())?,
@@ -445,8 +453,8 @@ fn comparison_work_bound(definition_count: usize, population: Population) -> Res
         // aggregate/slice-length/discriminant checks. Do not treat an entire
         // aggregate equality as one scalar operation.
         128,
-        19,                         // complete C2/N1 source tuple, including every census scalar
-        mul(16, definition_count)?, // complete ordered definition-row equality
+        22,                         // C2/N1 tuple and all three B12 kind scalars
+        mul(18, definition_count)?, // complete row equality, including both T fields
         direct_index,
         use_index,
         // Outside heapsort: construct both indexes, check uniqueness on both,
@@ -670,11 +678,18 @@ fn scan_occurrence_rows<'a>(
     Ok((key_count, occurrence_count))
 }
 
+#[derive(Clone, Copy)]
+struct WeightedConstruction<'a> {
+    construction: &'a CallableConstruction,
+    paths: u64,
+}
+
 fn scan_construction_pass<'a>(
     module: &MonoCatModule,
     topology: &CallableTopology,
     rows: &mut [DefinitionInput],
     recursive_origins: &mut [u64],
+    weighted: &mut Vec<WeightedConstruction<'a>>,
     iter: impl Iterator<Item = &'a CallableConstruction>,
 ) -> Result<(u64, u64), Error> {
     let mut noncurrent = 0u64;
@@ -697,6 +712,13 @@ fn scan_construction_pass<'a>(
                 .ok_or_else(arithmetic)?;
             continue;
         }
+
+        // Reuse this pass's validated occurrence count. C3's merge performs
+        // no additional occurrence-map lookup or path walk.
+        weighted.push(WeightedConstruction {
+            construction,
+            paths: count,
+        });
 
         noncurrent = noncurrent.checked_add(count).ok_or_else(arithmetic)?;
         weighted_captures = weighted_captures
@@ -761,6 +783,425 @@ fn add_current_origin_universes<'a>(
         owner.max_origin_list = owner.max_origin_list.max(inherited);
     }
     Ok(())
+}
+
+/// C3 work is separate from the unchanged V4 scan allowance. All lengths
+/// below are stored descriptors: no census, seed or construction walk occurs
+/// while obtaining this bound. Both scan orders receive the same precharge.
+fn c3_scan_work_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
+    let census = acquired.b12.as_ref().ok_or(Error::ExtentMismatch)?;
+    let constructions = acquired.extents.fresh[3];
+    add_many([
+        64, // route/length checks and the three extra source scalar conversions
+        mul(64, acquired.module.definitions.len())?, // shadows, K reset and folds
+        mul(128, constructions)?, // borrowed weighted view and merge; no new lookup
+        mul(128, census.retained.seeds.len())?, // ordering checks and T reductions
+        // Explicit heapsort's scalar comparisons/sift/swap steps are charged
+        // as operations too; Ordering below separately prices canonical order.
+        reservation_interval::index_sort_work_bound(constructions, 2).ok_or_else(arithmetic)?,
+    ])
+}
+
+fn precharge_c3_scan(
+    acquired: &Acquired<'_>,
+    observer: &AuthorityObservationV1,
+) -> Result<(), Error> {
+    operation(observer, c3_scan_work_bound(acquired)?)?;
+    // The observer interprets Ordering's amount as a collection length. Pass
+    // the stored construction upper bound, never an already normalized cost.
+    observer
+        .charge(AuthorityWorkV1::Ordering, acquired.extents.fresh[3])
+        .map_err(|error| Error::Observed(super::super::observed_i2pa_error(observer, error.into())))
+}
+
+fn shadow_local_marginals(
+    acquired: &Acquired<'_>,
+    definitions: &[DefinitionInput],
+) -> Result<(), Error> {
+    let census = acquired.b12.as_ref().ok_or(Error::ExtentMismatch)?;
+    let structural = acquired.extents.transport.b12_kinds != [0, 0, 0];
+    let expected = if structural { definitions.len() } else { 0 };
+    if census.local.len() != expected
+        || census.helpers.len() != expected
+        || census.retained.current.len() != expected
+        || census.retained.ord.len() != expected
+        || census.retained.trav.len() != expected
+    {
+        return Err(Error::ExtentMismatch);
+    }
+    for (owner, value) in definitions.iter().enumerate() {
+        let (local, helpers, current) = if structural {
+            (
+                census.local[owner],
+                census.helpers[owner],
+                census.retained.current[owner],
+            )
+        } else {
+            (0, 0, 0)
+        };
+        // This runs before add_current_origin_universes, so origin_catalogue
+        // is exactly L, without CurrentClosure or transported contributions.
+        if value.origin_catalogue != u64_from(local)?
+            || value.noncurrent_constructions != u64_from(helpers)?
+            || value.current_closures != u64_from(current)?
+        {
+            return Err(Error::ExtentMismatch);
+        }
+    }
+    Ok(())
+}
+
+fn construction_group(value: &CallableConstruction) -> (DefId, DefId) {
+    (value.owner_definition, value.helper_definition)
+}
+
+fn seed_group(value: &crate::compiler::source_entry_transport::TransportSeedV1) -> (DefId, DefId) {
+    (value.dest_owner, value.helper)
+}
+
+fn seed_origin(
+    value: &crate::compiler::source_entry_transport::TransportSeedV1,
+) -> (DefId, MonoCatId) {
+    (value.origin_owner, value.origin_node)
+}
+
+fn finish_weight_cell(
+    definitions: &mut [DefinitionInput],
+    owner: DefId,
+    helper: DefId,
+    local: u64,
+    distinct: u64,
+    seeds: u64,
+) -> Result<(), Error> {
+    row(definitions, helper)?;
+    let target = row_mut(definitions, owner)?;
+    let current = if owner == helper && target.current_closures != 0 {
+        target.noncurrent_constructions
+    } else {
+        0
+    };
+    // A-2 is a producer-closure diagnostic, not a new transport policy.
+    if current != 0 && distinct != 0 {
+        return Err(Error::ExtentMismatch);
+    }
+    target.origin_catalogue = target
+        .origin_catalogue
+        .checked_add(distinct)
+        .ok_or_else(arithmetic)?;
+    target.transported_distinct = target
+        .transported_distinct
+        .checked_add(distinct)
+        .ok_or_else(arithmetic)?;
+    target.transported_seeds = target
+        .transported_seeds
+        .checked_add(seeds)
+        .ok_or_else(arithmetic)?;
+    let cell = local
+        .checked_add(current)
+        .and_then(|value| value.checked_add(distinct))
+        .ok_or_else(arithmetic)?;
+    target.max_origin_list = target.max_origin_list.max(cell);
+    Ok(())
+}
+
+/// Ascending merge: each cursor advances once per stored item. Equal residual
+/// origins within one destination/helper group contribute once to T_dist.
+fn merge_weights_forward(
+    definitions: &mut [DefinitionInput],
+    local: &[WeightedConstruction<'_>],
+    seeds: &[crate::compiler::source_entry_transport::TransportSeedV1],
+) -> Result<(), Error> {
+    let (mut left, mut right) = (0usize, 0usize);
+    while left < local.len() || right < seeds.len() {
+        let group = match (local.get(left), seeds.get(right)) {
+            (Some(value), Some(seed)) => {
+                construction_group(value.construction).min(seed_group(seed))
+            }
+            (Some(value), None) => construction_group(value.construction),
+            (None, Some(seed)) => seed_group(seed),
+            (None, None) => unreachable!(),
+        };
+        let mut local_weight = 0u64;
+        while left < local.len() && construction_group(local[left].construction) == group {
+            local_weight = local_weight
+                .checked_add(local[left].paths)
+                .ok_or_else(arithmetic)?;
+            left += 1;
+        }
+        let (mut distinct, mut seed_count) = (0u64, 0u64);
+        let mut previous = None;
+        while right < seeds.len() && seed_group(&seeds[right]) == group {
+            let seed = &seeds[right];
+            // A-1: the checked residual's owner differs from its destination.
+            if seed.origin_owner == seed.dest_owner {
+                return Err(Error::ExtentMismatch);
+            }
+            let origin = seed_origin(seed);
+            if previous != Some(origin) {
+                distinct = distinct.checked_add(1).ok_or_else(arithmetic)?;
+                previous = Some(origin);
+            }
+            seed_count = seed_count.checked_add(1).ok_or_else(arithmetic)?;
+            right += 1;
+        }
+        finish_weight_cell(
+            definitions,
+            group.0,
+            group.1,
+            local_weight,
+            distinct,
+            seed_count,
+        )?;
+    }
+    Ok(())
+}
+
+/// Independently written descending merge: remaining lengths are exclusive
+/// upper cursors and subtraction precedes every access. No forward reduction,
+/// grouped result or catalogue weight is reused by the reverse scan.
+fn merge_weights_reverse(
+    definitions: &mut [DefinitionInput],
+    local: &[WeightedConstruction<'_>],
+    seeds: &[crate::compiler::source_entry_transport::TransportSeedV1],
+) -> Result<(), Error> {
+    let mut local_end = local.len();
+    let mut seed_end = seeds.len();
+    while local_end != 0 || seed_end != 0 {
+        let group = if local_end == 0 {
+            seed_group(&seeds[seed_end - 1])
+        } else if seed_end == 0 {
+            construction_group(local[local_end - 1].construction)
+        } else {
+            construction_group(local[local_end - 1].construction)
+                .max(seed_group(&seeds[seed_end - 1]))
+        };
+        let mut local_weight = 0u64;
+        while local_end != 0 && construction_group(local[local_end - 1].construction) == group {
+            local_end -= 1;
+            let weight = local[local_end].paths;
+            local_weight = local_weight.checked_add(weight).ok_or_else(arithmetic)?;
+        }
+        let mut distinct = 0u64;
+        let mut count = 0u64;
+        let mut later_origin = None;
+        while seed_end != 0 && seed_group(&seeds[seed_end - 1]) == group {
+            seed_end -= 1;
+            let seed = &seeds[seed_end];
+            if seed.dest_owner == seed.origin_owner {
+                return Err(Error::ExtentMismatch);
+            }
+            let origin = (seed.origin_owner, seed.origin_node);
+            if later_origin != Some(origin) {
+                distinct = distinct.checked_add(1).ok_or_else(arithmetic)?;
+                later_origin = Some(origin);
+            }
+            count = count.checked_add(1).ok_or_else(arithmetic)?;
+        }
+        finish_weight_cell(definitions, group.0, group.1, local_weight, distinct, count)?;
+    }
+    Ok(())
+}
+
+fn apply_c3_weights(
+    acquired: &Acquired<'_>,
+    definitions: &mut [DefinitionInput],
+    local: &mut [WeightedConstruction<'_>],
+    reverse: bool,
+) -> Result<(), Error> {
+    let census = acquired.b12.as_ref().ok_or(Error::ExtentMismatch)?;
+    let seeds = &census.retained.seeds;
+    // P4 establishes complete seed tuples; this cheap prefix-order check keeps
+    // the catalogue's grouped reductions fail-closed on a corrupted census.
+    if seeds.windows(2).any(|pair| {
+        (seed_group(&pair[0]), seed_origin(&pair[0]))
+            > (seed_group(&pair[1]), seed_origin(&pair[1]))
+    }) {
+        return Err(Error::ExtentMismatch);
+    }
+    for value in definitions.iter_mut() {
+        // Seed-only or current-only owners still receive the C(d,d) cell.
+        value.max_origin_list = if value.current_closures != 0 {
+            value.noncurrent_constructions
+        } else {
+            0
+        };
+    }
+    reservation_interval::sort_index_by_key(local, |value| construction_group(value.construction));
+    if reverse {
+        merge_weights_reverse(definitions, local, seeds)?;
+    } else {
+        merge_weights_forward(definitions, local, seeds)?;
+    }
+    // A-3 is checked after both local and transported cells have been merged.
+    if definitions
+        .iter()
+        .any(|value| value.max_origin_list > value.origin_catalogue)
+    {
+        return Err(Error::ExtentMismatch);
+    }
+    Ok(())
+}
+
+fn shadow_use_census(
+    acquired: &Acquired<'_>,
+    definitions: &[DefinitionInput],
+    a: AInputs,
+) -> Result<(), Error> {
+    let census = acquired.b12.as_ref().ok_or(Error::ExtentMismatch)?;
+    let structural = acquired.extents.transport.b12_kinds != [0, 0, 0];
+    let (mut ordinary, mut traversal) = (0usize, 0usize);
+    for (owner, value) in definitions.iter().enumerate() {
+        let (ord, trav) = if structural {
+            (census.retained.ord[owner], census.retained.trav[owner])
+        } else {
+            (0, 0)
+        };
+        if value.traversal_active != (trav != 0) || value.ordinary_active != (ord != 0 || trav != 0)
+        {
+            return Err(Error::ExtentMismatch);
+        }
+        ordinary = add(ordinary, ord)?;
+        traversal = add(traversal, trav)?;
+    }
+    if a.ordinary_invocations != u64_from(ordinary)?
+        || a.traversal_invocations != u64_from(traversal)?
+        || census.retained.total != add(ordinary, traversal)?
+    {
+        return Err(Error::ExtentMismatch);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn c3_weight_test_rows(local: u64, current: u64) -> Vec<DefinitionInput> {
+    (0..3)
+        .map(|key| DefinitionInput {
+            key,
+            structural_occurrences: 0,
+            fanouts: 0,
+            amplifying_fanouts: 0,
+            injections: 0,
+            callable_leaf_max: 1,
+            origin_catalogue: if key == 0 { local + current } else { 0 },
+            max_origin_list: if key == 0 { current } else { 0 },
+            transported_distinct: 0,
+            transported_seeds: 0,
+            profile_arity: 0,
+            noncurrent_constructions: if key == 0 { current } else { 0 },
+            current_closures: u64::from(key == 0 && current != 0),
+            traversal_active: false,
+            ordinary_active: false,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+fn c3_weight_test_construction(node: usize) -> CallableConstruction {
+    CallableConstruction {
+        owner_definition: DefId::new(0),
+        value_node: MonoCatId::new(node),
+        helper_definition: DefId::new(0),
+        protocol: crate::pcg::ids::CallableEntrySignatureId::new(0),
+        kind: CallableConstructionKind::Curry,
+        ordered_logical_captures: Box::new([]),
+    }
+}
+
+#[cfg(test)]
+fn c3_weight_test_seed(
+    key: usize,
+    origin_node: usize,
+) -> crate::compiler::source_entry_transport::TransportSeedV1 {
+    use crate::compiler::source_entry_transport::{TransportSeedKind, TransportSeedV1};
+    TransportSeedV1 {
+        dest_owner: DefId::new(0),
+        key: MonoCatId::new(key),
+        key_kind: TransportSeedKind::Result,
+        origin_owner: DefId::new(1),
+        origin_node: MonoCatId::new(origin_node),
+        helper: DefId::new(0),
+        protocol: crate::pcg::ids::CallableEntrySignatureId::new(0),
+        entry: DefId::new(0),
+        stage: 0,
+    }
+}
+
+#[test]
+fn i2pa_c3_same_helper_paths_and_current_are_added_in_both_orders() {
+    let constructions = [
+        c3_weight_test_construction(2),
+        c3_weight_test_construction(3),
+    ];
+    let local = [
+        WeightedConstruction {
+            construction: &constructions[0],
+            paths: 2,
+        },
+        WeightedConstruction {
+            construction: &constructions[1],
+            paths: 3,
+        },
+    ];
+    let mut forward = c3_weight_test_rows(5, 7);
+    let mut reverse = forward.clone();
+    merge_weights_forward(&mut forward, &local, &[]).unwrap();
+    merge_weights_reverse(&mut reverse, &local, &[]).unwrap();
+    assert_eq!(forward, reverse);
+    assert_eq!(forward[0].origin_catalogue, 12);
+    assert_eq!(forward[0].max_origin_list, 12);
+}
+
+#[test]
+fn i2pa_c3_distinct_transport_origins_deduplicate_keys_per_helper() {
+    let construction = c3_weight_test_construction(2);
+    let local = [WeightedConstruction {
+        construction: &construction,
+        paths: 3,
+    }];
+    let mut other_helper = c3_weight_test_seed(8, 9);
+    other_helper.helper = DefId::new(2);
+    let seeds = [
+        c3_weight_test_seed(4, 6),
+        c3_weight_test_seed(5, 6), // Same origin, another key: one distinct term.
+        c3_weight_test_seed(7, 7),
+        other_helper, // Another helper contributes to a separate T(d,h) cell.
+    ];
+    let mut forward = c3_weight_test_rows(3, 0);
+    let mut reverse = forward.clone();
+    merge_weights_forward(&mut forward, &local, &seeds).unwrap();
+    merge_weights_reverse(&mut reverse, &local, &seeds).unwrap();
+    assert_eq!(forward, reverse);
+    assert_eq!(forward[0].origin_catalogue, 6);
+    assert_eq!(forward[0].max_origin_list, 5);
+    assert_eq!(forward[0].transported_distinct, 3);
+    assert_eq!(forward[0].transported_seeds, 4);
+}
+
+#[test]
+fn i2pa_c3_origin_owner_and_current_transport_diagnostics_refuse_both_orders() {
+    let mut same_owner = c3_weight_test_seed(1, 2);
+    same_owner.origin_owner = same_owner.dest_owner;
+    let mut forward = c3_weight_test_rows(0, 0);
+    let mut reverse = forward.clone();
+    assert_eq!(
+        merge_weights_forward(&mut forward, &[], &[same_owner]),
+        Err(Error::ExtentMismatch)
+    );
+    assert_eq!(
+        merge_weights_reverse(&mut reverse, &[], &[same_owner]),
+        Err(Error::ExtentMismatch)
+    );
+    let seed = c3_weight_test_seed(1, 2);
+    let mut forward = c3_weight_test_rows(0, 1);
+    let mut reverse = forward.clone();
+    assert_eq!(
+        merge_weights_forward(&mut forward, &[], &[seed]),
+        Err(Error::ExtentMismatch)
+    );
+    assert_eq!(
+        merge_weights_reverse(&mut reverse, &[], &[seed]),
+        Err(Error::ExtentMismatch)
+    );
 }
 
 fn checked_arms(
@@ -1090,6 +1531,8 @@ fn scan(
             callable_leaf_max: u64_from(acquired.extents.consulted_leaf_maximum.max(1))?,
             origin_catalogue: 0,
             max_origin_list: 0,
+            transported_distinct: 0,
+            transported_seeds: 0,
             profile_arity: definition_arity(value.kind, value.user_parameter_count),
             noncurrent_constructions: 0,
             current_closures: 0,
@@ -1110,12 +1553,19 @@ fn scan(
 
     let mut recursive_origins = reserve(definition_count)?;
     recursive_origins.resize(definition_count, 0u64);
+    // The full stored upper bound was authorized before scan. Refuse an
+    // underestimated extent before constructing a view that could grow.
+    if topology.constructions().len() != acquired.extents.fresh[3] {
+        return Err(Error::ExtentMismatch);
+    }
+    let mut weighted_constructions = reserve(acquired.extents.fresh[3])?;
     let (noncurrent_paths, weighted_captures) = if reverse {
         scan_construction_pass(
             module,
             topology,
             &mut definitions,
             &mut recursive_origins,
+            &mut weighted_constructions,
             (0..topology.constructions().len())
                 .rev()
                 .map(|index| &topology.constructions()[CallableConstructionId::new(index)]),
@@ -1126,10 +1576,12 @@ fn scan(
             topology,
             &mut definitions,
             &mut recursive_origins,
+            &mut weighted_constructions,
             (0..topology.constructions().len())
                 .map(|index| &topology.constructions()[CallableConstructionId::new(index)]),
         )?
     };
+    shadow_local_marginals(acquired, &definitions)?;
     if reverse {
         add_current_origin_universes(
             topology,
@@ -1152,6 +1604,13 @@ fn scan(
     {
         return Err(Error::ExtentMismatch);
     }
+    apply_c3_weights(
+        acquired,
+        &mut definitions,
+        &mut weighted_constructions,
+        reverse,
+    )?;
+    drop(weighted_constructions);
 
     let mut semantic_links = module
         .callable_signatures
@@ -1343,6 +1802,11 @@ fn scan(
             application_calls: u64_from(acquired.extents.transport.application_calls)?,
             bindings: u64_from(acquired.extents.transport.bindings)?,
             binding_uses: u64_from(acquired.extents.transport.binding_uses)?,
+            b12_kinds: [
+                u64_from(acquired.extents.transport.b12_kinds[0])?,
+                u64_from(acquired.extents.transport.b12_kinds[1])?,
+                u64_from(acquired.extents.transport.b12_kinds[2])?,
+            ],
         },
     };
     let a = AInputs {
@@ -1355,6 +1819,7 @@ fn scan(
         )?,
         ordinary_catalogue_union,
     };
+    shadow_use_census(acquired, &definitions, a)?;
     let lookup = LookupInput {
         construction_relations: noncurrent_paths,
         recursive_authorities,
@@ -1553,11 +2018,11 @@ fn i2pa_complete_direct_requery_requires_bijection_not_equal_lengths() {
 fn i2pa_complete_requery_work_includes_forward_uniqueness() {
     assert_eq!(
         comparison_work_bound(0, Population::default()).unwrap(),
-        147
+        128 + 22
     );
     assert_eq!(
         comparison_work_bound(3, Population::default()).unwrap(),
-        195
+        128 + 22 + 3 * 18
     );
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::generated_owner_chain_fixture;
     let module = generated_owner_chain_fixture(true);
@@ -1700,6 +2165,8 @@ fn i2pa_malformed_closed_candidate_lists_remain_rejections() {
         callable_leaf_max: 1,
         origin_catalogue: 0,
         max_origin_list: 0,
+        transported_distinct: 0,
+        transported_seeds: 0,
         profile_arity: 0,
         noncurrent_constructions: 0,
         current_closures: 0,
@@ -1734,6 +2201,7 @@ pub(super) fn read_unchecked(
         return Err(Error::ScratchAllowance);
     }
     operation(observer, scan_work_bound(acquired, population)?)?;
+    precharge_c3_scan(acquired, observer)?;
     let mut forward = scan(acquired, false, population)?;
     forward.retained_scratch_bytes = retained_scratch_bytes;
     Ok(forward)
@@ -1768,6 +2236,7 @@ pub(super) fn check(
             comparison_work_bound(acquired.module.definitions.len(), population)?,
         )?,
     )?;
+    precharge_c3_scan(acquired, observer)?;
     let reverse = scan(acquired, true, population)?;
     check_reverse_requery(catalogue, &reverse)?;
     drop(reverse);
@@ -1848,7 +2317,7 @@ impl Catalogue {
         }
         operation(observer, add(self.uses.len(), 1)?)?;
         let use_inputs = self.use_inputs()?;
-        operation(observer, 19)?; // copying the complete additional C2/N1 tuple
+        operation(observer, 22)?; // C2/N1 tuple and all three B12 kind scalars
         let input = self.input(&use_inputs);
         // The compact evaluator publishes its retained index scratch and work
         // bounds. Check their coexistence with this catalogue and its borrowed
@@ -1977,6 +2446,14 @@ impl Catalogue {
             &mut low_row.origin_catalogue,
             &mut high_row.origin_catalogue,
         );
+        // Keep the deliberately misassociated (c, K) pair arithmetically
+        // coherent. C3 can make K equal c; swapping c alone would now fail
+        // K <= c before the independent association check is exercised.
+        std::mem::swap(&mut low_row.max_origin_list, &mut high_row.max_origin_list);
         true
     }
 }
+
+#[cfg(test)]
+#[path = "c3_weighting_textual_tests.rs"]
+mod c3_weighting_textual_tests;

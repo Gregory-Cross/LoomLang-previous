@@ -9,7 +9,7 @@ const TWO_TAILS: &str = concat!(
     "fn{countdown, {n}, if{eq{n, 0}, 0, ",
     "if{eq{n, 1}, countdown{sub{n, 1}}, countdown{sub{n, 1}}}}}\n",
 );
-const H: &[u8] = b"LOOM\0SOURCE_ENTRY_TRANSPORT_PROJECTION\0V1";
+const H: &[u8] = b"LOOM\0SOURCE_ENTRY_TRANSPORT_PROJECTION\0V2";
 
 fn on_stack(run: impl FnOnce() + Send + 'static) {
     let result = std::thread::Builder::new()
@@ -215,7 +215,11 @@ fn exact_invalid(result: std::result::Result<EncodingCost, EncodingAccountError>
 
 // Test-only framing parser used to alter an already successful fresh projection.
 // It never constructs formula operands or modifies/reseals source authority.
-fn payloads(bytes: &[u8], wanted: u8) -> Vec<std::ops::Range<usize>> {
+fn payloads(
+    module: &crate::pcg::module::MonoCatModule,
+    bytes: &[u8],
+    wanted: u8,
+) -> Vec<std::ops::Range<usize>> {
     fn number(bytes: &[u8], cursor: &mut usize) -> usize {
         let word: [u8; 8] = bytes[*cursor..*cursor + 8].try_into().unwrap();
         *cursor += 8;
@@ -223,19 +227,42 @@ fn payloads(bytes: &[u8], wanted: u8) -> Vec<std::ops::Range<usize>> {
     }
     assert_eq!(&bytes[..H.len()], H);
     let mut cursor = H.len();
-    assert_eq!(number(bytes, &mut cursor), 6);
+    // Genuine owners select C2's V2 grammar. Each family has one row per
+    // source descriptor, including the seventh nested-lambda family.
+    assert!(module.has_source_declaration_authority());
+    let counts = [
+        module.source_root_binders.len(),
+        module.source_entries.len(),
+        module.source_entry_references.len(),
+        module.source_applications.len(),
+        module.generated_let_bindings.len(),
+        module.source_tail_transfers.len(),
+        module.nested_closure_layers.len(),
+    ];
+    assert!(usize::from(wanted) < counts.len());
+    assert_eq!(number(bytes, &mut cursor), counts.len());
     let mut found = Vec::new();
-    for family in 0..6u8 {
+    for (family, expected) in counts.into_iter().enumerate() {
+        let family = u8::try_from(family).unwrap();
         assert_eq!(bytes[cursor], family);
         cursor += 1;
         let count = number(bytes, &mut cursor);
+        assert_eq!(count, expected, "complete source family {family}");
+        let mut previous: Option<std::ops::Range<usize>> = None;
         for _ in 0..count {
             let len = number(bytes, &mut cursor);
             let end = cursor.checked_add(len).unwrap();
             assert!(end <= bytes.len());
+            if let Some(before) = previous {
+                assert!(
+                    bytes[before] < bytes[cursor..end],
+                    "fresh family {family} must have strict canonical row order"
+                );
+            }
             if family == wanted {
                 found.push(cursor..end);
             }
+            previous = Some(cursor..end);
             cursor = end;
         }
     }
@@ -247,7 +274,7 @@ fn payloads(bytes: &[u8], wanted: u8) -> Vec<std::ops::Range<usize>> {
 fn ei80_encoding_same_length_corruption_order_and_duplicate_reject() {
     on_stack(|| {
         let case = case(None, "canonical_row_controls");
-        let ranges = payloads(&case.fresh, 5);
+        let ranges = payloads(case.prepared.source.module(), &case.fresh, 5);
         assert_eq!(ranges.len(), 2, "two actual tail transfers");
         assert_eq!(
             ranges[0].len(),

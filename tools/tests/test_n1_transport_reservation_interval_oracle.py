@@ -19,15 +19,17 @@ def transport(**changes: object) -> dict[str, object]:
     result = dict.fromkeys((
         "graph_nodes", "occurrences", "child_edges", "roots", "stages",
         "parameters", "references", "application_calls", "bindings", "binding_uses",
+        "definitions", "origins", "census_lets", "census_lambdas", "census_lambda_layers",
     ), 0)
     result["selected"] = False
+    result["b12_kinds"] = [0, 0, 0]
     result.update(changes)
     return result
 
 
 def independently_count_transport(rows: dict[str, object]) -> tuple[int, int]:
     if not rows["selected"]:
-        return 0, 0
+        return rows["roots"], 0
     # Enumerate logical populations: dense graph workspace, remaining checker
     # temporary populations, then the five retained maps. No oracle totals used.
     retained_maps = [
@@ -39,13 +41,29 @@ def independently_count_transport(rows: dict[str, object]) -> tuple[int, int]:
     ]
     checker_temporaries = [
         rows["graph_nodes"], rows["graph_nodes"], rows["graph_nodes"],
-        rows["graph_nodes"], rows["graph_nodes"], rows["child_edges"], 1,
+        rows["graph_nodes"], rows["child_edges"], 1,
         rows["roots"], rows["stages"], rows["parameters"], rows["references"],
         rows["application_calls"], rows["bindings"], rows["bindings"],
         rows["binding_uses"], rows["binding_uses"],
+        rows["origins"], rows["census_lets"], rows["census_lambdas"],
+        rows["census_lambda_layers"], rows["definitions"], rows["definitions"],
+        rows["definitions"],
     ]
     retained = sum(retained_maps)
     return sum(checker_temporaries) + retained, retained
+
+
+def independently_count_b12(rows: dict[str, object]) -> int:
+    # Enumerate the three retained owner arrays plus their total scalar, then
+    # the maximum result/use seed populations. range exposes lengths without
+    # allocating millions of records in numerical cap controls.
+    owned = []
+    if any(rows["b12_kinds"]):
+        owned.extend([range(rows["definitions"]), range(rows["definitions"]),
+                      range(rows["definitions"]), range(1)])
+    if rows["selected"]:
+        owned.extend([range(rows["application_calls"]), range(rows["binding_uses"])])
+    return sum(len(population) for population in owned)
 
 
 def input_record(mode: str = "fixture") -> dict[str, object]:
@@ -195,7 +213,7 @@ def empty_replay_expected(
     independent_peak = max(validator_peak, validator_returned + terminal_peak,
                            validator_returned + 1 + spec_records + wrapper_peak)
     # Original V4 is absent; fresh empty V4 retains its two fixed records.
-    resident_base = 3 + 0 + 2 + 16 + 0
+    resident_base = 3 + 0 + 2 + 16 + 0 + independently_count_b12(rows)
     top = {
         "top.U_F": f_peak,
         "top.f_plus_U_Fv": f_returned + fv_peak,
@@ -367,8 +385,10 @@ class TransportReservationOracleTests(unittest.TestCase):
                         del plain["source"]["transport"]
                         plain_result = oracle.evaluate_input(plain, profile)
                         for name in actual:
-                            if name.endswith(".returned") or name.startswith("resident."):
+                            if name.endswith(".returned") or name in ("resident.original", "resident.fresh"):
                                 self.assertEqual(actual[name], plain_result[name])
+                        self.assertEqual(actual["resident.base"] - plain_result["resident.base"],
+                                         independently_count_b12(rows))
 
     def test_exact_ceiling_and_one_over_are_numerical_interval_subjects(self) -> None:
         # With dominant checker storage, the explicitly enumerated overlap adds

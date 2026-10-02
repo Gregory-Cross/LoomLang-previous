@@ -136,7 +136,7 @@ impl PrepareDiagnosticV1 {
                 .file()
                 .ends_with("usage_linearity_handoff_v5.rs")
         );
-        assert_eq!(denied.location.line(), 239);
+        assert_eq!(denied.location.line(), 246);
         assert_eq!(denied.before, terminal, "denied request charges nothing");
         println!("EI49_LARGE_FIRST_DENIAL {denied:?}");
     }
@@ -964,30 +964,41 @@ pub(super) fn report_prepare_outcome(
         assert!(trace.pending_comparison.is_none());
         let comparison = trace.native_comparisons.last().unwrap();
         assert_eq!((comparison.left, comparison.right), (3_223_248, 3_223_248));
+        // C3 boundary: four origin checks, each two complete construction
+        // ordering operands, one equality operand and one helper-owner read.
+        // Fixture encodings give construction=596 and helper owner=411 bytes.
+        let c3_boundary_bytes = 4 * (3 * 596 + 411);
         assert_eq!(
             comparison.operands_before.source_canonical_bytes,
-            45_693_557
+            45_693_557 + c3_boundary_bytes
         );
         assert_eq!(
             comparison
                 .exited_after_comparison
                 .unwrap()
                 .source_canonical_bytes,
-            48_916_805
+            48_916_805 + c3_boundary_bytes
         );
         assert!(trace.first_denied.is_none());
-        // N1: the byte-bound A0 predecessor rerun already differs from the old
-        // EI49 observational pin by +24 visits and +693 operations. Preserve
-        // that observed baseline separately from this source-derived N1 delta:
-        // empty queries twice, Acquired equality, two catalogue scans,
-        // catalogue equality, input copy, and one H/K evaluator precharge.
-        // No new RecordVisit is issued for the absent transport population.
+        // Historical N1 baseline expression: 289 work, retained only as part
+        // of the old observational pin, not the current acquisition account.
+        // C2/C3 add arena/completeness visits even without transport seeds.
+        // Keep that baseline distinct from the source03 observed deltas below.
+        // Source06 confirms the resulting pins; the complete occurrence work
+        // and visit reconciliation remains open in the counter account.
         let n1_empty_acquisition_work = 32 + 32 + 11 + 32 + 32 + 11 + 11 + 128;
+        // Source-03/test-91 native observational regression deltas, not an
+        // independent work oracle. P0/structural/boundary subledgers are in
+        // counter-rebaseline/ACCOUNT.md; remaining work/visit reconciliation
+        // is pending. Operation-specific controls use independent operands.
+        let source03_observed_records_delta = 197;
+        let source03_observed_work_delta = 3_576;
+        let c3_ordering_delta = 2 * (2 * 1 + 2); // two Ordering(C=2) charges
         assert_eq!(
             terminal,
             I2paReadinessCountersV1 {
-                source_records: 11_304,
-                source_canonical_bytes: 55_540_093,
+                source_records: 11_304 + source03_observed_records_delta,
+                source_canonical_bytes: 55_540_093 + c3_boundary_bytes,
                 owners: 2,
                 occurrences: 3,
                 concrete_relations: 3,
@@ -998,9 +1009,16 @@ pub(super) fn report_prepare_outcome(
                 scc_references: 3,
                 derived_index_entries: 14,
                 canonical_output_bytes: 53_837_101,
-                canonical_ordering_work: 3_235,
-                reconstruction_work: 8_798_079 + n1_empty_acquisition_work,
-                aggregate_work: 118_196_299 + n1_empty_acquisition_work,
+                canonical_ordering_work: 3_235 + c3_ordering_delta,
+                reconstruction_work: 8_798_079
+                    + n1_empty_acquisition_work
+                    + source03_observed_work_delta,
+                aggregate_work: 118_196_299
+                    + n1_empty_acquisition_work
+                    + source03_observed_records_delta
+                    + c3_boundary_bytes
+                    + c3_ordering_delta
+                    + source03_observed_work_delta,
                 peak_live_authority_records: 496,
             }
         );

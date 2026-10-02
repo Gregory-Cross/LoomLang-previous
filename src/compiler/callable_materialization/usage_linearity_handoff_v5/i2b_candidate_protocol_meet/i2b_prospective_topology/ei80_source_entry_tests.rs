@@ -1,6 +1,9 @@
 //! Genuine textual source admission and complete custody controls.
 //! Default-budget refusals and finite-budget semantic coverage stay distinct.
 
+#[path = "c3_ir1_source_tests.rs"]
+mod c3_ir1;
+
 use super::*;
 use crate::pcg::callable_signature::SemanticObject;
 use crate::pcg::module::DefinitionKind;
@@ -527,3 +530,50 @@ fn n1_source_reservation_reaches_real_pre_f_gate_and_forward_continuation() {
 
 #[path = "ei80_textual_semantic_controls.rs"]
 mod textual_semantic_controls;
+
+#[test]
+fn c3_seed_requery_refusal_restores_textual_source_before_reservation_issuance() {
+    std::thread::Builder::new()
+        .name("c3-seed-custody".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let source = acquire(Subject::InternalResidual, 10);
+            let before = source.module().clone();
+            let structures = source.structures().clone();
+            let mut session = selected_entry(source, None);
+            let options = paired_dimension_acquisition::complete::Options {
+                mutation: paired_dimension_acquisition::complete::Mutation::B12SeedField,
+                profile: session.derivation_profile.clone(),
+                ..Default::default()
+            };
+            let trace = options.trace.clone();
+            let terminal = Rc::new(RefCell::new(None));
+            session.reservation = Some(options);
+            session.terminal = Some(terminal.clone());
+            let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+                panic!("forged seed reached an issuing path");
+            };
+            assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+            assert_eq!(
+                failure.error,
+                I2paErrorV1::AcquisitionCandidate(
+                    paired_dimension_acquisition::FailureKind::SeedRequeryMismatch
+                )
+            );
+            assert_complete_custody(&before, &structures, &failure.source);
+            assert!(failure.blocked.is_none());
+            let trace = trace.borrow();
+            assert!(trace.b12_authorizer_operand.is_some());
+            assert!(trace.computed.is_none() && !trace.checked);
+            assert!(trace.authorizer_operand.is_none() && !trace.protected_entered);
+            let spent = terminal.borrow().expect("terminal meter is retained");
+            assert!(spent.source_records > 0 && spent.reconstruction_work > 0);
+            assert!(spent.canonical_ordering_work > 0);
+            println!(
+                "C3_SEED_REFUSAL kind=SeedRequeryMismatch custody=complete issued=0 spent={spent:?}"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

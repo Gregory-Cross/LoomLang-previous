@@ -43,6 +43,7 @@ pub struct TransportInput {
     pub application_calls: u64,
     pub bindings: u64,
     pub binding_uses: u64,
+    pub b12_kinds: [u64; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +86,8 @@ pub struct DefinitionInput {
     pub origin_catalogue: u64,
     /// K_d.
     pub max_origin_list: u64,
+    pub transported_distinct: u64,
+    pub transported_seeds: u64,
     /// l_d, shared by B/C keyed lookups.
     pub profile_arity: u64,
     /// k_d for the B source-potential bound.
@@ -461,9 +464,11 @@ fn oracle_json_with_profile(
             "\"user_parameters\":{},\"topology_constructions\":{},",
             "\"topology_capture_paths\":{},\"noncurrent_occurrence_paths\":{},",
             "\"occurrence_weighted_capture_paths\":{},\"projection_seed_nodes\":{},",
-            "\"transport\":{{\"selected\":{},\"graph_nodes\":{},\"occurrences\":{},",
+            "\"transport\":{{\"selected\":{},\"definitions\":{},\"graph_nodes\":{},\"occurrences\":{},",
+            "\"origins\":{},\"census_lets\":{},\"census_lambdas\":{},\"census_lambda_layers\":{},",
             "\"child_edges\":{},\"roots\":{},\"stages\":{},\"parameters\":{},",
-            "\"references\":{},\"application_calls\":{},\"bindings\":{},\"binding_uses\":{}}}}},\"definitions\":["
+            "\"references\":{},\"application_calls\":{},\"bindings\":{},\"binding_uses\":{},",
+            "\"b12_kinds\":[{},{},{}],\"b12_retained_allowance\":{}}}}},\"definitions\":["
         ),
         mode,
         input.source.source_records,
@@ -480,8 +485,13 @@ fn oracle_json_with_profile(
         input.source.occurrence_weighted_capture_paths,
         input.source.projection_seed_nodes,
         input.source.transport.selected,
+        input.source.transport.definitions,
         input.source.transport.graph_nodes,
         input.source.transport.occurrences,
+        input.source.transport.origins,
+        input.source.transport.census_lets,
+        input.source.transport.census_lambdas,
+        input.source.transport.census_lambda_layers,
         input.source.transport.child_edges,
         input.source.transport.roots,
         input.source.transport.stages,
@@ -490,6 +500,10 @@ fn oracle_json_with_profile(
         input.source.transport.application_calls,
         input.source.transport.bindings,
         input.source.transport.binding_uses,
+        input.source.transport.b12_kinds[0],
+        input.source.transport.b12_kinds[1],
+        input.source.transport.b12_kinds[2],
+        b12_retained(input.source.transport).value(),
     )
     .expect("writing to String cannot fail");
     for (ordinal, definition) in input.definitions.iter().enumerate() {
@@ -502,7 +516,7 @@ fn oracle_json_with_profile(
                 "{{\"key\":{},\"structural_occurrences\":{},\"fanouts\":{},",
                 "\"amplifying_fanouts\":{},",
                 "\"injections\":{},\"callable_leaf_max\":{},\"origin_catalogue\":{},",
-                "\"max_origin_list\":{},\"profile_arity\":{},",
+                "\"max_origin_list\":{},\"transported_distinct\":{},\"transported_seeds\":{},\"profile_arity\":{},",
                 "\"noncurrent_constructions\":{},\"current_closures\":{},",
                 "\"traversal_active\":{},\"ordinary_active\":{}}}"
             ),
@@ -514,6 +528,8 @@ fn oracle_json_with_profile(
             definition.callable_leaf_max,
             definition.origin_catalogue,
             definition.max_origin_list,
+            definition.transported_distinct,
+            definition.transported_seeds,
             definition.profile_arity,
             definition.noncurrent_constructions,
             definition.current_closures,
@@ -1022,6 +1038,21 @@ impl AMode {
             Self::Traversal => 0,
             Self::Ordinary => 1,
         }
+    }
+}
+
+/// Checked resident upper allowance M4, retained through the interval even
+/// though the actual census is released at the post-A boundary.
+fn b12_retained(x: TransportInput) -> Cap {
+    let arrays = if x.b12_kinds != [0; 3] {
+        times(3, cp(x.definitions)).add(cp(1))
+    } else {
+        cp(0)
+    };
+    if x.selected {
+        arrays.add(cp(x.application_calls)).add(cp(x.binding_uses))
+    } else {
+        arrays
     }
 }
 
@@ -2021,7 +2052,8 @@ fn evaluate_selected_with_detail(
         .add(original_resident)
         .add(fresh_resident)
         .add(cp(16))
-        .add(cp(input.fixture_ordinals));
+        .add(cp(input.fixture_ordinals))
+        .add(b12_retained(input.source.transport));
     let top_terms = [
         cp(frozen_stage.peak),
         cp(frozen_stage.returned).add(cp(frozen_validator.peak)),
@@ -2179,6 +2211,8 @@ mod tests {
             callable_leaf_max: active_count,
             origin_catalogue: active_count,
             max_origin_list: active_count,
+            transported_distinct: 0,
+            transported_seeds: 0,
             profile_arity: key % 5,
             noncurrent_constructions: active_count,
             current_closures: 0,

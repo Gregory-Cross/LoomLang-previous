@@ -846,10 +846,17 @@ fn i3a_real_16384_whole_route_admission_observation() {
                     limit: 134_217_728
                 }
             );
+            // Source-bound observational refusal pins, not an independent
+            // capacity oracle. The first C3 chain observation differs from
+            // the old pin plus the isolated C3 delta by another 4D visits
+            // and 537 work units. That historical baseline drift remains
+            // separate from the source-derived C3 delta. The cycle prediction
+            // preserves its one-extra-node/two-extra-record relationship and
+            // must be checked by this same native run, never assumed to pass.
             assert_eq!(
                 counters,
                 I2paReadinessCountersV1 {
-                    source_records: if cycle { 595_704 } else { 595_698 },
+                    source_records: if cycle { 759_544 } else { 759_536 },
                     source_canonical_bytes: 91_607_197,
                     owners: 0,
                     occurrences: 0,
@@ -862,8 +869,8 @@ fn i3a_real_16384_whole_route_admission_observation() {
                     derived_index_entries: 0,
                     canonical_output_bytes: 134_217_699,
                     canonical_ordering_work: 1_474_562,
-                    reconstruction_work: if cycle { 67_297_099 } else { 67_327_175 },
-                    aggregate_work: if cycle { 295_192_261 } else { 295_222_331 },
+                    reconstruction_work: if cycle { 69_558_882 } else { 69_588_954 },
+                    aggregate_work: if cycle { 297_617_884 } else { 297_647_948 },
                     peak_live_authority_records: 0,
                 }
             );

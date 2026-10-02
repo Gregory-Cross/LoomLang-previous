@@ -7,6 +7,8 @@ use crate::pcg::ids::SemanticObjectId;
 use cranelift_entity::EntityRef;
 use std::mem::size_of;
 
+#[path = "i2p_b12_census.rs"]
+pub(super) mod b12;
 #[path = "i2p_complete_reservation.rs"]
 pub(super) mod complete;
 #[path = "i2p_transport_acquisition.rs"]
@@ -18,6 +20,8 @@ enum Error {
     Cycle,
     SummaryMismatch,
     ExtentMismatch,
+    InvalidSourceTransport(&'static str),
+    SeedRequeryMismatch,
     Arithmetic,
     ScratchAllowance,
     TransportLimit {
@@ -37,6 +41,8 @@ pub(in super::super) enum FailureKind {
     ConsultedCycle,
     SummaryMismatch,
     ExtentMismatch,
+    InvalidSourceTransport(&'static str),
+    SeedRequeryMismatch,
     ArithmeticUnavailable,
     AllocationInterrupted,
     ProjectionDepth,
@@ -324,6 +330,7 @@ struct Acquired<'a> {
     mode: &'a PrivateI2paSourceModeV1,
     allowance: Allowance,
     extents: Extents,
+    b12: Option<b12::Census>,
 }
 
 fn topology_extents(
@@ -336,7 +343,6 @@ fn topology_extents(
     })
 }
 
-#[cfg(test)]
 fn resident(extents: &[usize; 16]) -> Result<usize, Error> {
     // EI22 generic field census: 2+q+d+p+k+c+i+2v+w+s+h+a+m+j+z.
     extents[..14]
@@ -468,7 +474,9 @@ fn acquire<'a>(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
 ) -> Result<Acquired<'a>, Error> {
-    acquire_selected(module, original, mode, observer, allowance, false)
+    let mut acquired = acquire_selected(module, original, mode, observer, allowance, false)?;
+    acquired.b12 = Some(b12::acquire(&acquired, observer, &mut authorize_b12_stage)?);
+    Ok(acquired)
 }
 
 fn acquire_selected<'a>(
@@ -542,6 +550,7 @@ fn acquire_selected<'a>(
             projection_seed_nodes,
             transport,
         },
+        b12: None,
     })
 }
 
@@ -565,7 +574,10 @@ impl Acquired<'_> {
             observer,
         )?;
         let transport = transport::query(self.module, true, retained, self.allowance, observer)?;
-        operation(observer, 19)?;
+        // N1/C2's nineteen scalar fields plus the three C3 node-kind counts.
+        // Authorize the complete transport comparison before reading its result.
+        let transport_equal =
+            compare_transport_extents(&transport, &self.extents.transport, observer)?;
         if (s, c, f)
             != (
                 self.extents.source_records,
@@ -574,7 +586,7 @@ impl Acquired<'_> {
             )
             || old != self.extents.old
             || fresh != self.extents.fresh
-            || transport != self.extents.transport
+            || !transport_equal
         {
             return Err(Error::ExtentMismatch);
         }
@@ -599,6 +611,15 @@ impl Acquired<'_> {
         .into_iter()
         .try_fold(self.extents.source_records, add)
     }
+}
+
+fn compare_transport_extents(
+    fresh: &transport::Extents,
+    retained: &transport::Extents,
+    observer: &AuthorityObservationV1,
+) -> Result<bool, Error> {
+    operation(observer, 22)?;
+    Ok(fresh == retained)
 }
 
 #[cfg(test)]
@@ -664,6 +685,12 @@ pub(super) fn run_probe(
         )),
         Err(Error::ExtentMismatch) => Err(I2paErrorV1::AcquisitionCandidate(
             FailureKind::ExtentMismatch,
+        )),
+        Err(Error::InvalidSourceTransport(reason)) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::InvalidSourceTransport(reason),
+        )),
+        Err(Error::SeedRequeryMismatch) => Err(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::SeedRequeryMismatch,
         )),
     }
 }
@@ -749,7 +776,7 @@ fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
     let (module, ordinals) = acyclic_direct_chain_fixture(2);
     let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
     let observer = AuthorityObservationV1::disabled();
-    for field in 0..19 {
+    for field in 0..22 {
         let mut acquired = acquire(
             &module,
             None,
@@ -782,6 +809,7 @@ fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
             16 => t.census_lambdas += 1,
             17 => t.census_lambda_layers += 1,
             18 => t.layers += 1,
+            19..=21 => t.b12_kinds[field - 19] += 1,
             _ => unreachable!(),
         }
         assert_eq!(
@@ -789,6 +817,45 @@ fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
             Err(Error::ExtentMismatch),
             "field {field}"
         );
+    }
+}
+
+#[test]
+fn c3_transport_extent_comparison_exact_and_one_short() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use crate::compiler::callable_materialization::usage_linearity_handoff_v5::authority_observation::AuthorityObservationFailureV1;
+    // Independently enumerate the retained primitive fields: nineteen old
+    // scalars and three new node-kind counts. This is not an event replay.
+    let required = 19 + 3;
+    for limit in [required, required - 1] {
+        for mismatch in [false, true] {
+            let spent = Rc::new(Cell::new(0usize));
+            let debit = spent.clone();
+            let observer = AuthorityObservationV1::new(move |work, amount| {
+                assert_eq!(work, AuthorityWorkV1::Operation);
+                if debit.get() + amount > limit {
+                    return Err(AuthorityObservationFailureV1::Limit {
+                        resource: "C3 extent comparison",
+                        limit,
+                    });
+                }
+                debit.set(debit.get() + amount);
+                Ok(())
+            });
+            let fresh = transport::Extents::default();
+            let mut retained = fresh;
+            retained.b12_kinds[2] = usize::from(mismatch);
+            let result = compare_transport_extents(&fresh, &retained, &observer);
+            if limit == required {
+                assert_eq!(result, Ok(!mismatch));
+                assert_eq!(spent.get(), required);
+            } else {
+                assert!(matches!(result, Err(Error::Observed(_))));
+                assert!(observer.failure().is_some());
+                assert_eq!(spent.get(), 0);
+            }
+        }
     }
 }
 

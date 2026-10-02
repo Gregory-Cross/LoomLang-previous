@@ -49,8 +49,28 @@ fn i2pa_checked_handoff_producer_binds_fixture_source_mode() {
     let policy = Policy::default();
     let options = Options::default();
     let observer = AuthorityObservationV1::disabled();
-    let reservation_a = acquire_checked(&module, None, &a, &observer, &policy, &options).unwrap();
-    let reservation_b = acquire_checked(&module, None, &b, &observer, &policy, &options).unwrap();
+    let mut reservation_a = acquire_checked(
+        &module,
+        None,
+        &a,
+        &observer,
+        &policy,
+        &mut authorize_b12_stage,
+        &options,
+    )
+    .unwrap();
+    let mut reservation_b = acquire_checked(
+        &module,
+        None,
+        &b,
+        &observer,
+        &policy,
+        &mut authorize_b12_stage,
+        &options,
+    )
+    .unwrap();
+    let address_a = &reservation_a as *const _;
+    let address_b = &reservation_b as *const _;
     let fa = reservation_a
         .produce_authenticated_inputs(&observer, None)
         .unwrap();
@@ -69,7 +89,7 @@ fn i2pa_checked_handoff_producer_binds_fixture_source_mode() {
     // Both may be internally consistent. The issuing interface accepts neither
     // raw bundle; it must select and run the producer itself under its context.
     independently_validate_frozen_source_inputs_selected_observed(
-        reservation_a.mode(),
+        fa.reservation.mode(),
         &module,
         &fb.inputs,
         &observer,
@@ -78,8 +98,8 @@ fn i2pa_checked_handoff_producer_binds_fixture_source_mode() {
     let da = fa.derive(&observer).unwrap();
     let db = fb.derive(&observer).unwrap();
     assert_ne!(da.core().identity, db.core().identity);
-    assert!(std::ptr::eq(da.reservation, &reservation_a));
-    assert!(std::ptr::eq(db.reservation, &reservation_b));
+    assert!(std::ptr::eq(da.reservation, address_a));
+    assert!(std::ptr::eq(db.reservation, address_b));
     drop(fa);
     drop(fb); // The checked D results do not borrow either F owner.
     da.consume(None, &observer).unwrap();
@@ -96,8 +116,16 @@ fn i2pa_checked_handoff_authentication_and_initial_v4_interruptions_issue_nothin
         let policy = Policy::default();
         let options = Options::default();
         let (observer, events) = observed(Some(deny_at));
-        let reservation =
-            acquire_checked(&module, None, &source_mode, &observer, &policy, &options).unwrap();
+        let mut reservation = acquire_checked(
+            &module,
+            None,
+            &source_mode,
+            &observer,
+            &policy,
+            &mut authorize_b12_stage,
+            &options,
+        )
+        .unwrap();
         let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
         meter
             .authorize_peak_reservation(reservation.value())

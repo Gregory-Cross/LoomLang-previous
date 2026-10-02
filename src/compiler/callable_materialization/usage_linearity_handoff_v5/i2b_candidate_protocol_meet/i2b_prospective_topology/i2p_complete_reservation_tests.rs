@@ -373,7 +373,9 @@ fn i2pa_complete_required_origin_compositional_validation_prepares_and_restores_
     assert_eq!(row["fanouts"], 7);
     assert_eq!(row["amplifying_fanouts"], 5);
     assert_eq!(row["origin_catalogue"], 2);
-    assert_eq!(row["max_origin_list"], 1);
+    // Both source construction occurrences supply the same helper. C3 counts
+    // them together in that helper's origin-list bound.
+    assert_eq!(row["max_origin_list"], 2);
     assert_eq!(row["traversal_active"], true);
     assert_eq!(row["ordinary_active"], true);
     assert_eq!(named(&oracle, "a.traversal.forward.definition[1].G"), 32);
@@ -690,7 +692,7 @@ fn i2pa_complete_same_total_wrong_association_fails_after_numeric_evaluation() {
         assert_eq!(rows[1]["key"], 1);
         assert_eq!(rows[0]["origin_catalogue"], 2);
         assert_eq!(rows[1]["origin_catalogue"], 1);
-        assert_eq!(rows[0]["max_origin_list"], 1);
+        assert_eq!(rows[0]["max_origin_list"], 2);
         assert_eq!(rows[1]["max_origin_list"], 1);
         println!("EI25_ORACLE {json}");
     }
@@ -851,8 +853,15 @@ fn i2pa_complete_entry_profile_mismatches_stop_before_acquisition() {
         let module = MonoCatModule::new(MonoCatGraph::new());
         let source_mode = PrivateI2paSourceModeV1::Fixture(std::collections::BTreeMap::new());
         let observer = AuthorityObservationV1::disabled();
-        let error = match acquire_checked(&module, None, &source_mode, &observer, &policy, &options)
-        {
+        let error = match acquire_checked(
+            &module,
+            None,
+            &source_mode,
+            &observer,
+            &policy,
+            &mut authorize_b12_stage,
+            &options,
+        ) {
             Ok(_) => panic!("{name}: mismatched Entry selection reached acquisition"),
             Err(error) => error,
         };
@@ -868,6 +877,7 @@ fn i2pa_complete_entry_profile_mismatches_stop_before_acquisition() {
                     computed: None,
                     checked: false,
                     authorizer_operand: None,
+                    b12_authorizer_operand: None,
                     protected_entered: false,
                     frozen_inputs_derived: false,
                     frozen_inputs_validated: false,

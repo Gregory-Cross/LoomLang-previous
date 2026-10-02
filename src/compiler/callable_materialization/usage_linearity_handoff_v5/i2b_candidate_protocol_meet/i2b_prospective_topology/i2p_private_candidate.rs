@@ -27,6 +27,8 @@ mod capacity_diagnostic;
 #[path = "i2p_source_eligibility.rs"]
 mod source_eligibility;
 
+#[path = "i2p_b12_boundary.rs"]
+mod b12_boundary;
 #[path = "i2p_dimension_acquisition.rs"]
 mod dimension_acquisition;
 
@@ -67,6 +69,16 @@ stable_identity_type!(
     StablePrivateI2paReadinessIdentityV1,
     b"LOOM\0PRIVATE_I2PA_READINESS\0V1"
 );
+
+fn authorize_b12_stage(reservation: usize) -> Result<(), I2paErrorV1> {
+    if reservation > I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT {
+        return Err(I2paErrorV1::ResourceLimitExceeded {
+            resource: "B12-S early stage reservation",
+            limit: I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT,
+        });
+    }
+    Ok(())
+}
 
 const EXACT_WITNESS_SCHEMA: u32 = 1;
 const BEHAVIOR_WITNESS_SCHEMA: u32 = 1;
@@ -110,6 +122,15 @@ pub(super) enum I2paFailureStageV1 {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum I2paErrorV1 {
     AcquisitionCandidate(dimension_acquisition::FailureKind),
+    B12CountMismatch {
+        owner: Option<crate::pcg::ids::DefId>,
+        mode: &'static str,
+    },
+    ReservationUniverseViolation {
+        owner: crate::pcg::ids::DefId,
+        arm: u32,
+        origin: usize,
+    },
     InjectedFailure(I2paFailureStageV1),
     BlockedSource,
     FrozenSourceFailure,
@@ -485,6 +506,14 @@ impl I2paMeterV1 {
             });
         }
         Ok(())
+    }
+
+    fn authorize_b12_reservation(&self, reservation: usize) -> Result<(), I2paErrorV1> {
+        #[cfg(test)]
+        if let Some(trace) = &self.reservation_trace {
+            trace.borrow_mut().b12_authorizer_operand = Some(reservation);
+        }
+        authorize_b12_stage(reservation)
     }
 
     fn snapshot(&self) -> I2paReadinessCountersV1 {
@@ -5594,6 +5623,24 @@ fn derive_frozen_source_inputs_compatibility_selected_observed(
     mode: &PrivateI2paSourceModeV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
+    derive_frozen_source_inputs_with_census_observed(
+        entry_mode,
+        rule,
+        module,
+        mode,
+        authority_observer,
+        None,
+    )
+}
+
+fn derive_frozen_source_inputs_with_census_observed(
+    entry_mode: EntryDerivationModeV1,
+    rule: InvocationCompatibilityRule,
+    module: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+    authority_observer: &AuthorityObservationV1,
+    census: Option<dimension_acquisition::b12::Retained>,
+) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let sources = Box::new(source_authorities_observed(
@@ -5634,6 +5681,16 @@ fn derive_frozen_source_inputs_compatibility_selected_observed(
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
     );
+    if let Some(census) = census {
+        b12_boundary::check(
+            census,
+            module,
+            &shadow,
+            &traversal,
+            &ordinary,
+            authority_observer,
+        )?;
+    }
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let subjects = Box::new(
         i2b_subject_requirement::derive_subject_requirements_selected_observed(
@@ -6317,13 +6374,14 @@ impl PrivateI2paConstructionSessionV1 {
                             probe,
                         ));
                     }
-                    let checked_reservation =
+                    let mut checked_reservation =
                         frozen_try!(dimension_acquisition::complete::acquire_checked(
                             &module,
                             original_topology.as_ref(),
                             &source_mode,
                             &authority_observer,
                             &policy,
+                            &mut |bound| shared_meter.borrow().authorize_b12_reservation(bound),
                             #[cfg(test)]
                             &options,
                         ));

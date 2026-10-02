@@ -131,15 +131,47 @@ fn roomy() -> (AuthorityObservationV1, Rc<RefCell<Meter>>) {
     observer(usize::MAX, usize::MAX)
 }
 
-fn third_growth_prefix(reverse: bool) -> Vec<(AuthorityWorkV1, usize, bool)> {
+// Independent P0 schedule from allocated node operands, including unreachable
+// rows. No query or observed meter totals supply these expected debits.
+fn p0_prefix(module: &MonoCatModule, reverse: bool) -> Vec<(AuthorityWorkV1, usize, bool)> {
+    use AuthorityWorkV1::{Operation as W, RecordVisit as V};
+    let mut nodes: Vec<_> = module.graph.nodes.values().collect();
+    if reverse {
+        nodes.reverse();
+    }
+    let mut events = Vec::new();
+    for node in nodes {
+        events.extend([(V, 1, true), (W, 2, true)]);
+        if matches!(node, MonoCatNode::CatConstant(_)) {
+            events.push((W, 1, true));
+        }
+    }
+    events
+}
+
+fn p0_cost(module: &MonoCatModule) -> (usize, usize) {
+    let nodes = module.graph.nodes.len();
+    let constants = module
+        .graph
+        .nodes
+        .values()
+        .filter(|node| matches!(node, MonoCatNode::CatConstant(_)))
+        .count();
+    (2 * nodes + constants, nodes)
+}
+
+fn third_growth_prefix(
+    module: &MonoCatModule,
+    reverse: bool,
+) -> Vec<(AuthorityWorkV1, usize, bool)> {
     use AuthorityWorkV1::{Operation as W, RecordVisit as V};
     // raw() has no origin slots and no source context: C2's origin loop and
-    // authority-only definition scan issue no events before this old dense walk.
+    // authority-only definition scan issue no events. P0 visits every arena row
+    // before the selected occurrence walk.
     // Existing enclosing work is spent on the very same shared handle.
-    let mut events = vec![
-        (W, 7, true),
-        (V, 5, true),
-        (W, 32, true),
+    let mut events = vec![(W, 7, true), (V, 5, true), (W, 32, true)];
+    events.extend(p0_prefix(module, reverse));
+    events.extend([
         (V, 2, true),
         (W, 8, true),
         (W, 16, true),
@@ -150,7 +182,7 @@ fn third_growth_prefix(reverse: bool) -> Vec<(AuthorityWorkV1, usize, bool)> {
         (W, 1, true),
         (V, 4, true),
         (W, 8, true),
-    ];
+    ]);
     if reverse {
         events.push((W, 9, true));
     }
@@ -181,7 +213,10 @@ fn n1_transport_raw_census_forward_reverse_and_unreachable_node() {
         );
         assert_eq!(
             (meter.borrow().work, meter.borrow().visits),
-            (if reverse { 393 } else { 366 }, 23)
+            (
+                p0_cost(&module).0 + if reverse { 393 } else { 366 },
+                23 + p0_cost(&module).1
+            )
         );
         assert_eq!(obs.failure(), None);
     }
@@ -204,7 +239,10 @@ fn n1_transport_raw_census_forward_reverse_and_unreachable_node() {
         .unwrap(),
         independent
     );
-    assert_eq!((meter.borrow().work, meter.borrow().visits), (366, 23));
+    assert_eq!(
+        (meter.borrow().work, meter.borrow().visits),
+        (366 + p0_cost(&module).0, 23 + p0_cost(&module).1)
+    );
 }
 
 #[test]
@@ -215,14 +253,16 @@ fn n1_transport_third_growth_work_and_aggregate_preserve_spent_prefix() {
     for reverse in [false, true] {
         for aggregate in [false, true] {
             for exact in [false, true] {
-                // W7/V5 are prior enclosing charges. B's local third-growth
-                // W/V operands are 162/8 forward, 171/8 reverse; next W is 3.
-                let prefix_work = 7 + if reverse { 171 } else { 162 };
-                let prefix_visits = 5 + 8;
+                // W7/V5 are prior enclosing charges. The selected walk reaches
+                // third growth at W/V=162/8 forward or 171/8 reverse, after P0.
+                // The intended next W remains the third-growth copy charge 3.
+                let (p0_work, p0_visits) = p0_cost(&module);
+                let prefix_work = 7 + p0_work + if reverse { 171 } else { 162 };
+                let prefix_visits = 5 + p0_visits + 8;
                 let local_exact = if aggregate {
-                    12 + if reverse { 182 } else { 173 }
+                    12 + p0_work + p0_visits + if reverse { 182 } else { 173 }
                 } else {
-                    7 + if reverse { 174 } else { 165 }
+                    7 + p0_work + if reverse { 174 } else { 165 }
                 };
                 let limit = local_exact - usize::from(!exact);
                 let resource = if aggregate {
@@ -254,7 +294,7 @@ fn n1_transport_third_growth_work_and_aggregate_preserve_spent_prefix() {
                     obs.failure(),
                     Some(AuthorityObservationFailureV1::Limit { resource, limit })
                 );
-                let mut events = third_growth_prefix(reverse);
+                let mut events = third_growth_prefix(&module, reverse);
                 let (spent_work, spent_visits) = if !exact {
                     events.push((W, 3, false));
                     (prefix_work, prefix_visits)
@@ -296,16 +336,22 @@ fn n1_transport_scratch_exact_one_short_initial_and_retained_requery() {
                     assert_eq!(result.unwrap(), expected());
                     assert_eq!(
                         (meter.borrow().work, meter.borrow().visits),
-                        (if reverse { 393 } else { 366 }, 23)
+                        (
+                            p0_cost(&module).0 + if reverse { 393 } else { 366 },
+                            23 + p0_cost(&module).1
+                        )
                     );
                 } else {
                     assert_eq!(result, Err(Error::ScratchAllowance));
                     assert_eq!(
                         (meter.borrow().work, meter.borrow().visits),
-                        (if reverse { 171 } else { 162 }, 8)
+                        (
+                            p0_cost(&module).0 + if reverse { 171 } else { 162 },
+                            8 + p0_cost(&module).1
+                        )
                     );
                     // The third growth's W3 copy/allocation precharge was never issued.
-                    let mut prefix = third_growth_prefix(reverse);
+                    let mut prefix = third_growth_prefix(&module, reverse);
                     prefix.drain(..2);
                     assert_eq!(meter.borrow().events, prefix);
                 }
@@ -364,7 +410,10 @@ fn n1_transport_missing_ids_and_excess_child_ordinal_refuse_exactly() {
         ),
         Err(Error::ExtentMismatch)
     );
-    assert_eq!((meter.borrow().work, meter.borrow().visits), (89, 3));
+    assert_eq!(
+        (meter.borrow().work, meter.borrow().visits),
+        (89 + p0_cost(&module).0, 3 + p0_cost(&module).1)
+    );
     assert_eq!(obs.failure(), None);
 }
 
@@ -416,7 +465,10 @@ fn n1_transport_path_and_occurrence_limits_preserve_source() {
             // 4096*4097=16,781,312. Only the preceding 4096 edges were appended.
             assert_eq!(
                 (meter.borrow().work, meter.borrow().visits),
-                (if reverse { 217177 } else { 213081 }, 12291)
+                (
+                    p0_cost(&module).0 + if reverse { 217177 } else { 213081 },
+                    12291 + p0_cost(&module).1
+                )
             );
             assert_eq!(obs.failure(), None);
             assert_eq!(format!("{module:?}"), before);
@@ -493,7 +545,10 @@ fn n1_transport_selected_zero_output_operands_and_empty_selection() {
         .unwrap(),
         selected
     );
-    assert_eq!((meter.borrow().work, meter.borrow().visits), (357, 21));
+    assert_eq!(
+        (meter.borrow().work, meter.borrow().visits),
+        (357 + p0_cost(&module).0, 21 + p0_cost(&module).1)
+    );
     // The inspected census operands give H=4*3+6+1+2+3*1=24 and K=0;
     // this checks reader operands only, not the evaluator's capped arithmetic.
     module.source_tail_transfers.clear();
@@ -509,7 +564,10 @@ fn n1_transport_selected_zero_output_operands_and_empty_selection() {
             query(&module, true, 0, Allowance { scratch_bytes: 0 }, &obs).unwrap(),
             expected
         );
-        assert_eq!((meter.borrow().work, meter.borrow().visits), (32, 0));
+        assert_eq!(
+            (meter.borrow().work, meter.borrow().visits),
+            (32 + p0_cost(&module).0, p0_cost(&module).1)
+        );
         assert_eq!(obs.failure(), None);
     }
 }

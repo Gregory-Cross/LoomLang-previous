@@ -23,22 +23,23 @@ pub(super) struct Extents {
     pub application_calls: usize,
     pub bindings: usize,
     pub binding_uses: usize,
+    pub b12_kinds: [usize; 3],
 }
 
 #[derive(Clone, Copy)]
-struct PendingFrame {
-    node: MonoCatId,
-    depth: usize,
+pub(super) struct PendingFrame {
+    pub(super) node: MonoCatId,
+    pub(super) depth: usize,
 }
 
 #[derive(Default)]
-struct Pending {
-    frames: Vec<PendingFrame>,
+pub(super) struct Pending {
+    pub(super) frames: Vec<PendingFrame>,
     requested: usize,
 }
 
 impl Pending {
-    fn ensure(
+    pub(super) fn ensure(
         &mut self,
         need: usize,
         retained: usize,
@@ -73,13 +74,13 @@ impl Pending {
     }
 }
 
-fn visit(observer: &AuthorityObservationV1, amount: usize) -> Result<(), Error> {
+pub(super) fn visit(observer: &AuthorityObservationV1, amount: usize) -> Result<(), Error> {
     observer
         .charge(AuthorityWorkV1::RecordVisit, amount)
         .map_err(|e| Error::Observed(observed_i2pa_error(observer, e.into())))
 }
 
-fn child_count(node: &MonoCatNode) -> Result<usize, Error> {
+pub(super) fn child_count(node: &MonoCatNode) -> Result<usize, Error> {
     use MonoCatNode::*;
     Ok(match node {
         CatCompose { .. } | CatFanout { .. } | CatCase { .. } => 2,
@@ -169,6 +170,48 @@ pub(super) fn query(
             visit(observer, 1)?;
             operation(observer, 2)?;
             out.selected |= definition.kind == crate::pcg::module::DefinitionKind::Closure;
+        }
+    }
+    // C3 P0: inspect the complete allocated arena, including unreachable nodes.
+    // This runs in both query orders and before the transport-selection return.
+    let mut nodes = module.graph.nodes.iter();
+    while let Some((id, node)) = if reverse {
+        nodes.next_back()
+    } else {
+        nodes.next()
+    } {
+        visit(observer, 1)?;
+        operation(observer, 2)?;
+        use crate::pcg::primitive::PrimitiveId;
+        let kind = match node {
+            MonoCatNode::CatEval { closure, .. }
+                if !matches!(
+                    module.graph.nodes.get(*closure),
+                    Some(MonoCatNode::CatCurrentClosure)
+                ) =>
+            {
+                Some(0)
+            }
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::OptionMap | PrimitiveId::VectorMap,
+                ..
+            } => Some(1),
+            MonoCatNode::CatCurry { .. }
+            | MonoCatNode::CatFix { .. }
+            | MonoCatNode::CatUncurry { .. }
+            | MonoCatNode::CatCurrentClosure => Some(2),
+            MonoCatNode::CatConstant(_) => {
+                operation(observer, 1)?;
+                module
+                    .static_definition_targets
+                    .get(id)
+                    .and_then(|target| *target)
+                    .map(|_| 2)
+            }
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            out.b12_kinds[kind] = add(out.b12_kinds[kind], 1)?;
         }
     }
     if !out.selected {

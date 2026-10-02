@@ -21,6 +21,116 @@ mod transport_lookup_tests;
 #[path = "i2b_candidate_origin_fms1_tests.rs"]
 mod fms1_tests;
 
+#[cfg(test)]
+#[path = "i2b_candidate_origin_ir_probe.rs"]
+mod ir_probe;
+
+/// Diagnostic lower bound on retained raw-A storage, independent of budget
+/// event totals. This never measures finalization or claims a complete peak.
+#[cfg(test)]
+pub(super) fn ir1_raw_retained_measurements_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+) -> Result<Vec<serde_json::Value>, I2bOriginError> {
+    let mut rows = Vec::new();
+    for ordinary in [false, true] {
+        for order in [TraversalOrder::Forward, TraversalOrder::Reverse] {
+            let (result, peak) = ir_probe::measure(|| {
+                if ordinary {
+                    derive_native_ordinary_origin_replay_with_order(
+                        module,
+                        shadow,
+                        I2bOriginLimits::default(),
+                        order,
+                    )
+                    .map(|replay| replay.invocations.len())
+                } else {
+                    derive_native_origin_replay_with_order(
+                        module,
+                        shadow,
+                        I2bOriginLimits::default(),
+                        order,
+                    )
+                    .map(|replay| replay.invocations.len())
+                }
+            });
+            let invocations = result?;
+            rows.push(serde_json::json!({
+                "mode": if ordinary { "ordinary" } else { "traversal" },
+                "order": if order == TraversalOrder::Forward { "forward" } else { "reverse" },
+                "invocations": invocations,
+                "measurement": peak,
+                "coverage": "sampled_retained_raw_lower_bound",
+            }));
+        }
+    }
+    Ok(rows)
+}
+
+/// Reconstruct the pre-C3 source/V4 weights independently of new catalogue
+/// rows. Used only to form the old-weight input to the Python oracle.
+#[cfg(test)]
+pub(super) fn ir1_legacy_weights_for_test(
+    module: &MonoCatModule,
+) -> Result<Vec<serde_json::Value>, I2bOriginError> {
+    use cranelift_entity::EntityRef;
+    let topology = module
+        .callable_topology
+        .as_ref()
+        .ok_or(I2bOriginError::MissingTopology)?;
+    let mut helpers = vec![0usize; module.definitions.len()];
+    let mut catalogue = helpers.clone();
+    let mut lists = helpers.clone();
+    let overflow = || I2bOriginError::ResourceCounterOverflow("IR legacy weights");
+    for construction in topology.constructions().values() {
+        let paths = topology
+            .structural_occurrences()
+            .at(construction.owner_definition, construction.value_node)
+            .filter(|paths| !paths.is_empty())
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        if construction.kind == CallableConstructionKind::CurrentClosure {
+            continue;
+        }
+        let owner = construction.owner_definition.index();
+        let helper = construction.helper_definition.index();
+        let value = catalogue
+            .get_mut(owner)
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        *value = value.checked_add(paths.len()).ok_or_else(overflow)?;
+        *lists
+            .get_mut(owner)
+            .ok_or(I2bOriginError::MissingConstructionOrigin)? = 1;
+        let value = helpers
+            .get_mut(helper)
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        *value = value.checked_add(paths.len()).ok_or_else(overflow)?;
+    }
+    for construction in topology.constructions().values() {
+        if construction.kind != CallableConstructionKind::CurrentClosure {
+            continue;
+        }
+        let owner = construction.owner_definition.index();
+        let inherited = *helpers
+            .get(construction.helper_definition.index())
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        let value = catalogue
+            .get_mut(owner)
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        *value = value.checked_add(inherited).ok_or_else(overflow)?;
+        let value = lists
+            .get_mut(owner)
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        *value = (*value).max(inherited);
+    }
+    Ok(catalogue.into_iter().zip(lists).enumerate().map(|(key, (c, k))| {
+        serde_json::json!({"key": key, "origin_catalogue": c, "max_origin_list": k})
+    }).collect())
+}
+
+#[cfg(test)]
+#[path = "i2b_candidate_origin_c3_tests.rs"]
+mod c3_tests;
+
 const MAX_ORIGIN_FLOW_COORDINATES: usize = 262_144;
 const MAX_ORIGIN_FLOW_WORK: usize = 1_048_576;
 const MAX_ORIGIN_MEMBERSHIPS: usize = 1_048_576;
@@ -36,6 +146,7 @@ pub(super) enum I2bOriginError {
     UnsupportedProjectionBody,
     MissingOccurrenceState,
     CandidateFlowShapeMismatch,
+    CaptureEnvironmentShapeMismatch,
     CandidateFlowProtocolMismatch,
     OrdinaryCandidateFlowProtocolMismatch,
     OrdinaryProtocolReferenceMismatch,
@@ -1072,6 +1183,24 @@ fn owner_nodes_by_path_observed(
     Ok(nodes)
 }
 
+// An absent child output is unfinished flow. Once available, exact slot joins
+// preserve its shape, so neither an invalid shape nor an index can later heal.
+fn capture_environment_output(
+    output: Option<&OriginFlowTree>,
+    capture_index: usize,
+) -> Result<Option<OriginFlowTree>, I2bOriginError> {
+    let Some(output) = output else {
+        return Ok(None);
+    };
+    let fields = output
+        .product_fields()
+        .ok_or(I2bOriginError::CaptureEnvironmentShapeMismatch)?;
+    let selected = fields
+        .get(capture_index)
+        .ok_or(I2bOriginError::CaptureEnvironmentShapeMismatch)?;
+    Ok(Some(selected.clone()))
+}
+
 fn replay_raw_origins(
     module: &MonoCatModule,
     topology: &CallableTopology,
@@ -1150,12 +1279,11 @@ fn replay_raw_origins_observed(
         });
         let has_ordinary = include_ordinary
             && node_by_path.values().any(|node| {
-                topology.call_at(definition, *node).is_some_and(|call| {
-                    matches!(
-                        topology.call_sites()[call].edge,
-                        CallableEdge::Indirect { .. }
-                    )
-                })
+                matches!(
+                    &module.graph.nodes[*node],
+                    MonoCatNode::CatEval { closure, .. }
+                        if !matches!(module.graph.nodes[*closure], MonoCatNode::CatCurrentClosure)
+                )
             });
         if !has_traversal && !has_ordinary {
             continue;
@@ -1196,9 +1324,13 @@ fn replay_raw_origins_observed(
         )?;
         let mut pending = VecDeque::from([root_path]);
 
-        while let Some(path) = match order {
-            TraversalOrder::Forward => pending.pop_front(),
-            TraversalOrder::Reverse => pending.pop_back(),
+        while let Some(path) = {
+            #[cfg(test)]
+            ir_probe::sample(&states, &invocations, &ordinary);
+            match order {
+                TraversalOrder::Forward => pending.pop_front(),
+                TraversalOrder::Reverse => pending.pop_back(),
+            }
         } {
             authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
             budget.work()?;
@@ -1482,7 +1614,7 @@ fn replay_raw_origins_observed(
                     | MonoCatNode::CatCurrentClosure => {
                         return Err(I2bOriginError::MissingConstructionOrigin);
                     }
-                    MonoCatNode::CatEval { arguments, .. } => {
+                    MonoCatNode::CatEval { closure, arguments } => {
                         let closure_path = child_path_observed(&path, 0, authority_observer)?;
                         assign_origin_input_observed(
                             &mut states,
@@ -1496,13 +1628,20 @@ fn replay_raw_origins_observed(
                             authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                             assign!(index + 1, input.clone());
                         }
-                        if include_ordinary {
+                        if include_ordinary
+                            && !matches!(
+                                module.graph.nodes[*closure],
+                                MonoCatNode::CatCurrentClosure
+                            )
+                        {
                             let call = topology
                                 .call_at(definition, node)
                                 .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
-                            if let CallableEdge::Indirect { protocol, .. } =
-                                &topology.call_sites()[call].edge
-                            {
+                            let call = topology
+                                .call_sites()
+                                .get(call)
+                                .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
+                            if let CallableEdge::Indirect { protocol, .. } = &call.edge {
                                 let Some(closure_output) = states
                                     .get(&closure_path)
                                     .and_then(|state| state.output.as_ref())
@@ -1531,6 +1670,8 @@ fn replay_raw_origins_observed(
                                     },
                                 );
                                 budget.path_ordinals(path.len())?;
+                            } else {
+                                return Err(I2bOriginError::UnexpectedOrdinaryCallEdge);
                             }
                         }
                         if let Some(residual) = transport_map_get_observed(
@@ -1593,12 +1734,12 @@ fn replay_raw_origins_observed(
                             input.clone(),
                             authority_observer,
                         )?;
-                        states
-                            .get(&environment)
-                            .and_then(|state| state.output.as_ref())
-                            .and_then(OriginFlowTree::product_fields)
-                            .and_then(|fields| fields.get(*capture_index))
-                            .cloned()
+                        capture_environment_output(
+                            states
+                                .get(&environment)
+                                .and_then(|state| state.output.as_ref()),
+                            *capture_index,
+                        )?
                     }
                     MonoCatNode::Drop { cascade, .. } => {
                         assign!(0, input.clone());
@@ -3201,7 +3342,7 @@ fn transport_lookup_work(entries: usize) -> Result<usize, I2bOriginError> {
 
 // Operation owns the bounded BTree comparison mechanics, including a miss.
 // These maps are borrowed; no canonical key or authority record is copied.
-fn transport_map_get_observed<'a, K: Ord, V>(
+pub(super) fn transport_map_get_observed<'a, K: Ord, V>(
     entries: &'a BTreeMap<K, V>,
     key: &K,
     observer: &AuthorityObservationV1,

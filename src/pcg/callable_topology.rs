@@ -548,6 +548,38 @@ impl CallableTopology {
         true
     }
 
+    /// Exact S3-E malformed-shadow control: retain every other traversal row.
+    #[cfg(test)]
+    pub(crate) fn remove_first_traversal_invocation_for_test(&mut self) -> bool {
+        if self.traversal_invocations.is_empty() {
+            return false;
+        }
+        self.traversal_invocations = self.traversal_invocations[1..].to_vec().into_boxed_slice();
+        true
+    }
+
+    /// Exact S3-E malformed-shadow control. Reindex surviving call rows so
+    /// a stale call_by_site ID cannot preempt the intended owning refusal.
+    #[cfg(test)]
+    pub(crate) fn remove_first_indirect_call_for_test(&mut self) -> bool {
+        let Some(deleted) = self.call_sites.iter().find_map(|(id, call)| {
+            matches!(call.edge, CallableEdge::Indirect { .. }).then_some(id)
+        }) else {
+            return false;
+        };
+        let previous = std::mem::replace(&mut self.call_sites, PrimaryMap::new());
+        self.call_by_site.clear();
+        for (id, call) in previous.iter() {
+            if id == deleted {
+                continue;
+            }
+            let fresh = self.call_sites.push(call.clone());
+            self.call_by_site
+                .insert((call.owner_definition, call.node), fresh);
+        }
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn duplicate_first_call_site_for_test(&mut self) -> bool {
         let Some(call) = self.call_sites.values().next().cloned() else {
