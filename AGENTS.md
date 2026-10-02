@@ -101,6 +101,7 @@ in Codex**; use the Claude choices below in Claude. Select supported pairs expli
 
 | Model | Task and effort |
 |---|---|
+| `gpt-6-luna` | Codex grunt work, including easy extraction and mechanical tasks: `max` only. |
 | `gpt-6.1-sol` | Grunt worker and workhorse coder: choose any of `low`, `medium`, `high`, `xhigh` or `max` to fit the task. Start with `low` for easy extraction/mechanical work; use more effort as implementation, tracing or review complexity warrants. |
 | `gpt-6-astra` | Difficult reasoning, planning, debugging, architecture and proof obligations: `high`, `xhigh`, `max` or `ultra`. Skip `low` and `medium`. |
 | Claude Opus 5.5 | Workhorse: `medium`. |
