@@ -92,3 +92,60 @@ complete correction. Its required borrowed-record execution remains open.
 EI53, both real large routes, completed-route capacity, UsageLinearity and I3-E
 retain their separate boundaries. A private Git checkpoint records work; it
 grants no additional acceptance or cutover.
+
+## Owner-authorized read attribution — current source, October 1
+
+The owner approved the [bounded LR-PATH investigation](C:/Users/grego/.codex/reviews/2026-10-01-CLAUDE-A-LR-PATH-INVESTIGATION-DECISION/OWNER_DECISION.md),
+SHA-256 `f2e101c75c26ab8bea84d247efc0d81be47b48ae0a07a7d5608be8224ad433e7`.
+A's selected task was one source-canonical attribution run through the existing
+refusal, with no repair or limit change. That diagnostic is now complete on base
+HEAD `8212ae56299bf8b66931976b619915e5cb3ab5e7`; it is separate from the EI84
+observations above. The original regression remains a nonpass.
+
+| Measured phase | Accepted source-canonical read units |
+|---|---:|
+| P acquisition | 0 |
+| F production | 6,149,991 |
+| F authentication | 12,359,319 |
+| D derivation, through refusal | 115,643,731 |
+| **Total** | **134,153,041** |
+
+Acquisition's zero applies only to this counter, not all acquisition costs.
+All 11,559 accepted reads reconcile across 889 operation/location rows and the
+four stage entry/exit records. The same D EntryV1 V4-correspondence root mint
+requests **1,172,429**, with only **64,687** left under the unchanged 134,217,728
+limit. It charges zero on refusal. The immediate shortfall is **1,107,742**;
+successful P publication and the later borrowed-record assertions remain NOT RUN.
+The current prefix is 43,277 above the historical EI84 prefix; this run does not
+isolate the cause of that delta or establish a complete route bound.
+
+The [full report](C:/Users/grego/.codex/reviews/2026-10-01-MAKE-ADDER-ATTRIBUTION/REPORT.md)
+and native `run-01/ATTRIBUTION.json` partition the reads by stage, mint/validation,
+append/copy/clone, comparison and direct feed, with source locations and available
+domain/type metadata. Groupings describe the same reads and must not be summed
+together. Domain/type labels do not prove nested-byte provenance: B must derive
+the frozen-root share from the exact source/contract, or preserve an essential
+unknown. No removable-cost total or complete fit is claimed.
+
+The external diagnostic inventory is
+`cf20e013f977cc2dcbba9594b01340e4140829b54a1e43262ba572a6b8d121f4`;
+the executable SHA-256 is
+`a1d9c7bbe566e981b4ba1a64c702f8d2347c96e6c71e98d7bd422df931af048a`.
+One fresh GNU 1.96.1 locked/offline build took 258.5 seconds with 16 jobs and the
+existing opt1/debug0/assertions/overflow settings. Exact enumeration selected one
+test; its one serial 512 KiB-worker run returned **0 passes / 1 failure, exit 101**.
+Original fixture bytes/path, profiles, limits and assertions were retained.
+No live Rust changed; source, lockfile, HEAD and index were preserved during the
+run. Both broad suites and unrelated native tests are NOT RUN. Independent
+prebuild inspection and post-run evidence reconciliation are recorded externally.
+
+System samples peaked at 94% physical load; minimum physical availability was
+889,098,240 bytes and minimum commit margin 286,314,496 bytes. Low-commit samples
+were transient; neither configured sustained warning fired. Instrumentation adds
+physical overhead, and these samples are not an unmodified-source performance
+baseline, paging measurement or R5 substitute.
+
+B now incorporates this prefix in the owner-selected integrated ledger; C reviews
+that ledger independently. Raising a limit might remove this refusal without
+reducing amplification or proving suffix fit. No limit, frozen format, comparison
+placement, milestone, acceptance or cutover changed.
