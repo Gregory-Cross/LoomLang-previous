@@ -20,6 +20,27 @@ W1-FND. Historical EI54/September 30 prerequisites are read with that dated
 amendment. Other applicable I3-E capacity and correctness obligations remain,
 including make_adder; no limit or failed result changes.
 
+## Downstream owner choices — October 1
+
+The [dated owner record](LOOM_DOWNSTREAM_PROFILE_AND_UL_READINESS_DECISION_2026-10-01.md)
+selects the first Foundation returned-closure family (owned by-value scalar captures),
+with callback-parameter invocation the first named extension after Foundation. At
+I3-E, AR-1 is a temporary **enforced production exclusion**, requiring a named blocker,
+all-entrance controls and explicit re-disposition of the existing production regression.
+It does not clear make_adder's separate capacity blocker. FND-18's lawful pair stays open.
+
+For the selected no-Open profile, CUT item5 requires exact sealed-Blocked protocol
+retention and no invented target; item11's downstream positive is NO SUBJECT, with a
+later owner-admitted bounded Open family as its trigger. The open-protocol comparison
+channel remains a disclosed structural gap. The frozen CUT text is unchanged.
+
+A genuine, independently verified private UL readiness milestone may enable private
+TARGET work. Formal W1-UL completion and the registry dependencies remain unchanged;
+production integration/D-F12e is separate. All eight affected UL coverage portions stay
+open with their recorded triggers. C9's required guarantee-invariance positive remains
+open under its existing wait triggers. No cutover or new implementation is authorized
+by recording these choices.
+
 ## Now: implementation and the next handoffs
 
 | Track | Current state | Next bounded action | Exact waiting boundary |
@@ -401,8 +422,10 @@ R-2/R-3 can retain predecessor measurements; C2 costs remain unexecuted.
   - remaining I3-D positives, including C9's required crucible 8;
   - the other applicable C10 prerequisites, its bound record and separate owner
     authorization of the atomic switch.
-- **After I3-E:** the UL increments (UL-A1 drafted), TARGET/O0 (reviewed drafts applied; installation and implementation pending),
-  NATIVE, INTEGRATION and FND.
+- **Downstream work:** private UL readiness may enable private TARGET work under
+  the dated owner record above; formal W1-UL exit and registry dependencies stay
+  unchanged. Production UL activation and TARGET Phase B still require D-F12e.
+  NATIVE, INTEGRATION and FND retain their applicable prerequisites.
 - **Before W1-FND:** both original 16,384-definition chain/cycle whole routes and
   EI53, moved here by the [dated 4a amendment](LOOM_CAPACITY_TIMING_AND_R5_DECISION_2026-10-01.md),
   plus the other applicable Foundation integration/capacity obligations. These
