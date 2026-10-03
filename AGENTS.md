@@ -2,6 +2,11 @@
 
 **Question assumptions, question the spec**
 
+Lesson (owner, 2026-10-03): a well-made spec is easy to treat as dogma. The team spent a day
+engineering around a 64 MiB limit that nobody had derived. When a rule, number or limit blocks
+progress, first ask where it came from, whether it is derived or a placeholder, and what changing
+it would cost; take that question to the owner before building around it.
+
 ## Scope and authority
 
 New-session recovery: read [COORDINATION_STATE.md](C:/Users/grego/.codex/reviews/COORDINATION_STATE.md), then check current HEAD/status and your lane's latest hash-bound HANDOFF. The state file is operational only; repository authority and HANDOFFs take precedence. Claude A maintains it; send corrections rather than editing it.
@@ -78,7 +83,8 @@ Run relevant owning regressions, meaningful negative/resource controls and
 applicable compile, formatting and preservation checks. Enumerate selected tests;
 missing or zero selections fail. Mark omissions NOT RUN, retain historical
 nonpasses and never transfer old passes to changed source. Compilation is not an
-all-features test. Freeze-check validates evidence; it grants no approval.
+all-features test. Freeze-check validates evidence; it grants no approval. Re-check an unchanged
+package or archive you have already fully verified by its SHA-256 alone; do not re-hash its members.
 
 Searches and inspection inventories identify candidates, not complete closure.
 Resolve exact paths, functions, callers, composite fields, types and precharges
@@ -108,7 +114,9 @@ Additional local helpers:
 
 Keep private source local. Put logs, receipts, scratch repositories and archives
 outside source; do not hide them with `.gitignore`. Alternate-source builds follow
-`docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`.
+`docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`. Inside relayed Codex sandboxes Git refuses this
+repository (ownership guard): work from the verified archive or files the card names, and never
+change Git trust settings to get around it.
 
 ## Subagents
 
@@ -128,7 +136,7 @@ supported model/effort pairs explicitly.
 | `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
 | `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Start at `low` for easy tasks too complex for Luna; raise effort with complexity | `low` to `max`, `ultra` |
 | `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
-| Claude Fable 5.1 | Coordination and orchestration (Claude A) | As configured |
+| Claude Fable 5.1 or Opus 5.5 | Coordination and orchestration (Claude A), as the owner selects | As configured |
 | Claude Opus 5.5 | Workhorse | `medium` |
 | Claude Sonnet | Light tasks | `low` or `medium`; prefer lower-effort Opus over higher-effort Sonnet |
 
@@ -148,13 +156,16 @@ native build. It remains default reviewer for work it did not write; another
 peer reviews its patches and conformance. Reviews A is waiting on take priority
 over outside writing. Further repository patches by D need a separate decision;
 D's authorized external evaluator work continues.
+
 Owner build-jobs preference (2026-10-03): estimate the highest whole-number count
 up to the logical processor count that will complete safely and finish fastest;
 record jobs, wall time and physical-memory/commit-headroom minima. Physical
 pressure or slowness alone does not lower jobs; low commit headroom, failure or
 timeout does. Keep monitoring, one native build and required serial tests;
 two jobs or fewer needs a recorded cause, and each retry its own evidence.
-Watch current commit headroom and physical pressure. Only a directly assigned
+Watch current commit headroom and physical pressure.
+
+Only a directly assigned
 `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
 children and all other roles are leaves. Team size is limited only by host capacity.
 Read-only roles stay read-only; writers use exclusive assigned paths/scratch. Do not
