@@ -146,12 +146,12 @@ native build. It remains default reviewer for work it did not write; another
 peer reviews its patches and conformance. Reviews A is waiting on take priority
 over outside writing. Further repository patches by D need a separate decision;
 D's authorized external evaluator work continues.
-Owner build-jobs preference (2026-10-03): estimate the count that will finish
-fastest from recorded timings and memory, using any whole number up to the
-logical processor count; record jobs, wall time, physical-memory and simultaneous
-commit-headroom minima, and a cause for two jobs or fewer. Keep one native build,
-required serial tests, memory preflight/monitoring and warning inspection;
-each retry needs its own configuration and evidence.
+Owner build-jobs preference (2026-10-03): estimate the highest whole-number count
+up to the logical processor count that will complete safely and finish fastest;
+record jobs, wall time and physical-memory/commit-headroom minima. Physical
+pressure or slowness alone does not lower jobs; low commit headroom, failure or
+timeout does. Keep monitoring, one native build and required serial tests;
+two jobs or fewer needs a recorded cause, and each retry its own evidence.
 Watch current commit headroom and physical pressure. Only a directly assigned
 `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
 children and all other roles are leaves. Team size is limited only by host capacity.
