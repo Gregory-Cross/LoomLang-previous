@@ -108,8 +108,8 @@
     },
     {
       "path": "transition-map.md",
-      "sha256": "385da7c100486854a5296fcd4d8b0042e13d4d274df0875be0641f187889fcb9",
-      "bytes": 25964
+      "sha256": "2182d97a724cec7a9906a60e3e1c9fec41ed58e1df5382efc43c26521fe527a1",
+      "bytes": 26779
     },
     {
       "path": "language/effects-failure-and-continuations.md",
@@ -143,8 +143,8 @@
     },
     {
       "path": "review-questions.md",
-      "sha256": "48f70b4678770992deb26cc7a1c28edb49bb495f9936e92c0cb28f64347cd826",
-      "bytes": 5985
+      "sha256": "c7a03c80c0efbe4f7c2a62f498b4be9f67cf9264f5a337cc2317bca87b0f0f04",
+      "bytes": 7504
     },
     {
       "path": "language/theories-models-and-interpretations.md",
@@ -190,7 +190,7 @@
   "identities": {
     "NormativeSpecificationIdentity": "53a7dd00bbd88502ffbfc9ab7ea30ad5bc7eb7b7c169fb71473d1c7f9fe99784",
     "ImplementationBaselineIdentity": "eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966",
-    "TransitionAccountIdentity": "0d01cf0bef7dc5b185d5aec91d4a00ee0068f0bd5700c341d652854cab5c09b8",
+    "TransitionAccountIdentity": "b4a229e25e62c38618177ca39e96a013ec10813ef3bac42296ade9bf7e9758b7",
     "ReviewPackageIdentity": "SHA256 of these manifest bytes; recorded externally to avoid self-reference"
   },
   "identity_payloads": {
@@ -304,8 +304,8 @@
     "transition_account": {
       "component": {
         "path": "transition-map.md",
-        "sha256": "385da7c100486854a5296fcd4d8b0042e13d4d274df0875be0641f187889fcb9",
-        "bytes": 25964
+        "sha256": "2182d97a724cec7a9906a60e3e1c9fec41ed58e1df5382efc43c26521fe527a1",
+        "bytes": 26779
       },
       "inputs": {
         "roadmap": {
@@ -556,23 +556,23 @@
     },
     "documentary_checker": {
       "path": "tools/verify_loom_specification_suite.py",
-      "sha256": "8bdf41c88da3f400bb3f248d002a5dde1bdf648313b9500422b4f06a79a583d1",
-      "bytes": 39314
+      "sha256": "48e4de80c059bd6b62f523ef0ce36b4013d16d9f5c6ee6050704b4fea43e959e",
+      "bytes": 39388
     },
     "documentary_checker_tests": {
       "path": "tools/tests/test_loom_specification_suite.py",
-      "sha256": "c65f29accf17ce32934990feb078e4ad0ebd8375e66686db46bc511910c0bf86",
-      "bytes": 50749
+      "sha256": "91b4031a44aca21bc1e94dbff0957d9e9fb54766faf7b436c0b87439f53a3153",
+      "bytes": 52401
     },
     "decision_registry": {
       "path": "docs/architecture-decisions.toml",
-      "sha256": "a08dc1500f07ec09949d2230b4bae69acf11b4f5a2439a4bec312ac86f686172",
-      "bytes": 11977
+      "sha256": "f8dc3e02e5959335f43c78660b614a128d676a365a3003d6abfa34e2d4bd0f91",
+      "bytes": 15219
     },
     "decision_conventions": {
       "path": "docs/adr/README.md",
-      "sha256": "7cec64de3720d43290b052293746e87b9d00ce0210d5d6d2277146e1e671a117",
-      "bytes": 7053
+      "sha256": "4f35d4cecfcb19c4e47036be61993400f501e94ed5a83a7a73225d0cdabfb824",
+      "bytes": 7189
     },
     "decision_traceability_pilot": {
       "path": "docs/adr/001-specification-traceability.md",
@@ -593,6 +593,16 @@
       "path": "docs/adr/004-application-evaluation-order.md",
       "sha256": "b45b175eeeb23e705b802c7d7233cdc26c9167f1a8a6132b9d63029a0c8d3be6",
       "bytes": 3475
+    },
+    "decision_refinement": {
+      "path": "docs/adr/005-sort-refinement-and-intersection.md",
+      "sha256": "c378edf4cb9dcbda67486e3bfce7469c13f1467ea29e2f5ef80068ec4b704ddf",
+      "bytes": 6397
+    },
+    "decision_usage_restriction": {
+      "path": "docs/adr/006-declared-usage-restriction.md",
+      "sha256": "48e9710885e5d7315eb6e7d0b521b0acd0c8b4d69777e9b25d95ee7f73b71551",
+      "bytes": 4731
     },
     "research_companion": {
       "path": "docs/research/recovery/recovery-to-target-design.md",

@@ -67,11 +67,14 @@ def decision_fixture():
         'decision_traceability_pilot': ('docs/adr/001-specification-traceability.md', b'Traceability pilot.\n'),
         'decision_erasure': ('docs/adr/002-selected-f05-erasure-allocation.md', b'# ADR 002: Selected-F05 early-erasure allocation\n\ngeneric G-01 and target T-01.\n'),
         'decision_interface': ('docs/adr/003-public-outcome-information.md', b'# ADR 003: Public outcome information and usable continuations\n\ntarget T-02.\n'),
-        'decision_order': ('docs/adr/004-application-evaluation-order.md', b'# ADR 004: Application evaluation order\n\nkernel_base K-01.\n')}
+        'decision_order': ('docs/adr/004-application-evaluation-order.md', b'# ADR 004: Application evaluation order\n\nkernel_base K-01.\n'),
+        'decision_refinement': ('docs/adr/005-sort-refinement-and-intersection.md', b'# ADR 005: Sort refinement and intersection\n\ntarget T-01.\n'),
+        'decision_usage_restriction': ('docs/adr/006-declared-usage-restriction.md', b'# ADR 006: Declared usage restriction\n\ntarget T-02.\n')}
     source_bytes = dict(semantic)
     source_inputs = {key: record(f'docs/{key}.md', data) for key, data in semantic.items()}
     for key, (path, data) in documents.items():
-        identities={'decision_erasure':'ADL-RESEARCH-003','decision_interface':'ADL-RESEARCH-004','decision_order':'ADL-RESEARCH-005'}
+        identities={'decision_erasure':'ADL-RESEARCH-003','decision_interface':'ADL-RESEARCH-004','decision_order':'ADL-RESEARCH-005',
+                    'decision_refinement':'ADL-RESEARCH-006','decision_usage_restriction':'ADL-RESEARCH-007'}
         if key in identities:
             data+=f"Registry identity: {identities[key]}. Status: ResearchOnly.\n".encode()
         source_inputs[key] = record(path, data)
@@ -106,7 +109,11 @@ def decision_fixture():
         decision('ADL-RESEARCH-004', documents['decision_interface'][0]+'#adr-003-public-outcome-information-and-usable-continuations',
                  'ImplementationContractAllocation', ['target#T-02'], ['R-002'], ['P2']),
         decision('ADL-RESEARCH-005', documents['decision_order'][0]+'#adr-004-application-evaluation-order',
-                 'SemanticChoice', ['kernel_base#K-01'], ['R-003'], ['P1','P2'])]) + '\n').encode()
+                 'SemanticChoice', ['kernel_base#K-01'], ['R-003'], ['P1','P2']),
+        decision('ADL-RESEARCH-006', documents['decision_refinement'][0]+'#adr-005-sort-refinement-and-intersection',
+                 'SemanticChoice', ['target#T-01'], ['R-003'], ['P1']),
+        decision('ADL-RESEARCH-007', documents['decision_usage_restriction'][0]+'#adr-006-declared-usage-restriction',
+                 'SemanticChoice', ['target#T-02'], ['R-001'], ['P2'])]) + '\n').encode()
     source_inputs['decision_registry'] = record('docs/architecture-decisions.toml', registry)
     source_bytes['decision_registry'] = registry
     rules = {'R-001': {'path': 'a.md'}, 'R-002': {'path': 'b.md'}, 'R-003': {'path': 'c.md'}}
@@ -654,7 +661,7 @@ class DecisionTraceability(unittest.TestCase):
         self.assertEqual(report['resolved_transition_references'][0]['scope_label'],'a reviewed activity label')
         self.assertFalse(report['transition_scope_labels_semantically_validated'])
         self.assertFalse(report['governing_clause_interpretation_validated'])
-        self.assertEqual(len(report['adr_self_identities_checked']),3)
+        self.assertEqual(len(report['adr_self_identities_checked']),5)
 
     def test_absent_governing_bytes_are_reported_pins_only(self):
         registry,inputs,source_bytes,rules,profiles=decision_fixture()
@@ -674,10 +681,10 @@ class DecisionTraceability(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'decision governing clause'):
             self.check(registry,inputs,source_bytes,rules,profiles)
 
-    def test_valid_three_open_decisions_create_no_authorization(self):
+    def test_valid_open_decisions_create_no_authorization(self):
         report=self.check()
         self.assertEqual(report['status'],'VERIFIED_OPEN_RESEARCH_ONLY')
-        self.assertEqual(len(report['decision_ids']),3)
+        self.assertEqual(len(report['decision_ids']),5)
         self.assertFalse(report['semantic_or_implementation_authorization'])
         self.assertFalse(report['readiness_or_adoption_evaluated'])
         self.assertEqual(report['governing_documents_content_checked'],['generic','kernel_base','target'])
@@ -795,6 +802,19 @@ class DecisionTraceability(unittest.TestCase):
         source_bytes['decision_registry']=registry
         with self.assertRaisesRegex(AssertionError,'unique decision ids'):
             self.check(registry,inputs,source_bytes,rules,profiles)
+
+    def test_traced_records_must_match_declared_adr_documents(self):
+        for mode,failure in [('missing','v1 decision inventory'),('undeclared','v1 decision authority inventory')]:
+            with self.subTest(mode=mode):
+                registry,inputs,source_bytes,rules,profiles=decision_fixture()
+                if mode=='missing':
+                    registry=registry.rsplit(b'\n\n[[decision]]',1)[0]+b'\n'
+                else:
+                    registry=registry.replace(b'docs/adr/006-declared-usage-restriction.md#',b'docs/adr/007-undeclared.md#',1)
+                inputs['decision_registry']=record(inputs['decision_registry']['path'],registry)
+                source_bytes['decision_registry']=registry
+                with self.assertRaisesRegex(AssertionError,failure):
+                    self.check(registry,inputs,source_bytes,rules,profiles)
 
 class PortableDecisionInputs(unittest.TestCase):
     """Exercise real bundled review inputs without --repo or checkout fallback."""

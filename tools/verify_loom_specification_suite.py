@@ -6,9 +6,11 @@ This program does not execute compiler tests or claim semantic equivalence.
 import argparse, csv, hashlib, importlib.util, io, json, posixpath, re, tomllib, zipfile
 from pathlib import Path, PurePosixPath
 
+ADR_DECISION_KEYS=(
+    'decision_erasure','decision_interface','decision_order',
+    'decision_refinement','decision_usage_restriction')
 DECISION_DOCUMENT_KEYS=(
-    'decision_registry','decision_conventions','decision_traceability_pilot',
-    'decision_erasure','decision_interface','decision_order')
+    'decision_registry','decision_conventions','decision_traceability_pilot')+ADR_DECISION_KEYS
 DECISION_KINDS={
     'SemanticChoice','ImplementationContractAllocation','ValidationGap','SchedulingChoice'}
 UNSUPPORTED_DECISION_RELATIONSHIPS=(
@@ -87,8 +89,8 @@ def validate_decision_traceability(registry_bytes, source_inputs, source_bytes, 
     all_ids=[d.get('id') for d in decisions]
     assert all(nonempty_string(i) for i in all_ids) and len(all_ids)==len(set(all_ids)), 'unique decision ids'
     traced=[d for d in decisions if 'traceability_version' in d]
-    assert len(traced)==3 and all(type(d['traceability_version']) is int and d['traceability_version']==1 for d in traced), 'v1 decision inventory'
-    new_authority_paths={source_inputs[key]['path'] for key in ('decision_erasure','decision_interface','decision_order')}
+    assert len(traced)==len(ADR_DECISION_KEYS) and all(type(d['traceability_version']) is int and d['traceability_version']==1 for d in traced), 'v1 decision inventory'
+    new_authority_paths={source_inputs[key]['path'] for key in ADR_DECISION_KEYS}
     traced_authority_paths=[]
     for decision in traced:
         authority=decision.get('authority','')

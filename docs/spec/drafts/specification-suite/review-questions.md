@@ -50,3 +50,27 @@ These prompts cover deliberately small discriminating cases; they are not a comp
 The research constructions are proposed interfaces with stipulated hypotheses,
 not newly governing rules or universal decision procedures. Use the books,
 companion and exact source account before reading example expectations.
+
+## Open design-direction questions
+
+20. Elaborate a declared refinement R of a sort S, with condition
+    `pending ∧ positive`, into ordinary sort, operation, domain and law
+    declarations. Which obligations does a model certify, and where must a caller
+    first establish the condition? Why does a missing derivation of the condition
+    not show that R is empty? ([ADR 005](../../../adr/005-sort-refinement-and-intersection.md))
+21. Construct a program that needs one runtime value to inhabit two value spaces
+    without conversion. Can a declared sort with explicit conversions express it?
+    If not, which retained identity, usage, layout or matching contract would an
+    intersection former amend?
+22. Does `TARGET-EFFECT-008`'s "unless an explicit evidenced model states a
+    different lawful operation" admit withdrawing a structurally derived
+    capability, or only supplying another operation? For an `Open` state closed
+    by `close`, state what an affine and a linear declaration would each reject,
+    and which audit establishes it. ([ADR 006](../../../adr/006-declared-usage-restriction.md))
+23. A product holds a declared-linear field and an integer. Derive its
+    capabilities by the product rule, then for a guarded recursive list of such
+    products under Recursive AVS Profile A. Is the restricted equation still
+    monotone for the greatest fixed point?
+
+These questions concern open records. An answer selects no option, and the
+owner's stated preferences are not adopted semantics.
