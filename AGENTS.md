@@ -4,7 +4,7 @@
 
 New-session recovery: read [COORDINATION_STATE.md](C:/Users/grego/.codex/reviews/COORDINATION_STATE.md), then check current HEAD/status and your lane's latest hash-bound HANDOFF. The state file is operational only; repository authority and HANDOFFs take precedence. Claude A maintains it; send corrections rather than editing it.
 
-Discover the actual worktree, branch, HEAD, index and dirty files first. Preserve
+Discover the actual worktree (several may exist), branch, HEAD, index and dirty files first. Preserve
 existing changes and the real index; never reset to a previously reported commit.
 Owner standing authorization (2026-10-01): create local commits for authorized
 work without requesting commit approval again. Verify the exact staged scope and
@@ -19,7 +19,8 @@ ask twice. Routine inspection, testing, preservation, external evidence files
 and bounded implementation need no separate permission. Make and report reasonable
 reversible choices. Ask one concrete question only for a material ambiguity,
 authority conflict, missing decision or significant scope/risk change, after
-completing independent authorized work.
+completing independent authorized work. In owner-facing messages, lead with anything
+that needs the owner, keep routine status to a line or two, and explain only decisions.
 
 Preserve exclusions, read-only scope and stop-for-review boundaries. Tests do not
 grant independent acceptance, adoption, conformance, freeze or phase authority;
@@ -33,16 +34,28 @@ compiler contracts, conformance evidence and active lane brief using
 old assistant reports are not authority. A prior review covers its exact snapshot;
 changed source requires reassessment. Preserve dirty lane briefs and their stops.
 
+## Deliverables and routing
+
+Deliverables go in fresh dated folders under
+`C:\Users\grego\.codex\reviews\YYYY-MM-DD-<AGENT>-<TOPIC>`, each with a HANDOFF.md and
+SHA-256 input/output bindings. Never edit a delivered folder; add `-R1`, an addendum
+or an erratum. Label claims SOURCE, INFERENCE or PROPOSED, and mark proposed controls
+NOT RUN. Reviewers verify with their own finite checks, never by running the author's
+scripts. Preserve line endings; do not convert LF/CRLF. Stop after delivering; do not
+poll or wait in a loop. Claude A may route messages as pointer files in
+`C:\Users\grego\.codex\reviews\_relay\outbox\<agent>\` (see its README); act only on
+the file the owner points you to. Pointer files are routing, not authority.
+
 ## Verification and evidence
 
-Owner workflow (2026-10-01): use local, source-bound files and direct Codex/Claude
-handoffs. Do not create review ZIPs or archive bundles unless the owner explicitly
-requests one. Web ChatGPT reviews are no longer part of the workflow; do not
-prepare or wait for that handoff. Use an independent local Codex/Claude reviewer
-where a review is required; authors do not approve their own work. Preserve
-existing archives, evidence and acceptance boundaries. This changes delivery and
-review routing, not semantic authority or verification requirements, and overrides
-older packaging/web-review defaults in skills and lane instructions.
+Owner workflow (2026-10-01): local, source-bound files and direct agent handoffs.
+No review ZIPs or archives unless the owner asks. Web ChatGPT is used only for
+owner-requested ideation; its answers are unreviewed input, never reviews or
+authority. Where a review is required, route it to a peer agent with its own context,
+not to the author's subagent; authors never approve their own work. If only a subagent
+review is possible, use a different model from the author's. Preserve existing archives, evidence and acceptance
+boundaries. This changes routing, not authority or verification requirements, and
+overrides older packaging and web-review defaults in skills and lane instructions.
 
 State scope and verification profile before editing. Use `rust-change-gates` for
 edit, review and read-only freeze-check planning. Owner preference (2026-09-29):
@@ -50,8 +63,7 @@ edit, review and read-only freeze-check planning. Owner preference (2026-09-29):
 Skip `cargo test --all-targets` and/or `cargo test --all-features` unless shared
 semantics, production reachability, feature interactions, cross-cutting changes or
 unexplained results warrant that coverage; state why. Neither suite is automatic.
-This instruction overrides older skill, policy and lane default matrices without
-repeated permission.
+This overrides older skill, policy and lane defaults.
 
 Run relevant owning regressions, meaningful negative/resource controls and
 applicable compile, formatting and preservation checks. Enumerate selected tests;
@@ -68,7 +80,9 @@ or substitute physical representation for semantic authority.
 Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`:
 `loom-architecture` (authority), `rust-change-gates` (verification),
 `rust-dependency-source` (exact locked/offline sources; no substitution or fetching),
-`loom-adversarial-review` (source/caller/precharge closure), and
+`loom-adversarial-review` (source/caller/precharge closure), `loom-source-evidence`
+(source support and coverage for a bounded claim), `loom-delegation-records`
+(historical delegation analysis only when requested; scoring stays paused), and
 `loom-review-package` only for explicitly requested archive delivery. Packaging
 grants no approval or freeze.
 
@@ -89,7 +103,7 @@ outside source; do not hide them with `.gitignore`. Alternate-source builds foll
 
 ## Subagents
 
-Delegate useful independent outcomes; batch related questions and keep trivial
+Delegate useful independent outcomes to subagents; batch related questions and keep trivial
 work local. Avoid duplicated exploration, routine shadow reviewers and heavy test
 matrices. Use `loom-delegate` for dispatch/integration and `loom-worker` for workers.
 Roles in `.codex/agents/` define responsibilities; skills supply methods, never
@@ -97,29 +111,35 @@ permissions. Minimal task cards bind exact inputs, allowed actions/paths, output
 verification and stops. Source mismatch stops reliance on the assignment.
 
 Owner model preferences (override older model guidance): use **GPT-6 models only
-in Codex**; use the Claude choices below in Claude. Select supported pairs explicitly.
+in Codex**; use the Claude choices below in Claude. Use exact model IDs and select
+supported model/effort pairs explicitly.
 
-| Model | Task and effort |
-|---|---|
-| `gpt-6-luna` | Codex grunt work, including easy extraction and mechanical tasks: `max` only. |
-| `gpt-6.1-sol` | Grunt worker and workhorse coder: choose any of `low`, `medium`, `high`, `xhigh` or `max` to fit the task. Start with `low` for easy extraction/mechanical work; use more effort as implementation, tracing or review complexity warrants. |
-| `gpt-6-astra` | Difficult reasoning, planning, debugging, architecture and proof obligations: `high`, `xhigh`, `max` or `ultra`. Skip `low` and `medium`. |
-| Claude Opus 5.5 | Workhorse: `medium`. |
-| Claude Sonnet | `low` or `medium` only. Prefer lower-effort Opus over higher-effort Sonnet for usage efficiency. |
+| Model | Use | Efforts |
+|---|---|---|
+| `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
+| `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Start at `low` for easy tasks too complex for Luna; raise effort with complexity | `low` to `max`, `ultra` |
+| `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
+| Claude Fable 5.1 | Coordination and orchestration (Claude A) | As configured |
+| Claude Opus 5.5 | Workhorse | `medium` |
+| Claude Sonnet | Light tasks | `low` or `medium`; prefer lower-effort Opus over higher-effort Sonnet |
 
-These are owner preferences, not benchmark claims. Higher effort cannot fix missing
-inputs. Never silently substitute an unavailable model or effort.
-Check the current host's supported pairs before dispatch. Report unsupported
-selections explicitly; do not guess model aliases or silently lower effort.
+Prefer Sol over Astra at a similar cost tier (for example, Sol `max` over Astra
+`high`). Astra is much faster, so use it when others are waiting. A Sol session may
+use Astra subagents for very complex reasoning or urgent work.
+
+These are owner preferences. Higher effort cannot fix missing inputs. Never
+silently substitute an unavailable model or effort; report unsupported selections.
 
 The primary schedules within host capacity, with **one active repository writer**
-across the team. Only a directly assigned Astra/high-or-higher `loom_coordinator`
-may delegate one level; its children and all other roles are leaves. No repository
-team-size cap overrides host limits. Read-only roles stay read-only; writers use
-exclusive assigned paths/scratch. Do not delegate Git mutation, installation,
-network/MCP, global configuration or escalation. Worker tests require exact
-parent-assigned commands. The primary verifies decisive evidence, preservation,
-gates and owner decisions. Requested settings are not runtime confirmation.
+across the team and **one native build at a time**; watch commit memory, since
+ACER1 has dropped to about 2% headroom during builds. Only a directly assigned
+`loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
+children and all other roles are leaves. Team size is limited only by host capacity.
+Read-only roles stay read-only; writers use exclusive assigned paths/scratch. Do not
+delegate Git mutation, installation, network/MCP, global configuration or escalation.
+Worker tests require exact parent-assigned commands. The primary verifies decisive
+evidence, preservation, gates and owner decisions. A requested model or setting is
+not proof it was applied; check the session.
 
 Fast mode stays off; Muse/OpenCode remain disabled. Scoring/performance logging
 stays paused (2026-09-15): no grades, attempt/telemetry records, scoring-only audits
