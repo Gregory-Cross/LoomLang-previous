@@ -16,11 +16,22 @@ their exact bytes and prerequisite graph. Read governing scope through the
 This operational narrative does not adopt semantics, transfer old evidence or
 complete a gate.
 
-**Current capacity timing:** the [October 1 owner amendment](LOOM_CAPACITY_TIMING_AND_R5_DECISION_2026-10-01.md)
-moves only the two original 16,384-definition whole routes and EI53 from I3-E to
-W1-FND. Historical EI54/September 30 prerequisites are read with that dated
-amendment. Other applicable I3-E capacity and correctness obligations remain,
-including make_adder; no limit or failed result changes.
+**Current capacity timing:** the [October 3 timing amendment](LOOM_LARGE_ROUTE_FOUNDATION_TIMING_AMENDMENT_2026-10-03.md)
+supersedes decision 4a's Foundation deadline for only the original 16,384-definition
+chain, original cycle/large-SCC and EI53 large-workload obligations. They remain
+OPEN at **M-LR-CAPACITY: Post-Foundation large-route capacity**, with unchanged
+limits, recipes, checks, lifecycle obligations and historical failures. A owns
+integration, B the account/design, and C independent review. Return the schedule
+to the owner when the paper comparison is reviewed, at Foundation acceptance,
+and before any broader capacity promise; none automatically authorizes code.
+
+Foundation retains A0-CAPACITY and its other prerequisites. Its scaling claim
+needs an owner-frozen, measured profile for the selected composition, recursion
+and captured-callable families, plus the required public disclosure. Exact sizes,
+repetitions and numerical gates remain to be selected before acceptance sampling.
+The existing make_adder disposition above remains separate. Earlier statements
+below assigning the three large obligations to W1-FND are superseded timing
+history, not current prerequisites. The versioned registry remains unchanged.
 
 ## Downstream owner choices — October 1
 
@@ -450,10 +461,15 @@ R-2/R-3 can retain predecessor measurements; C2 costs remain unexecuted.
   the dated owner record above; formal W1-UL exit and registry dependencies stay
   unchanged. Production UL activation and TARGET Phase B still require D-F12e.
   NATIVE, INTEGRATION and FND retain their applicable prerequisites.
-- **Before W1-FND:** both original 16,384-definition chain/cycle whole routes and
-  EI53, moved here by the [dated 4a amendment](LOOM_CAPACITY_TIMING_AND_R5_DECISION_2026-10-01.md),
-  plus the other applicable Foundation integration/capacity obligations. These
-  named routes are still open; historical failures remain failures.
+- **Before W1-FND:** the prospective Foundation capacity profile and its completed
+  measurements, alongside all other applicable integration/capacity obligations.
+  The [October 3 amendment](LOOM_LARGE_ROUTE_FOUNDATION_TIMING_AMENDMENT_2026-10-03.md)
+  moves only the three named large-workload deadlines; it waives no correctness
+  obligation needed by an admitted Foundation program.
+- **After Foundation, M-LR-CAPACITY:** the original 16,384-definition chain,
+  cycle/large-SCC and EI53 obligations remain separate OPEN ledger rows, with the
+  amendment's owners, mandatory revisit triggers and disclosure. No current limit,
+  failed result, capacity gate or independent check is changed.
 - R5 measurements proceed in parallel under a concrete selected profile. No
   large-route redesign or new capacity claim is inferred. I3-E alone preserves
   the UsageLinearity/physical cutoff.

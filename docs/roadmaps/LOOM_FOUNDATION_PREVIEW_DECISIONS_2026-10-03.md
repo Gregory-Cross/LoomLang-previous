@@ -48,8 +48,15 @@ reusable borrowed or consuming invocation require their separate authorities.
 No new Open admission, callback producer, catch syntax, resource policy or public
 ABI follows from these answers.
 
-make_adder remains an I3-E blocker. Both original 16,384-definition routes and
-EI53 remain W1-FND obligations under the dated capacity timing amendment. Their
-limits, failures, recipes and review requirements remain intact. This record
+The earlier Foundation deadline for the large routes is superseded by the
+[October 3 large-route amendment](LOOM_LARGE_ROUTE_FOUNDATION_TIMING_AMENDMENT_2026-10-03.md):
+the original 16,384-definition chain, original cycle/large-SCC and EI53 large-workload
+obligations remain OPEN at M-LR-CAPACITY after Foundation. D09 retains each as a
+distinct row. D05-D07 retain a prospectively owner-frozen and measured Foundation
+capacity profile; the amendment specifies its workload families, revisit triggers
+and public disclosure. Limits, failures, recipes and independent checks remain.
+The separate [make_adder acceptance](../audits/LOOM_MAKE_ADDER_CAPACITY_INTEGRATION_2026-10-03.md)
+closes only its reviewed capacity/regression and borrowed-EA execution hold.
+All other D01-D09 selections retain their scope. This documentary timing update
 authorizes no publication, limit increase, cutover or phase advancement and
 records no new build, test, measurement or completed gate.
