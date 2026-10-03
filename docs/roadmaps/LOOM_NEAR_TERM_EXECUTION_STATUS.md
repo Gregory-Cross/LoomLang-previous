@@ -1,5 +1,7 @@
 # Loom implementation roadmap — current working plan
 
+**October 3 make_adder disposition:** the [reviewed integration](../audits/LOOM_MAKE_ADDER_CAPACITY_INTEGRATION_2026-10-03.md) closes the selected capacity/regression and borrowed-EA execution hold before I3-E. Earlier statements below that keep that specific hold open describe predecessor subjects. Production admission, C7/AR-1/FND-18 and the other gate requirements remain separate.
+
 Updated 2026-10-01 (America/Chicago) for `Loom-release-repair`. Exact implementation subjects and
 execution evidence live in the named audit receipts; Git HEAD alone is not a
 complete source identity. This page does not predict a later checkpoint hash.
