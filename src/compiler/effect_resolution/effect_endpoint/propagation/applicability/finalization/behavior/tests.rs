@@ -1927,3 +1927,128 @@ mod coordinate_index_tests;
 
 #[path = "seed_acquisition_tests.rs"]
 mod seed_acquisition_tests;
+
+#[test]
+fn ea4_b_fpre_iterate_capture_kind_separates_behavior_coordinate() {
+    use crate::compiler::semantic_signature::IterateCaptureKind;
+
+    let ea3e = ea3e_iterate(false);
+    let definitions = canonical_definitions(&ea3e).expect("valid fixture definitions");
+    let materialized = retained_materialized(&ea3e.propagation.base.source);
+    let mut iterates = ea3e
+        .propagation
+        .base
+        .source_binding
+        .snapshot
+        .control_dependencies
+        .iter()
+        .filter(|manifest| matches!(manifest, CurrentControlManifest::Iterate(_)));
+    let source_manifest = iterates.next().expect("one fixture Iterate manifest");
+    assert!(iterates.next().is_none(), "fixture must have one Iterate");
+    let CurrentControlManifest::Iterate(source) = source_manifest else {
+        panic!("selected fixture manifest must be Iterate");
+    };
+    assert_eq!(source.capture_kind, IterateCaptureKind::SourceProduct);
+    let source_coordinate = control_coordinate(source_manifest, &definitions, materialized)
+        .expect("valid SourceProduct fixture must encode");
+
+    // Post-production, test-only discriminator mutation, not a second admitted source.
+    let mut test_only_hidden = (*source_manifest).clone();
+    {
+        let CurrentControlManifest::Iterate(hidden) = &mut test_only_hidden else {
+            panic!("cloned fixture manifest must remain Iterate");
+        };
+        hidden.capture_kind = IterateCaptureKind::HiddenClosureEnvironment;
+        assert_ne!(source.capture_kind, hidden.capture_kind);
+        assert_eq!(source.equation, hidden.equation);
+        assert_eq!(source.occurrence, hidden.occurrence);
+        assert_eq!(
+            source.occurrence.owner_definition,
+            hidden.occurrence.owner_definition
+        );
+        assert_eq!(
+            source.occurrence.structural_path,
+            hidden.occurrence.structural_path
+        );
+        assert_eq!(source.iteration, hidden.iteration);
+        assert_eq!(source.step_occurrence, hidden.step_occurrence);
+        assert_eq!(source.relative_step_path, hidden.relative_step_path);
+        assert_eq!(source.step_expression, hidden.step_expression);
+        assert_eq!(source.capture_components, hidden.capture_components);
+        assert_eq!(source.capture_authority, hidden.capture_authority);
+        assert_eq!(source.state_components, hidden.state_components);
+        assert_eq!(source.result_authority, hidden.result_authority);
+        assert_eq!(
+            source.right_continue_authority,
+            hidden.right_continue_authority
+        );
+        let source_objects = source
+            .capture_authority
+            .iter()
+            .chain(source.state_components.iter())
+            .copied()
+            .chain([source.result_authority, source.right_continue_authority]);
+        let hidden_objects = hidden
+            .capture_authority
+            .iter()
+            .chain(hidden.state_components.iter())
+            .copied()
+            .chain([hidden.result_authority, hidden.right_continue_authority]);
+        for (source_object, hidden_object) in source_objects.zip(hidden_objects) {
+            assert_eq!(source_object, hidden_object);
+            assert_eq!(
+                encode_semantic_object(materialized, source_object)
+                    .expect("fixture semantic object must encode"),
+                encode_semantic_object(materialized, hidden_object)
+                    .expect("unchanged semantic object must encode")
+            );
+        }
+    }
+    let hidden_coordinate = control_coordinate(&test_only_hidden, &definitions, materialized)
+        .expect("test-only kind mutation must encode at the coordinate boundary");
+    let CompletedBehaviorCoordinateKind::ControlEquation {
+        canonical_owner: source_owner,
+        structural_path: source_path,
+        kind: source_kind,
+        context_bytes: source_context,
+    } = &source_coordinate.kind
+    else {
+        panic!("source coordinate must be a control equation");
+    };
+    let CompletedBehaviorCoordinateKind::ControlEquation {
+        canonical_owner: hidden_owner,
+        structural_path: hidden_path,
+        kind: hidden_kind,
+        context_bytes: hidden_context,
+    } = &hidden_coordinate.kind
+    else {
+        panic!("mutated coordinate must remain a control equation");
+    };
+    assert_eq!(source_owner, hidden_owner);
+    assert_eq!(source_path, hidden_path);
+    assert_eq!(source_kind, hidden_kind);
+    assert_eq!(*source_kind, ResolvedControlKind::Iterate);
+    assert_eq!(source_context.len(), hidden_context.len());
+    assert_eq!(source_context.last(), Some(&2u8));
+    assert_eq!(hidden_context.last(), Some(&3u8));
+    assert_eq!(
+        &source_context[..source_context.len() - 1],
+        &hidden_context[..hidden_context.len() - 1]
+    );
+    assert_ne!(source_context, hidden_context);
+    assert_ne!(source_coordinate.kind, hidden_coordinate.kind);
+    assert_ne!(
+        source_coordinate.canonical_bytes,
+        hidden_coordinate.canonical_bytes
+    );
+
+    let mut restored = test_only_hidden.clone();
+    let CurrentControlManifest::Iterate(restored_iterate) = &mut restored else {
+        panic!("restored manifest must remain Iterate");
+    };
+    restored_iterate.capture_kind = IterateCaptureKind::SourceProduct;
+    assert_eq!(&restored, source_manifest);
+    let restored_coordinate = control_coordinate(&restored, &definitions, materialized)
+        .expect("restored SourceProduct manifest must encode");
+    assert_eq!(restored_coordinate, source_coordinate);
+}
