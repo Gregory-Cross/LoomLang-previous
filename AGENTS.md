@@ -137,8 +137,14 @@ These are owner preferences. Higher effort cannot fix missing inputs. Never
 silently substitute an unavailable model or effort; report unsupported selections.
 
 The primary schedules within host capacity, with **one active repository writer**
-across the team and **one native build at a time**. Owner TP-2 permits one bounded
-external leaf/test patch by D; A integrates, builds and commits, with peer review.
+across the team and **one native build at a time**. Owner TP-2a (2026-10-03): Claude B
+(Opus 5.5) is the standing outside patch writer. A selects each piece and its
+independent peer reviewer, then applies, builds and commits. Claude B writes
+exact-preimage external proposals only: no repository write, Git mutation or
+native build. It remains default reviewer for work it did not write; another
+peer reviews its patches and conformance. Reviews A is waiting on take priority
+over outside writing. Further repository patches by D need a separate decision;
+D's authorized external evaluator work continues.
 Watch commit memory: ACER1 has dropped to about 2% headroom during builds. Only a directly assigned
 `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
 children and all other roles are leaves. Team size is limited only by host capacity.
