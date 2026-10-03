@@ -150,134 +150,153 @@ fn structural_census(
     let mut pending = transport::Pending::default();
     let mut occurrences = 0usize;
     let mut paths = 0usize;
-    for (owner, definition) in module.definitions.iter() {
-        pending.ensure(1, 0, acquired.allowance, observer)?;
-        pending.frames.push(transport::PendingFrame {
-            node: definition.root,
-            depth: 0,
-        });
-        while let Some(frame) = pending.frames.last().copied() {
-            transport::visit(observer, 1)?;
-            operation(observer, 32)?;
-            pending.frames.pop();
-            occurrences = add(occurrences, 1)?;
-            paths = add(paths, frame.depth)?;
-            if occurrences > limits.structural_occurrences {
-                return Err(Error::TransportLimit {
-                    resource: "B12-S structural occurrences",
-                    limit: limits.structural_occurrences,
-                });
-            }
-            if mul(2, paths)? > limits.structural_path_ordinals {
-                return Err(Error::TransportLimit {
-                    resource: "B12-S structural paths",
-                    limit: limits.structural_path_ordinals,
-                });
-            }
-            let node = module
-                .graph
-                .nodes
-                .get(frame.node)
-                .ok_or(Error::MissingObject)?;
-            let helper = match node {
-                MonoCatNode::CatEval { closure, .. } => {
-                    if !matches!(
-                        module.graph.nodes.get(*closure),
-                        Some(MonoCatNode::CatCurrentClosure)
-                    ) {
-                        increment(&mut out.retained.ord, owner)?;
-                        out.retained.total = add(out.retained.total, 1)?;
+    #[cfg(test)]
+    let census_window = neutral_front_window::Guard::open(
+        7,
+        neutral_front_window::Site::B12StructuralCensus,
+        neutral_front_window::key(&occurrences),
+        &[occurrences as u64, paths as u64],
+        &[
+            limits.structural_occurrences as u64,
+            limits.structural_path_ordinals as u64,
+        ],
+    );
+    let census_result = (|| {
+        for (owner, definition) in module.definitions.iter() {
+            pending.ensure(1, 0, acquired.allowance, observer)?;
+            pending.frames.push(transport::PendingFrame {
+                node: definition.root,
+                depth: 0,
+            });
+            while let Some(frame) = pending.frames.last().copied() {
+                transport::visit(observer, 1)?;
+                operation(observer, 32)?;
+                pending.frames.pop();
+                #[cfg(test)]
+                neutral_front_window::mapped_error(
+                    neutral_front_window::Site::B12CensusCall,
+                    neutral_front_window::Site::B12CensusReturn,
+                    || {
+                        census_step(
+                            &mut occurrences,
+                            &mut paths,
+                            frame.depth,
+                            &limits,
+                            &census_window,
+                        )
+                    },
+                )?;
+                #[cfg(not(test))]
+                census_step(&mut occurrences, &mut paths, frame.depth, &limits)?;
+                let node = module
+                    .graph
+                    .nodes
+                    .get(frame.node)
+                    .ok_or(Error::MissingObject)?;
+                let helper = match node {
+                    MonoCatNode::CatEval { closure, .. } => {
+                        if !matches!(
+                            module.graph.nodes.get(*closure),
+                            Some(MonoCatNode::CatCurrentClosure)
+                        ) {
+                            increment(&mut out.retained.ord, owner)?;
+                            out.retained.total = add(out.retained.total, 1)?;
+                        }
+                        None
                     }
-                    None
-                }
-                MonoCatNode::CatPrimitive {
-                    primitive: PrimitiveId::OptionMap | PrimitiveId::VectorMap,
-                    ..
-                } => {
-                    increment(&mut out.retained.trav, owner)?;
-                    out.retained.total = add(out.retained.total, 1)?;
-                    None
-                }
-                MonoCatNode::CatCurrentClosure => {
-                    increment(&mut out.retained.current, owner)?;
-                    None
-                }
-                MonoCatNode::CatFix { func } => {
-                    *candidates
-                        .get_mut(func.index())
-                        .ok_or(Error::ExtentMismatch)? = 1;
-                    Some(*func)
-                }
-                MonoCatNode::CatCurry { func, .. } => {
-                    operation(observer, 1)?;
-                    if module
-                        .recursive_callable_sites
-                        .get(frame.node)
-                        .copied()
-                        .unwrap_or(false)
-                    {
+                    MonoCatNode::CatPrimitive {
+                        primitive: PrimitiveId::OptionMap | PrimitiveId::VectorMap,
+                        ..
+                    } => {
+                        increment(&mut out.retained.trav, owner)?;
+                        out.retained.total = add(out.retained.total, 1)?;
+                        None
+                    }
+                    MonoCatNode::CatCurrentClosure => {
+                        increment(&mut out.retained.current, owner)?;
+                        None
+                    }
+                    MonoCatNode::CatFix { func } => {
                         *candidates
                             .get_mut(func.index())
                             .ok_or(Error::ExtentMismatch)? = 1;
+                        Some(*func)
                     }
-                    Some(*func)
+                    MonoCatNode::CatCurry { func, .. } => {
+                        operation(observer, 1)?;
+                        if module
+                            .recursive_callable_sites
+                            .get(frame.node)
+                            .copied()
+                            .unwrap_or(false)
+                        {
+                            *candidates
+                                .get_mut(func.index())
+                                .ok_or(Error::ExtentMismatch)? = 1;
+                        }
+                        Some(*func)
+                    }
+                    MonoCatNode::CatUncurry { func } => Some(*func),
+                    MonoCatNode::CatConstant(_) => {
+                        operation(observer, 4)?;
+                        module
+                            .static_definition_targets
+                            .get(frame.node)
+                            .and_then(|target| *target)
+                            .map(|declaration| {
+                                crate::compiler::callable_materialization::static_callable_target(
+                                    module,
+                                    declaration,
+                                )
+                                .map_err(|_| Error::ExtentMismatch)
+                            })
+                            .transpose()?
+                    }
+                    _ => None,
+                };
+                if let Some(helper) = helper {
+                    increment(&mut out.local, owner)?;
+                    increment(&mut out.helpers, helper)?;
                 }
-                MonoCatNode::CatUncurry { func } => Some(*func),
-                MonoCatNode::CatConstant(_) => {
-                    operation(observer, 4)?;
-                    module
-                        .static_definition_targets
-                        .get(frame.node)
-                        .and_then(|target| *target)
-                        .map(|declaration| {
-                            crate::compiler::callable_materialization::static_callable_target(
-                                module,
-                                declaration,
-                            )
-                            .map_err(|_| Error::ExtentMismatch)
-                        })
-                        .transpose()?
+                let children = transport::child_count(node)?;
+                if children > usize::from(u16::MAX) + 1 {
+                    return Err(Error::ExtentMismatch);
                 }
-                _ => None,
-            };
-            if let Some(helper) = helper {
-                increment(&mut out.local, owner)?;
-                increment(&mut out.helpers, helper)?;
-            }
-            let children = transport::child_count(node)?;
-            if children > usize::from(u16::MAX) + 1 {
-                return Err(Error::ExtentMismatch);
-            }
-            if children == 0 {
-                continue;
-            }
-            let depth = add(frame.depth, 1)?;
-            let start = pending.frames.len();
-            pending.ensure(add(start, children)?, 0, acquired.allowance, observer)?;
-            transport::visit(observer, mul(2, children)?)?;
-            operation(observer, mul(4, children)?)?;
-            let mut actual = 0usize;
-            let mut mismatch = false;
-            node.visit_children(|child| {
-                if actual >= children {
-                    mismatch = true;
-                    return;
+                if children == 0 {
+                    continue;
                 }
-                pending
-                    .frames
-                    .push(transport::PendingFrame { node: child, depth });
-                actual += 1;
-            });
-            if mismatch || actual != children {
-                return Err(Error::ExtentMismatch);
+                let depth = add(frame.depth, 1)?;
+                let start = pending.frames.len();
+                pending.ensure(add(start, children)?, 0, acquired.allowance, observer)?;
+                transport::visit(observer, mul(2, children)?)?;
+                operation(observer, mul(4, children)?)?;
+                let mut actual = 0usize;
+                let mut mismatch = false;
+                node.visit_children(|child| {
+                    if actual >= children {
+                        mismatch = true;
+                        return;
+                    }
+                    pending
+                        .frames
+                        .push(transport::PendingFrame { node: child, depth });
+                    actual += 1;
+                });
+                if mismatch || actual != children {
+                    return Err(Error::ExtentMismatch);
+                }
             }
         }
-    }
-    for (current, candidate) in out.retained.current.iter_mut().zip(candidates) {
-        if candidate == 0 {
-            *current = 0;
+        for (current, candidate) in out.retained.current.iter_mut().zip(candidates) {
+            if candidate == 0 {
+                *current = 0;
+            }
         }
-    }
+        Ok(())
+    })();
+    #[cfg(test)]
+    census_window.finish(&[occurrences as u64, paths as u64]);
+    census_result?;
     Ok(out)
 }
 
@@ -382,30 +401,51 @@ fn acquire_inner(
         bound,
     };
     let mut observed = None;
-    let checked = source_entry_transport::reconstruct_with_seeds(
-        acquired.module,
-        &mut |work, amount| {
-            let work = match work {
-                TransportWork::Visit => AuthorityWorkV1::RecordVisit,
-                TransportWork::Operation => AuthorityWorkV1::Operation,
-                TransportWork::Reserve => AuthorityWorkV1::RecordReservation,
-            };
-            observer.charge(work, amount).map_err(|e| {
-                observed = Some(observed_i2pa_error(observer, e.into()));
-            })
-        },
-        &mut buffers,
-    )
-    .map_err(|error| match error {
-        TransportError::Invalid(reason) => Error::InvalidSourceTransport(reason),
-        TransportError::Limit => Error::TransportLimit {
-            resource: "B12-S source transport",
-            limit: 1_048_576,
-        },
-        TransportError::ObservationInterrupted => Error::Observed(observed.unwrap_or(
-            I2paErrorV1::AcquisitionCandidate(FailureKind::ExtentMismatch),
-        )),
-    })?;
+    #[allow(unused_mut)]
+    let mut native = || {
+        #[allow(unused_mut)]
+        let mut native_transport = || {
+            source_entry_transport::reconstruct_with_seeds(
+                acquired.module,
+                &mut |work, amount| {
+                    let work = match work {
+                        TransportWork::Visit => AuthorityWorkV1::RecordVisit,
+                        TransportWork::Operation => AuthorityWorkV1::Operation,
+                        TransportWork::Reserve => AuthorityWorkV1::RecordReservation,
+                    };
+                    observer.charge(work, amount).map_err(|e| {
+                        observed = Some(observed_i2pa_error(observer, e.into()));
+                    })
+                },
+                &mut buffers,
+            )
+        };
+        #[cfg(test)]
+        let result = neutral_front_window::transport_child(
+            neutral_front_window::Site::TransportCaller,
+            native_transport,
+        );
+        #[cfg(not(test))]
+        let result = native_transport();
+        result.map_err(|error| match error {
+            TransportError::Invalid(reason) => Error::InvalidSourceTransport(reason),
+            TransportError::Limit => Error::TransportLimit {
+                resource: "B12-S source transport",
+                limit: 1_048_576,
+            },
+            TransportError::ObservationInterrupted => Error::Observed(observed.unwrap_or(
+                I2paErrorV1::AcquisitionCandidate(FailureKind::ExtentMismatch),
+            )),
+        })
+    };
+    #[cfg(test)]
+    let checked = neutral_front_window::mapped_error(
+        neutral_front_window::Site::B12TransportCall,
+        neutral_front_window::Site::B12TransportReturn,
+        native,
+    )?;
+    #[cfg(not(test))]
+    let checked = native()?;
     operation(observer, 1)?;
     let expected = add(checked.results.len(), checked.uses.len())?;
     drop(checked);
@@ -429,3 +469,117 @@ impl Census {
         Ok(self.retained)
     }
 }
+
+// Same native mutation/check order as the original loop body. Diagnostics do
+// not supply an error, a limit, or the checked multiplication operand.
+fn census_step(
+    occurrences: &mut usize,
+    paths: &mut usize,
+    depth: usize,
+    limits: &crate::compiler::callable_materialization::TopologyLimits,
+    #[cfg(test)] window: &neutral_front_window::Guard,
+) -> Result<(), Error> {
+    #[cfg(test)]
+    let before = [*occurrences as u64, *paths as u64];
+    #[cfg(test)]
+    let mut site = neutral_front_window::Site::B12CensusOccurrenceAdd;
+    #[cfg(test)]
+    let mut operand_state = 0;
+    #[cfg(test)]
+    let mut operand = None;
+    let result = (|| {
+        *occurrences = add(*occurrences, 1)?;
+        #[cfg(test)]
+        {
+            site = neutral_front_window::Site::B12CensusPathAdd;
+        }
+        *paths = add(*paths, depth)?;
+        #[cfg(test)]
+        {
+            site = neutral_front_window::Site::B12CensusOccurrenceLimit;
+        }
+        if *occurrences > limits.structural_occurrences {
+            return Err(Error::TransportLimit {
+                resource: "B12-S structural occurrences",
+                limit: limits.structural_occurrences,
+            });
+        }
+        #[cfg(test)]
+        {
+            site = neutral_front_window::Site::B12CensusPathMultiply;
+        }
+        let doubled = match mul(2, *paths) {
+            Ok(value) => value,
+            Err(error) => {
+                #[cfg(test)]
+                {
+                    operand_state = 2;
+                }
+                return Err(error);
+            }
+        };
+        #[cfg(test)]
+        {
+            operand_state = 1;
+            operand = Some(doubled);
+            site = neutral_front_window::Site::B12CensusPathLimit;
+        }
+        if doubled > limits.structural_path_ordinals {
+            return Err(Error::TransportLimit {
+                resource: "B12-S structural paths",
+                limit: limits.structural_path_ordinals,
+            });
+        }
+        Ok(())
+    })();
+    #[cfg(test)]
+    {
+        window.census_operand(operand_state, operand);
+        let after = [*occurrences as u64, *paths as u64];
+        if result.is_err() {
+            use neutral_front_window::Site;
+            let info = match site {
+                Site::B12CensusOccurrenceAdd => Some((71, 1, None, Some(1))),
+                Site::B12CensusPathAdd => Some((71, 2, None, Some(depth))),
+                Site::B12CensusOccurrenceLimit => Some((
+                    70,
+                    1,
+                    Some(limits.structural_occurrences),
+                    Some(*occurrences),
+                )),
+                Site::B12CensusPathMultiply => Some((71, 3, None, None)),
+                Site::B12CensusPathLimit => {
+                    Some((70, 3, Some(limits.structural_path_ordinals), operand))
+                }
+                _ => None,
+            };
+            if let Some((code, resource, limit, amount)) = info {
+                window.refusal(
+                    site,
+                    &before,
+                    &after,
+                    neutral_front_window::census_info(
+                        Site::B12StructuralCensus,
+                        code,
+                        resource,
+                        limit,
+                        amount,
+                    ),
+                );
+            } else {
+                window.invalidate();
+            }
+        } else {
+            window.observe(
+                neutral_front_window::Site::B12CensusSuccess,
+                &before,
+                &after,
+            );
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+#[path = "i2p_b12_census_window_tests.rs"]
+mod census_window_tests;

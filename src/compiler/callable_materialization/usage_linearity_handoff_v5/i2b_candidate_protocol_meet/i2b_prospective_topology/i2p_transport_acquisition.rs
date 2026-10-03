@@ -54,7 +54,17 @@ impl Pending {
         let overlap = add(self.requested, next)?
             .checked_mul(size_of::<PendingFrame>())
             .ok_or(Error::Arithmetic)?;
-        if add(retained, overlap)? > allowance.scratch_bytes {
+        let requested = add(retained, overlap)?;
+        #[cfg(test)]
+        if let Some(h) = observer.neutral_handle() {
+            h.scratch(
+                6,
+                allowance.scratch_bytes as u64,
+                requested as u64,
+                requested <= allowance.scratch_bytes,
+            );
+        }
+        if requested > allowance.scratch_bytes {
             return Err(Error::ScratchAllowance);
         }
         operation(
@@ -220,76 +230,95 @@ pub(super) fn query(
     let limits = crate::compiler::callable_materialization::TopologyLimits::default();
     let mut paths = 0usize;
     let mut pending = Pending::default();
-    let mut definitions = module.definitions.values();
-    while let Some(definition) = if reverse {
-        definitions.next_back()
-    } else {
-        definitions.next()
-    } {
-        visit(observer, 2)?;
-        operation(observer, 8)?;
-        pending.ensure(1, retained, allowance, observer)?;
-        pending.frames.push(PendingFrame {
-            node: definition.root,
-            depth: 0,
-        });
-        while !pending.frames.is_empty() {
-            visit(observer, 1)?;
-            operation(observer, 32)?;
-            let frame = pending.frames.pop().ok_or(Error::ExtentMismatch)?;
-            out.occurrences = add(out.occurrences, 1)?;
-            paths = add(paths, frame.depth)?;
-            if out.occurrences > limits.structural_occurrences {
-                return Err(Error::TransportLimit {
-                    resource: "N1 transport census occurrences",
-                    limit: limits.structural_occurrences,
-                });
-            }
-            if paths.checked_mul(2).ok_or(Error::Arithmetic)? > limits.structural_path_ordinals {
-                return Err(Error::TransportLimit {
-                    resource: "N1 transport census paths",
-                    limit: limits.structural_path_ordinals,
-                });
-            }
-            let node = module
-                .graph
-                .get_node(frame.node)
-                .ok_or(Error::MissingObject)?;
-            let children = child_count(node)?;
-            if children > usize::from(u16::MAX) + 1 {
-                return Err(Error::ExtentMismatch);
-            }
-            out.child_edges = add(out.child_edges, children)?;
-            let depth = add(frame.depth, 1)?;
-            if children == 0 {
-                continue;
-            }
-            let start = pending.frames.len();
-            pending.ensure(add(start, children)?, retained, allowance, observer)?;
-            visit(observer, children.checked_mul(2).ok_or(Error::Arithmetic)?)?;
-            operation(observer, children.checked_mul(4).ok_or(Error::Arithmetic)?)?;
-            let mut actual = 0usize;
-            let mut mismatch = false;
-            node.visit_children(|child| {
-                if actual >= children {
-                    mismatch = true;
-                    return;
-                }
-                pending.frames.push(PendingFrame { node: child, depth });
-                actual += 1;
+    #[cfg(test)]
+    let census_window = neutral_front_window::Guard::open(
+        7,
+        neutral_front_window::Site::TransportCensus,
+        neutral_front_window::key(&out.occurrences),
+        &[out.occurrences as u64, paths as u64],
+        &[
+            limits.structural_occurrences as u64,
+            limits.structural_path_ordinals as u64,
+        ],
+    );
+    let census_result = (|| {
+        let mut definitions = module.definitions.values();
+        while let Some(definition) = if reverse {
+            definitions.next_back()
+        } else {
+            definitions.next()
+        } {
+            visit(observer, 2)?;
+            operation(observer, 8)?;
+            pending.ensure(1, retained, allowance, observer)?;
+            pending.frames.push(PendingFrame {
+                node: definition.root,
+                depth: 0,
             });
-            if mismatch || actual != children {
-                return Err(Error::ExtentMismatch);
-            }
-            if reverse {
-                operation(
-                    observer,
-                    add(1, (children / 2).checked_mul(8).ok_or(Error::Arithmetic)?)?,
+            while !pending.frames.is_empty() {
+                visit(observer, 1)?;
+                operation(observer, 32)?;
+                let frame = pending.frames.pop().ok_or(Error::ExtentMismatch)?;
+                #[cfg(test)]
+                neutral_front_window::mapped_error(
+                    neutral_front_window::Site::TransportCensusCall,
+                    neutral_front_window::Site::TransportCensusReturn,
+                    || {
+                        census_step(
+                            &mut out.occurrences,
+                            &mut paths,
+                            frame.depth,
+                            &limits,
+                            &census_window,
+                        )
+                    },
                 )?;
-                pending.frames[start..].reverse();
+                #[cfg(not(test))]
+                census_step(&mut out.occurrences, &mut paths, frame.depth, &limits)?;
+                let node = module
+                    .graph
+                    .get_node(frame.node)
+                    .ok_or(Error::MissingObject)?;
+                let children = child_count(node)?;
+                if children > usize::from(u16::MAX) + 1 {
+                    return Err(Error::ExtentMismatch);
+                }
+                out.child_edges = add(out.child_edges, children)?;
+                let depth = add(frame.depth, 1)?;
+                if children == 0 {
+                    continue;
+                }
+                let start = pending.frames.len();
+                pending.ensure(add(start, children)?, retained, allowance, observer)?;
+                visit(observer, children.checked_mul(2).ok_or(Error::Arithmetic)?)?;
+                operation(observer, children.checked_mul(4).ok_or(Error::Arithmetic)?)?;
+                let mut actual = 0usize;
+                let mut mismatch = false;
+                node.visit_children(|child| {
+                    if actual >= children {
+                        mismatch = true;
+                        return;
+                    }
+                    pending.frames.push(PendingFrame { node: child, depth });
+                    actual += 1;
+                });
+                if mismatch || actual != children {
+                    return Err(Error::ExtentMismatch);
+                }
+                if reverse {
+                    operation(
+                        observer,
+                        add(1, (children / 2).checked_mul(8).ok_or(Error::Arithmetic)?)?,
+                    )?;
+                    pending.frames[start..].reverse();
+                }
             }
         }
-    }
+        Ok(())
+    })();
+    #[cfg(test)]
+    census_window.finish(&[out.occurrences as u64, paths as u64]);
+    census_result?;
     drop(pending);
     let mut entries = module.source_entries.values();
     while let Some(entry) = if reverse {
@@ -486,3 +515,117 @@ mod c2_tests {
         assert_eq!(raw.occurrences, 0);
     }
 }
+
+// Same native mutation/check order as the original loop body. Diagnostics do
+// not supply an error, a limit, or the checked multiplication operand.
+fn census_step(
+    occurrences: &mut usize,
+    paths: &mut usize,
+    depth: usize,
+    limits: &crate::compiler::callable_materialization::TopologyLimits,
+    #[cfg(test)] window: &neutral_front_window::Guard,
+) -> Result<(), Error> {
+    #[cfg(test)]
+    let before = [*occurrences as u64, *paths as u64];
+    #[cfg(test)]
+    let mut site = neutral_front_window::Site::TransportCensusOccurrenceAdd;
+    #[cfg(test)]
+    let mut operand_state = 0;
+    #[cfg(test)]
+    let mut operand = None;
+    let result = (|| {
+        *occurrences = add(*occurrences, 1)?;
+        #[cfg(test)]
+        {
+            site = neutral_front_window::Site::TransportCensusPathAdd;
+        }
+        *paths = add(*paths, depth)?;
+        #[cfg(test)]
+        {
+            site = neutral_front_window::Site::TransportCensusOccurrenceLimit;
+        }
+        if *occurrences > limits.structural_occurrences {
+            return Err(Error::TransportLimit {
+                resource: "N1 transport census occurrences",
+                limit: limits.structural_occurrences,
+            });
+        }
+        #[cfg(test)]
+        {
+            site = neutral_front_window::Site::TransportCensusPathMultiply;
+        }
+        let doubled = match paths.checked_mul(2).ok_or(Error::Arithmetic) {
+            Ok(value) => value,
+            Err(error) => {
+                #[cfg(test)]
+                {
+                    operand_state = 2;
+                }
+                return Err(error);
+            }
+        };
+        #[cfg(test)]
+        {
+            operand_state = 1;
+            operand = Some(doubled);
+            site = neutral_front_window::Site::TransportCensusPathLimit;
+        }
+        if doubled > limits.structural_path_ordinals {
+            return Err(Error::TransportLimit {
+                resource: "N1 transport census paths",
+                limit: limits.structural_path_ordinals,
+            });
+        }
+        Ok(())
+    })();
+    #[cfg(test)]
+    {
+        window.census_operand(operand_state, operand);
+        let after = [*occurrences as u64, *paths as u64];
+        if result.is_err() {
+            use neutral_front_window::Site;
+            let info = match site {
+                Site::TransportCensusOccurrenceAdd => Some((71, 1, None, Some(1))),
+                Site::TransportCensusPathAdd => Some((71, 2, None, Some(depth))),
+                Site::TransportCensusOccurrenceLimit => Some((
+                    70,
+                    1,
+                    Some(limits.structural_occurrences),
+                    Some(*occurrences),
+                )),
+                Site::TransportCensusPathMultiply => Some((71, 3, None, None)),
+                Site::TransportCensusPathLimit => {
+                    Some((70, 3, Some(limits.structural_path_ordinals), operand))
+                }
+                _ => None,
+            };
+            if let Some((code, resource, limit, amount)) = info {
+                window.refusal(
+                    site,
+                    &before,
+                    &after,
+                    neutral_front_window::census_info(
+                        Site::TransportCensus,
+                        code,
+                        resource,
+                        limit,
+                        amount,
+                    ),
+                );
+            } else {
+                window.invalidate();
+            }
+        } else {
+            window.observe(
+                neutral_front_window::Site::TransportCensusSuccess,
+                &before,
+                &after,
+            );
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+#[path = "i2p_transport_census_window_tests.rs"]
+mod census_window_tests;

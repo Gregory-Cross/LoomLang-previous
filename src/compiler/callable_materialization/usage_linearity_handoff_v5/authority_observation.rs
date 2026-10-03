@@ -133,6 +133,7 @@ pub(super) enum AuthorityDiagnosticEventV1 {
 pub(super) struct DiagnosticIndexSpanV1 {
     observer: AuthorityObservationV1,
     completed: bool,
+    neutral: Option<super::neutral_diagnostic::Span>,
 }
 
 #[cfg(test)]
@@ -145,6 +146,9 @@ impl DiagnosticIndexSpanV1 {
 #[cfg(test)]
 impl Drop for DiagnosticIndexSpanV1 {
     fn drop(&mut self) {
+        if let (Some(handle), Some(span)) = (self.observer.neutral_handle(), self.neutral) {
+            handle.role_exit(span, self.completed);
+        }
         self.observer
             .diagnostic(AuthorityDiagnosticEventV1::IndexSpanExited(self.completed));
     }
@@ -156,6 +160,7 @@ impl Drop for DiagnosticIndexSpanV1 {
 pub(super) struct DiagnosticCoreSpanV1 {
     observer: AuthorityObservationV1,
     completed: bool,
+    neutral: Option<super::neutral_diagnostic::Span>,
 }
 
 #[cfg(test)]
@@ -168,6 +173,9 @@ impl DiagnosticCoreSpanV1 {
 #[cfg(test)]
 impl Drop for DiagnosticCoreSpanV1 {
     fn drop(&mut self) {
+        if let (Some(handle), Some(span)) = (self.observer.neutral_handle(), self.neutral) {
+            handle.role_exit(span, self.completed);
+        }
         self.observer
             .diagnostic(AuthorityDiagnosticEventV1::CoreSpanExited(self.completed));
     }
@@ -176,6 +184,8 @@ impl Drop for DiagnosticCoreSpanV1 {
 struct ObservationStateV1 {
     callback: Box<dyn FnMut(AuthorityWorkV1, usize) -> Result<(), AuthorityObservationFailureV1>>,
     failure: Option<AuthorityObservationFailureV1>,
+    #[cfg(test)]
+    neutral_cause: Option<super::neutral_diagnostic::Cause>,
     #[cfg(test)]
     operation_boundary: Option<Box<dyn FnMut(&'static str, bool)>>,
     #[cfg(test)]
@@ -219,6 +229,7 @@ impl<T: PartialEq> PartialEq<T> for ValidationOwnerV1<T> {
 
 #[cfg(test)]
 struct ValidationOwnerDropV1 {
+    neutral: Option<super::neutral_diagnostic::Handle>,
     name: &'static str,
     observer: std::rc::Weak<RefCell<ObservationStateV1>>,
 }
@@ -226,6 +237,9 @@ struct ValidationOwnerDropV1 {
 #[cfg(test)]
 impl Drop for ValidationOwnerDropV1 {
     fn drop(&mut self) {
+        if let Some(handle) = &self.neutral {
+            handle.validation_owner_event(self.name, 2);
+        }
         if let Some(state) = self.observer.upgrade() {
             if let Some(callback) = state.borrow_mut().operation_boundary.as_mut() {
                 callback(self.name, true);
@@ -240,6 +254,7 @@ impl Drop for ValidationOwnerDropV1 {
 pub(super) struct DiagnosticSealSpanV1 {
     observer: AuthorityObservationV1,
     completed: bool,
+    neutral: Option<super::neutral_diagnostic::Span>,
 }
 
 #[cfg(test)]
@@ -252,6 +267,9 @@ impl DiagnosticSealSpanV1 {
 #[cfg(test)]
 impl Drop for DiagnosticSealSpanV1 {
     fn drop(&mut self) {
+        if let (Some(handle), Some(span)) = (self.observer.neutral_handle(), self.neutral) {
+            handle.role_exit(span, self.completed);
+        }
         self.observer
             .diagnostic(AuthorityDiagnosticEventV1::SealSpanExited(self.completed));
     }
@@ -260,7 +278,10 @@ impl Drop for DiagnosticSealSpanV1 {
 /// Clones share only a caller-owned accounting sink, never semantic authority.
 /// The handle does not enter any canonical encoding or frozen readiness record.
 #[derive(Clone, Default)]
-pub(super) struct AuthorityObservationV1(Option<Rc<RefCell<ObservationStateV1>>>);
+pub(super) struct AuthorityObservationV1(
+    Option<Rc<RefCell<ObservationStateV1>>>,
+    #[cfg(test)] Option<super::neutral_diagnostic::Handle>,
+);
 
 impl std::fmt::Debug for AuthorityObservationV1 {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -273,27 +294,57 @@ impl std::fmt::Debug for AuthorityObservationV1 {
 
 impl AuthorityObservationV1 {
     pub(super) fn disabled() -> Self {
-        Self(None)
+        Self {
+            0: None,
+            #[cfg(test)]
+            1: None,
+        }
     }
 
     pub(super) fn new(
         callback: impl FnMut(AuthorityWorkV1, usize) -> Result<(), AuthorityObservationFailureV1>
         + 'static,
     ) -> Self {
-        Self(Some(Rc::new(RefCell::new(ObservationStateV1 {
-            callback: Box::new(callback),
-            failure: None,
+        Self {
+            0: Some(Rc::new(RefCell::new(ObservationStateV1 {
+                callback: Box::new(callback),
+                failure: None,
+                #[cfg(test)]
+                neutral_cause: None,
+                #[cfg(test)]
+                operation_boundary: None,
+                #[cfg(test)]
+                diagnostic: None,
+                #[cfg(test)]
+                denied_authorization: None,
+            }))),
             #[cfg(test)]
-            operation_boundary: None,
-            #[cfg(test)]
-            diagnostic: None,
-            #[cfg(test)]
-            denied_authorization: None,
-        }))))
+            1: None,
+        }
     }
 
     pub(super) fn failure(&self) -> Option<AuthorityObservationFailureV1> {
         self.0.as_ref().and_then(|state| state.borrow().failure)
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_neutral(mut self, handle: super::neutral_diagnostic::Handle) -> Self {
+        if self.0.is_some() {
+            self.1 = Some(handle);
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn neutral_cause(&self) -> Option<super::neutral_diagnostic::Cause> {
+        self.0
+            .as_ref()
+            .and_then(|state| state.borrow().neutral_cause)
+    }
+
+    #[cfg(test)]
+    pub(super) fn neutral_handle(&self) -> Option<&super::neutral_diagnostic::Handle> {
+        self.1.as_ref()
     }
 
     /// Test-only markers identify the actual operation under test. They neither
@@ -323,9 +374,13 @@ impl AuthorityObservationV1 {
     #[cfg(test)]
     pub(super) fn validation_owner<T>(&self, name: &'static str, value: T) -> ValidationOwnerV1<T> {
         self.operation_boundary(name, false);
+        if let Some(handle) = self.neutral_handle() {
+            handle.validation_owner_event(name, 1);
+        }
         ValidationOwnerV1 {
             value,
             _after_value: ValidationOwnerDropV1 {
+                neutral: self.neutral_handle().cloned(),
                 name,
                 observer: self.0.as_ref().map(Rc::downgrade).unwrap_or_default(),
             },
@@ -375,12 +430,35 @@ impl AuthorityObservationV1 {
         }
     }
 
+    /// Presence belongs to the legacy callback, not the neutral scalar route.
+    #[cfg(test)]
+    pub(super) fn has_diagnostic(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|state| state.borrow().diagnostic.is_some())
+    }
+
+    /// Build legacy-only operands after the presence borrow has ended.
+    /// The builder must not replace callbacks or reenter this observer.
+    #[cfg(test)]
+    pub(super) fn diagnostic_lazy(
+        &self,
+        build: impl FnOnce() -> AuthorityDiagnosticEventV1,
+    ) -> bool {
+        if !self.has_diagnostic() {
+            return false;
+        }
+        self.diagnostic(build());
+        true
+    }
+
     #[cfg(test)]
     pub(super) fn index_span(&self, name: &'static str, kind: u8) -> DiagnosticIndexSpanV1 {
         self.diagnostic(AuthorityDiagnosticEventV1::IndexSpanEntered { name, kind });
         DiagnosticIndexSpanV1 {
             observer: self.clone(),
             completed: false,
+            neutral: self.neutral_handle().and_then(|h| h.role_enter(5)),
         }
     }
 
@@ -390,6 +468,19 @@ impl AuthorityObservationV1 {
         DiagnosticCoreSpanV1 {
             observer: self.clone(),
             completed: false,
+            neutral: self.neutral_handle().and_then(|h| {
+                h.role_enter(match name {
+                    "family-construction" => 6,
+                    "census" => 7,
+                    "encoding" => 8,
+                    "mint" => 11,
+                    "core-equality" => 12,
+                    "expected-reconstruction" => 13,
+                    "witness-family-construction" => 14,
+                    _ if builder => 4,
+                    _ => 16,
+                })
+            }),
         }
     }
 
@@ -399,6 +490,7 @@ impl AuthorityObservationV1 {
         DiagnosticSealSpanV1 {
             observer: self.clone(),
             completed: false,
+            neutral: self.neutral_handle().and_then(|h| h.role_enter(9)),
         }
     }
 
@@ -412,10 +504,30 @@ impl AuthorityObservationV1 {
         };
         let mut state = state.borrow_mut();
         if state.failure.is_some() {
+            #[cfg(test)]
+            if let Some(handle) = &self.1 {
+                handle.suppressed();
+            }
             return Err(I1Error::ObservationInterrupted);
         }
-        if let Err(failure) = (state.callback)(work, amount) {
+        #[cfg(test)]
+        let request = self
+            .1
+            .as_ref()
+            .and_then(|handle| handle.authority_request(neutral_work_code(work), amount as u64));
+        let result = (state.callback)(work, amount);
+        #[cfg(test)]
+        let cause = self
+            .1
+            .as_ref()
+            .zip(request)
+            .and_then(|(handle, request)| handle.finish_request(request, result.is_err()));
+        if let Err(failure) = result {
             state.failure = Some(failure);
+            #[cfg(test)]
+            {
+                state.neutral_cause = cause;
+            }
             #[cfg(test)]
             if let Some(callback) = state.denied_authorization.as_mut() {
                 callback(work, amount, failure, std::panic::Location::caller());
@@ -428,8 +540,15 @@ impl AuthorityObservationV1 {
     pub(super) fn add(&self, left: usize, right: usize) -> Result<usize, I1Error> {
         left.checked_add(right).ok_or_else(|| {
             if let Some(state) = &self.0 {
+                let mut state = state.borrow_mut();
+                #[cfg(test)]
+                if state.failure.is_none() {
+                    state.neutral_cause = self
+                        .1
+                        .as_ref()
+                        .and_then(|handle| handle.addition_failure(left as u64, right as u64));
+                }
                 state
-                    .borrow_mut()
                     .failure
                     .get_or_insert(AuthorityObservationFailureV1::Overflow {
                         resource: "authority observation",
@@ -540,6 +659,19 @@ impl AuthorityObservationV1 {
     }
 }
 
+#[cfg(test)]
+pub(super) fn neutral_work_code(work: AuthorityWorkV1) -> u64 {
+    match work {
+        AuthorityWorkV1::RecordVisit => 1,
+        AuthorityWorkV1::Operation => 2,
+        AuthorityWorkV1::CanonicalByteRead => 3,
+        AuthorityWorkV1::CanonicalByteWrite => 4,
+        AuthorityWorkV1::Ordering => 5,
+        AuthorityWorkV1::PathMember => 6,
+        AuthorityWorkV1::RecordReservation => 7,
+    }
+}
+
 /// Copies retained/source canonical authority into a newly encoded payload.
 /// The source bytes are visited and the destination bytes are emitted.
 #[cfg_attr(test, track_caller)]
@@ -569,6 +701,75 @@ pub(super) fn emit_canonical_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nd16_legacy_diagnostic_lazy_enabled_builds_once_and_preserves_operands() {
+        use std::cell::Cell;
+        let receipt = Rc::new(Cell::new((0usize, 0u8, 0usize, 0usize)));
+        let captured = Rc::clone(&receipt);
+        let observer = AuthorityObservationV1::new(|_, _| Ok(())).with_diagnostic(move |event| {
+            let calls = captured.get().0 + 1;
+            captured.set(match event {
+                AuthorityDiagnosticEventV1::IndexEntry {
+                    kind,
+                    key_bytes,
+                    value_bytes,
+                } => (calls, kind, key_bytes, value_bytes),
+                _ => (calls, u8::MAX, 0, 0),
+            });
+        });
+        let builders = Cell::new(0usize);
+        let mut ordinal = 0usize;
+        assert!(observer.has_diagnostic());
+        if observer.diagnostic_lazy(|| {
+            builders.set(builders.get() + 1);
+            AuthorityDiagnosticEventV1::IndexEntry {
+                kind: 7,
+                key_bytes: 11,
+                value_bytes: 13,
+            }
+        }) {
+            ordinal += 1;
+        }
+        assert_eq!(builders.get(), 1);
+        assert_eq!(receipt.get(), (1, 7, 11, 13));
+        assert_eq!(ordinal, 1);
+        assert_eq!(observer.failure(), None);
+    }
+
+    #[test]
+    fn nd16_legacy_diagnostic_lazy_absent_and_neutral_skip_builders_and_ordinals() {
+        use std::cell::Cell;
+        let owner = super::super::neutral_diagnostic::Owner::new().unwrap();
+        let handle = owner.handle();
+        handle.begin(1, &[0; 16]);
+        let observers = [
+            AuthorityObservationV1::disabled(),
+            AuthorityObservationV1::new(|_, _| Ok(())),
+            AuthorityObservationV1::new(|_, _| Ok(())).with_neutral(handle),
+        ];
+        assert!(observers[2].neutral_handle().is_some());
+        for observer in &observers {
+            let builders = Cell::new(0usize);
+            let mut ordinal = 0usize;
+            assert!(!observer.has_diagnostic());
+            if observer.diagnostic_lazy(|| {
+                builders.set(builders.get() + 1);
+                AuthorityDiagnosticEventV1::IndexEntry {
+                    kind: 7,
+                    key_bytes: 11,
+                    value_bytes: 13,
+                }
+            }) {
+                ordinal += 1;
+            }
+            assert_eq!(builders.get(), 0);
+            assert_eq!(ordinal, 0);
+            assert_eq!(observer.failure(), None);
+        }
+        assert_eq!(owner.report().invalid, 0);
+    }
+
     #[test]
     fn observed_append_is_raw_and_frozen_framing_is_unchanged() {
         let observation = AuthorityObservationV1::new(|_, _| Ok(()));

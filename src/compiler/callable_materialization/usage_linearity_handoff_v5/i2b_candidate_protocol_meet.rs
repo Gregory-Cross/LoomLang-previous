@@ -13,6 +13,30 @@ use super::i2b_subject_requirement::{
     PrivateSubjectRequirementDerivationV1, ProtocolCapabilityGuaranteeV1,
 };
 use super::*;
+// Explicit erased Result edges keep the native expression and conversion together.
+// The diagnostic path executes that expression once; inactive/production calls
+// retain the ordinary native expression without an invented error classifier.
+macro_rules! neutral_mapped_edge {
+    ($site:expr, $continuation:expr, $native:expr) => {{
+        #[cfg(test)]
+        {
+            neutral_diagnostic::ea_context::call_mapped_erased($site, $continuation, || $native)
+        }
+        #[cfg(not(test))]
+        {
+            $native
+        }
+    }};
+}
+#[cfg(test)]
+mod neutral_budget;
+
+#[cfg(test)]
+pub(super) fn neutral_error_info(
+    error: &I2bCandidateMeetError,
+) -> Option<neutral_diagnostic::ea_context::ErrorInfo> {
+    neutral_budget::error_info(error)
+}
 use crate::pcg::primitive::PrimitiveId;
 
 mod accounting_v2;
@@ -21,6 +45,8 @@ mod accounting_v2;
 mod c3_entrance_tests;
 mod canonical_census;
 mod i2b_prospective_topology;
+#[cfg(test)]
+pub(super) use i2b_prospective_topology::with_nd16_roomy_i1_observer;
 mod invocation_compatibility_v2;
 use accounting_v2::*;
 pub(super) use invocation_compatibility_v2::InvocationCompatibilityRule;
@@ -199,6 +225,8 @@ struct I2bCandidateMeetBudget<'a> {
     compatibility_source: Option<(&'a MonoCatModule, &'a ShadowCallableUsageAuthorityV1)>,
     limits: I2bCandidateMeetLimits,
     counters: I2bCandidateMeetReadiness,
+    #[cfg(test)]
+    neutral_window: neutral_diagnostic::Window,
 }
 
 impl<'a> I2bCandidateMeetBudget<'a> {
@@ -207,6 +235,8 @@ impl<'a> I2bCandidateMeetBudget<'a> {
             limits,
             compatibility_source: None,
             counters: I2bCandidateMeetReadiness::default(),
+            #[cfg(test)]
+            neutral_window: neutral_diagnostic::Window::default(),
         }
     }
 
@@ -235,6 +265,19 @@ impl<'a> I2bCandidateMeetBudget<'a> {
     }
 
     fn count(
+        &mut self,
+        resource: &'static str,
+        amount: usize,
+    ) -> Result<(), I2bCandidateMeetError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.count_native(resource, amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+
+    fn count_native(
         &mut self,
         resource: &'static str,
         amount: usize,
@@ -318,6 +361,15 @@ impl<'a> I2bCandidateMeetBudget<'a> {
     }
 
     fn canonical_bytes(&mut self, amount: usize) -> Result<(), I2bCandidateMeetError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.canonical_bytes_native(amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+
+    fn canonical_bytes_native(&mut self, amount: usize) -> Result<(), I2bCandidateMeetError> {
         Self::charge(
             &mut self.counters.canonical_bytes,
             amount,
@@ -2622,135 +2674,141 @@ fn validate_candidate_no_common_exactness_observed(
     }
 
     let mut session = I1Session::observed(I1Limits::default(), authority_observer);
-    let subject_payload = canonical_candidate_subject_payload_observed(
-        &stored.subject.candidate_owner,
-        &stored.subject.flow_occurrence,
-        &stored.subject.candidate_arm,
-        &contributor_ids,
-        authority_observer,
-    )?;
-    let expected_subject =
-        StableCandidateDefinitionSubjectIdentityV1::mint(&mut session, subject_payload)?;
-    if expected_subject.canonical_bytes() != stored.subject.identity.canonical_bytes() {
-        return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
-    }
-    let mut producer_inputs = Vec::with_capacity(contributor_ids.len());
-    for value in &contributor_ids {
-        let mut copied = Vec::new();
-        authority_observation::append_canonical_bytes(
-            &mut copied,
-            value.canonical_bytes(),
+    let result: Result<(), I2bCandidateMeetError> = (|| {
+        let subject_payload = canonical_candidate_subject_payload_observed(
+            &stored.subject.candidate_owner,
+            &stored.subject.flow_occurrence,
+            &stored.subject.candidate_arm,
+            &contributor_ids,
             authority_observer,
         )?;
-        producer_inputs.push(copied.into_boxed_slice());
-    }
-    let expected_producer = StableCallableRequirementProducerIdentity::mint(
-        &mut session,
-        canonical_requirement_producer_payload_observed(
-            ClosedCandidateMeetStageV1::CandidateDefinitionSubjectMeet,
-            &producer_inputs,
-            authority_observer,
-        )?,
-    )?;
-    if expected_producer.canonical_bytes() != stored.producer.canonical_bytes() {
-        return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
-    }
-
-    let fields = [
-        MeetMismatchFieldV1::EnvironmentConsumption,
-        MeetMismatchFieldV1::CaptureLifetime,
-        MeetMismatchFieldV1::LogicalParameterProfile,
-        MeetMismatchFieldV1::ResultMode,
-    ];
-    let mut expected_facts = Vec::new();
-    for field in fields {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        let mut observations = Vec::with_capacity(contributors.len());
-        for value in &contributors {
-            let mut participant = Vec::new();
+        let expected_subject =
+            StableCandidateDefinitionSubjectIdentityV1::mint(&mut session, subject_payload)?;
+        if expected_subject.canonical_bytes() != stored.subject.identity.canonical_bytes() {
+            return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
+        }
+        let mut producer_inputs = Vec::with_capacity(contributor_ids.len());
+        for value in &contributor_ids {
+            let mut copied = Vec::new();
             authority_observation::append_canonical_bytes(
-                &mut participant,
-                value.identity.canonical_bytes(),
+                &mut copied,
+                value.canonical_bytes(),
                 authority_observer,
             )?;
-            observations.push(MeetMismatchObservationV1 {
-                rule: budget.rule(),
-                compatibility: if field == MeetMismatchFieldV1::LogicalParameterProfile {
-                    budget.subject_projection(value, authority_observer)?
-                } else {
-                    None
-                },
-                participant: participant.into_boxed_slice(),
-                observed_value: independent_subject_observed_value_with_observation(
-                    value,
-                    field,
-                    authority_observer,
-                )?,
-                lifted_candidate: None,
-            });
+            producer_inputs.push(copied.into_boxed_slice());
         }
-        if mismatch_exists(&observations, field, authority_observer)? {
-            expected_facts.push(independently_mint_mismatch_fact_observed(
-                MeetMismatchStageV1::CandidateDefinitionMeet,
-                field,
-                observations,
-                &mut session,
-                budget,
+        let expected_producer = StableCallableRequirementProducerIdentity::mint(
+            &mut session,
+            canonical_requirement_producer_payload_observed(
+                ClosedCandidateMeetStageV1::CandidateDefinitionSubjectMeet,
+                &producer_inputs,
                 authority_observer,
-            )?);
+            )?,
+        )?;
+        if expected_producer.canonical_bytes() != stored.producer.canonical_bytes() {
+            return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
         }
-    }
-    authority_observer.charge(AuthorityWorkV1::Ordering, expected_facts.len())?;
-    expected_facts.sort_by(|left, right| left.field.cmp(&right.field));
-    if expected_facts.is_empty()
-        || !structural_equal_selected(
-            budget.rule(),
-            stored.mismatch_facts.as_ref(),
-            expected_facts.as_slice(),
-            authority_observer,
-            "C V2 candidate facts",
-            || {
-                Ok((
-                    canonical_census::meet_mismatch_facts_structural_equality_bound(
-                        &stored.mismatch_facts,
-                    )?,
-                    canonical_census::meet_mismatch_facts_structural_equality_bound(
-                        &expected_facts,
-                    )?,
-                ))
-            },
-        )?
-    {
-        return Err(I2bCandidateMeetError::MismatchFactReconstructionMismatch);
-    }
 
-    let payload = canonical_candidate_no_common_payload_observed(
-        &stored.subject,
-        &stored.use_declaration,
-        &stored.semantic_protocol,
-        &stored.producer,
-        &contributor_ids,
-        &origin_declarations,
-        &expected_facts,
-        authority_observer,
-    )?;
-    let expected_identity = StableCandidateNoCommonProtocolIdentityV1::mint(&mut session, payload)?;
-    if !bytes_equal_selected(
-        budget.rule(),
-        stored.canonical_bytes.as_ref(),
-        expected_identity.canonical_bytes(),
-        authority_observer,
-        "C V2 candidate rejection canonical exactness",
-    )? || !bytes_equal_selected(
-        budget.rule(),
-        stored.identity.canonical_bytes(),
-        expected_identity.canonical_bytes(),
-        authority_observer,
-        "C V2 candidate rejection identity exactness",
-    )? {
-        return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
-    }
-    Ok(())
+        let fields = [
+            MeetMismatchFieldV1::EnvironmentConsumption,
+            MeetMismatchFieldV1::CaptureLifetime,
+            MeetMismatchFieldV1::LogicalParameterProfile,
+            MeetMismatchFieldV1::ResultMode,
+        ];
+        let mut expected_facts = Vec::new();
+        for field in fields {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            let mut observations = Vec::with_capacity(contributors.len());
+            for value in &contributors {
+                let mut participant = Vec::new();
+                authority_observation::append_canonical_bytes(
+                    &mut participant,
+                    value.identity.canonical_bytes(),
+                    authority_observer,
+                )?;
+                observations.push(MeetMismatchObservationV1 {
+                    rule: budget.rule(),
+                    compatibility: if field == MeetMismatchFieldV1::LogicalParameterProfile {
+                        budget.subject_projection(value, authority_observer)?
+                    } else {
+                        None
+                    },
+                    participant: participant.into_boxed_slice(),
+                    observed_value: independent_subject_observed_value_with_observation(
+                        value,
+                        field,
+                        authority_observer,
+                    )?,
+                    lifted_candidate: None,
+                });
+            }
+            if mismatch_exists(&observations, field, authority_observer)? {
+                expected_facts.push(independently_mint_mismatch_fact_observed(
+                    MeetMismatchStageV1::CandidateDefinitionMeet,
+                    field,
+                    observations,
+                    &mut session,
+                    budget,
+                    authority_observer,
+                )?);
+            }
+        }
+        authority_observer.charge(AuthorityWorkV1::Ordering, expected_facts.len())?;
+        expected_facts.sort_by(|left, right| left.field.cmp(&right.field));
+        if expected_facts.is_empty()
+            || !structural_equal_selected(
+                budget.rule(),
+                stored.mismatch_facts.as_ref(),
+                expected_facts.as_slice(),
+                authority_observer,
+                "C V2 candidate facts",
+                || {
+                    Ok((
+                        canonical_census::meet_mismatch_facts_structural_equality_bound(
+                            &stored.mismatch_facts,
+                        )?,
+                        canonical_census::meet_mismatch_facts_structural_equality_bound(
+                            &expected_facts,
+                        )?,
+                    ))
+                },
+            )?
+        {
+            return Err(I2bCandidateMeetError::MismatchFactReconstructionMismatch);
+        }
+
+        let payload = canonical_candidate_no_common_payload_observed(
+            &stored.subject,
+            &stored.use_declaration,
+            &stored.semantic_protocol,
+            &stored.producer,
+            &contributor_ids,
+            &origin_declarations,
+            &expected_facts,
+            authority_observer,
+        )?;
+        let expected_identity =
+            StableCandidateNoCommonProtocolIdentityV1::mint(&mut session, payload)?;
+        if !bytes_equal_selected(
+            budget.rule(),
+            stored.canonical_bytes.as_ref(),
+            expected_identity.canonical_bytes(),
+            authority_observer,
+            "C V2 candidate rejection canonical exactness",
+        )? || !bytes_equal_selected(
+            budget.rule(),
+            stored.identity.canonical_bytes(),
+            expected_identity.canonical_bytes(),
+            authority_observer,
+            "C V2 candidate rejection identity exactness",
+        )? {
+            return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
+        }
+        Ok(())
+    })();
+    #[cfg(test)]
+    neutral_budget::nested_i1_return(&mut session, &result, 0x7403);
+    result
 }
 
 fn validate_dense_candidate_outcomes(
@@ -2843,108 +2901,57 @@ fn validate_closed_use_no_common_exactness_observed(
     }
 
     let mut session = I1Session::observed(I1Limits::default(), authority_observer);
-    let any_candidate_failure = candidates.iter().any(|value| {
-        matches!(
-            value.outcome,
-            CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(_)
-        )
-    });
-    let mut expected_facts = Vec::new();
-    if any_candidate_failure {
-        let mut grouped = BTreeMap::<MeetMismatchFieldV1, Vec<MeetMismatchObservationV1>>::new();
-        for candidate in candidates {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            if let CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(no_common) =
-                &candidate.outcome
-            {
-                for fact in no_common.mismatch_facts.iter() {
-                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-                    for observation in fact.observations.iter() {
+    let result: Result<(), I2bCandidateMeetError> = (|| {
+        let any_candidate_failure = candidates.iter().any(|value| {
+            matches!(
+                value.outcome,
+                CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(_)
+            )
+        });
+        let mut expected_facts = Vec::new();
+        if any_candidate_failure {
+            let mut grouped =
+                BTreeMap::<MeetMismatchFieldV1, Vec<MeetMismatchObservationV1>>::new();
+            for candidate in candidates {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                if let CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(no_common) =
+                    &candidate.outcome
+                {
+                    for fact in no_common.mismatch_facts.iter() {
                         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-                        let lifted_outcome = authority_observer
-                            .copy_source_canonical_bytes(candidate.outcome.canonical_bytes())?
-                            .into_boxed_slice();
-                        grouped
-                            .entry(fact.field)
-                            .or_default()
-                            .push(MeetMismatchObservationV1 {
-                                rule: observation.rule,
-                                compatibility: observation
-                                    .compatibility
-                                    .as_ref()
-                                    .map(|value| {
-                                        authority_observer
-                                            .clone_retained_canonical(value, value.len())
-                                    })
-                                    .transpose()?,
-                                participant: observation.participant.clone(),
-                                observed_value: observation.observed_value.clone(),
-                                lifted_candidate: Some((
-                                    candidate.ordinal,
-                                    candidate.arm.clone(),
-                                    lifted_outcome,
-                                )),
-                            });
+                        for observation in fact.observations.iter() {
+                            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                            let lifted_outcome = authority_observer
+                                .copy_source_canonical_bytes(candidate.outcome.canonical_bytes())?
+                                .into_boxed_slice();
+                            grouped.entry(fact.field).or_default().push(
+                                MeetMismatchObservationV1 {
+                                    rule: observation.rule,
+                                    compatibility: observation
+                                        .compatibility
+                                        .as_ref()
+                                        .map(|value| {
+                                            authority_observer
+                                                .clone_retained_canonical(value, value.len())
+                                        })
+                                        .transpose()?,
+                                    participant: observation.participant.clone(),
+                                    observed_value: observation.observed_value.clone(),
+                                    lifted_candidate: Some((
+                                        candidate.ordinal,
+                                        candidate.arm.clone(),
+                                        lifted_outcome,
+                                    )),
+                                },
+                            );
+                        }
                     }
                 }
             }
-        }
-        for (field, observations) in grouped {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            expected_facts.push(independently_mint_mismatch_fact_observed(
-                MeetMismatchStageV1::CandidateDefinitionMeet,
-                field,
-                observations,
-                &mut session,
-                budget,
-                authority_observer,
-            )?);
-        }
-    } else {
-        let requirements = candidates
-            .iter()
-            .map(|candidate| match &candidate.outcome {
-                CandidateDefinitionMeetOutcomeV1::Requirement(value) => Ok(value),
-                CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(_) => {
-                    Err(I2bCandidateMeetError::MalformedClosedAuthority)
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let fields = [
-            MeetMismatchFieldV1::EnvironmentConsumption,
-            MeetMismatchFieldV1::CaptureLifetime,
-            MeetMismatchFieldV1::LogicalParameterProfile,
-            MeetMismatchFieldV1::ResultMode,
-        ];
-        for field in fields {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            let mut observations = Vec::with_capacity(requirements.len());
-            for value in &requirements {
-                let mut participant = Vec::new();
-                authority_observation::append_canonical_bytes(
-                    &mut participant,
-                    value.identity.canonical_bytes(),
-                    authority_observer,
-                )?;
-                observations.push(MeetMismatchObservationV1 {
-                    rule: budget.rule(),
-                    compatibility: if field == MeetMismatchFieldV1::LogicalParameterProfile {
-                        budget.candidate_projection(value, authority_observer)?
-                    } else {
-                        None
-                    },
-                    participant: participant.into_boxed_slice(),
-                    observed_value: independent_candidate_observed_value_with_observation(
-                        value,
-                        field,
-                        authority_observer,
-                    )?,
-                    lifted_candidate: None,
-                });
-            }
-            if mismatch_exists(&observations, field, authority_observer)? {
+            for (field, observations) in grouped {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
                 expected_facts.push(independently_mint_mismatch_fact_observed(
-                    MeetMismatchStageV1::ProtocolCandidateMeet,
+                    MeetMismatchStageV1::CandidateDefinitionMeet,
                     field,
                     observations,
                     &mut session,
@@ -2952,56 +2959,113 @@ fn validate_closed_use_no_common_exactness_observed(
                     authority_observer,
                 )?);
             }
+        } else {
+            let requirements = candidates
+                .iter()
+                .map(|candidate| match &candidate.outcome {
+                    CandidateDefinitionMeetOutcomeV1::Requirement(value) => Ok(value),
+                    CandidateDefinitionMeetOutcomeV1::NoCommonProtocol(_) => {
+                        Err(I2bCandidateMeetError::MalformedClosedAuthority)
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let fields = [
+                MeetMismatchFieldV1::EnvironmentConsumption,
+                MeetMismatchFieldV1::CaptureLifetime,
+                MeetMismatchFieldV1::LogicalParameterProfile,
+                MeetMismatchFieldV1::ResultMode,
+            ];
+            for field in fields {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                let mut observations = Vec::with_capacity(requirements.len());
+                for value in &requirements {
+                    let mut participant = Vec::new();
+                    authority_observation::append_canonical_bytes(
+                        &mut participant,
+                        value.identity.canonical_bytes(),
+                        authority_observer,
+                    )?;
+                    observations.push(MeetMismatchObservationV1 {
+                        rule: budget.rule(),
+                        compatibility: if field == MeetMismatchFieldV1::LogicalParameterProfile {
+                            budget.candidate_projection(value, authority_observer)?
+                        } else {
+                            None
+                        },
+                        participant: participant.into_boxed_slice(),
+                        observed_value: independent_candidate_observed_value_with_observation(
+                            value,
+                            field,
+                            authority_observer,
+                        )?,
+                        lifted_candidate: None,
+                    });
+                }
+                if mismatch_exists(&observations, field, authority_observer)? {
+                    expected_facts.push(independently_mint_mismatch_fact_observed(
+                        MeetMismatchStageV1::ProtocolCandidateMeet,
+                        field,
+                        observations,
+                        &mut session,
+                        budget,
+                        authority_observer,
+                    )?);
+                }
+            }
         }
-    }
-    authority_observer.charge(AuthorityWorkV1::Ordering, expected_facts.len())?;
-    expected_facts.sort_by(|left, right| left.field.cmp(&right.field));
-    if expected_facts.is_empty()
-        || !structural_equal_selected(
-            budget.rule(),
-            stored.mismatch_facts.as_ref(),
-            expected_facts.as_slice(),
+        authority_observer.charge(AuthorityWorkV1::Ordering, expected_facts.len())?;
+        expected_facts.sort_by(|left, right| left.field.cmp(&right.field));
+        if expected_facts.is_empty()
+            || !structural_equal_selected(
+                budget.rule(),
+                stored.mismatch_facts.as_ref(),
+                expected_facts.as_slice(),
+                authority_observer,
+                "C V2 closed facts",
+                || {
+                    Ok((
+                        canonical_census::meet_mismatch_facts_structural_equality_bound(
+                            &stored.mismatch_facts,
+                        )?,
+                        canonical_census::meet_mismatch_facts_structural_equality_bound(
+                            &expected_facts,
+                        )?,
+                    ))
+                },
+            )?
+        {
+            return Err(I2bCandidateMeetError::MismatchFactReconstructionMismatch);
+        }
+        let payload = canonical_closed_no_common_payload_observed(
+            use_site,
+            use_declaration,
+            semantic_protocol,
+            candidates,
+            &expected_facts,
             authority_observer,
-            "C V2 closed facts",
-            || {
-                Ok((
-                    canonical_census::meet_mismatch_facts_structural_equality_bound(
-                        &stored.mismatch_facts,
-                    )?,
-                    canonical_census::meet_mismatch_facts_structural_equality_bound(
-                        &expected_facts,
-                    )?,
-                ))
-            },
-        )?
-    {
-        return Err(I2bCandidateMeetError::MismatchFactReconstructionMismatch);
-    }
-    let payload = canonical_closed_no_common_payload_observed(
-        use_site,
-        use_declaration,
-        semantic_protocol,
-        candidates,
-        &expected_facts,
-        authority_observer,
-    )?;
-    let expected_identity = StableClosedUseNoCommonProtocolIdentityV1::mint(&mut session, payload)?;
-    if !bytes_equal_selected(
-        budget.rule(),
-        stored.canonical_bytes.as_ref(),
-        expected_identity.canonical_bytes(),
-        authority_observer,
-        "C V2 closed rejection canonical exactness",
-    )? || !bytes_equal_selected(
-        budget.rule(),
-        stored.identity.canonical_bytes(),
-        expected_identity.canonical_bytes(),
-        authority_observer,
-        "C V2 closed rejection identity exactness",
-    )? {
-        return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
-    }
-    Ok(())
+        )?;
+        let expected_identity =
+            StableClosedUseNoCommonProtocolIdentityV1::mint(&mut session, payload)?;
+        if !bytes_equal_selected(
+            budget.rule(),
+            stored.canonical_bytes.as_ref(),
+            expected_identity.canonical_bytes(),
+            authority_observer,
+            "C V2 closed rejection canonical exactness",
+        )? || !bytes_equal_selected(
+            budget.rule(),
+            stored.identity.canonical_bytes(),
+            expected_identity.canonical_bytes(),
+            authority_observer,
+            "C V2 closed rejection identity exactness",
+        )? {
+            return Err(I2bCandidateMeetError::CanonicalRecordMismatch);
+        }
+        Ok(())
+    })();
+    #[cfg(test)]
+    neutral_budget::nested_i1_return(&mut session, &result, 0x7404);
+    result
 }
 
 fn candidate_outcome(
@@ -3948,40 +4012,106 @@ fn derive_with_order_selected_observed(
     }
     let mut session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bCandidateMeetBudget::selected(limits, rule, module, shadow);
-    let mut ordinary_uses = Vec::new();
-    let mut ordinary_invocations = ordinary.invocations.iter().collect::<Vec<_>>();
-    let mut traversal_invocations = traversal.invocations.iter().collect::<Vec<_>>();
-    if order == TraversalOrder::Reverse {
-        ordinary_invocations.reverse();
-        traversal_invocations.reverse();
-    }
-    for invocation in ordinary_invocations {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        budget.count("prospective ordinary records", 1)?;
-        let site = use_site_observed(
-            invocation.owner_definition,
-            &invocation.structural_occurrence,
-            ProtocolUseKindV1::OrdinaryIndirectCall,
-            &[],
-            shadow,
-            &mut session,
-            &mut budget,
-            authority_observer,
-        )?;
-        let (outcome, payload) = match &invocation.candidates {
-            OriginAwareCandidateKnowledgeV1::Closed { .. } => {
-                if invocation.protocol_use_declaration
-                    != OrdinaryProtocolUseDeclarationV1::PendingClosedMeetDeclaration
-                {
-                    return Err(I2bCandidateMeetError::InvalidOrdinaryDeclarationDisposition);
+    #[cfg(test)]
+    budget.neutral_attach(authority_observer);
+    let result: Result<PrivateCandidateProtocolMeetDerivationV1, I2bCandidateMeetError> = (|| {
+        let mut ordinary_uses = Vec::new();
+        let mut ordinary_invocations = ordinary.invocations.iter().collect::<Vec<_>>();
+        let mut traversal_invocations = traversal.invocations.iter().collect::<Vec<_>>();
+        if order == TraversalOrder::Reverse {
+            ordinary_invocations.reverse();
+            traversal_invocations.reverse();
+        }
+        for invocation in ordinary_invocations {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            budget.count("prospective ordinary records", 1)?;
+            let site = use_site_observed(
+                invocation.owner_definition,
+                &invocation.structural_occurrence,
+                ProtocolUseKindV1::OrdinaryIndirectCall,
+                &[],
+                shadow,
+                &mut session,
+                &mut budget,
+                authority_observer,
+            )?;
+            let (outcome, payload) = match &invocation.candidates {
+                OriginAwareCandidateKnowledgeV1::Closed { .. } => {
+                    if invocation.protocol_use_declaration
+                        != OrdinaryProtocolUseDeclarationV1::PendingClosedMeetDeclaration
+                    {
+                        return Err(I2bCandidateMeetError::InvalidOrdinaryDeclarationDisposition);
+                    }
+                    closed_use_observed(
+                        site.clone(),
+                        invocation.local_protocol,
+                        &invocation.semantic_protocol,
+                        &invocation.candidates,
+                        encoded_invocation_observed(
+                            2,
+                            invocation.identity.canonical_bytes(),
+                            authority_observer,
+                        )?,
+                        shadow,
+                        subjects,
+                        &mut session,
+                        &mut budget,
+                        authority_observer,
+                    )?
                 }
-                closed_use_observed(
+                OriginAwareCandidateKnowledgeV1::Open => {
+                    if invocation.protocol_use_declaration
+                        != OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
+                    {
+                        return Err(I2bCandidateMeetError::InvalidOrdinaryDeclarationDisposition);
+                    }
+                    open_use_observed(
+                        site.clone(),
+                        invocation.local_protocol,
+                        &invocation.semantic_protocol,
+                        shadow,
+                        &mut session,
+                        &mut budget,
+                        authority_observer,
+                    )?
+                }
+            };
+            budget.canonical_bytes(
+                StableProspectiveOrdinaryProtocolUseIdentityV1::DOMAIN.len() + payload.len(),
+            )?;
+            let identity = StableProspectiveOrdinaryProtocolUseIdentityV1::mint(
+                &mut session,
+                payload.into_vec(),
+            )?;
+            ordinary_uses.push(ProspectiveOrdinaryProtocolUseV1 {
+                site,
+                outcome,
+                identity,
+            });
+        }
+        let mut traversal_uses = Vec::new();
+        for invocation in traversal_invocations {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            budget.count("prospective traversal records", 1)?;
+            let kind = ProtocolUseKindV1::traversal(invocation.primitive)?;
+            let site = use_site_observed(
+                invocation.owner_definition,
+                &invocation.structural_occurrence,
+                kind,
+                &invocation.callback_component_path,
+                shadow,
+                &mut session,
+                &mut budget,
+                authority_observer,
+            )?;
+            let (outcome, mut payload) = match &invocation.candidates {
+                OriginAwareCandidateKnowledgeV1::Closed { .. } => closed_use_observed(
                     site.clone(),
                     invocation.local_protocol,
                     &invocation.semantic_protocol,
                     &invocation.candidates,
                     encoded_invocation_observed(
-                        2,
+                        1,
                         invocation.identity.canonical_bytes(),
                         authority_observer,
                     )?,
@@ -3990,15 +4120,8 @@ fn derive_with_order_selected_observed(
                     &mut session,
                     &mut budget,
                     authority_observer,
-                )?
-            }
-            OriginAwareCandidateKnowledgeV1::Open => {
-                if invocation.protocol_use_declaration
-                    != OrdinaryProtocolUseDeclarationV1::OpenAdmissionRequired
-                {
-                    return Err(I2bCandidateMeetError::InvalidOrdinaryDeclarationDisposition);
-                }
-                open_use_observed(
+                )?,
+                OriginAwareCandidateKnowledgeV1::Open => open_use_observed(
                     site.clone(),
                     invocation.local_protocol,
                     &invocation.semantic_protocol,
@@ -4006,151 +4129,111 @@ fn derive_with_order_selected_observed(
                     &mut session,
                     &mut budget,
                     authority_observer,
-                )?
-            }
-        };
-        budget.canonical_bytes(
-            StableProspectiveOrdinaryProtocolUseIdentityV1::DOMAIN.len() + payload.len(),
-        )?;
-        let identity =
-            StableProspectiveOrdinaryProtocolUseIdentityV1::mint(&mut session, payload.into_vec())?;
-        ordinary_uses.push(ProspectiveOrdinaryProtocolUseV1 {
-            site,
-            outcome,
-            identity,
-        });
-    }
-    let mut traversal_uses = Vec::new();
-    for invocation in traversal_invocations {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        budget.count("prospective traversal records", 1)?;
-        let kind = ProtocolUseKindV1::traversal(invocation.primitive)?;
-        let site = use_site_observed(
-            invocation.owner_definition,
-            &invocation.structural_occurrence,
-            kind,
-            &invocation.callback_component_path,
-            shadow,
-            &mut session,
-            &mut budget,
-            authority_observer,
-        )?;
-        let (outcome, mut payload) = match &invocation.candidates {
-            OriginAwareCandidateKnowledgeV1::Closed { .. } => closed_use_observed(
-                site.clone(),
-                invocation.local_protocol,
-                &invocation.semantic_protocol,
-                &invocation.candidates,
-                encoded_invocation_observed(
-                    1,
-                    invocation.identity.canonical_bytes(),
-                    authority_observer,
                 )?,
-                shadow,
-                subjects,
+            };
+            let mut tagged = vec![kind.tag()];
+            authority_observation::emit_canonical_bytes(&mut tagged, &payload, authority_observer)?;
+            payload = tagged.into_boxed_slice();
+            budget.canonical_bytes(
+                StableProspectiveTraversalProtocolUseIdentityV1::DOMAIN.len() + payload.len(),
+            )?;
+            let identity = StableProspectiveTraversalProtocolUseIdentityV1::mint(
                 &mut session,
-                &mut budget,
+                payload.into_vec(),
+            )?;
+            traversal_uses.push(ProspectiveTraversalProtocolUseV1 {
+                site,
+                primitive: invocation.primitive,
+                outcome,
+                identity,
+            });
+        }
+        authority_observer.charge(AuthorityWorkV1::Ordering, ordinary_uses.len())?;
+        ordinary_uses.sort_by(|left, right| left.identity.cmp(&right.identity));
+        authority_observer.charge(AuthorityWorkV1::Ordering, traversal_uses.len())?;
+        traversal_uses.sort_by(|left, right| left.identity.cmp(&right.identity));
+        let mut root_payload = Vec::new();
+        if rule == InvocationCompatibilityRule::V2 {
+            emit_compatibility_version(&mut root_payload, authority_observer)?;
+        }
+        write_bytes_observed(
+            &mut root_payload,
+            subjects.root.canonical_bytes(),
+            authority_observer,
+        )?;
+        write_len_observed(&mut root_payload, ordinary_uses.len(), authority_observer)?;
+        for value in &ordinary_uses {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            write_bytes_observed(
+                &mut root_payload,
+                value.identity.canonical_bytes(),
                 authority_observer,
-            )?,
-            OriginAwareCandidateKnowledgeV1::Open => open_use_observed(
-                site.clone(),
-                invocation.local_protocol,
-                &invocation.semantic_protocol,
-                shadow,
-                &mut session,
-                &mut budget,
+            )?;
+        }
+        write_len_observed(&mut root_payload, traversal_uses.len(), authority_observer)?;
+        for value in &traversal_uses {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            write_bytes_observed(
+                &mut root_payload,
+                value.identity.canonical_bytes(),
                 authority_observer,
-            )?,
-        };
-        let mut tagged = vec![kind.tag()];
-        authority_observation::emit_canonical_bytes(&mut tagged, &payload, authority_observer)?;
-        payload = tagged.into_boxed_slice();
+            )?;
+        }
         budget.canonical_bytes(
-            StableProspectiveTraversalProtocolUseIdentityV1::DOMAIN.len() + payload.len(),
+            CandidateProtocolMeetRootV1::domain(mode).len() + root_payload.len(),
         )?;
-        let identity = StableProspectiveTraversalProtocolUseIdentityV1::mint(
-            &mut session,
-            payload.into_vec(),
-        )?;
-        traversal_uses.push(ProspectiveTraversalProtocolUseV1 {
-            site,
-            primitive: invocation.primitive,
-            outcome,
-            identity,
-        });
-    }
-    authority_observer.charge(AuthorityWorkV1::Ordering, ordinary_uses.len())?;
-    ordinary_uses.sort_by(|left, right| left.identity.cmp(&right.identity));
-    authority_observer.charge(AuthorityWorkV1::Ordering, traversal_uses.len())?;
-    traversal_uses.sort_by(|left, right| left.identity.cmp(&right.identity));
-    let mut root_payload = Vec::new();
-    if rule == InvocationCompatibilityRule::V2 {
-        emit_compatibility_version(&mut root_payload, authority_observer)?;
-    }
-    write_bytes_observed(
-        &mut root_payload,
-        subjects.root.canonical_bytes(),
-        authority_observer,
-    )?;
-    write_len_observed(&mut root_payload, ordinary_uses.len(), authority_observer)?;
-    for value in &ordinary_uses {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        write_bytes_observed(
-            &mut root_payload,
-            value.identity.canonical_bytes(),
-            authority_observer,
-        )?;
-    }
-    write_len_observed(&mut root_payload, traversal_uses.len(), authority_observer)?;
-    for value in &traversal_uses {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        write_bytes_observed(
-            &mut root_payload,
-            value.identity.canonical_bytes(),
-            authority_observer,
-        )?;
-    }
-    budget.canonical_bytes(CandidateProtocolMeetRootV1::domain(mode).len() + root_payload.len())?;
-    let root = CandidateProtocolMeetRootV1::mint_selected(&mut session, root_payload, mode)?;
-    let mut result = PrivateCandidateProtocolMeetDerivationV1 {
-        rule,
-        ordinary: ordinary_uses.into_boxed_slice(),
-        traversal: traversal_uses.into_boxed_slice(),
-        subject_requirement_root: if mode == EntryDerivationModeV1::EntryV1 {
-            authority_observer
-                .clone_source_canonical(&subjects.root, subjects.root.canonical_bytes().len())?
-        } else {
-            subjects.root.clone()
-        },
-        root,
-        readiness: I2bCandidateMeetReadiness::default(),
-    };
-    charge_reconstruction_work_observed(&result, &mut budget, authority_observer)?;
-    result.readiness = budget.counters;
-    // V4 is consulted only after every native I2B-C byte has sealed.
-    if consult_v4 {
-        i2b_candidate_origin::compare_v4_projection_observed(
-            module
-                .callable_topology
-                .as_ref()
-                .ok_or(I2bCandidateMeetError::V4ProjectionMismatch)?,
-            shadow,
-            &traversal.invocations,
-            authority_observer,
-        )
-        .map_err(|_| I2bCandidateMeetError::V4ProjectionMismatch)?;
-        i2b_candidate_origin::compare_ordinary_v4_projection_observed(
-            module
-                .callable_topology
-                .as_ref()
-                .ok_or(I2bCandidateMeetError::V4ProjectionMismatch)?,
-            shadow,
-            &ordinary.invocations,
-            authority_observer,
-        )
-        .map_err(|_| I2bCandidateMeetError::V4ProjectionMismatch)?;
-    }
-    Ok(result)
+        let root = CandidateProtocolMeetRootV1::mint_selected(&mut session, root_payload, mode)?;
+        let mut result = PrivateCandidateProtocolMeetDerivationV1 {
+            rule,
+            ordinary: ordinary_uses.into_boxed_slice(),
+            traversal: traversal_uses.into_boxed_slice(),
+            subject_requirement_root: if mode == EntryDerivationModeV1::EntryV1 {
+                authority_observer
+                    .clone_source_canonical(&subjects.root, subjects.root.canonical_bytes().len())?
+            } else {
+                subjects.root.clone()
+            },
+            root,
+            readiness: I2bCandidateMeetReadiness::default(),
+        };
+        charge_reconstruction_work_observed(&result, &mut budget, authority_observer)?;
+        result.readiness = budget.counters;
+        // V4 is consulted only after every native I2B-C byte has sealed.
+        if consult_v4 {
+            neutral_mapped_edge!(
+                0x5411,
+                0x6411,
+                i2b_candidate_origin::compare_v4_projection_observed(
+                    module
+                        .callable_topology
+                        .as_ref()
+                        .ok_or(I2bCandidateMeetError::V4ProjectionMismatch)?,
+                    shadow,
+                    &traversal.invocations,
+                    authority_observer,
+                )
+                .map_err(|_| I2bCandidateMeetError::V4ProjectionMismatch)
+            )?;
+            neutral_mapped_edge!(
+                0x5412,
+                0x6412,
+                i2b_candidate_origin::compare_ordinary_v4_projection_observed(
+                    module
+                        .callable_topology
+                        .as_ref()
+                        .ok_or(I2bCandidateMeetError::V4ProjectionMismatch)?,
+                    shadow,
+                    &ordinary.invocations,
+                    authority_observer,
+                )
+                .map_err(|_| I2bCandidateMeetError::V4ProjectionMismatch)
+            )?;
+        }
+        Ok(result)
+    })();
+    #[cfg(test)]
+    budget.neutral_return(Some(&mut session), &result, 411);
+    result
 }
 
 pub(super) fn derive_candidate_protocol_meets(
@@ -4296,44 +4379,68 @@ pub(super) fn independently_reconstruct_candidate_protocol_meets_selected_observ
         return Err(I2bCandidateMeetError::ReconstructionMismatch);
     }
     let mut reconstruction_budget = I2bCandidateMeetBudget::new(I2bCandidateMeetLimits::default());
-    charge_reconstruction_work_observed(stored, &mut reconstruction_budget, authority_observer)?;
-    if reconstruction_budget.counters.reconstruction_work != stored.readiness.reconstruction_work {
-        return Err(I2bCandidateMeetError::ReconstructionMismatch);
-    }
-    stored
-        .root
-        .validate_for_observed(mode, authority_observer)?;
-    if !authority_observer.compare_bytes(
-        stored.subject_requirement_root.canonical_bytes(),
-        subjects.root.canonical_bytes(),
-    )? {
-        return Err(I2bCandidateMeetError::ReconstructionMismatch);
-    }
-    let mut validation_budget =
-        I2bCandidateMeetBudget::selected(I2bCandidateMeetLimits::default(), rule, module, shadow);
-    for value in stored.ordinary.iter() {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        value.site.identity.validate_observed(authority_observer)?;
-        value.identity.validate_observed(authority_observer)?;
-        validate_outcome_observed(
-            &value.outcome,
-            subjects,
-            &mut validation_budget,
+    #[cfg(test)]
+    reconstruction_budget.neutral_attach(authority_observer);
+    let result: Result<(), I2bCandidateMeetError> = (|| {
+        charge_reconstruction_work_observed(
+            stored,
+            &mut reconstruction_budget,
             authority_observer,
         )?;
-    }
-    for value in stored.traversal.iter() {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        value.site.identity.validate_observed(authority_observer)?;
-        value.identity.validate_observed(authority_observer)?;
-        validate_outcome_observed(
-            &value.outcome,
-            subjects,
-            &mut validation_budget,
-            authority_observer,
-        )?;
-    }
-    Ok(())
+        if reconstruction_budget.counters.reconstruction_work
+            != stored.readiness.reconstruction_work
+        {
+            return Err(I2bCandidateMeetError::ReconstructionMismatch);
+        }
+        stored
+            .root
+            .validate_for_observed(mode, authority_observer)?;
+        if !authority_observer.compare_bytes(
+            stored.subject_requirement_root.canonical_bytes(),
+            subjects.root.canonical_bytes(),
+        )? {
+            return Err(I2bCandidateMeetError::ReconstructionMismatch);
+        }
+        let mut validation_budget = I2bCandidateMeetBudget::selected(
+            I2bCandidateMeetLimits::default(),
+            rule,
+            module,
+            shadow,
+        );
+        #[cfg(test)]
+        validation_budget.neutral_attach(authority_observer);
+        let result: Result<(), I2bCandidateMeetError> = (|| {
+            for value in stored.ordinary.iter() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                value.site.identity.validate_observed(authority_observer)?;
+                value.identity.validate_observed(authority_observer)?;
+                validate_outcome_observed(
+                    &value.outcome,
+                    subjects,
+                    &mut validation_budget,
+                    authority_observer,
+                )?;
+            }
+            for value in stored.traversal.iter() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                value.site.identity.validate_observed(authority_observer)?;
+                value.identity.validate_observed(authority_observer)?;
+                validate_outcome_observed(
+                    &value.outcome,
+                    subjects,
+                    &mut validation_budget,
+                    authority_observer,
+                )?;
+            }
+            Ok(())
+        })();
+        #[cfg(test)]
+        validation_budget.neutral_return(None, &result, 413);
+        result
+    })();
+    #[cfg(test)]
+    reconstruction_budget.neutral_return(None, &result, 412);
+    result
 }
 
 /// Reconstructs and validates the native candidate/protocol meet authority
@@ -4422,44 +4529,68 @@ pub(super) fn independently_reconstruct_native_candidate_protocol_meets_selected
         return Err(I2bCandidateMeetError::ReconstructionMismatch);
     }
     let mut reconstruction_budget = I2bCandidateMeetBudget::new(I2bCandidateMeetLimits::default());
-    charge_reconstruction_work_observed(stored, &mut reconstruction_budget, authority_observer)?;
-    if reconstruction_budget.counters.reconstruction_work != stored.readiness.reconstruction_work {
-        return Err(I2bCandidateMeetError::ReconstructionMismatch);
-    }
-    stored
-        .root
-        .validate_for_observed(mode, authority_observer)?;
-    if !authority_observer.compare_bytes(
-        stored.subject_requirement_root.canonical_bytes(),
-        subjects.root.canonical_bytes(),
-    )? {
-        return Err(I2bCandidateMeetError::ReconstructionMismatch);
-    }
-    let mut validation_budget =
-        I2bCandidateMeetBudget::selected(I2bCandidateMeetLimits::default(), rule, module, shadow);
-    for value in stored.ordinary.iter() {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        value.site.identity.validate_observed(authority_observer)?;
-        value.identity.validate_observed(authority_observer)?;
-        validate_outcome_observed(
-            &value.outcome,
-            subjects,
-            &mut validation_budget,
+    #[cfg(test)]
+    reconstruction_budget.neutral_attach(authority_observer);
+    let result: Result<(), I2bCandidateMeetError> = (|| {
+        charge_reconstruction_work_observed(
+            stored,
+            &mut reconstruction_budget,
             authority_observer,
         )?;
-    }
-    for value in stored.traversal.iter() {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        value.site.identity.validate_observed(authority_observer)?;
-        value.identity.validate_observed(authority_observer)?;
-        validate_outcome_observed(
-            &value.outcome,
-            subjects,
-            &mut validation_budget,
-            authority_observer,
-        )?;
-    }
-    Ok(())
+        if reconstruction_budget.counters.reconstruction_work
+            != stored.readiness.reconstruction_work
+        {
+            return Err(I2bCandidateMeetError::ReconstructionMismatch);
+        }
+        stored
+            .root
+            .validate_for_observed(mode, authority_observer)?;
+        if !authority_observer.compare_bytes(
+            stored.subject_requirement_root.canonical_bytes(),
+            subjects.root.canonical_bytes(),
+        )? {
+            return Err(I2bCandidateMeetError::ReconstructionMismatch);
+        }
+        let mut validation_budget = I2bCandidateMeetBudget::selected(
+            I2bCandidateMeetLimits::default(),
+            rule,
+            module,
+            shadow,
+        );
+        #[cfg(test)]
+        validation_budget.neutral_attach(authority_observer);
+        let result: Result<(), I2bCandidateMeetError> = (|| {
+            for value in stored.ordinary.iter() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                value.site.identity.validate_observed(authority_observer)?;
+                value.identity.validate_observed(authority_observer)?;
+                validate_outcome_observed(
+                    &value.outcome,
+                    subjects,
+                    &mut validation_budget,
+                    authority_observer,
+                )?;
+            }
+            for value in stored.traversal.iter() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                value.site.identity.validate_observed(authority_observer)?;
+                value.identity.validate_observed(authority_observer)?;
+                validate_outcome_observed(
+                    &value.outcome,
+                    subjects,
+                    &mut validation_budget,
+                    authority_observer,
+                )?;
+            }
+            Ok(())
+        })();
+        #[cfg(test)]
+        validation_budget.neutral_return(None, &result, 415);
+        result
+    })();
+    #[cfg(test)]
+    reconstruction_budget.neutral_return(None, &result, 414);
+    result
 }
 
 fn validate_outcome(

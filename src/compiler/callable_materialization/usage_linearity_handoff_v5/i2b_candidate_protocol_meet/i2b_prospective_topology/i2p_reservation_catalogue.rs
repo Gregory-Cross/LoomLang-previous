@@ -2197,6 +2197,15 @@ pub(super) fn read_unchecked(
 ) -> Result<Catalogue, Error> {
     let population = measured_population(acquired, observer)?;
     let retained_scratch_bytes = scan_storage_bound(acquired, population)?;
+    #[cfg(test)]
+    if let Some(h) = observer.neutral_handle() {
+        h.scratch(
+            2,
+            allowance.scratch_bytes as u64,
+            retained_scratch_bytes as u64,
+            retained_scratch_bytes <= allowance.scratch_bytes,
+        );
+    }
     if retained_scratch_bytes > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
@@ -2226,6 +2235,15 @@ pub(super) fn check(
         reverse_bytes,
         comparison_storage_bound(population)?,
     ])?;
+    #[cfg(test)]
+    if let Some(h) = observer.neutral_handle() {
+        h.scratch(
+            3,
+            allowance.scratch_bytes as u64,
+            overlap as u64,
+            overlap <= allowance.scratch_bytes,
+        );
+    }
     if overlap > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
@@ -2312,7 +2330,17 @@ impl Catalogue {
             .len()
             .checked_mul(size_of::<ProtocolUseInput<'_>>())
             .ok_or_else(arithmetic)?;
-        if add(self.retained_scratch_bytes, view_bytes)? > allowance.scratch_bytes {
+        let view_overlap = add(self.retained_scratch_bytes, view_bytes)?;
+        #[cfg(test)]
+        if let Some(h) = observer.neutral_handle() {
+            h.scratch(
+                4,
+                allowance.scratch_bytes as u64,
+                view_overlap as u64,
+                view_overlap <= allowance.scratch_bytes,
+            );
+        }
+        if view_overlap > allowance.scratch_bytes {
             return Err(Error::ScratchAllowance);
         }
         operation(observer, add(self.uses.len(), 1)?)?;
@@ -2336,6 +2364,15 @@ impl Catalogue {
             add(self.retained_scratch_bytes, view_bytes)?,
             evaluator_scratch,
         )?;
+        #[cfg(test)]
+        if let Some(h) = observer.neutral_handle() {
+            h.scratch(
+                5,
+                allowance.scratch_bytes as u64,
+                combined as u64,
+                combined <= allowance.scratch_bytes,
+            );
+        }
         if combined > allowance.scratch_bytes {
             return Err(Error::ScratchAllowance);
         }

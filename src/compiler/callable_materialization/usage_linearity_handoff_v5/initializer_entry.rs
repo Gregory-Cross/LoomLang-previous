@@ -419,110 +419,134 @@ pub(super) fn validate_initializer_entries_observed(
     mode: EntryDerivationModeV1,
     observer: &AuthorityObservationV1,
 ) -> Result<(), I1Error> {
+    validate_initializer_entries_with_limits_observed(
+        module,
+        shadow,
+        mode,
+        observer,
+        I1Limits::default(),
+    )
+}
+
+// The unchanged owning native body; the public entry retains default limits.
+// Finite owning controls provide a fixed independent local allowance.
+pub(super) fn validate_initializer_entries_with_limits_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    mode: EntryDerivationModeV1,
+    observer: &AuthorityObservationV1,
+    limits: I1Limits,
+) -> Result<(), I1Error> {
     shadow.root.validate_for_observed(mode, observer)?;
     observer.charge(AuthorityWorkV1::Operation, 1)?;
     match (mode, &shadow.initializer_entries) {
         (EntryDerivationModeV1::Baseline, None) => Ok(()),
         (EntryDerivationModeV1::EntryV1, Some(stored)) => {
-            let mut session = I1Session::observed(I1Limits::default(), observer);
-            let (g, declarations) = derive_initializer_declarations_observed(
-                module,
-                &shadow.semantic,
-                &shadow.owners,
-                &mut session,
-                TraversalOrder::Reverse,
-                observer,
-            )?;
-            let expected = complete_initializer_entries_observed(
-                g,
-                declarations,
-                &shadow.definition_usage,
-                observer,
-            )?;
-            // Reproduce zero-slot usage from the checked whole-result relationship,
-            // not from a helper protocol or from the stored PP/RM identities.
-            for entry in expected.entries.iter() {
-                observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-                let input = shadow
-                    .semantic
-                    .objects
-                    .get(&entry.input)
-                    .ok_or(I1Error::MissingSemanticObject(entry.input))?;
-                let output = shadow
-                    .semantic
-                    .objects
-                    .get(&entry.output)
-                    .ok_or(I1Error::MissingSemanticObject(entry.output))?;
-                let mut payload = Vec::new();
-                authority_observation::emit_canonical_bytes(
-                    &mut payload,
-                    &[definition_kind_tag(DefinitionKind::GlobalInitializer)],
+            let mut session = I1Session::observed(limits, observer);
+            let result = (|| {
+                let (g, declarations) = derive_initializer_declarations_observed(
+                    module,
+                    &shadow.semantic,
+                    &shadow.owners,
+                    &mut session,
+                    TraversalOrder::Reverse,
                     observer,
                 )?;
-                authority_observation::emit_canonical_bytes(
-                    &mut payload,
-                    &entry.source_arity.to_le_bytes(),
+                let expected = complete_initializer_entries_observed(
+                    g,
+                    declarations,
+                    &shadow.definition_usage,
                     observer,
                 )?;
-                write_bytes_observed(&mut payload, entry.owner.canonical_bytes(), observer)?;
-                write_bytes_observed(&mut payload, input.canonical_bytes(), observer)?;
-                write_len_observed(&mut payload, 0, observer)?;
-                let convention =
-                    StableSourceApplicationConventionIdentity::mint(&mut session, payload)?;
-                let mut payload = Vec::new();
-                write_bytes_observed(&mut payload, convention.canonical_bytes(), observer)?;
-                write_len_observed(&mut payload, 0, observer)?;
-                let pp =
-                    StableSemanticParameterUsageProfileIdentityV1::mint(&mut session, payload)?;
-                let mode = if is_trivial_semantic_object_observed(module, entry.output, observer)? {
-                    SemanticResultUsageMode::Trivial
-                } else {
-                    SemanticResultUsageMode::Produced
-                };
-                let mut payload = Vec::new();
-                mode.encode_observed(&mut payload, observer)?;
-                write_bytes_observed(&mut payload, output.canonical_bytes(), observer)?;
-                authority_observation::emit_canonical_bytes(
-                    &mut payload,
-                    b"GENERATED_RESULT_MODE_V1",
-                    observer,
-                )?;
-                let rm = StableSemanticResultUsageModeIdentityV1::mint(&mut session, payload)?;
-                if !observer.compare_bytes(
-                    convention.canonical_bytes(),
-                    entry.application_convention.canonical_bytes(),
-                )? || !observer.compare_bytes(
-                    pp.canonical_bytes(),
-                    entry.parameter_profile.canonical_bytes(),
-                )? || !observer
-                    .compare_bytes(rm.canonical_bytes(), entry.result_mode.canonical_bytes())?
-                {
-                    return Err(I1Error::ReconstructionMismatch);
-                }
-                let mut found = false;
-                for usage in shadow.definition_usage.iter() {
+                // Reproduce zero-slot usage from the checked whole-result relationship,
+                // not from a helper protocol or from the stored PP/RM identities.
+                for entry in expected.entries.iter() {
                     observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-                    observer.charge(AuthorityWorkV1::Operation, 1)?;
-                    if usage.definition == entry.definition {
-                        if found || usage.result_mode != mode {
-                            return Err(I1Error::ReconstructionMismatch);
+                    let input = shadow
+                        .semantic
+                        .objects
+                        .get(&entry.input)
+                        .ok_or(I1Error::MissingSemanticObject(entry.input))?;
+                    let output = shadow
+                        .semantic
+                        .objects
+                        .get(&entry.output)
+                        .ok_or(I1Error::MissingSemanticObject(entry.output))?;
+                    let mut payload = Vec::new();
+                    authority_observation::emit_canonical_bytes(
+                        &mut payload,
+                        &[definition_kind_tag(DefinitionKind::GlobalInitializer)],
+                        observer,
+                    )?;
+                    authority_observation::emit_canonical_bytes(
+                        &mut payload,
+                        &entry.source_arity.to_le_bytes(),
+                        observer,
+                    )?;
+                    write_bytes_observed(&mut payload, entry.owner.canonical_bytes(), observer)?;
+                    write_bytes_observed(&mut payload, input.canonical_bytes(), observer)?;
+                    write_len_observed(&mut payload, 0, observer)?;
+                    let convention =
+                        StableSourceApplicationConventionIdentity::mint(&mut session, payload)?;
+                    let mut payload = Vec::new();
+                    write_bytes_observed(&mut payload, convention.canonical_bytes(), observer)?;
+                    write_len_observed(&mut payload, 0, observer)?;
+                    let pp =
+                        StableSemanticParameterUsageProfileIdentityV1::mint(&mut session, payload)?;
+                    let mode =
+                        if is_trivial_semantic_object_observed(module, entry.output, observer)? {
+                            SemanticResultUsageMode::Trivial
+                        } else {
+                            SemanticResultUsageMode::Produced
+                        };
+                    let mut payload = Vec::new();
+                    mode.encode_observed(&mut payload, observer)?;
+                    write_bytes_observed(&mut payload, output.canonical_bytes(), observer)?;
+                    authority_observation::emit_canonical_bytes(
+                        &mut payload,
+                        b"GENERATED_RESULT_MODE_V1",
+                        observer,
+                    )?;
+                    let rm = StableSemanticResultUsageModeIdentityV1::mint(&mut session, payload)?;
+                    if !observer.compare_bytes(
+                        convention.canonical_bytes(),
+                        entry.application_convention.canonical_bytes(),
+                    )? || !observer.compare_bytes(
+                        pp.canonical_bytes(),
+                        entry.parameter_profile.canonical_bytes(),
+                    )? || !observer
+                        .compare_bytes(rm.canonical_bytes(), entry.result_mode.canonical_bytes())?
+                    {
+                        return Err(I1Error::ReconstructionMismatch);
+                    }
+                    let mut found = false;
+                    for usage in shadow.definition_usage.iter() {
+                        observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                        observer.charge(AuthorityWorkV1::Operation, 1)?;
+                        if usage.definition == entry.definition {
+                            if found || usage.result_mode != mode {
+                                return Err(I1Error::ReconstructionMismatch);
+                            }
+                            found = true;
                         }
-                        found = true;
+                    }
+                    if !found {
+                        return Err(I1Error::ReconstructionMismatch);
                     }
                 }
-                if !found {
+                observer.precharge_structural_equality(
+                    initializer_authority_bytes(stored)?,
+                    initializer_authority_bytes(&expected)?,
+                )?;
+                observer.charge(AuthorityWorkV1::Operation, expected.entries.len())?;
+                if stored != &expected {
                     return Err(I1Error::ReconstructionMismatch);
                 }
-            }
-            observer.precharge_structural_equality(
-                initializer_authority_bytes(stored)?,
-                initializer_authority_bytes(&expected)?,
-            )?;
-            observer.charge(AuthorityWorkV1::Operation, expected.entries.len())?;
-            if stored != &expected {
-                return Err(I1Error::ReconstructionMismatch);
-            }
-            Ok(())
+                Ok(())
+            })();
+            #[cfg(test)]
+            forward_i1_owner_return(&mut session, &result, 0x7303);
+            result
         }
         _ => Err(I1Error::EntryDerivationModeMismatch),
     }

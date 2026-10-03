@@ -22,6 +22,8 @@ use cranelift_entity::{PrimaryMap, SecondaryMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod usage_linearity_handoff_v5;
+#[cfg(test)]
+pub(crate) use usage_linearity_handoff_v5::neutral_front_window;
 
 // Test-only projection; absent from normal library builds.
 #[cfg(test)]
@@ -130,24 +132,82 @@ impl StructuralPathBudget {
     }
 
     fn charge(&mut self, count: usize) -> Result<(), CallableMaterializationError> {
-        let next = self.used.checked_add(count).ok_or(
-            CallableMaterializationError::CallableStructuralPathBudgetExceeded {
-                budget: self.limit,
-            },
-        )?;
-        if next > self.limit {
-            return Err(
+        #[cfg(test)]
+        {
+            let before = [self.used as u64];
+            let key = neutral_front_window::key(self);
+            let next = self.used.checked_add(count).ok_or_else(|| {
+                let error = CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                    budget: self.limit,
+                };
+                neutral_front_window::refusal(
+                    7,
+                    key,
+                    neutral_front_window::Site::PathAddOverflow,
+                    &before,
+                    &before,
+                    neutral_front_window::cm_info(&error),
+                    None,
+                    Some(count),
+                );
+                error
+            })?;
+            if next > self.limit {
+                let error = CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                    budget: self.limit,
+                };
+                neutral_front_window::refusal(
+                    7,
+                    key,
+                    neutral_front_window::Site::PathLimit,
+                    &before,
+                    &before,
+                    neutral_front_window::cm_info(&error),
+                    None,
+                    Some(count),
+                );
+                return Err(error);
+            }
+            self.used = next;
+            neutral_front_window::event(
+                7,
+                key,
+                neutral_front_window::Site::PathCharge,
+                &before,
+                &[self.used as u64],
+            );
+            Ok(())
+        }
+        #[cfg(not(test))]
+        {
+            let next = self.used.checked_add(count).ok_or(
                 CallableMaterializationError::CallableStructuralPathBudgetExceeded {
                     budget: self.limit,
                 },
-            );
+            )?;
+            if next > self.limit {
+                return Err(
+                    CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                        budget: self.limit,
+                    },
+                );
+            }
+            self.used = next;
+            Ok(())
         }
-        self.used = next;
-        Ok(())
     }
 
     fn copy(&mut self, path: &[u16]) -> Result<Vec<u16>, CallableMaterializationError> {
-        self.materialize(path.len(), || path.to_vec())
+        #[cfg(test)]
+        {
+            neutral_front_window::cm_child(neutral_front_window::Site::PathMaterialize, || {
+                self.materialize(path.len(), || path.to_vec())
+            })
+        }
+        #[cfg(not(test))]
+        {
+            self.materialize(path.len(), || path.to_vec())
+        }
     }
 
     fn materialize<T>(
@@ -155,12 +215,34 @@ impl StructuralPathBudget {
         count: usize,
         operation: impl FnOnce() -> T,
     ) -> Result<T, CallableMaterializationError> {
-        self.charge(count)?;
-        Ok(operation())
+        #[cfg(test)]
+        {
+            neutral_front_window::cm_child(neutral_front_window::Site::PathCharge, || {
+                self.charge(count)
+            })?;
+            Ok(operation())
+        }
+        #[cfg(not(test))]
+        {
+            self.charge(count)?;
+            Ok(operation())
+        }
     }
 
     fn boxed(&mut self, path: &[u16]) -> Result<Box<[u16]>, CallableMaterializationError> {
-        Ok(self.copy(path)?.into_boxed_slice())
+        #[cfg(test)]
+        {
+            Ok(
+                neutral_front_window::cm_child(neutral_front_window::Site::PathCopy, || {
+                    self.copy(path)
+                })?
+                .into_boxed_slice(),
+            )
+        }
+        #[cfg(not(test))]
+        {
+            Ok(self.copy(path)?.into_boxed_slice())
+        }
     }
 
     fn child(
@@ -168,19 +250,54 @@ impl StructuralPathBudget {
         path: &[u16],
         ordinal: usize,
     ) -> Result<Vec<u16>, CallableMaterializationError> {
-        let ordinal = u16::try_from(ordinal)
-            .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
-        let count = path.len().checked_add(1).ok_or(
-            CallableMaterializationError::CallableStructuralPathBudgetExceeded {
-                budget: self.limit,
-            },
-        )?;
-        // Authorize the copy and append together before either allocation.
-        self.materialize(count, || {
-            let mut child = path.to_vec();
-            child.push(ordinal);
-            child
-        })
+        #[cfg(test)]
+        {
+            let ordinal = u16::try_from(ordinal).map_err(|_| {
+                let error = CallableMaterializationError::CanonicalLengthOverflow;
+                neutral_front_window::own(neutral_front_window::Site::PathOrdinal, &error);
+                error
+            })?;
+            let count = path.len().checked_add(1).ok_or_else(|| {
+                let error = CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                    budget: self.limit,
+                };
+                let actual = [self.used as u64];
+                neutral_front_window::refusal(
+                    7,
+                    neutral_front_window::key(self),
+                    neutral_front_window::Site::PathLengthOverflow,
+                    &actual,
+                    &actual,
+                    neutral_front_window::cm_info(&error),
+                    None,
+                    None,
+                );
+                error
+            })?;
+            neutral_front_window::cm_child(neutral_front_window::Site::PathMaterialize, || {
+                self.materialize(count, || {
+                    let mut child = path.to_vec();
+                    child.push(ordinal);
+                    child
+                })
+            })
+        }
+        #[cfg(not(test))]
+        {
+            let ordinal = u16::try_from(ordinal)
+                .map_err(|_| CallableMaterializationError::CanonicalLengthOverflow)?;
+            let count = path.len().checked_add(1).ok_or(
+                CallableMaterializationError::CallableStructuralPathBudgetExceeded {
+                    budget: self.limit,
+                },
+            )?;
+            // Authorize the copy and append together before either allocation.
+            self.materialize(count, || {
+                let mut child = path.to_vec();
+                child.push(ordinal);
+                child
+            })
+        }
     }
 }
 
@@ -435,8 +552,26 @@ fn build_topology_with_limits(
     capture_budget: &mut CaptureFlowBudget,
     limits: TopologyLimits,
 ) -> Result<CallableTopology, CallableMaterializationError> {
-    let mut path_budget = StructuralPathBudget::new(limits.structural_path_ordinals);
-    build_topology_with_path_budget(module, capture_budget, limits, &mut path_budget)
+    #[cfg(test)]
+    {
+        let mut path_budget = StructuralPathBudget::new(limits.structural_path_ordinals);
+        let window = neutral_front_window::Guard::open(
+            7,
+            neutral_front_window::Site::PathOwner,
+            neutral_front_window::key(&path_budget),
+            &[path_budget.used as u64],
+            &[path_budget.limit as u64],
+        );
+        let result =
+            build_topology_with_path_budget(module, capture_budget, limits, &mut path_budget);
+        window.finish(&[path_budget.used as u64]);
+        result
+    }
+    #[cfg(not(test))]
+    {
+        let mut path_budget = StructuralPathBudget::new(limits.structural_path_ordinals);
+        build_topology_with_path_budget(module, capture_budget, limits, &mut path_budget)
+    }
 }
 
 fn build_topology_with_path_budget(
@@ -469,13 +604,33 @@ fn build_topology_with_analysis_budgets(
             },
         );
     }
-    let source_transports = crate::compiler::source_entry_transport::reconstruct_local(module)
-        .map_err(|error| match error {
+    #[allow(unused_mut)]
+    let mut native = || {
+        #[allow(unused_mut)]
+        let mut native_transport =
+            || crate::compiler::source_entry_transport::reconstruct_local(module);
+        #[cfg(test)]
+        let result = neutral_front_window::transport_child(
+            neutral_front_window::Site::TransportCaller,
+            native_transport,
+        );
+        #[cfg(not(test))]
+        let result = native_transport();
+        result.map_err(|error| match error {
             crate::compiler::source_entry_transport::TransportError::Invalid(reason) => {
                 CallableMaterializationError::InvalidDeclaredSourceTransport(reason)
             }
             _ => CallableMaterializationError::InvalidDeclaredSourceTransport("resource limit"),
-        })?;
+        })
+    };
+    #[cfg(test)]
+    let source_transports = neutral_front_window::mapped_error(
+        neutral_front_window::Site::TopologyTransportCall,
+        neutral_front_window::Site::TopologyTransportReturn,
+        native,
+    )?;
+    #[cfg(not(test))]
+    let source_transports = native()?;
     let reachable = reachable_nodes(module, limits)?;
     let recursive_candidate_helpers = reachable
         .iter()
@@ -983,8 +1138,25 @@ fn collect_occurrence_paths_with_limits(
     module: &MonoCatModule,
     limits: TopologyLimits,
 ) -> Result<BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>, CallableMaterializationError> {
-    let mut path_budget = StructuralPathBudget::new(limits.structural_path_ordinals);
-    collect_occurrence_paths_with_path_budget(module, limits, &mut path_budget)
+    #[cfg(test)]
+    {
+        let mut path_budget = StructuralPathBudget::new(limits.structural_path_ordinals);
+        let window = neutral_front_window::Guard::open(
+            7,
+            neutral_front_window::Site::PathOwner,
+            neutral_front_window::key(&path_budget),
+            &[path_budget.used as u64],
+            &[path_budget.limit as u64],
+        );
+        let result = collect_occurrence_paths_with_path_budget(module, limits, &mut path_budget);
+        window.finish(&[path_budget.used as u64]);
+        result
+    }
+    #[cfg(not(test))]
+    {
+        let mut path_budget = StructuralPathBudget::new(limits.structural_path_ordinals);
+        collect_occurrence_paths_with_path_budget(module, limits, &mut path_budget)
+    }
 }
 
 fn collect_occurrence_paths_with_path_budget(
@@ -992,100 +1164,280 @@ fn collect_occurrence_paths_with_path_budget(
     limits: TopologyLimits,
     path_budget: &mut StructuralPathBudget,
 ) -> Result<BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>, CallableMaterializationError> {
-    #[derive(Debug)]
-    struct Frame {
-        node: MonoCatId,
-        path: Vec<u16>,
-        children: Vec<MonoCatId>,
-        next_child: usize,
-        entered: bool,
-    }
+    #[cfg(test)]
+    {
+        #[derive(Debug)]
+        struct Frame {
+            node: MonoCatId,
+            path: Vec<u16>,
+            children: Vec<MonoCatId>,
+            next_child: usize,
+            entered: bool,
+        }
 
-    let mut paths = BTreeMap::new();
-    let mut occurrence_count = 0usize;
-    let mut work_steps = 0usize;
-    for (definition, data) in module.definitions.iter() {
-        let mut active = BTreeSet::new();
-        let mut stack = vec![Frame {
-            node: data.root,
-            path: Vec::new(),
-            children: Vec::new(),
-            next_child: 0,
-            entered: false,
-        }];
-        while !stack.is_empty() {
-            work_steps = work_steps.checked_add(1).ok_or(
-                CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
-                    budget: limits.traversal_work_steps,
-                },
-            )?;
-            if work_steps > limits.traversal_work_steps {
-                return Err(
-                    CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
-                        budget: limits.traversal_work_steps,
-                    },
-                );
-            }
+        let mut paths = BTreeMap::new();
+        let mut occurrence_count = 0usize;
+        let mut work_steps = 0usize;
 
-            let frame = stack.last_mut().expect("nonempty checked above");
-            if !frame.entered {
-                if !active.insert(frame.node) {
-                    return Err(CallableMaterializationError::CyclicStructuralGraph {
-                        definition,
-                        node: frame.node,
-                    });
-                }
-                let value = module.graph.nodes.get(frame.node).ok_or(
-                    CallableMaterializationError::MissingNode {
-                        definition,
-                        node: frame.node,
-                    },
-                )?;
-                occurrence_count = occurrence_count.checked_add(1).ok_or(
-                    CallableMaterializationError::CallableOccurrenceBudgetExceeded {
-                        budget: limits.structural_occurrences,
-                    },
-                )?;
-                if occurrence_count > limits.structural_occurrences {
-                    return Err(
-                        CallableMaterializationError::CallableOccurrenceBudgetExceeded {
-                            budget: limits.structural_occurrences,
-                        },
-                    );
-                }
-                let retained_path = path_budget.boxed(&frame.path)?;
-                paths
-                    .entry((definition, frame.node))
-                    .or_insert_with(Vec::new)
-                    .push(retained_path);
-                value.visit_children(|child| frame.children.push(child));
-                frame.entered = true;
-                continue;
-            }
-
-            if frame.next_child < frame.children.len() {
-                let child_index = frame.next_child;
-                let child = frame.children[child_index];
-                frame.next_child += 1;
-                let path = path_budget.child(&frame.path, child_index)?;
-                stack.push(Frame {
-                    node: child,
-                    path,
+        let counters = neutral_front_window::Guard::open(
+            7,
+            neutral_front_window::Site::Occurrences,
+            neutral_front_window::key(&occurrence_count),
+            &[occurrence_count as u64, work_steps as u64],
+            &[
+                limits.structural_occurrences as u64,
+                limits.traversal_work_steps as u64,
+            ],
+        );
+        let result = (|| {
+            for (definition, data) in module.definitions.iter() {
+                let mut active = BTreeSet::new();
+                let mut stack = vec![Frame {
+                    node: data.root,
+                    path: Vec::new(),
                     children: Vec::new(),
                     next_child: 0,
                     entered: false,
-                });
-            } else {
-                let completed = stack.pop().expect("nonempty checked above");
-                active.remove(&completed.node);
+                }];
+                while !stack.is_empty() {
+                    let before = [occurrence_count as u64, work_steps as u64];
+                    work_steps = work_steps.checked_add(1).ok_or_else(|| {
+                        let error =
+                            CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                                budget: limits.traversal_work_steps,
+                            };
+                        counters.refusal(
+                            neutral_front_window::Site::WorkOverflow,
+                            &before,
+                            &before,
+                            neutral_front_window::cm_info(&error),
+                        );
+                        error
+                    })?;
+                    if work_steps > limits.traversal_work_steps {
+                        let error =
+                            CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                                budget: limits.traversal_work_steps,
+                            };
+                        counters.refusal(
+                            neutral_front_window::Site::WorkLimit,
+                            &before,
+                            &[occurrence_count as u64, work_steps as u64],
+                            neutral_front_window::cm_info(&error),
+                        );
+                        return Err(error);
+                    }
+                    counters.observe(
+                        neutral_front_window::Site::Occurrences,
+                        &before,
+                        &[occurrence_count as u64, work_steps as u64],
+                    );
+
+                    let frame = stack.last_mut().expect("nonempty checked above");
+                    if !frame.entered {
+                        if !active.insert(frame.node) {
+                            let error = CallableMaterializationError::CyclicStructuralGraph {
+                                definition,
+                                node: frame.node,
+                            };
+                            let actual = [occurrence_count as u64, work_steps as u64];
+                            counters.refusal(
+                                neutral_front_window::Site::Cyclic,
+                                &actual,
+                                &actual,
+                                neutral_front_window::cm_info(&error),
+                            );
+                            return Err(error);
+                        }
+
+                        let value = module.graph.nodes.get(frame.node).ok_or_else(|| {
+                            let error = CallableMaterializationError::MissingNode {
+                                definition,
+                                node: frame.node,
+                            };
+                            let actual = [occurrence_count as u64, work_steps as u64];
+                            counters.refusal(
+                                neutral_front_window::Site::MissingNode,
+                                &actual,
+                                &actual,
+                                neutral_front_window::cm_info(&error),
+                            );
+                            error
+                        })?;
+
+                        let before = [occurrence_count as u64, work_steps as u64];
+                        occurrence_count = occurrence_count.checked_add(1).ok_or_else(|| {
+                            let error =
+                                CallableMaterializationError::CallableOccurrenceBudgetExceeded {
+                                    budget: limits.structural_occurrences,
+                                };
+                            counters.refusal(
+                                neutral_front_window::Site::OccurrenceOverflow,
+                                &before,
+                                &before,
+                                neutral_front_window::cm_info(&error),
+                            );
+                            error
+                        })?;
+                        if occurrence_count > limits.structural_occurrences {
+                            let error =
+                                CallableMaterializationError::CallableOccurrenceBudgetExceeded {
+                                    budget: limits.structural_occurrences,
+                                };
+                            counters.refusal(
+                                neutral_front_window::Site::OccurrenceLimit,
+                                &before,
+                                &[occurrence_count as u64, work_steps as u64],
+                                neutral_front_window::cm_info(&error),
+                            );
+                            return Err(error);
+                        }
+                        counters.observe(
+                            neutral_front_window::Site::Occurrences,
+                            &before,
+                            &[occurrence_count as u64, work_steps as u64],
+                        );
+
+                        let retained_path = neutral_front_window::cm_child(
+                            neutral_front_window::Site::RetainedPath,
+                            || path_budget.boxed(&frame.path),
+                        )?;
+                        paths
+                            .entry((definition, frame.node))
+                            .or_insert_with(Vec::new)
+                            .push(retained_path);
+                        value.visit_children(|child| frame.children.push(child));
+                        frame.entered = true;
+                        continue;
+                    }
+
+                    if frame.next_child < frame.children.len() {
+                        let child_index = frame.next_child;
+                        let child = frame.children[child_index];
+                        frame.next_child += 1;
+                        let path = neutral_front_window::cm_child(
+                            neutral_front_window::Site::ChildPath,
+                            || path_budget.child(&frame.path, child_index),
+                        )?;
+                        stack.push(Frame {
+                            node: child,
+                            path,
+                            children: Vec::new(),
+                            next_child: 0,
+                            entered: false,
+                        });
+                    } else {
+                        let completed = stack.pop().expect("nonempty checked above");
+                        active.remove(&completed.node);
+                    }
+                }
+            }
+            for occurrences in paths.values_mut() {
+                occurrences.sort();
+                occurrences.dedup();
+            }
+            Ok(paths)
+        })();
+        counters.finish(&[occurrence_count as u64, work_steps as u64]);
+        result
+    }
+    #[cfg(not(test))]
+    {
+        #[derive(Debug)]
+        struct Frame {
+            node: MonoCatId,
+            path: Vec<u16>,
+            children: Vec<MonoCatId>,
+            next_child: usize,
+            entered: bool,
+        }
+
+        let mut paths = BTreeMap::new();
+        let mut occurrence_count = 0usize;
+        let mut work_steps = 0usize;
+        for (definition, data) in module.definitions.iter() {
+            let mut active = BTreeSet::new();
+            let mut stack = vec![Frame {
+                node: data.root,
+                path: Vec::new(),
+                children: Vec::new(),
+                next_child: 0,
+                entered: false,
+            }];
+            while !stack.is_empty() {
+                work_steps = work_steps.checked_add(1).ok_or(
+                    CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                        budget: limits.traversal_work_steps,
+                    },
+                )?;
+                if work_steps > limits.traversal_work_steps {
+                    return Err(
+                        CallableMaterializationError::CallableTraversalWorkBudgetExceeded {
+                            budget: limits.traversal_work_steps,
+                        },
+                    );
+                }
+
+                let frame = stack.last_mut().expect("nonempty checked above");
+                if !frame.entered {
+                    if !active.insert(frame.node) {
+                        return Err(CallableMaterializationError::CyclicStructuralGraph {
+                            definition,
+                            node: frame.node,
+                        });
+                    }
+                    let value = module.graph.nodes.get(frame.node).ok_or(
+                        CallableMaterializationError::MissingNode {
+                            definition,
+                            node: frame.node,
+                        },
+                    )?;
+                    occurrence_count = occurrence_count.checked_add(1).ok_or(
+                        CallableMaterializationError::CallableOccurrenceBudgetExceeded {
+                            budget: limits.structural_occurrences,
+                        },
+                    )?;
+                    if occurrence_count > limits.structural_occurrences {
+                        return Err(
+                            CallableMaterializationError::CallableOccurrenceBudgetExceeded {
+                                budget: limits.structural_occurrences,
+                            },
+                        );
+                    }
+                    let retained_path = path_budget.boxed(&frame.path)?;
+                    paths
+                        .entry((definition, frame.node))
+                        .or_insert_with(Vec::new)
+                        .push(retained_path);
+                    value.visit_children(|child| frame.children.push(child));
+                    frame.entered = true;
+                    continue;
+                }
+
+                if frame.next_child < frame.children.len() {
+                    let child_index = frame.next_child;
+                    let child = frame.children[child_index];
+                    frame.next_child += 1;
+                    let path = path_budget.child(&frame.path, child_index)?;
+                    stack.push(Frame {
+                        node: child,
+                        path,
+                        children: Vec::new(),
+                        next_child: 0,
+                        entered: false,
+                    });
+                } else {
+                    let completed = stack.pop().expect("nonempty checked above");
+                    active.remove(&completed.node);
+                }
             }
         }
+        for occurrences in paths.values_mut() {
+            occurrences.sort();
+            occurrences.dedup();
+        }
+        Ok(paths)
     }
-    for occurrences in paths.values_mut() {
-        occurrences.sort();
-        occurrences.dedup();
-    }
-    Ok(paths)
 }
 
 fn protocol_for_node(
@@ -6958,6 +7310,238 @@ mod tests {
             baseline.canonical_bytes()
         );
         exact
+    }
+
+    use super::neutral_front_window as nd16_front;
+
+    type Nd16CollectorPaths = BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>;
+
+    fn nd16_collect_control(
+        module: &MonoCatModule,
+        limits: TopologyLimits,
+        expected_origin: Option<nd16_front::Site>,
+    ) -> (
+        Result<Nd16CollectorPaths, CallableMaterializationError>,
+        Vec<Vec<u64>>,
+    ) {
+        nd16_front::finite_control(|| {
+            let call = nd16_front::ControlCall::begin(nd16_front::Site::PathsCaller);
+            let result = collect_occurrence_paths_with_limits(module, limits);
+            assert_eq!(result.is_err(), expected_origin.is_some());
+            match &result {
+                Ok(_) => call.success(),
+                Err(error) => call.cm_expected(expected_origin.unwrap(), error),
+            }
+            result
+        })
+    }
+
+    fn nd16_collector_rows(rows: &[Vec<u64>]) -> (&[u64], &[u64]) {
+        assert_eq!(
+            rows.len(),
+            2,
+            "one native path ledger and one collector ledger"
+        );
+        let path = rows
+            .iter()
+            .find(|row| row[2] == 7 && row[3] == nd16_front::Site::PathOwner as u64)
+            .expect("actual native path ledger");
+        let counters = rows
+            .iter()
+            .find(|row| row[2] == 7 && row[3] == nd16_front::Site::Occurrences as u64)
+            .expect("actual native collector ledger");
+        assert_eq!((path[5], path[6], path[7]), (2, 1, 1));
+        assert_eq!((counters[5], counters[6], counters[7]), (2, 2, 2));
+        assert_eq!(path[16], 0);
+        assert_eq!(&counters[16..18], &[0, 0]);
+        (path.as_slice(), counters.as_slice())
+    }
+
+    fn nd16_assert_collector_success(
+        result: Result<Nd16CollectorPaths, CallableMaterializationError>,
+        rows: &[Vec<u64>],
+        owner: DefId,
+        nodes: [MonoCatId; 3],
+    ) {
+        let [root, shared, leaf] = nodes;
+        let paths = result.unwrap();
+        assert_eq!(paths.len(), 3);
+        assert_eq!(paths.values().map(Vec::len).sum::<usize>(), 7);
+        assert_eq!(paths[&(owner, root)][0].as_ref(), &[] as &[u16]);
+        assert_eq!(paths[&(owner, root)].len(), 1);
+        assert_eq!(
+            paths[&(owner, shared)]
+                .iter()
+                .map(|p| p.as_ref())
+                .collect::<Vec<_>>(),
+            vec![&[0u16][..], &[1u16][..]]
+        );
+        assert_eq!(
+            paths[&(owner, leaf)]
+                .iter()
+                .map(|p| p.as_ref())
+                .collect::<Vec<_>>(),
+            vec![&[0u16, 0][..], &[0, 1][..], &[1, 0][..], &[1, 1][..]]
+        );
+        let (path, counters) = nd16_collector_rows(rows);
+        assert_eq!(path[51], 20);
+        assert_eq!(path[86], 20);
+        assert_eq!(&counters[51..53], &[7, 20]);
+        assert_eq!(&counters[86..88], &[7, 20]);
+        assert_eq!((path[8], path[10], counters[8], counters[10]), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn nd16_native_collector_occurrence_exact_and_one_short_retains_assignment() {
+        let (module, owner, nodes) = structural_budget_fixture();
+        let before = format!("{module:?}");
+        let exact = TopologyLimits {
+            structural_occurrences: 7,
+            traversal_work_steps: 20,
+            structural_path_ordinals: 20,
+            ..TopologyLimits::default()
+        };
+        let (result, rows) = nd16_collect_control(&module, exact, None);
+        nd16_assert_collector_success(result, &rows, owner, nodes);
+
+        let (result, rows) = nd16_collect_control(
+            &module,
+            TopologyLimits {
+                structural_occurrences: 6,
+                ..exact
+            },
+            Some(nd16_front::Site::OccurrenceLimit),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            CallableMaterializationError::CallableOccurrenceBudgetExceeded { budget: 6 }
+        );
+        let (path, counters) = nd16_collector_rows(&rows);
+        assert_eq!(path[51], 18); // Last child exists; its retained copy was not charged.
+        assert_eq!((path[8], path[10]), (0, 0));
+        assert_eq!(&counters[86..88], &[6, 20]);
+        assert_eq!(&counters[51..53], &[7, 17]);
+        assert_eq!(&counters[121..123], &[6, 17]);
+        assert_eq!(&counters[156..158], &[7, 17]);
+        assert_ne!(counters[8], 0);
+        assert_eq!((counters[10], counters[15]), (45, 6));
+        assert_eq!(counters[209], nd16_front::Site::OccurrenceLimit as u64);
+        assert_eq!(format!("{module:?}"), before);
+        assert!(module.callable_topology.is_none());
+    }
+
+    #[test]
+    fn nd16_native_collector_work_exact_and_one_short_retains_final_exit_assignment() {
+        let (module, owner, nodes) = structural_budget_fixture();
+        let before = format!("{module:?}");
+        let exact = TopologyLimits {
+            structural_occurrences: 7,
+            traversal_work_steps: 20,
+            structural_path_ordinals: 20,
+            ..TopologyLimits::default()
+        };
+        let (result, rows) = nd16_collect_control(&module, exact, None);
+        nd16_assert_collector_success(result, &rows, owner, nodes);
+
+        let (result, rows) = nd16_collect_control(
+            &module,
+            TopologyLimits {
+                traversal_work_steps: 19,
+                ..exact
+            },
+            Some(nd16_front::Site::WorkLimit),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            CallableMaterializationError::CallableTraversalWorkBudgetExceeded { budget: 19 }
+        );
+        let (path, counters) = nd16_collector_rows(&rows);
+        assert_eq!(path[51], 20);
+        assert_eq!((path[8], path[10]), (0, 0));
+        assert_eq!(&counters[86..88], &[7, 19]);
+        assert_eq!(&counters[51..53], &[7, 20]);
+        assert_eq!(&counters[121..123], &[7, 19]);
+        assert_eq!(&counters[156..158], &[7, 20]);
+        assert_ne!(counters[8], 0);
+        assert_eq!((counters[10], counters[15]), (44, 19));
+        assert_eq!(counters[209], nd16_front::Site::WorkLimit as u64);
+        assert_eq!(format!("{module:?}"), before);
+        assert!(module.callable_topology.is_none());
+    }
+
+    #[test]
+    fn nd16_native_collector_cycle_preserves_actual_work_prefix() {
+        let (mut module, owner, [root, _, _]) = structural_budget_fixture();
+        module.graph.nodes[root] = MonoCatNode::Metadata {
+            target: root,
+            key: "nd16-cycle".into(),
+            value: "control".into(),
+        };
+        let before = format!("{module:?}");
+        let limits = TopologyLimits {
+            structural_occurrences: 7,
+            traversal_work_steps: 20,
+            structural_path_ordinals: 20,
+            ..TopologyLimits::default()
+        };
+        let (result, rows) = nd16_collect_control(&module, limits, Some(nd16_front::Site::Cyclic));
+        assert_eq!(
+            result.unwrap_err(),
+            CallableMaterializationError::CyclicStructuralGraph {
+                definition: owner,
+                node: root
+            }
+        );
+        let (path, counters) = nd16_collector_rows(&rows);
+        assert_eq!(path[51], 1);
+        assert_eq!((path[8], path[10]), (0, 0));
+        assert_eq!(&counters[51..53], &[1, 3]);
+        assert_eq!(&counters[121..123], &[1, 3]);
+        assert_eq!(&counters[156..158], &[1, 3]);
+        assert_ne!(counters[8], 0);
+        assert_eq!((counters[10], counters[15]), (47, 0));
+        assert_eq!(counters[209], nd16_front::Site::Cyclic as u64);
+        assert_eq!(format!("{module:?}"), before);
+        assert!(module.callable_topology.is_none());
+    }
+
+    #[test]
+    fn nd16_native_collector_missing_child_preserves_actual_work_prefix() {
+        let (mut module, owner, [root, _, _]) = structural_budget_fixture();
+        let missing = MonoCatId::new(module.graph.nodes.len());
+        assert!(module.graph.nodes.get(missing).is_none());
+        module.graph.nodes[root] = MonoCatNode::Metadata {
+            target: missing,
+            key: "nd16-missing".into(),
+            value: "control".into(),
+        };
+        let before = format!("{module:?}");
+        let limits = TopologyLimits {
+            structural_occurrences: 7,
+            traversal_work_steps: 20,
+            structural_path_ordinals: 20,
+            ..TopologyLimits::default()
+        };
+        let (result, rows) =
+            nd16_collect_control(&module, limits, Some(nd16_front::Site::MissingNode));
+        assert_eq!(
+            result.unwrap_err(),
+            CallableMaterializationError::MissingNode {
+                definition: owner,
+                node: missing
+            }
+        );
+        let (path, counters) = nd16_collector_rows(&rows);
+        assert_eq!(path[51], 1);
+        assert_eq!((path[8], path[10]), (0, 0));
+        assert_eq!(&counters[51..53], &[1, 3]);
+        assert_eq!(&counters[121..123], &[1, 3]);
+        assert_eq!(&counters[156..158], &[1, 3]);
+        assert_ne!(counters[8], 0);
+        assert_eq!((counters[10], counters[15]), (48, 0));
+        assert_eq!(counters[209], nd16_front::Site::MissingNode as u64);
+        assert_eq!(format!("{module:?}"), before);
+        assert!(module.callable_topology.is_none());
     }
 
     #[test]

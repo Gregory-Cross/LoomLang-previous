@@ -5,6 +5,8 @@
 
 use super::{ConstructionRelationV1, StableCallableOwnerDefinitionIdentityV5};
 use crate::compiler::callable_materialization::TopologyLimits;
+#[cfg(test)]
+use crate::compiler::callable_materialization::neutral_front_window;
 use crate::compiler::source_entry_transport::{self, TransportWork};
 use crate::pcg::ids::{BoundId, DefId, MonoCatId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
@@ -634,15 +636,36 @@ pub(super) fn source_transport_projection_observed<'a>(
     // REQUIRED: strengthened checker must detect omitted selected semantics,
     // including missing complete entry/ingress rows before its empty fast path.
     {
-        let _checked = source_entry_transport::reconstruct(module, &mut |event, amount| {
-            let event = match event {
-                TransportWork::Visit => BindingWork::RecordVisit,
-                TransportWork::Operation => BindingWork::Operation,
-                TransportWork::Reserve => BindingWork::RecordReservation,
+        #[allow(unused_mut)]
+        let mut native = || {
+            #[allow(unused_mut)]
+            let mut native_transport = || {
+                source_entry_transport::reconstruct(module, &mut |event, amount| {
+                    let event = match event {
+                        TransportWork::Visit => BindingWork::RecordVisit,
+                        TransportWork::Operation => BindingWork::Operation,
+                        TransportWork::Reserve => BindingWork::RecordReservation,
+                    };
+                    m.event(event, amount).map_err(|_| ())
+                })
             };
-            m.event(event, amount).map_err(|_| ())
-        })
-        .map_err(BindingError::Transport)?;
+            #[cfg(test)]
+            let result = neutral_front_window::transport_child(
+                neutral_front_window::Site::TransportCaller,
+                native_transport,
+            );
+            #[cfg(not(test))]
+            let result = native_transport();
+            result.map_err(BindingError::Transport)
+        };
+        #[cfg(test)]
+        let _checked = neutral_front_window::mapped_error(
+            neutral_front_window::Site::ProjectionTransportCall,
+            neutral_front_window::Site::ProjectionTransportReturn,
+            native,
+        )?;
+        #[cfg(not(test))]
+        let _checked = native()?;
     }
     // Root binder metadata alone is not selection. Keep historical X bytes for
     // sources without any selected entry, after independently checking ingress.

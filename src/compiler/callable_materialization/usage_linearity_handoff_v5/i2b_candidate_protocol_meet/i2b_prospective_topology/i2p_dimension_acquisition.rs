@@ -159,6 +159,15 @@ fn summarize_measured(
     // neither repeated ports nor exponential unfolding allocate more entries.
     let width = 3 * size_of::<usize>() + size_of::<u8>() + size_of::<Frame>();
     let bytes = n.checked_mul(width).ok_or(Error::Arithmetic)?;
+    #[cfg(test)]
+    if let Some(h) = observer.neutral_handle() {
+        h.scratch(
+            1,
+            allowance.scratch_bytes as u64,
+            bytes as u64,
+            bytes <= allowance.scratch_bytes,
+        );
+    }
     if bytes > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }

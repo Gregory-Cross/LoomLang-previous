@@ -3,6 +3,8 @@
 //! historical I3-A budget is reinstated. EA-2, not this seal, builds structure.
 use super::*;
 use crate::compiler::effect_preparation::private_v5_kernel::{self as kernel, Kernel};
+#[cfg(test)]
+use neutral_native::Site;
 
 #[path = "i3b_structure.rs"]
 pub(super) mod structure;
@@ -64,10 +66,22 @@ fn v1(
     domain: &'static [u8],
     emit: impl FnOnce(&mut Owned<u8>) -> Result<()>,
 ) -> Result<records::Identity> {
-    records::identity(scope, domain, |out| {
-        out.u16(1)?;
-        emit(out)
-    })
+    #[cfg(test)]
+    {
+        neutral_native::child(Site::Identity, Site::VersionBuildIdentity, || {
+            records::identity(scope, domain, |out| {
+                neutral_native::child(Site::OwnedU16, Site::VersionU16, || out.u16(1))?;
+                neutral_native::child(Site::UnknownEmitter, Site::VersionUserEmitter, || emit(out))
+            })
+        })
+    }
+    #[cfg(not(test))]
+    {
+        records::identity(scope, domain, |out| {
+            out.u16(1)?;
+            emit(out)
+        })
+    }
 }
 
 fn bounds(scope: &Scope, kernel: &Kernel) -> Result<records::Identity> {

@@ -9,6 +9,15 @@ use super::i2b_candidate_origin::{
     PrivateOrdinaryOriginReplayV1,
 };
 use super::*;
+#[cfg(test)]
+mod neutral_budget;
+
+#[cfg(test)]
+pub(super) fn neutral_error_info(
+    error: &I2bSubjectError,
+) -> Option<neutral_diagnostic::ea_context::ErrorInfo> {
+    neutral_budget::error_info(error)
+}
 
 const MAX_SUBJECT_REQUIREMENTS: usize = 1_048_576;
 const MAX_ORIGIN_BINDINGS: usize = 1_048_576;
@@ -86,6 +95,8 @@ impl Default for I2bSubjectLimits {
 struct I2bSubjectBudget {
     limits: I2bSubjectLimits,
     counters: I2bSubjectReadiness,
+    #[cfg(test)]
+    neutral_window: neutral_diagnostic::Window,
 }
 
 impl I2bSubjectBudget {
@@ -93,6 +104,8 @@ impl I2bSubjectBudget {
         Self {
             limits,
             counters: I2bSubjectReadiness::default(),
+            #[cfg(test)]
+            neutral_window: neutral_diagnostic::Window::default(),
         }
     }
 
@@ -121,6 +134,15 @@ impl I2bSubjectBudget {
     }
 
     fn requirement(&mut self) -> Result<(), I2bSubjectError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.requirement_native();
+        #[cfg(test)]
+        self.neutral_observe(&before, 1, &result);
+        result
+    }
+
+    fn requirement_native(&mut self) -> Result<(), I2bSubjectError> {
         Self::charge(
             &mut self.counters.requirements,
             1,
@@ -131,6 +153,15 @@ impl I2bSubjectBudget {
     }
 
     fn origin_binding(&mut self) -> Result<(), I2bSubjectError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.origin_binding_native();
+        #[cfg(test)]
+        self.neutral_observe(&before, 1, &result);
+        result
+    }
+
+    fn origin_binding_native(&mut self) -> Result<(), I2bSubjectError> {
         Self::charge(
             &mut self.counters.origin_bindings,
             1,
@@ -141,6 +172,15 @@ impl I2bSubjectBudget {
     }
 
     fn projection(&mut self) -> Result<(), I2bSubjectError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.projection_native();
+        #[cfg(test)]
+        self.neutral_observe(&before, 1, &result);
+        result
+    }
+
+    fn projection_native(&mut self) -> Result<(), I2bSubjectError> {
         Self::charge(
             &mut self.counters.projections,
             1,
@@ -151,6 +191,15 @@ impl I2bSubjectBudget {
     }
 
     fn cross_field(&mut self) -> Result<(), I2bSubjectError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.cross_field_native();
+        #[cfg(test)]
+        self.neutral_observe(&before, 1, &result);
+        result
+    }
+
+    fn cross_field_native(&mut self) -> Result<(), I2bSubjectError> {
         Self::charge(
             &mut self.counters.cross_field_work,
             1,
@@ -161,6 +210,15 @@ impl I2bSubjectBudget {
     }
 
     fn canonical_bytes(&mut self, amount: usize) -> Result<(), I2bSubjectError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.canonical_bytes_native(amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+
+    fn canonical_bytes_native(&mut self, amount: usize) -> Result<(), I2bSubjectError> {
         Self::charge(
             &mut self.counters.canonical_bytes,
             amount,
@@ -342,17 +400,23 @@ fn direct_protocol_ref_observed<'a>(
         .get(&definition)
         .ok_or(I2bSubjectError::MissingProtocolReference)?;
     let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
-    let producer = producer_identity_observed(
-        &mut identity_session,
-        GeneratedCallableRuleV1::DirectDefinition,
-        authority_observer,
-    )?;
-    let mut payload = Vec::new();
-    authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
-    write_bytes_observed(&mut payload, owner.canonical_bytes(), authority_observer)?;
-    write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
-    let expected = StableCallableProtocolDeclarationIdentity::mint(&mut identity_session, payload)?;
-    references.find(expected.canonical_bytes(), authority_observer)
+    let result: Result<&'a TopologyBoundCallableProtocolRefV5, I2bSubjectError> = (|| {
+        let producer = producer_identity_observed(
+            &mut identity_session,
+            GeneratedCallableRuleV1::DirectDefinition,
+            authority_observer,
+        )?;
+        let mut payload = Vec::new();
+        authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
+        write_bytes_observed(&mut payload, owner.canonical_bytes(), authority_observer)?;
+        write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
+        let expected =
+            StableCallableProtocolDeclarationIdentity::mint(&mut identity_session, payload)?;
+        references.find(expected.canonical_bytes(), authority_observer)
+    })();
+    #[cfg(test)]
+    neutral_budget::nested_i1_return(&mut identity_session, &result, 0x7402);
+    result
 }
 
 #[cfg(test)]
@@ -1758,69 +1822,76 @@ fn derive_with_order_selected_observed(
     }
     let mut session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bSubjectBudget::new(limits);
-    let requirements = derive_requirements_selected_observed(
-        module,
-        shadow,
-        &mut session,
-        &mut budget,
-        order,
-        mode,
-        authority_observer,
-    )?;
-    let initializer_requirements = match mode {
-        EntryDerivationModeV1::Baseline => Box::new([]) as Box<[InitializerEntryRequirementV1]>,
-        EntryDerivationModeV1::EntryV1 => derive_initializer_requirements_observed(
+    #[cfg(test)]
+    budget.neutral_attach(authority_observer);
+    let result: Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> = (|| {
+        let requirements = derive_requirements_selected_observed(
+            module,
             shadow,
             &mut session,
             &mut budget,
-            authority_observer,
-        )?,
-    };
-    let origin_bindings = derive_origin_bindings_observed(
-        traversal,
-        ordinary,
-        &requirements,
-        &mut budget,
-        authority_observer,
-    )?;
-    let projections = derive_projections_observed(
-        traversal,
-        &requirements,
-        &mut session,
-        &mut budget,
-        authority_observer,
-    )?;
-    let mut payload = canonical_derivation_payload_observed(
-        &requirements,
-        &origin_bindings,
-        &projections,
-        &traversal.root,
-        &ordinary.root,
-        authority_observer,
-    )?;
-    if mode == EntryDerivationModeV1::EntryV1 {
-        append_initializer_requirements_observed(
-            &mut payload,
-            &initializer_requirements,
+            order,
+            mode,
             authority_observer,
         )?;
-    }
-    budget.canonical_bytes(SubjectRequirementRootV1::domain(mode).len() + payload.len())?;
-    let root = SubjectRequirementRootV1::mint_selected(&mut session, payload, mode)?;
-    let traversal_replay_root = authority_observer
-        .clone_retained_canonical(&traversal.root, traversal.root.canonical_bytes().len())?;
-    let ordinary_replay_root = authority_observer
-        .clone_retained_canonical(&ordinary.root, ordinary.root.canonical_bytes().len())?;
-    Ok(PrivateSubjectRequirementDerivationV1 {
-        requirements: requirements.into_boxed_slice(),
-        initializer_requirements,
-        origin_bindings: origin_bindings.into_boxed_slice(),
-        projections: projections.into_boxed_slice(),
-        traversal_replay_root,
-        ordinary_replay_root,
-        root,
-        readiness: budget.counters,
-    })
+        let initializer_requirements = match mode {
+            EntryDerivationModeV1::Baseline => Box::new([]) as Box<[InitializerEntryRequirementV1]>,
+            EntryDerivationModeV1::EntryV1 => derive_initializer_requirements_observed(
+                shadow,
+                &mut session,
+                &mut budget,
+                authority_observer,
+            )?,
+        };
+        let origin_bindings = derive_origin_bindings_observed(
+            traversal,
+            ordinary,
+            &requirements,
+            &mut budget,
+            authority_observer,
+        )?;
+        let projections = derive_projections_observed(
+            traversal,
+            &requirements,
+            &mut session,
+            &mut budget,
+            authority_observer,
+        )?;
+        let mut payload = canonical_derivation_payload_observed(
+            &requirements,
+            &origin_bindings,
+            &projections,
+            &traversal.root,
+            &ordinary.root,
+            authority_observer,
+        )?;
+        if mode == EntryDerivationModeV1::EntryV1 {
+            append_initializer_requirements_observed(
+                &mut payload,
+                &initializer_requirements,
+                authority_observer,
+            )?;
+        }
+        budget.canonical_bytes(SubjectRequirementRootV1::domain(mode).len() + payload.len())?;
+        let root = SubjectRequirementRootV1::mint_selected(&mut session, payload, mode)?;
+        let traversal_replay_root = authority_observer
+            .clone_retained_canonical(&traversal.root, traversal.root.canonical_bytes().len())?;
+        let ordinary_replay_root = authority_observer
+            .clone_retained_canonical(&ordinary.root, ordinary.root.canonical_bytes().len())?;
+        Ok(PrivateSubjectRequirementDerivationV1 {
+            requirements: requirements.into_boxed_slice(),
+            initializer_requirements,
+            origin_bindings: origin_bindings.into_boxed_slice(),
+            projections: projections.into_boxed_slice(),
+            traversal_replay_root,
+            ordinary_replay_root,
+            root,
+            readiness: budget.counters,
+        })
+    })();
+    #[cfg(test)]
+    budget.neutral_return(Some(&mut session), &result, 311);
+    result
 }
 
 pub(super) fn derive_subject_requirements(

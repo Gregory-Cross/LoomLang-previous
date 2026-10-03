@@ -7,6 +7,17 @@
 //! checked against published V4 candidate knowledge only after replay.
 
 use super::*;
+#[cfg(test)]
+mod nd16_i1_nested_tests;
+#[cfg(test)]
+mod neutral_budget;
+
+#[cfg(test)]
+pub(super) fn neutral_error_info(
+    error: &I2bOriginError,
+) -> Option<neutral_diagnostic::ea_context::ErrorInfo> {
+    neutral_budget::error_info(error)
+}
 use crate::pcg::primitive::PrimitiveId;
 use std::collections::VecDeque;
 
@@ -213,6 +224,8 @@ impl Default for I2bOriginLimits {
 struct I2bOriginBudget {
     limits: I2bOriginLimits,
     counters: I2bOriginReadiness,
+    #[cfg(test)]
+    neutral_window: neutral_diagnostic::Window,
 }
 
 impl I2bOriginBudget {
@@ -220,6 +233,8 @@ impl I2bOriginBudget {
         Self {
             limits,
             counters: I2bOriginReadiness::default(),
+            #[cfg(test)]
+            neutral_window: neutral_diagnostic::Window::default(),
         }
     }
 
@@ -239,6 +254,15 @@ impl I2bOriginBudget {
     }
 
     fn coordinate(&mut self) -> Result<(), I2bOriginError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.coordinate_native();
+        #[cfg(test)]
+        self.neutral_observe(&before, 1, &result);
+        result
+    }
+
+    fn coordinate_native(&mut self) -> Result<(), I2bOriginError> {
         Self::charge(
             &mut self.counters.coordinates,
             1,
@@ -249,6 +273,15 @@ impl I2bOriginBudget {
     }
 
     fn work(&mut self) -> Result<(), I2bOriginError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.work_native();
+        #[cfg(test)]
+        self.neutral_observe(&before, 1, &result);
+        result
+    }
+
+    fn work_native(&mut self) -> Result<(), I2bOriginError> {
         Self::charge(
             &mut self.counters.work,
             1,
@@ -259,6 +292,15 @@ impl I2bOriginBudget {
     }
 
     fn memberships(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.memberships_native(amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+
+    fn memberships_native(&mut self, amount: usize) -> Result<(), I2bOriginError> {
         Self::charge(
             &mut self.counters.memberships,
             amount,
@@ -269,6 +311,15 @@ impl I2bOriginBudget {
     }
 
     fn path_ordinals(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.path_ordinals_native(amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+
+    fn path_ordinals_native(&mut self, amount: usize) -> Result<(), I2bOriginError> {
         Self::charge(
             &mut self.counters.path_ordinals,
             amount,
@@ -279,6 +330,15 @@ impl I2bOriginBudget {
     }
 
     fn canonical_bytes(&mut self, amount: usize) -> Result<(), I2bOriginError> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.canonical_bytes_native(amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+
+    fn canonical_bytes_native(&mut self, amount: usize) -> Result<(), I2bOriginError> {
         Self::charge(
             &mut self.counters.canonical_bytes,
             amount,
@@ -559,10 +619,13 @@ fn join_origin_flows_observed(
                             destination.insert(origin.clone());
                         }
                         if destination.len() > budget.limits.origins_per_candidate {
-                            return Err(I2bOriginError::ResourceLimitExceeded {
+                            let error = I2bOriginError::ResourceLimitExceeded {
                                 resource: "origins per candidate",
                                 limit: budget.limits.origins_per_candidate,
-                            });
+                            };
+                            #[cfg(test)]
+                            budget.neutral_origins_failure(202, destination.len(), &error);
+                            return Err(error);
                         }
                     }
                     OriginKnowledgeState::Closed(joined)
@@ -1234,17 +1297,36 @@ fn replay_raw_origins_observed(
     authority_observer: &AuthorityObservationV1,
 ) -> Result<RawOriginReplays, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let source_transports =
-        crate::compiler::source_entry_transport::reconstruct(module, &mut |work, amount| {
-            use crate::compiler::source_entry_transport::TransportWork;
-            let kind = match work {
-                TransportWork::Visit => AuthorityWorkV1::RecordVisit,
-                TransportWork::Operation => AuthorityWorkV1::Operation,
-                TransportWork::Reserve => AuthorityWorkV1::RecordReservation,
-            };
-            authority_observer.charge(kind, amount).map_err(|_| ())
-        })
-        .map_err(|error| match error {
+    #[allow(unused_mut)]
+    let mut native = || {
+        #[allow(unused_mut)]
+        let mut native_transport = || {
+            crate::compiler::source_entry_transport::reconstruct(module, &mut |work, amount| {
+                use crate::compiler::source_entry_transport::TransportWork;
+                let kind = match work {
+                    TransportWork::Visit => AuthorityWorkV1::RecordVisit,
+                    TransportWork::Operation => AuthorityWorkV1::Operation,
+                    TransportWork::Reserve => AuthorityWorkV1::RecordReservation,
+                };
+                authority_observer.charge(kind, amount).map_err(|_| {
+                    #[cfg(test)]
+                    if let Some(cause) = authority_observer.neutral_cause() {
+                        neutral_diagnostic::ea_context::attach_selected_observer(
+                            cause,
+                            neutral_front_window::Site::OriginObserverReturn as u64,
+                        );
+                    }
+                })
+            })
+        };
+        #[cfg(test)]
+        let result = neutral_front_window::transport_child(
+            neutral_front_window::Site::TransportCaller,
+            native_transport,
+        );
+        #[cfg(not(test))]
+        let result = native_transport();
+        result.map_err(|error| match error {
             crate::compiler::source_entry_transport::TransportError::ObservationInterrupted => {
                 I2bOriginError::Identity(I1Error::ObservationInterrupted)
             }
@@ -1252,9 +1334,34 @@ fn replay_raw_origins_observed(
                 I2bOriginError::InvalidSourceTransport(reason)
             }
             _ => I2bOriginError::InvalidSourceTransport("transport resource limit"),
-        })?;
-    let occurrence_paths =
-        collect_occurrence_paths(module).map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+        })
+    };
+    #[cfg(test)]
+    let source_transports = neutral_front_window::mapped_error(
+        neutral_front_window::Site::OriginTransportCall,
+        neutral_front_window::Site::OriginTransportReturn,
+        native,
+    )?;
+    #[cfg(not(test))]
+    let source_transports = native()?;
+    let native = || {
+        #[cfg(test)]
+        let result =
+            neutral_front_window::cm_child(neutral_front_window::Site::PathsCaller, || {
+                collect_occurrence_paths(module)
+            });
+        #[cfg(not(test))]
+        let result = collect_occurrence_paths(module);
+        result.map_err(|_| I2bOriginError::PredecessorReplayFailure)
+    };
+    #[cfg(test)]
+    let occurrence_paths = neutral_front_window::mapped_error(
+        neutral_front_window::Site::OriginPathsCall,
+        neutral_front_window::Site::OriginPathsReturn,
+        native,
+    )?;
+    #[cfg(not(test))]
+    let occurrence_paths = native()?;
     validate_occurrence_index_observed(topology, &occurrence_paths, authority_observer)?;
     let mut invocations = BTreeMap::<(DefId, Vec<u16>), RawOriginInvocation>::new();
     let mut ordinary = BTreeMap::<(DefId, Vec<u16>), RawOrdinaryOriginInvocation>::new();
@@ -1863,10 +1970,13 @@ fn finalize_invocation_observed(
                     return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
                 }
                 if origins.len() > budget.limits.origins_per_candidate {
-                    return Err(I2bOriginError::ResourceLimitExceeded {
+                    let error = I2bOriginError::ResourceLimitExceeded {
                         resource: "origins per candidate",
                         limit: budget.limits.origins_per_candidate,
-                    });
+                    };
+                    #[cfg(test)]
+                    budget.neutral_origins_failure(203, origins.len(), &error);
+                    return Err(error);
                 }
                 let ordinal =
                     u32::try_from(ordinal).map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
@@ -2035,23 +2145,41 @@ fn direct_declaration_bytes_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Vec<u8>, I2bOriginError> {
+    direct_declaration_bytes_with_i1_limits_observed(
+        definition,
+        I1Limits::default(),
+        authority_observer,
+    )
+}
+
+fn direct_declaration_bytes_with_i1_limits_observed(
+    definition: &StableCallableOwnerDefinitionIdentityV5,
+
+    limits: I1Limits,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<u8>, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let mut session = I1Session::observed(I1Limits::default(), authority_observer);
-    let producer = producer_identity_observed(
-        &mut session,
-        GeneratedCallableRuleV1::DirectDefinition,
-        authority_observer,
-    )?;
-    let mut payload = Vec::new();
-    authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
-    write_bytes_observed(
-        &mut payload,
-        definition.canonical_bytes(),
-        authority_observer,
-    )?;
-    write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
-    let declaration = StableCallableProtocolDeclarationIdentity::mint(&mut session, payload)?;
-    Ok(authority_observer.copy_source_canonical_bytes(declaration.canonical_bytes())?)
+    let mut session = I1Session::observed(limits, authority_observer);
+    let result: Result<Vec<u8>, I2bOriginError> = (|| {
+        let producer = producer_identity_observed(
+            &mut session,
+            GeneratedCallableRuleV1::DirectDefinition,
+            authority_observer,
+        )?;
+        let mut payload = Vec::new();
+        authority_observation::emit_canonical_bytes(&mut payload, &[1], authority_observer)?;
+        write_bytes_observed(
+            &mut payload,
+            definition.canonical_bytes(),
+            authority_observer,
+        )?;
+        write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
+        let declaration = StableCallableProtocolDeclarationIdentity::mint(&mut session, payload)?;
+        Ok(authority_observer.copy_source_canonical_bytes(declaration.canonical_bytes())?)
+    })();
+    #[cfg(test)]
+    neutral_budget::nested_i1_return(&mut session, &result, 0x7401);
+    result
 }
 
 fn declarations_for_candidates(
@@ -2189,10 +2317,13 @@ fn finalize_ordinary_invocation_observed(
                     return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
                 }
                 if origins.len() > budget.limits.origins_per_candidate {
-                    return Err(I2bOriginError::ResourceLimitExceeded {
+                    let error = I2bOriginError::ResourceLimitExceeded {
                         resource: "origins per candidate",
                         limit: budget.limits.origins_per_candidate,
-                    });
+                    };
+                    #[cfg(test)]
+                    budget.neutral_origins_failure(204, origins.len(), &error);
+                    return Err(error);
                 }
                 let ordinal =
                     u32::try_from(ordinal).map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
@@ -2716,43 +2847,51 @@ fn derive_native_origin_replay_with_order_observed(
         .ok_or(I2bOriginError::MissingTopology)?;
     let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
-    let raw = replay_raw_origins_observed(
-        module,
-        topology,
-        shadow,
-        &mut identity_session,
-        &mut budget,
-        order,
-        false,
-        authority_observer,
-    )?;
-    let mut invocations = raw
-        .traversals
-        .into_iter()
-        .map(|invocation| {
-            finalize_invocation_observed(
-                invocation,
-                shadow,
-                &mut identity_session,
-                &mut budget,
-                authority_observer,
-            )
+    #[cfg(test)]
+    budget.neutral_attach(authority_observer);
+    let result: Result<PrivateCandidateOriginReplayV1, I2bOriginError> = (|| {
+        let raw = replay_raw_origins_observed(
+            module,
+            topology,
+            shadow,
+            &mut identity_session,
+            &mut budget,
+            order,
+            false,
+            authority_observer,
+        )?;
+        let mut invocations = raw
+            .traversals
+            .into_iter()
+            .map(|invocation| {
+                finalize_invocation_observed(
+                    invocation,
+                    shadow,
+                    &mut identity_session,
+                    &mut budget,
+                    authority_observer,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        authority_observer.charge(AuthorityWorkV1::Ordering, invocations.len())?;
+        invocations.sort_by(|left, right| {
+            left.identity
+                .canonical_bytes()
+                .cmp(right.identity.canonical_bytes())
+        });
+        let payload = canonical_replay_payload_observed(&invocations, authority_observer)?;
+        budget
+            .canonical_bytes(StableCandidateOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
+        let root = StableCandidateOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
+        Ok(PrivateCandidateOriginReplayV1 {
+            invocations: invocations.into_boxed_slice(),
+            root,
+            readiness: budget.counters,
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    authority_observer.charge(AuthorityWorkV1::Ordering, invocations.len())?;
-    invocations.sort_by(|left, right| {
-        left.identity
-            .canonical_bytes()
-            .cmp(right.identity.canonical_bytes())
-    });
-    let payload = canonical_replay_payload_observed(&invocations, authority_observer)?;
-    budget.canonical_bytes(StableCandidateOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
-    let root = StableCandidateOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
-    Ok(PrivateCandidateOriginReplayV1 {
-        invocations: invocations.into_boxed_slice(),
-        root,
-        readiness: budget.counters,
-    })
+    })();
+    #[cfg(test)]
+    budget.neutral_return(Some(&mut identity_session), &result, 211);
+    result
 }
 
 fn derive_origin_replay_with_order(
@@ -3032,43 +3171,51 @@ fn derive_native_ordinary_origin_replay_with_order_observed(
         .ok_or(I2bOriginError::MissingTopology)?;
     let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
-    let raw = replay_raw_origins_observed(
-        module,
-        topology,
-        shadow,
-        &mut identity_session,
-        &mut budget,
-        order,
-        true,
-        authority_observer,
-    )?;
-    let mut invocations = raw
-        .ordinary
-        .into_iter()
-        .map(|invocation| {
-            finalize_ordinary_invocation_observed(
-                invocation,
-                shadow,
-                &mut identity_session,
-                &mut budget,
-                authority_observer,
-            )
+    #[cfg(test)]
+    budget.neutral_attach(authority_observer);
+    let result: Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> = (|| {
+        let raw = replay_raw_origins_observed(
+            module,
+            topology,
+            shadow,
+            &mut identity_session,
+            &mut budget,
+            order,
+            true,
+            authority_observer,
+        )?;
+        let mut invocations = raw
+            .ordinary
+            .into_iter()
+            .map(|invocation| {
+                finalize_ordinary_invocation_observed(
+                    invocation,
+                    shadow,
+                    &mut identity_session,
+                    &mut budget,
+                    authority_observer,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        authority_observer.charge(AuthorityWorkV1::Ordering, invocations.len())?;
+        invocations.sort_by(|left, right| {
+            left.identity
+                .canonical_bytes()
+                .cmp(right.identity.canonical_bytes())
+        });
+        let payload = canonical_ordinary_replay_payload_observed(&invocations, authority_observer)?;
+        budget
+            .canonical_bytes(StableOrdinaryOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
+        let root = StableOrdinaryOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
+        Ok(PrivateOrdinaryOriginReplayV1 {
+            invocations: invocations.into_boxed_slice(),
+            root,
+            readiness: budget.counters,
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    authority_observer.charge(AuthorityWorkV1::Ordering, invocations.len())?;
-    invocations.sort_by(|left, right| {
-        left.identity
-            .canonical_bytes()
-            .cmp(right.identity.canonical_bytes())
-    });
-    let payload = canonical_ordinary_replay_payload_observed(&invocations, authority_observer)?;
-    budget.canonical_bytes(StableOrdinaryOriginReplayIdentityV1::DOMAIN.len() + payload.len())?;
-    let root = StableOrdinaryOriginReplayIdentityV1::mint(&mut identity_session, payload)?;
-    Ok(PrivateOrdinaryOriginReplayV1 {
-        invocations: invocations.into_boxed_slice(),
-        root,
-        readiness: budget.counters,
-    })
+    })();
+    #[cfg(test)]
+    budget.neutral_return(Some(&mut identity_session), &result, 212);
+    result
 }
 
 fn derive_ordinary_origin_replay_with_order(

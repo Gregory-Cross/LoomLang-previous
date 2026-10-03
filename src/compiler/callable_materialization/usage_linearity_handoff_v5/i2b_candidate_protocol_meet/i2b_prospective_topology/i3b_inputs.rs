@@ -3,6 +3,8 @@
 //! and never read restored V4 topology or use usage evidence as behavior.
 use super::*;
 use crate::compiler::effect_structure::{StructuralOperationalLimits, plan};
+#[cfg(test)]
+use neutral_native::Site;
 use std::mem::size_of;
 
 #[path = "i3b_preparation.rs"]
@@ -375,11 +377,24 @@ fn source_node<'a>(
 // Fixed record bytes are shallow metadata only; every followed canonical/path
 // buffer has its own complete operand charge. No source buffer is copied.
 fn read<T>(scope: &Scope) -> Result<()> {
-    let mut debit = [0; 7];
-    debit[READ] = size_of::<T>() as u64;
-    debit[LOOKUP] = 1;
-    debit[VISIT] = 1;
-    scope.atomic(debit, 0)
+    #[cfg(test)]
+    {
+        let mut debit = [0; 7];
+        debit[READ] = size_of::<T>() as u64;
+        debit[LOOKUP] = 1;
+        debit[VISIT] = 1;
+        neutral_native::child(Site::ScopeAtomic, Site::ReadAtomic, || {
+            scope.atomic(debit, 0)
+        })
+    }
+    #[cfg(not(test))]
+    {
+        let mut debit = [0; 7];
+        debit[READ] = size_of::<T>() as u64;
+        debit[LOOKUP] = 1;
+        debit[VISIT] = 1;
+        scope.atomic(debit, 0)
+    }
 }
 fn equal(scope: &Scope, left: &[u8], right: &[u8]) -> Result<bool> {
     Ok(scope.compare(left, right)?.is_eq())

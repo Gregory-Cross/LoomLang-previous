@@ -495,6 +495,9 @@ pub(in super::super) fn acquire_checked<'a>(
         #[cfg(test)]
         {
             options.trace.borrow_mut().computed = Some(value);
+            if let Some(h) = observer.neutral_handle() {
+                h.dimension(6, &[value as u64]);
+            }
         }
         // Sequential peaks: evaluator output dies before the reverse source
         // checker allocates. No large evaluation/catalogue product crosses F.
@@ -508,14 +511,26 @@ pub(in super::super) fn acquire_checked<'a>(
         #[cfg(test)]
         {
             options.trace.borrow_mut().checked = true;
+            if let Some(h) = observer.neutral_handle() {
+                h.dimension(7, &[1]);
+            }
         }
         let census = acquired
             .b12
             .take()
             .ok_or(Error::ExtentMismatch)?
-            .finish(observer)?;
+            .finish(observer);
+        #[cfg(test)]
+        if let Some(h) = observer.neutral_handle() {
+            h.dimension(8, &[u64::from(census.is_ok())]);
+        }
+        let census = census?;
         Ok((value, census))
     })();
+    #[cfg(test)]
+    if let Some(h) = observer.neutral_handle() {
+        h.dimension(9, &[u64::from(result.is_ok())]);
+    }
     let (value, census) = result.map_err(|e| error(e, policy.scratch_bytes))?;
     Ok(CheckedReservation {
         module,
@@ -562,7 +577,8 @@ impl<'source> CheckedReservation<'source> {
         let inputs = {
             self.trace.borrow_mut().frozen_inputs_derived = true;
             let mut inputs = inputs;
-            inputs.drop_sentinel = capacity_diagnostic::FrozenInputsDropSentinelV1::new(diagnostic);
+            inputs.drop_sentinel = capacity_diagnostic::FrozenInputsDropSentinelV1::new(diagnostic)
+                .with_neutral(observer.neutral_handle().cloned());
             inputs
         };
         #[cfg(test)]

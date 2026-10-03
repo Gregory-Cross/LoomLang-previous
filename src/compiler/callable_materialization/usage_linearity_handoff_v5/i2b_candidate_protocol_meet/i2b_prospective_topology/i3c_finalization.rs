@@ -8,6 +8,8 @@ use crate::compiler::effect_resolution::finalization_rules::{
     Ea4aBudgets, Ea4aResource as Resource, OriginClass, policy_for_origin, producer_tag,
     verifier_tag,
 };
+#[cfg(test)]
+use neutral_native::{Site, context};
 
 #[path = "i3c_behavior.rs"]
 pub(super) mod behavior;
@@ -28,45 +30,126 @@ pub(super) struct Budget {
 }
 impl Budget {
     fn new(limits: Ea4aBudgets) -> Result<Self> {
-        if limits
-            .limits
-            .iter()
-            .zip(Ea4aBudgets::default().limits)
-            .any(|(a, b)| *a > b)
+        #[cfg(test)]
         {
-            return Err(Error::Policy);
+            if limits
+                .limits
+                .iter()
+                .zip(Ea4aBudgets::default().limits)
+                .any(|(a, b)| *a > b)
+            {
+                return Err(neutral_native::error(Site::BudgetPolicy, Error::Policy));
+            }
+            Ok(Self {
+                limits,
+                counts: [[0; 14]; 2],
+                work: [0; 2],
+            })
         }
-        Ok(Self {
-            limits,
-            counts: [[0; 14]; 2],
-            work: [0; 2],
-        })
+        #[cfg(not(test))]
+        {
+            if limits
+                .limits
+                .iter()
+                .zip(Ea4aBudgets::default().limits)
+                .any(|(a, b)| *a > b)
+            {
+                return Err(Error::Policy);
+            }
+            Ok(Self {
+                limits,
+                counts: [[0; 14]; 2],
+                work: [0; 2],
+            })
+        }
     }
     fn charge(&mut self, s: &Scope, resource: Resource, amount: usize) -> Result<()> {
-        let lane = usize::from(s.lane == Lane::I);
-        let mut next = self.counts[lane];
-        let mut add = |r: Resource, n: usize| -> Result<()> {
-            let v = next[r.index()].checked_add(n).ok_or(Error::Overflow)?;
-            let limit = self.limits.limit(r);
-            if v > limit {
-                return Err(Error::FinalizationLimit { resource: r, limit });
-            }
-            next[r.index()] = v;
-            Ok(())
-        };
-        add(resource, amount)?;
-        if lane == 1
-            && resource != Resource::IndependentReconstructionWork
-            && resource != Resource::AggregateWork
+        #[cfg(test)]
         {
-            add(Resource::IndependentReconstructionWork, amount)?;
+            let before = self.diagnostic_values();
+            let lane = usize::from(s.lane == Lane::I);
+            let mut next = self.counts[lane];
+            let mut add = |r: Resource, n: usize| -> Result<()> {
+                let v = next[r.index()].checked_add(n).ok_or_else(|| {
+                    let error = Error::Overflow;
+                    neutral_native::budget_event(
+                        &before,
+                        &before,
+                        Some(Site::BudgetOverflow),
+                        Some(error),
+                        Some(n as u64),
+                    );
+                    error
+                })?;
+                let limit = self.limits.limit(r);
+                if v > limit {
+                    let error = Error::FinalizationLimit { resource: r, limit };
+                    neutral_native::budget_event(
+                        &before,
+                        &before,
+                        Some(Site::BudgetLimit),
+                        Some(error),
+                        Some(n as u64),
+                    );
+                    return Err(error);
+                }
+                next[r.index()] = v;
+                Ok(())
+            };
+            neutral_native::child(Site::BudgetAdd, Site::BudgetResourceAdd, || {
+                add(resource, amount)
+            })?;
+            if lane == 1
+                && resource != Resource::IndependentReconstructionWork
+                && resource != Resource::AggregateWork
+            {
+                neutral_native::child(Site::BudgetAdd, Site::BudgetIndependentAdd, || {
+                    add(Resource::IndependentReconstructionWork, amount)
+                })?;
+            }
+            if resource != Resource::AggregateWork {
+                neutral_native::child(Site::BudgetAdd, Site::BudgetAggregateAdd, || {
+                    add(Resource::AggregateWork, amount)
+                })?;
+            }
+            let charged = neutral_native::child(Site::ScopeCharge, Site::BudgetScopeCharge, || {
+                s.charge(VISIT, amount)
+            });
+            if let Err(error) = charged {
+                neutral_native::budget_event(&before, &self.diagnostic_values(), None, None, None);
+                return Err(error);
+            }
+            self.counts[lane] = next;
+            neutral_native::budget_event(&before, &self.diagnostic_values(), None, None, None);
+            Ok(())
         }
-        if resource != Resource::AggregateWork {
-            add(Resource::AggregateWork, amount)?;
+        #[cfg(not(test))]
+        {
+            let lane = usize::from(s.lane == Lane::I);
+            let mut next = self.counts[lane];
+            let mut add = |r: Resource, n: usize| -> Result<()> {
+                let v = next[r.index()].checked_add(n).ok_or(Error::Overflow)?;
+                let limit = self.limits.limit(r);
+                if v > limit {
+                    return Err(Error::FinalizationLimit { resource: r, limit });
+                }
+                next[r.index()] = v;
+                Ok(())
+            };
+            add(resource, amount)?;
+            if lane == 1
+                && resource != Resource::IndependentReconstructionWork
+                && resource != Resource::AggregateWork
+            {
+                add(Resource::IndependentReconstructionWork, amount)?;
+            }
+            if resource != Resource::AggregateWork {
+                add(Resource::AggregateWork, amount)?;
+            }
+            s.charge(VISIT, amount)?;
+            self.counts[lane] = next;
+            Ok(())
         }
-        s.charge(VISIT, amount)?;
-        self.counts[lane] = next;
-        Ok(())
     }
 }
 
@@ -131,40 +214,115 @@ fn unknown_record(
     occurrence: &[u8],
     protocol: &[u8],
 ) -> Result<records::Identity> {
-    budget.charge(s, Resource::MaximalUnknownObservations, 1)?;
-    v1(s, UNKNOWN, |out| {
-        out.framed(owner)?;
-        out.framed(occurrence)?;
-        out.framed(protocol)
-    })
+    #[cfg(test)]
+    {
+        neutral_native::child(Site::BudgetCharge, Site::UnknownBudgetCharge, || {
+            budget.charge(s, Resource::MaximalUnknownObservations, 1)
+        })?;
+        neutral_native::child(Site::VersionIdentity, Site::UnknownVersionIdentity, || {
+            v1(s, UNKNOWN, |out| {
+                neutral_native::child(Site::OwnedFramed, Site::UnknownOwner, || out.framed(owner))?;
+                neutral_native::child(Site::OwnedFramed, Site::UnknownOccurrence, || {
+                    out.framed(occurrence)
+                })?;
+                neutral_native::child(Site::OwnedFramed, Site::UnknownProtocol, || {
+                    out.framed(protocol)
+                })
+            })
+        })
+    }
+    #[cfg(not(test))]
+    {
+        budget.charge(s, Resource::MaximalUnknownObservations, 1)?;
+        v1(s, UNKNOWN, |out| {
+            out.framed(owner)?;
+            out.framed(occurrence)?;
+            out.framed(protocol)
+        })
+    }
 }
 fn zeros(s: &Scope, n: usize) -> Result<Owned<u8>> {
-    let mut seen = Owned::with_capacity(s, n)?;
-    for _ in 0..n {
-        seen.push(0)?;
+    #[cfg(test)]
+    {
+        let mut seen = neutral_native::child(Site::OwnedWithCapacity, Site::ZerosCapacity, || {
+            Owned::with_capacity(s, n)
+        })?;
+        for _ in 0..n {
+            neutral_native::child(Site::OwnedPush, Site::ZerosPush, || seen.push(0))?;
+        }
+        Ok(seen)
     }
-    Ok(seen)
+    #[cfg(not(test))]
+    {
+        let mut seen = Owned::with_capacity(s, n)?;
+        for _ in 0..n {
+            seen.push(0)?;
+        }
+        Ok(seen)
+    }
 }
 fn mark(s: &Scope, seen: &mut Owned<u8>, index: usize) -> Result<()> {
-    s.charge(LOOKUP, 1)?;
-    read::<u8>(s)?;
-    let slot = seen
-        .get_mut(index)
-        .ok_or(Error::Malformed("EA-4-A occurrence index"))?;
-    if *slot != 0 {
-        return Err(Error::Malformed("EA-4-A duplicate occurrence"));
+    #[cfg(test)]
+    {
+        neutral_native::child(Site::ScopeCharge, Site::MarkLookup, || s.charge(LOOKUP, 1))?;
+        neutral_native::child(Site::ReadRecord, Site::MarkRead, || read::<u8>(s))?;
+        let slot = seen.get_mut(index).ok_or_else(|| {
+            neutral_native::error(
+                Site::OccurrenceIndex,
+                Error::Malformed("EA-4-A occurrence index"),
+            )
+        })?;
+        if *slot != 0 {
+            return Err(neutral_native::error(
+                Site::DuplicateOccurrence,
+                Error::Malformed("EA-4-A duplicate occurrence"),
+            ));
+        }
+        neutral_native::child(Site::ScopeCharge, Site::MarkWrite, || s.charge(WRITE, 1))?;
+        *slot = 1;
+        Ok(())
     }
-    s.charge(WRITE, 1)?;
-    *slot = 1;
-    Ok(())
+    #[cfg(not(test))]
+    {
+        s.charge(LOOKUP, 1)?;
+        read::<u8>(s)?;
+        let slot = seen
+            .get_mut(index)
+            .ok_or(Error::Malformed("EA-4-A occurrence index"))?;
+        if *slot != 0 {
+            return Err(Error::Malformed("EA-4-A duplicate occurrence"));
+        }
+        s.charge(WRITE, 1)?;
+        *slot = 1;
+        Ok(())
+    }
 }
 fn complete(s: &Scope, seen: &[u8]) -> Result<()> {
-    s.charge(READ, seen.len())?;
-    s.charge(COMPARE, seen.len())?;
-    if seen.iter().any(|n| *n != 1) {
-        return Err(Error::Malformed("EA-4-A incomplete occurrence census"));
+    #[cfg(test)]
+    {
+        neutral_native::child(Site::ScopeCharge, Site::CompleteRead, || {
+            s.charge(READ, seen.len())
+        })?;
+        neutral_native::child(Site::ScopeCharge, Site::CompleteCompare, || {
+            s.charge(COMPARE, seen.len())
+        })?;
+        if seen.iter().any(|n| *n != 1) {
+            return Err(neutral_native::error(
+                Site::IncompleteOccurrenceCensus,
+                Error::Malformed("EA-4-A incomplete occurrence census"),
+            ));
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(test))]
+    {
+        s.charge(READ, seen.len())?;
+        s.charge(COMPARE, seen.len())?;
+        if seen.iter().any(|n| *n != 1) {
+            return Err(Error::Malformed("EA-4-A incomplete occurrence census"));
+        }
+        Ok(())
+    }
 }
 
 fn derive(s: &Scope, endpoint: &Endpoint, independent: bool, budget: &mut Budget) -> Result<Core> {
@@ -410,3 +568,96 @@ impl Endpoint {
 #[cfg(test)]
 #[path = "i3c_finalization_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+impl Budget {
+    fn diagnostic_values(&self) -> [u64; 30] {
+        let mut values = [0; 30];
+        for lane in 0..2 {
+            for resource in 0..14 {
+                values[lane * 14 + resource] = self.counts[lane][resource] as u64;
+            }
+        }
+        values[28..].copy_from_slice(&self.work);
+        values
+    }
+    fn diagnostic_limits(&self) -> [u64; 14] {
+        self.limits.limits.map(|limit| limit as u64)
+    }
+    // The marker binds only the actual successful native construction.
+    fn diagnostic_new(limits: Ea4aBudgets, ordinal: u64) -> Result<(context::BudgetMarker, Self)> {
+        let site = match ordinal {
+            1 => Site::FirstBudgetConstruction,
+            2 => Site::SecondBudgetConstruction,
+            3 => Site::TemporaryBudgetConstruction,
+            _ => {
+                context::with_route(|h| h.invalidate(neutral_native::nd::Invalid::Shape));
+                Site::BudgetConstruction
+            }
+        };
+        let budget = neutral_native::child(Site::BudgetNew, site, || Self::new(limits))?;
+        let marker = context::BudgetMarker::open(
+            site as u64,
+            ordinal,
+            &budget.diagnostic_values(),
+            &budget.diagnostic_limits(),
+        );
+        Ok((marker, budget))
+    }
+}
+
+// Native field first preserves native destruction before diagnostic retirement.
+// No Drop implementation: a temporary survives the original full statement.
+#[cfg(test)]
+#[repr(C)]
+struct BudgetTemporary {
+    native: Budget,
+    marker: context::BudgetMarker,
+}
+#[cfg(test)]
+impl BudgetTemporary {
+    fn new(limits: Ea4aBudgets, ordinal: u64) -> Result<Self> {
+        let (marker, native) = Budget::diagnostic_new(limits, ordinal)?;
+        Ok(Self { native, marker })
+    }
+    fn unknown(
+        &mut self,
+        s: &Scope,
+        owner: &[u8],
+        occurrence: &[u8],
+        protocol: &[u8],
+    ) -> Result<records::Identity> {
+        self.marker.select();
+        let result = unknown_record(s, &mut self.native, owner, occurrence, protocol);
+        self.marker
+            .final_snapshot(&self.native.diagnostic_values(), Site::BudgetFinal as u64);
+        result
+    }
+}
+#[cfg(test)]
+impl std::ops::Deref for BudgetTemporary {
+    type Target = Budget;
+    fn deref(&self) -> &Budget {
+        &self.native
+    }
+}
+#[cfg(test)]
+impl std::ops::DerefMut for BudgetTemporary {
+    fn deref_mut(&mut self) -> &mut Budget {
+        &mut self.native
+    }
+}
+#[cfg(test)]
+#[path = "i3a_neutral_native_tests.rs"]
+mod neutral_native_tests;
+
+#[cfg(test)]
+fn unknown_record_temporary(
+    s: &Scope,
+    temporary: &mut BudgetTemporary,
+    owner: &[u8],
+    occurrence: &[u8],
+    protocol: &[u8],
+) -> Result<records::Identity> {
+    temporary.unknown(s, owner, occurrence, protocol)
+}

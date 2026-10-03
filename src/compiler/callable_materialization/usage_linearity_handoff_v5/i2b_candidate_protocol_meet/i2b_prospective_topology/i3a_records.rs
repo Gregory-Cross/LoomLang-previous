@@ -2,6 +2,8 @@
 use super::graph::Partition;
 use super::view::{Bound, View};
 use super::*;
+#[cfg(test)]
+use neutral_native::Site;
 use std::cmp::Ordering;
 
 pub(super) const PROFILE: &[u8] = b"LOOM\0EFFECT_AUDIT\0OPERATIONAL_SCC_PROFILE\0V3";
@@ -22,22 +24,48 @@ pub(super) fn identity(
     domain: &'static [u8],
     emit: impl FnOnce(&mut Owned<u8>) -> Result<()>,
 ) -> Result<Identity> {
-    let mut bytes = Owned::new(scope);
-    bytes.append(domain)?;
-    emit(&mut bytes)?;
-    scope.charge(
-        READ,
-        domain
+    #[cfg(test)]
+    {
+        let mut bytes = Owned::new(scope);
+        neutral_native::child(Site::OwnedAppend, Site::IdentityDomain, || {
+            bytes.append(domain)
+        })?;
+        neutral_native::child(Site::VersionEmitter, Site::IdentityEmitter, || {
+            emit(&mut bytes)
+        })?;
+        let amount = domain
             .len()
             .checked_add(bytes.len())
-            .ok_or(Error::Overflow)?,
-    )?;
-    let digest = stable_digest(domain, &bytes);
-    Ok(Identity {
-        domain,
-        bytes,
-        digest,
-    })
+            .ok_or_else(|| neutral_native::error(Site::DigestLengthOverflow, Error::Overflow))?;
+        neutral_native::child(Site::ScopeCharge, Site::IdentityDigestCharge, || {
+            scope.charge(READ, amount)
+        })?;
+        let digest = stable_digest(domain, &bytes);
+        Ok(Identity {
+            domain,
+            bytes,
+            digest,
+        })
+    }
+    #[cfg(not(test))]
+    {
+        let mut bytes = Owned::new(scope);
+        bytes.append(domain)?;
+        emit(&mut bytes)?;
+        scope.charge(
+            READ,
+            domain
+                .len()
+                .checked_add(bytes.len())
+                .ok_or(Error::Overflow)?,
+        )?;
+        let digest = stable_digest(domain, &bytes);
+        Ok(Identity {
+            domain,
+            bytes,
+            digest,
+        })
+    }
 }
 pub(super) fn v3(
     scope: &Scope,

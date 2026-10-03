@@ -5,6 +5,11 @@
 #![allow(dead_code)]
 
 use super::*;
+#[cfg(test)]
+use crate::compiler::callable_materialization::usage_linearity_handoff_v5::neutral_diagnostic::physical as neutral_physical;
+#[cfg(test)]
+#[path = "physical_census_tests.rs"]
+mod physical_census_tests;
 use crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram;
 use crate::pcg::callable_topology::CallableTopology;
 #[cfg(test)]
@@ -15,6 +20,13 @@ use crate::structure_graph::StructureGraph;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+#[cfg(test)]
+#[path = "i2p_neutral_diagnostic.rs"]
+mod neutral_meter;
+#[cfg(test)]
+#[path = "i2p_neutral_session_tests.rs"]
+mod neutral_session_tests;
 
 #[path = "i3a_private_adapter.rs"]
 mod i3a_private_adapter;
@@ -291,6 +303,8 @@ enum I2paMeteredResourceV1 {
 
 #[derive(Debug)]
 struct I2paMeterV1 {
+    #[cfg(test)]
+    neutral: Option<crate::compiler::callable_materialization::usage_linearity_handoff_v5::neutral_diagnostic::Handle>,
     limits: I2paLimitsV1,
     counters: I2paReadinessCountersV1,
     entry_root_cost: EntryRootCostV1,
@@ -307,6 +321,10 @@ struct I2paMeterV1 {
 #[cfg(test)]
 impl Drop for I2paMeterV1 {
     fn drop(&mut self) {
+        if let Some(h) = &self.neutral {
+            h.snapshot(8, &neutral_meter::vector(self.counters));
+            h.owner_event(2, 2);
+        }
         if let Some(terminal) = &self.terminal {
             *terminal.borrow_mut() = Some(self.snapshot());
         }
@@ -318,6 +336,8 @@ impl I2paMeterV1 {
         Self {
             limits,
             counters: I2paReadinessCountersV1::default(),
+            #[cfg(test)]
+            neutral: None,
             entry_root_cost: EntryRootCostV1::default(),
             source_transport_cost: SourceTransportCostV1::default(),
             source_transport_encoding_census_cost: SourceTransportCostV1::default(),
@@ -435,6 +455,31 @@ impl I2paMeterV1 {
         resource: I2paMeteredResourceV1,
         amount: usize,
     ) -> Result<(), I2paErrorV1> {
+        #[cfg(test)]
+        let before = self
+            .neutral
+            .as_ref()
+            .map(|_| neutral_meter::vector(self.counters));
+        let result = self.charge_native(resource, amount);
+        #[cfg(test)]
+        if let (Some(handle), Some(before)) = (self.neutral.as_ref(), before) {
+            neutral_meter::tap(
+                handle,
+                neutral_meter::kind(resource),
+                amount,
+                &before,
+                self.counters,
+                &result,
+            );
+        }
+        result
+    }
+
+    fn charge_native(
+        &mut self,
+        resource: I2paMeteredResourceV1,
+        amount: usize,
+    ) -> Result<(), I2paErrorV1> {
         let (current, limit, label) = self.resource_state(resource);
         let next = current
             .checked_add(amount)
@@ -460,6 +505,27 @@ impl I2paMeterV1 {
     }
 
     fn charge_aggregate_only(&mut self, amount: usize) -> Result<(), I2paErrorV1> {
+        #[cfg(test)]
+        let before = self
+            .neutral
+            .as_ref()
+            .map(|_| neutral_meter::vector(self.counters));
+        let result = self.charge_aggregate_only_native(amount);
+        #[cfg(test)]
+        if let (Some(handle), Some(before)) = (self.neutral.as_ref(), before) {
+            neutral_meter::tap(
+                handle,
+                neutral_meter::nd::Primitive::AggregateOnly,
+                amount,
+                &before,
+                self.counters,
+                &result,
+            );
+        }
+        result
+    }
+
+    fn charge_aggregate_only_native(&mut self, amount: usize) -> Result<(), I2paErrorV1> {
         let next = self.counters.aggregate_work.checked_add(amount).ok_or(
             I2paErrorV1::ResourceCounterOverflow("I2-P-A aggregate work"),
         )?;
@@ -481,6 +547,27 @@ impl I2paMeterV1 {
     }
 
     fn observe_peak(&mut self, census: usize) -> Result<(), I2paErrorV1> {
+        #[cfg(test)]
+        let before = self
+            .neutral
+            .as_ref()
+            .map(|_| neutral_meter::vector(self.counters));
+        let result = self.observe_peak_native(census);
+        #[cfg(test)]
+        if let (Some(handle), Some(before)) = (self.neutral.as_ref(), before) {
+            neutral_meter::tap(
+                handle,
+                neutral_meter::nd::Primitive::Peak,
+                census,
+                &before,
+                self.counters,
+                &result,
+            );
+        }
+        result
+    }
+
+    fn observe_peak_native(&mut self, census: usize) -> Result<(), I2paErrorV1> {
         if census > self.limits.peak_live_authority_records {
             return Err(I2paErrorV1::ResourceLimitExceeded {
                 resource: "I2-P-A peak live authority records",
@@ -496,6 +583,17 @@ impl I2paMeterV1 {
     /// publishing that allowance as the canonical lifecycle census.
     fn authorize_peak_reservation(&self, reservation: usize) -> Result<(), I2paErrorV1> {
         #[cfg(test)]
+        if let Some(h) = &self.neutral {
+            h.dimension(
+                17,
+                &[
+                    reservation as u64,
+                    I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT as u64,
+                    u64::from(reservation <= I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT),
+                ],
+            );
+        }
+        #[cfg(test)]
         if let Some(trace) = &self.reservation_trace {
             trace.borrow_mut().authorizer_operand = Some(reservation);
         }
@@ -509,6 +607,17 @@ impl I2paMeterV1 {
     }
 
     fn authorize_b12_reservation(&self, reservation: usize) -> Result<(), I2paErrorV1> {
+        #[cfg(test)]
+        if let Some(h) = &self.neutral {
+            h.dimension(
+                18,
+                &[
+                    reservation as u64,
+                    I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT as u64,
+                    u64::from(reservation <= I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT),
+                ],
+            );
+        }
         #[cfg(test)]
         if let Some(trace) = &self.reservation_trace {
             trace.borrow_mut().b12_authorizer_operand = Some(reservation);
@@ -615,10 +724,48 @@ pub(super) fn observed_i2pa_error(
     observer: &AuthorityObservationV1,
     frozen_error: I2paErrorV1,
 ) -> I2paErrorV1 {
-    observer
-        .failure()
-        .map(i2pa_error_from_observation)
-        .unwrap_or(frozen_error)
+    match observer.failure() {
+        Some(failure) => {
+            #[cfg(test)]
+            if let Some(cause) = observer.neutral_cause() {
+                // This native branch selects the observer's matching sticky
+                // failure. Empty/same frame attachment is exact; a competing
+                // local cause stays provisional and invalidates this edge.
+                neutral_diagnostic::ea_context::attach_selected_observer(cause, 0x5511);
+            }
+            i2pa_error_from_observation(failure)
+        }
+        None => frozen_error,
+    }
+}
+
+// Finite owning-I1 controls use the real roomy P meter and AO adapter on both
+// sides. This is not an original prepare route or a replacement for its limits.
+#[cfg(test)]
+pub(in super::super::super) fn with_nd16_roomy_i1_observer<T>(
+    handle: Option<neutral_diagnostic::Handle>,
+    native: impl FnOnce(&AuthorityObservationV1) -> T,
+) -> (T, [u64; 16]) {
+    let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
+    if let Some(h) = &handle {
+        h.owner_event(2, 1);
+        meter.neutral = Some(h.clone());
+    }
+    let meter = Rc::new(RefCell::new(meter));
+    let census = Rc::new(RefCell::new(I2paFrozenObservationCensusV1::default()));
+    let observer = i2pa_authority_observer(&meter, &census);
+    let result = native(&observer);
+    assert!(
+        observer.failure().is_none(),
+        "owning control must reach the local I1 boundary"
+    );
+    let counters = meter.borrow().snapshot();
+    assert!(census.borrow().matches(counters));
+    let values = neutral_meter::vector(counters);
+    drop(observer);
+    drop(census);
+    drop(meter);
+    (result, values)
 }
 
 fn i2pa_authority_observer(
@@ -627,19 +774,64 @@ fn i2pa_authority_observer(
 ) -> AuthorityObservationV1 {
     let meter = Rc::clone(meter);
     let independent = Rc::clone(independent);
-    AuthorityObservationV1::new(move |work, amount| {
+    #[cfg(test)]
+    let neutral = meter.borrow().neutral.clone();
+    #[cfg(test)]
+    let callback_neutral = neutral.clone();
+    let observer = AuthorityObservationV1::new(move |work, amount| {
+        #[cfg(test)]
+        let request = callback_neutral.as_ref().and_then(|handle| {
+            handle.active_request(neutral_meter::work_code(work), amount as u64)
+        });
         let amount = if work == AuthorityWorkV1::Ordering {
-            sort_work(amount).map_err(neutral_observation_failure)?
+            sort_work(amount).map_err(|error| {
+                #[cfg(test)]
+                if let (Some(handle), Some(request)) = (&callback_neutral, request) {
+                    let actual = neutral_meter::vector(meter.borrow().counters);
+                    handle.normalization_failure(
+                        request,
+                        neutral_meter::error_identity(&error, amount),
+                        &actual,
+                    );
+                }
+                neutral_observation_failure(error)
+            })?
         } else {
             amount
         };
         let resource = i2pa_observation_resource(work);
+        #[cfg(test)]
+        if let (Some(handle), Some(request)) = (&callback_neutral, request) {
+            handle.request_operand(request, neutral_meter::kind(resource), amount as u64);
+        }
         meter
             .borrow_mut()
             .charge(resource, amount)
             .map_err(neutral_observation_failure)?;
-        independent.borrow_mut().charge(resource, amount)
-    })
+        let mut census = independent.borrow_mut();
+        #[cfg(test)]
+        let before = neutral_meter::census_vector(*census);
+        let result = census.charge(resource, amount);
+        #[cfg(test)]
+        let after = neutral_meter::census_vector(*census);
+        drop(census);
+        #[cfg(test)]
+        if let (Some(handle), Some(request), Err(error)) = (&callback_neutral, request, &result) {
+            handle.mirror_failure(
+                request,
+                neutral_meter::observation_error(*error, amount),
+                &before,
+                &after,
+            );
+        }
+        result
+    });
+    #[cfg(test)]
+    let observer = match neutral {
+        Some(handle) => observer.with_neutral(handle),
+        None => observer,
+    };
+    observer
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -892,6 +1084,8 @@ struct FrozenI2paSourceInputsV1 {
 
 #[derive(Debug)]
 struct PrivateI2paConstructionSessionV1 {
+    #[cfg(test)]
+    neutral: Option<neutral_meter::nd::Handle>,
     source: SemanticallyTypedMonoCatProgram,
     source_mode: PrivateI2paSourceModeV1,
     derivation_profile: dimension_acquisition::complete::SelectedProfile,
@@ -910,6 +1104,12 @@ struct PrivateI2paConstructionSessionV1 {
 }
 
 impl PrivateI2paConstructionSessionV1 {
+    #[cfg(test)]
+    fn with_neutral(mut self, handle: neutral_meter::nd::Handle) -> Self {
+        self.neutral = Some(handle);
+        self
+    }
+
     fn entry(source: SemanticallyTypedMonoCatProgram) -> Self {
         let mut session = Self::new(source);
         session.derivation_profile = dimension_acquisition::complete::SelectedProfile::entry();
@@ -925,6 +1125,8 @@ impl PrivateI2paConstructionSessionV1 {
             injected_failure: None,
             #[cfg(test)]
             diagnostic: None,
+            #[cfg(test)]
+            neutral: None,
             #[cfg(test)]
             terminal: None,
             #[cfg(test)]
@@ -950,6 +1152,7 @@ impl PrivateI2paConstructionSessionV1 {
             limits,
             injected_failure,
             diagnostic: None,
+            neutral: None,
             terminal: None,
             acquisition: None,
             reservation: None,
@@ -1189,40 +1392,66 @@ fn reconstruct_transport_for_x(
     meter: &mut I2paMeterV1,
 ) -> Result<Option<Box<[u8]>>, I2paErrorV1> {
     precharge_source_transport_phase(module, eligible, phase, meter)?;
-    let shadow = &eligible.core.predecessor.shadow;
-    let mut observation_failure = None;
-    let result = source_transport::source_transport_projection_observed(
-        module,
-        &shadow.owners,
-        &shadow.relations.constructions,
-        &mut |work, amount| {
-            source_transport_charge(meter, work, amount).map_err(|error| {
-                if observation_failure.is_none() {
-                    observation_failure = Some(error);
-                }
-            })
-        },
-    );
+    #[allow(unused_mut)]
+    let mut native = || {
+        let shadow = &eligible.core.predecessor.shadow;
+        let mut observation_failure = None;
+        #[allow(unused_mut)]
+        let mut project = || {
+            source_transport::source_transport_projection_observed(
+                module,
+                &shadow.owners,
+                &shadow.relations.constructions,
+                &mut |work, amount| {
+                    source_transport_charge(meter, work, amount).map_err(|error| {
+                        if observation_failure.is_none() {
+                            observation_failure = Some(error);
+                        }
+                    })
+                },
+            )
+        };
+        #[cfg(test)]
+        let result = neutral_front_window::mapped_error(
+            neutral_front_window::Site::PProjectionChild,
+            neutral_front_window::Site::PProjectionChildReturn,
+            project,
+        );
+        #[cfg(not(test))]
+        let result = project();
+        #[cfg(test)]
+        match &result {
+            Ok(Some(bytes)) => eprintln!(
+                "EI80_P_TRANSPORT phase={phase:?} result=Present bytes={}",
+                bytes.len(),
+            ),
+            Ok(None) => eprintln!("EI80_P_TRANSPORT phase={phase:?} result=Absent"),
+            Err(error) => {
+                eprintln!("EI80_P_TRANSPORT phase={phase:?} result=Rejected binding={error:?}")
+            }
+        }
+        if let Some(error) = observation_failure {
+            return Err(error);
+        }
+        result.map_err(|error| match error {
+            source_transport::BindingError::Overflow => {
+                I2paErrorV1::ResourceCounterOverflow("EI80 source transport projection")
+            }
+            _ => I2paErrorV1::ExactWitnessMismatch,
+        })
+    };
     #[cfg(test)]
-    match &result {
-        Ok(Some(bytes)) => eprintln!(
-            "EI80_P_TRANSPORT phase={phase:?} result=Present bytes={}",
-            bytes.len(),
-        ),
-        Ok(None) => eprintln!("EI80_P_TRANSPORT phase={phase:?} result=Absent"),
-        Err(error) => {
-            eprintln!("EI80_P_TRANSPORT phase={phase:?} result=Rejected binding={error:?}")
-        }
+    {
+        neutral_front_window::mapped_error(
+            neutral_front_window::Site::PProjectionCall,
+            neutral_front_window::Site::PProjectionReturn,
+            native,
+        )
     }
-    if let Some(error) = observation_failure {
-        return Err(error);
+    #[cfg(not(test))]
+    {
+        native()
     }
-    result.map_err(|error| match error {
-        source_transport::BindingError::Overflow => {
-            I2paErrorV1::ResourceCounterOverflow("EI80 source transport projection")
-        }
-        _ => I2paErrorV1::ExactWitnessMismatch,
-    })
 }
 
 fn compare_transport_for_x(
@@ -1263,6 +1492,13 @@ fn derive_exact_source_witness(
     session: &mut I1Session,
     meter: &mut I2paMeterV1,
 ) -> Result<ExactCallableTopologyV5SourceWitnessV1, I2paErrorV1> {
+    #[cfg(test)]
+    let source_transport = neutral_front_window::mapped_error(
+        neutral_front_window::Site::PExactTransportCall,
+        neutral_front_window::Site::PExactTransportReturn,
+        || reconstruct_transport_for_x(module, source, SourceTransportPeakPhaseV1::Exact, meter),
+    )?;
+    #[cfg(not(test))]
     let source_transport =
         reconstruct_transport_for_x(module, source, SourceTransportPeakPhaseV1::Exact, meter)?;
     let generated_forms = generated_forms::project(module, meter)?;
@@ -1341,6 +1577,10 @@ fn project_owners(
     core: &PrivateCallableTopologyV5AssemblyCore,
     meter: &mut I2paMeterV1,
 ) -> Result<Box<[StableCallableOwnerDefinitionIdentityV5]>, I2paErrorV1> {
+    #[cfg(test)]
+    if let Some(h) = &meter.neutral {
+        h.producer(4);
+    }
     meter.charge(
         I2paMeteredResourceV1::Owners,
         core.predecessor.shadow.owners.len(),
@@ -1363,6 +1603,10 @@ fn project_occurrences(
     reverse: bool,
     meter: &mut I2paMeterV1,
 ) -> Result<Box<[BehaviorCallOccurrenceV1]>, I2paErrorV1> {
+    #[cfg(test)]
+    if let Some(h) = &meter.neutral {
+        h.producer(136);
+    }
     meter.charge(I2paMeteredResourceV1::Occurrences, core.occurrences.len())?;
     meter.charge(
         I2paMeteredResourceV1::PathComponents,
@@ -1441,6 +1685,10 @@ fn project_relations(
     reverse: bool,
     meter: &mut I2paMeterV1,
 ) -> Result<BehaviorRelationsV1, I2paErrorV1> {
+    #[cfg(test)]
+    if let Some(h) = &meter.neutral {
+        h.producer(48);
+    }
     meter.charge(
         I2paMeteredResourceV1::ConcreteRelations,
         core.direct_edges
@@ -1528,6 +1776,10 @@ fn project_iterations(
     reverse: bool,
     meter: &mut I2paMeterV1,
 ) -> Result<Box<[BehaviorIterationV1]>, I2paErrorV1> {
+    #[cfg(test)]
+    if let Some(h) = &meter.neutral {
+        h.producer(192);
+    }
     meter.charge(I2paMeteredResourceV1::Iterations, core.iterations.len())?;
     meter.charge(
         I2paMeteredResourceV1::PathComponents,
@@ -1567,6 +1819,10 @@ fn project_scc_records(
     reverse: bool,
     meter: &mut I2paMeterV1,
 ) -> Result<Box<[BehaviorSccRecordProjectionV1]>, I2paErrorV1> {
+    #[cfg(test)]
+    if let Some(h) = &meter.neutral {
+        h.producer(768);
+    }
     let reference_count = core
         .scc_authority
         .records
@@ -2294,6 +2550,10 @@ fn authoritative_index_entries(
     witness: &CallableBehaviorTopologyWitnessV1,
     meter: &mut I2paMeterV1,
 ) -> Result<Box<[I2paDerivedIndexEntryV1]>, I2paErrorV1> {
+    #[cfg(test)]
+    if let Some(h) = &meter.neutral {
+        h.producer(1024);
+    }
     let scc_member_count = checked_sum(
         "I2-P-A index lookup work",
         witness
@@ -2513,13 +2773,35 @@ fn index_payload_size(entries: &[I2paDerivedIndexEntryV1]) -> Result<usize, I2pa
             entries
                 .iter()
                 .map(|entry| {
+                    #[cfg(test)]
+                    neutral_diagnostic::ea_context::with_route(|handle| {
+                        handle.physical(
+                            neutral_physical::Role::OwnedByteBox,
+                            neutral_physical::Sample::byte_box(
+                                &entry.key,
+                                neutral_physical::NATIVE | neutral_physical::OUTPUT,
+                            ),
+                        );
+                    });
                     checked_sum(
                         "I2-P-A canonical output bytes",
                         std::iter::once(framed_size(&entry.key)? + 8).chain(
                             entry
                                 .values
                                 .iter()
-                                .map(|value| framed_size(value))
+                                .map(|value| {
+                                    #[cfg(test)]
+                                    neutral_diagnostic::ea_context::with_route(|handle| {
+                                        handle.physical(
+                                            neutral_physical::Role::OwnedByteBox,
+                                            neutral_physical::Sample::byte_box(
+                                                value,
+                                                neutral_physical::NATIVE | neutral_physical::OUTPUT,
+                                            ),
+                                        );
+                                    });
+                                    framed_size(value)
+                                })
                                 .collect::<Result<Vec<_>, _>>()?,
                         ),
                     )
@@ -3748,6 +4030,17 @@ fn authoritative_predecessor_stage_census(
 ) -> Result<usize, I2paErrorV1> {
     let predecessor = authoritative_frozen_predecessor_record_census(core)?;
     let one_frozen_generation = frozen_d_semantic_record_census_core(core)?;
+    #[cfg(test)]
+    neutral_meter::nd::ea_context::with_route(|h| {
+        h.dimension(
+            19,
+            &[
+                source_records as u64,
+                predecessor as u64,
+                one_frozen_generation as u64,
+            ],
+        )
+    });
     checked_sum(
         "I2-P-A predecessor-stage actual peak",
         [
@@ -3766,6 +4059,17 @@ fn independently_reconstruct_predecessor_stage_census(
 ) -> Result<usize, I2paErrorV1> {
     let predecessor = independently_count_frozen_predecessor_records(core)?;
     let one_frozen_generation = independently_count_frozen_d_semantic_records_core(core)?;
+    #[cfg(test)]
+    neutral_meter::nd::ea_context::with_route(|h| {
+        h.dimension(
+            20,
+            &[
+                source_records as u64,
+                predecessor as u64,
+                one_frozen_generation as u64,
+            ],
+        )
+    });
     let two_generations =
         one_frozen_generation
             .checked_mul(2)
@@ -5277,6 +5581,20 @@ fn independently_validate_provisional(
         .validate_for_observed(mode, &AuthorityObservationV1::disabled())?;
 
     let mut session = i2pa_identity_session();
+    #[cfg(test)]
+    let expected_transport = neutral_front_window::mapped_error(
+        neutral_front_window::Site::PIndependentTransportCall,
+        neutral_front_window::Site::PIndependentTransportReturn,
+        || {
+            reconstruct_transport_for_x(
+                module,
+                eligible,
+                SourceTransportPeakPhaseV1::Independent,
+                meter,
+            )
+        },
+    )?;
+    #[cfg(not(test))]
     let expected_transport = reconstruct_transport_for_x(
         module,
         eligible,
@@ -5666,21 +5984,25 @@ fn derive_frozen_source_inputs_with_census_observed(
         .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?,
     );
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
-    let traversal = Box::new(
+    let traversal = Box::new(neutral_mapped_edge!(
+        0x5211,
+        0x6211,
         i2b_candidate_origin::derive_origin_replay_observed(module, &shadow, authority_observer)
             .map_err(|_| {
                 observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure)
-            })?,
-    );
+            })
+    )?);
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
-    let ordinary = Box::new(
+    let ordinary = Box::new(neutral_mapped_edge!(
+        0x5212,
+        0x6212,
         i2b_candidate_origin::derive_ordinary_origin_replay_observed(
             module,
             &shadow,
             authority_observer,
         )
-        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
-    );
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
+    )?);
     if let Some(census) = census {
         b12_boundary::check(
             census,
@@ -5692,7 +6014,9 @@ fn derive_frozen_source_inputs_with_census_observed(
         )?;
     }
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
-    let subjects = Box::new(
+    let subjects = Box::new(neutral_mapped_edge!(
+        0x5213,
+        0x6213,
         i2b_subject_requirement::derive_subject_requirements_selected_observed(
             module,
             &shadow,
@@ -5701,10 +6025,12 @@ fn derive_frozen_source_inputs_with_census_observed(
             entry_mode,
             authority_observer,
         )
-        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
-    );
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
+    )?);
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
-    let meets = Box::new(
+    let meets = Box::new(neutral_mapped_edge!(
+        0x5214,
+        0x6214,
         i2b_candidate_protocol_meet::derive_candidate_protocol_meets_selected_observed(
             module,
             &shadow,
@@ -5715,8 +6041,8 @@ fn derive_frozen_source_inputs_with_census_observed(
             rule,
             authority_observer,
         )
-        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?,
-    );
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
+    )?);
     Ok(Box::new(FrozenI2paSourceInputsV1 {
         sources,
         shadow,
@@ -5857,31 +6183,44 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
     }
     #[cfg(test)]
     authority_observer.operation_boundary("epoch P replay begins", false);
-    i2b_candidate_origin::independently_reconstruct_origin_replay_observed(
-        module,
-        &inputs.shadow,
-        &inputs.traversal,
-        authority_observer,
-    )
-    .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
-    i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay_observed(
-        module,
-        &inputs.shadow,
-        &inputs.ordinary,
-        authority_observer,
-    )
-    .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
-    i2b_subject_requirement::independently_reconstruct_subject_requirements_selected_observed(
-        module,
-        &inputs.shadow,
-        &inputs.traversal,
-        &inputs.ordinary,
-        &inputs.subjects,
-        entry_mode,
-        authority_observer,
-    )
-    .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
-    i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_selected_observed(
+    neutral_mapped_edge!(
+        0x5215,
+        0x6215,
+        i2b_candidate_origin::independently_reconstruct_origin_replay_observed(
+            module,
+            &inputs.shadow,
+            &inputs.traversal,
+            authority_observer,
+        )
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
+    )?;
+    neutral_mapped_edge!(
+        0x5216,
+        0x6216,
+        i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay_observed(
+            module,
+            &inputs.shadow,
+            &inputs.ordinary,
+            authority_observer,
+        )
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
+    )?;
+    neutral_mapped_edge!(
+        0x5217,
+        0x6217,
+        i2b_subject_requirement::independently_reconstruct_subject_requirements_selected_observed(
+            module,
+            &inputs.shadow,
+            &inputs.traversal,
+            &inputs.ordinary,
+            &inputs.subjects,
+            entry_mode,
+            authority_observer,
+        )
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
+    )?;
+    neutral_mapped_edge!(0x5218, 0x6218,
+        i2b_candidate_protocol_meet::independently_reconstruct_candidate_protocol_meets_selected_observed(
         module,
         &inputs.shadow,
         &inputs.traversal,
@@ -5892,7 +6231,7 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
         rule,
         authority_observer,
     )
-    .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))?;
+    .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure)))?;
     Ok(())
 }
 
@@ -6271,6 +6610,8 @@ fn prepare_authority_without_source(
 impl PrivateI2paConstructionSessionV1 {
     fn prepare(self) -> PrivateI2paPrepareResultV1 {
         let Self {
+            #[cfg(test)]
+            neutral,
             source,
             source_mode,
             derivation_profile,
@@ -6310,6 +6651,16 @@ impl PrivateI2paConstructionSessionV1 {
             crate::compiler::callable_materialization::CallableMaterializationAccess::new(),
         );
         let original_topology: Option<CallableTopology> = module.callable_topology.take();
+        #[cfg(test)]
+        if let Some(h) = &neutral {
+            h.owner_event(1, 1);
+        }
+        #[cfg(test)]
+        let neutral_return = neutral
+            .as_ref()
+            .and_then(|_| neutral_meter::nd::ea_context::prepare_return());
+        #[cfg(test)]
+        let mut neutral_return_cause = None;
         let prepared = match build_topology(&module) {
             Ok(topology) => {
                 module.callable_topology = Some(topology);
@@ -6317,6 +6668,10 @@ impl PrivateI2paConstructionSessionV1 {
                     let shared_meter = Rc::new(RefCell::new(I2paMeterV1::new(limits)));
                     #[cfg(test)]
                     {
+                        shared_meter.borrow_mut().neutral = neutral.clone();
+                        if let Some(h) = &neutral {
+                            h.owner_event(2, 1);
+                        }
                         shared_meter.borrow_mut().terminal = terminal;
                         shared_meter.borrow_mut().reservation_trace = Some(options.trace.clone());
                     }
@@ -6325,18 +6680,35 @@ impl PrivateI2paConstructionSessionV1 {
                     let authority_observer =
                         i2pa_authority_observer(&shared_meter, &independent_census);
                     #[cfg(test)]
-                    let authority_observer = capacity_diagnostic::attach(
-                        authority_observer,
-                        diagnostic.as_ref(),
-                        &shared_meter,
-                    );
+                    let authority_observer = if neutral.is_some() {
+                        // Neutral mode never installs the old callbacks.
+                        if diagnostic.is_some() {
+                            if let Some(h) = &neutral {
+                                h.invalidate(neutral_meter::nd::Invalid::Shape);
+                            }
+                        }
+                        authority_observer
+                    } else {
+                        capacity_diagnostic::attach(
+                            authority_observer,
+                            diagnostic.as_ref(),
+                            &shared_meter,
+                        )
+                    };
                     macro_rules! frozen_try {
                         ($expression:expr) => {
                             match $expression {
                                 Ok(value) => value,
                                 Err(error) => {
-                                    let error = authority_observer
-                                        .failure()
+                                    let observation_failure = authority_observer.failure();
+                                    #[cfg(test)]
+                                    if observation_failure.is_some() {
+                                        // Native precedence selected this exact sticky callback failure.
+                                        neutral_return_cause = neutral.as_ref().and_then(|h| {
+                                            authority_observer.neutral_cause().and_then(|c| h.returned_observer_failure(c, 0x5001))
+                                        });
+                                    }
+                                    let error = observation_failure
                                         .map(i2pa_error_from_observation)
                                         .unwrap_or(error);
                                     break 'frozen Err(reject(
@@ -6356,6 +6728,17 @@ impl PrivateI2paConstructionSessionV1 {
                     let source_records = frozen_try!(source_record_census(&module));
                     let independent_source_records =
                         frozen_try!(independently_count_source_records(&module));
+                    #[cfg(test)]
+                    if let Some(h) = &neutral {
+                        h.dimension(
+                            1,
+                            &[
+                                source_records as u64,
+                                independent_source_records as u64,
+                                u64::from(source_records == independent_source_records),
+                            ],
+                        );
+                    }
                     if source_records != independent_source_records {
                         break 'frozen Err(reject(
                             I2paFailureStageV1::FrozenSourceDerivation,
@@ -6374,18 +6757,28 @@ impl PrivateI2paConstructionSessionV1 {
                             probe,
                         ));
                     }
-                    let mut checked_reservation =
-                        frozen_try!(dimension_acquisition::complete::acquire_checked(
-                            &module,
-                            original_topology.as_ref(),
-                            &source_mode,
-                            &authority_observer,
-                            &policy,
-                            &mut |bound| shared_meter.borrow().authorize_b12_reservation(bound),
-                            #[cfg(test)]
-                            &options,
-                        ));
+                    #[cfg(test)]
+                    let neutral_role = neutral.as_ref().map(|h| h.begin_role(1));
+                    let checked_result = dimension_acquisition::complete::acquire_checked(
+                        &module,
+                        original_topology.as_ref(),
+                        &source_mode,
+                        &authority_observer,
+                        &policy,
+                        &mut |bound| shared_meter.borrow().authorize_b12_reservation(bound),
+                        #[cfg(test)]
+                        &options,
+                    );
+                    #[cfg(test)]
+                    if let Some(guard) = neutral_role {
+                        guard.finish(checked_result.is_ok());
+                    }
+                    let mut checked_reservation = frozen_try!(checked_result);
                     let predecessor_peak = checked_reservation.value();
+                    #[cfg(test)]
+                    if let Some(h) = &neutral {
+                        h.dimension(2, &[predecessor_peak as u64, 1]);
+                    }
                     if let Err(error) = shared_meter
                         .borrow()
                         .authorize_peak_reservation(predecessor_peak)
@@ -6402,14 +6795,23 @@ impl PrivateI2paConstructionSessionV1 {
                     // EI40: bind F's producer (including production/fixture
                     // source mode), not just its internal-consistency validator.
                     // The same observing invocation pays for this entire path.
-                    let inputs = frozen_try!(checked_reservation.produce_authenticated_inputs(
+                    #[cfg(test)]
+                    let neutral_role = neutral.as_ref().map(|h| h.begin_role(2));
+                    let input_result = checked_reservation.produce_authenticated_inputs(
                         &authority_observer,
                         #[cfg(test)]
                         diagnostic.as_ref(),
-                    ));
+                    );
+                    #[cfg(test)]
+                    if let Some(guard) = neutral_role {
+                        guard.finish(input_result.is_ok());
+                    }
+                    let inputs = frozen_try!(input_result);
                     #[cfg(test)]
                     authority_observer
                         .diagnostic(AuthorityDiagnosticEventV1::PhaseEntered("D derivation"));
+                    #[cfg(test)]
+                    let neutral_role = neutral.as_ref().map(|h| h.begin_role(3));
                     let derived = inputs.derive(&authority_observer).map_err(|error| {
                         observed_i2pa_error(
                             &authority_observer,
@@ -6421,6 +6823,10 @@ impl PrivateI2paConstructionSessionV1 {
                         "D derivation",
                         derived.is_ok(),
                     ));
+                    #[cfg(test)]
+                    if let Some(guard) = neutral_role {
+                        guard.finish(derived.is_ok());
+                    }
                     let frozen = frozen_try!(derived);
                     #[cfg(test)]
                     {
@@ -6440,6 +6846,17 @@ impl PrivateI2paConstructionSessionV1 {
                     #[cfg(test)]
                     {
                         options.trace.borrow_mut().post_d_operand = Some(predecessor_peak);
+                    }
+                    #[cfg(test)]
+                    if let Some(h) = &neutral {
+                        h.dimension(
+                            3,
+                            &[
+                                actual_predecessor_peak as u64,
+                                independently_counted_predecessor_peak as u64,
+                                predecessor_peak as u64,
+                            ],
+                        );
                     }
                     if actual_predecessor_peak != independently_counted_predecessor_peak
                         || actual_predecessor_peak > predecessor_peak
@@ -6467,7 +6884,13 @@ impl PrivateI2paConstructionSessionV1 {
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseEntered(
                         "source revalidation",
                     ));
+                    #[cfg(test)]
+                    let neutral_role = neutral.as_ref().map(|h| h.begin_role(10));
                     let validated = frozen.consume(injected_failure, &authority_observer);
+                    #[cfg(test)]
+                    if let Some(guard) = neutral_role {
+                        guard.finish(validated.is_ok());
+                    }
                     #[cfg(test)]
                     authority_observer.diagnostic(AuthorityDiagnosticEventV1::PhaseExited(
                         "source revalidation",
@@ -6490,6 +6913,19 @@ impl PrivateI2paConstructionSessionV1 {
                             ));
                         }
                     };
+                    #[cfg(test)]
+                    if let Some(h) = &neutral {
+                        let actual = shared_meter.borrow().snapshot();
+                        h.dimension(4, &neutral_meter::census_vector(independently_counted));
+                        h.snapshot(7, &neutral_meter::vector(actual));
+                        h.dimension(
+                            5,
+                            &[
+                                u64::from(independently_counted.matches(actual)),
+                                Rc::strong_count(&shared_meter) as u64,
+                            ],
+                        );
+                    }
                     if !independently_counted.matches(shared_meter.borrow().snapshot()) {
                         break 'frozen Err(reject(
                             I2paFailureStageV1::SuccessfulSourceValidation,
@@ -6519,11 +6955,40 @@ impl PrivateI2paConstructionSessionV1 {
             )),
         };
         module.callable_topology = original_topology;
+        #[cfg(test)]
+        if let Some(h) = &neutral {
+            h.owner_event(1, 2);
+        }
         let source = SemanticallyTypedMonoCatProgram::restore_after_private_i2pa(
             module,
             structures,
             crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),
         );
+        #[cfg(test)]
+        if let Some(permit) = neutral_return {
+            match &prepared {
+                Err(rejected)
+                    if !(rejected.stage == I2paFailureStageV1::EligibilityValidation
+                        && rejected.error == I2paErrorV1::BlockedSource
+                        && rejected.blocked.is_some()) =>
+                {
+                    // The observer wins only at the native branch that selected
+                    // its sticky failure. Otherwise consume this invocation's
+                    // exact pending local cause; never search an event history.
+                    let (cause, context) = match neutral_return_cause {
+                        Some(cause) => (Some(cause), 0x5001),
+                        None => (permit.cause(), permit.context()),
+                    };
+                    permit.unexpected(
+                        rejected.stage as u64,
+                        neutral_meter::outer_error_code(&rejected.error),
+                        cause,
+                        context,
+                    );
+                }
+                _ => permit.finish_expected(),
+            }
+        }
         match prepared {
             Ok(prepared) => {
                 let PreparedAuthorityWithoutSourceV1 {

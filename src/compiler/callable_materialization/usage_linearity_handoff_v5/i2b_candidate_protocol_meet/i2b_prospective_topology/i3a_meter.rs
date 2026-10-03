@@ -5,6 +5,12 @@ use std::mem::{needs_drop, size_of};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
+#[cfg(test)]
+#[path = "i3a_neutral_native.rs"]
+pub(super) mod neutral_native;
+#[cfg(test)]
+use neutral_native::{Site, context};
+
 pub(super) const READ: usize = 0;
 pub(super) const WRITE: usize = 1;
 pub(super) const COMPARE: usize = 2;
@@ -180,38 +186,100 @@ pub(super) struct Scope {
 }
 impl Scope {
     pub fn new(limits: Limits) -> Result<Self> {
-        let default = Limits::default();
-        if limits.owners > default.owners
-            || limits.occurrences > default.occurrences
-            || limits.relations > default.relations
-            || limits.iterations > default.iterations
-            || limits.edges > default.edges
-            || limits.combined > default.combined
-            || limits.live > default.live
-            || limits
-                .work
-                .iter()
-                .flatten()
-                .zip(default.work.iter().flatten())
-                .any(|(a, b)| a > b)
+        #[cfg(test)]
         {
-            return Err(Error::Policy);
+            let mut constructor = context::ConstructorGuard::new(Site::ScopeNew as u64);
+            let default = Limits::default();
+            if limits.owners > default.owners
+                || limits.occurrences > default.occurrences
+                || limits.relations > default.relations
+                || limits.iterations > default.iterations
+                || limits.edges > default.edges
+                || limits.combined > default.combined
+                || limits.live > default.live
+                || limits
+                    .work
+                    .iter()
+                    .flatten()
+                    .zip(default.work.iter().flatten())
+                    .any(|(a, b)| a > b)
+            {
+                let error = neutral_native::error(Site::ScopePolicy, Error::Policy);
+                constructor.finish(false);
+                return Err(error);
+            }
+            // Keep a refused stack Meter in its registered slot until its
+            // actual destructor; drop(meter) would move it into another slot.
+            let result = {
+                let mut meter = Meter {
+                    limits,
+                    accounting: Accounting::default(),
+                    finalization_window: None,
+                };
+                constructor.pending(
+                    meter_key(&meter),
+                    Site::ScopeNew as u64,
+                    &neutral_native::scope_values(meter.accounting),
+                    &neutral_native::scope_limits(meter.limits),
+                );
+                let mut amounts = [0; 7];
+                amounts[VISIT] = 1;
+                amounts[CLEANUP] = 1;
+                // Admit the shared bookkeeping payload on the stack before Rc::new.
+                // Rc/allocator headers are not the boxed logical payload metric.
+                let reserved = neutral_native::child(Site::ScopeReserve, Site::NewReserve, || {
+                    Self::reserve(&mut meter, Lane::A, amounts, METER_PAYLOAD)
+                });
+                if let Err(error) = reserved {
+                    Err(error)
+                } else {
+                    constructor.moving();
+                    let scope = Self {
+                        meter: Rc::new(RefCell::new(meter)),
+                        lane: Lane::A,
+                    };
+                    constructor.publish(scope.meter.as_ptr() as usize as u64);
+                    Ok(scope)
+                }
+            };
+            constructor.finish(result.is_ok());
+            result
         }
-        let mut meter = Meter {
-            limits,
-            accounting: Accounting::default(),
-            finalization_window: None,
-        };
-        let mut amounts = [0; 7];
-        amounts[VISIT] = 1;
-        amounts[CLEANUP] = 1;
-        // Admit the shared bookkeeping payload on the stack before Rc::new.
-        // Rc/allocator headers are not the boxed logical payload metric.
-        Self::reserve(&mut meter, Lane::A, amounts, METER_PAYLOAD)?;
-        Ok(Self {
-            meter: Rc::new(RefCell::new(meter)),
-            lane: Lane::A,
-        })
+        #[cfg(not(test))]
+        {
+            let default = Limits::default();
+            if limits.owners > default.owners
+                || limits.occurrences > default.occurrences
+                || limits.relations > default.relations
+                || limits.iterations > default.iterations
+                || limits.edges > default.edges
+                || limits.combined > default.combined
+                || limits.live > default.live
+                || limits
+                    .work
+                    .iter()
+                    .flatten()
+                    .zip(default.work.iter().flatten())
+                    .any(|(a, b)| a > b)
+            {
+                return Err(Error::Policy);
+            }
+            let mut meter = Meter {
+                limits,
+                accounting: Accounting::default(),
+                finalization_window: None,
+            };
+            let mut amounts = [0; 7];
+            amounts[VISIT] = 1;
+            amounts[CLEANUP] = 1;
+            // Admit the shared bookkeeping payload on the stack before Rc::new.
+            // Rc/allocator headers are not the boxed logical payload metric.
+            Self::reserve(&mut meter, Lane::A, amounts, METER_PAYLOAD)?;
+            Ok(Self {
+                meter: Rc::new(RefCell::new(meter)),
+                lane: Lane::A,
+            })
+        }
     }
     pub fn finalization_window(&self, remaining: [u64; 2]) -> Result<WorkWindowGuard> {
         use crate::compiler::effect_resolution::finalization_rules::Ea4aResource as R;
@@ -249,6 +317,8 @@ impl Scope {
         if meter.finalization_window.is_some() {
             return Err(Error::Malformed("nested EA-4 work window"));
         }
+        #[cfg(test)]
+        context::with_route(|h| h.invalidate(neutral_native::nd::Invalid::UnexpectedProducer));
         meter.finalization_window = Some(WorkWindow {
             remaining,
             spent: [0; 2],
@@ -272,8 +342,18 @@ impl Scope {
         self.meter.borrow().limits
     }
     pub fn atomic(&self, amounts: [u64; 7], acquire_live: u64) -> Result<()> {
-        let mut meter = self.meter.borrow_mut();
-        Self::reserve(&mut meter, self.lane, amounts, acquire_live)
+        #[cfg(test)]
+        {
+            let mut meter = self.meter.borrow_mut();
+            neutral_native::child(Site::ScopeReserve, Site::AtomicReserve, || {
+                Self::reserve(&mut meter, self.lane, amounts, acquire_live)
+            })
+        }
+        #[cfg(not(test))]
+        {
+            let mut meter = self.meter.borrow_mut();
+            Self::reserve(&mut meter, self.lane, amounts, acquire_live)
+        }
     }
     fn reserve(
         meter: &mut Meter,
@@ -281,80 +361,261 @@ impl Scope {
         amounts: [u64; 7],
         acquire_live: u64,
     ) -> Result<()> {
-        let mut next = meter.accounting;
-        let lane = selected.index();
-        let mut sum = 0u64;
-        for (resource, amount) in amounts.into_iter().enumerate() {
-            let prior = next.work[lane][resource];
-            let value = prior.checked_add(amount).ok_or(Error::Overflow)?;
-            let limit = meter.limits.work[lane][resource];
-            if value > limit {
-                return Err(Error::Limit {
-                    lane: selected,
-                    resource,
-                    prior,
-                    amount,
-                    limit,
+        #[cfg(test)]
+        {
+            let key = meter as *const Meter as usize as u64;
+            let before = meter.accounting;
+            let mut next = meter.accounting;
+            let lane = selected.index();
+            let mut sum = 0u64;
+            for (resource, amount) in amounts.into_iter().enumerate() {
+                let prior = next.work[lane][resource];
+                let value = prior.checked_add(amount).ok_or_else(|| {
+                    neutral_native::scope_error(
+                        meter,
+                        before,
+                        Site::ScopeResourceOverflow,
+                        Error::Overflow,
+                        Some(amount),
+                    )
+                })?;
+                let limit = meter.limits.work[lane][resource];
+                if value > limit {
+                    return Err(neutral_native::scope_error(
+                        meter,
+                        before,
+                        Site::ScopeResourceLimit,
+                        Error::Limit {
+                            lane: selected,
+                            resource,
+                            prior,
+                            amount,
+                            limit,
+                        },
+                        Some(amount),
+                    ));
+                }
+                next.work[lane][resource] = value;
+                sum = sum.checked_add(amount).ok_or_else(|| {
+                    neutral_native::scope_error(
+                        meter,
+                        before,
+                        Site::ScopeSumOverflow,
+                        Error::Overflow,
+                        Some(amount),
+                    )
+                })?;
+            }
+            next.combined = next.combined.checked_add(sum).ok_or_else(|| {
+                neutral_native::scope_error(
+                    meter,
+                    before,
+                    Site::ScopeCombinedOverflow,
+                    Error::Overflow,
+                    Some(sum),
+                )
+            })?;
+            if next.combined > meter.limits.combined {
+                return Err(neutral_native::scope_error(
+                    meter,
+                    before,
+                    Site::ScopeCombinedLimit,
+                    Error::Limit {
+                        lane: selected,
+                        resource: 7,
+                        prior: meter.accounting.combined,
+                        amount: sum,
+                        limit: meter.limits.combined,
+                    },
+                    Some(sum),
+                ));
+            }
+            next.live = next.live.checked_add(acquire_live).ok_or_else(|| {
+                neutral_native::scope_error(
+                    meter,
+                    before,
+                    Site::ScopeLiveOverflow,
+                    Error::Overflow,
+                    Some(acquire_live),
+                )
+            })?;
+            if next.live > meter.limits.live {
+                return Err(neutral_native::scope_error(
+                    meter,
+                    before,
+                    Site::ScopeLiveLimit,
+                    Error::Limit {
+                        lane: selected,
+                        resource: 8,
+                        prior: meter.accounting.live,
+                        amount: acquire_live,
+                        limit: meter.limits.live,
+                    },
+                    Some(acquire_live),
+                ));
+            }
+            next.peak = next.peak.max(next.live);
+            let mut window = meter.finalization_window;
+            if window.is_some() {
+                context::with_route(|h| {
+                    h.invalidate(neutral_native::nd::Invalid::UnexpectedProducer)
                 });
             }
-            next.work[lane][resource] = value;
-            sum = sum.checked_add(amount).ok_or(Error::Overflow)?;
-        }
-        next.combined = next.combined.checked_add(sum).ok_or(Error::Overflow)?;
-        if next.combined > meter.limits.combined {
-            return Err(Error::Limit {
-                lane: selected,
-                resource: 7,
-                prior: meter.accounting.combined,
-                amount: sum,
-                limit: meter.limits.combined,
-            });
-        }
-        next.live = next.live.checked_add(acquire_live).ok_or(Error::Overflow)?;
-        if next.live > meter.limits.live {
-            return Err(Error::Limit {
-                lane: selected,
-                resource: 8,
-                prior: meter.accounting.live,
-                amount: acquire_live,
-                limit: meter.limits.live,
-            });
-        }
-        next.peak = next.peak.max(next.live);
-        let mut window = meter.finalization_window;
-        if let Some(window) = &mut window {
-            for (i, resource) in window.resources.into_iter().enumerate() {
-                if i == 1 && selected != Lane::I {
-                    continue;
+            if let Some(window) = &mut window {
+                for (i, resource) in window.resources.into_iter().enumerate() {
+                    if i == 1 && selected != Lane::I {
+                        continue;
+                    }
+                    let spent = window.spent[i].checked_add(sum).ok_or_else(|| {
+                        neutral_native::scope_error(
+                            meter,
+                            before,
+                            Site::ScopeWindowOverflow,
+                            Error::Overflow,
+                            Some(sum),
+                        )
+                    })?;
+                    if spent > window.remaining[i] {
+                        let limit = usize::try_from(window.remaining[i]).map_err(|_| {
+                            neutral_native::scope_error(
+                                meter,
+                                before,
+                                Site::ScopeWindowConvert,
+                                Error::Overflow,
+                                None,
+                            )
+                        })?;
+                        return Err(neutral_native::scope_error(
+                            meter,
+                            before,
+                            Site::ScopeWindowLimit,
+                            resource.error(limit),
+                            Some(sum),
+                        ));
+                    }
+                    window.spent[i] = spent;
                 }
-                let spent = window.spent[i].checked_add(sum).ok_or(Error::Overflow)?;
-                if spent > window.remaining[i] {
-                    let limit =
-                        usize::try_from(window.remaining[i]).map_err(|_| Error::Overflow)?;
-                    return Err(resource.error(limit));
-                }
-                window.spent[i] = spent;
             }
+            meter.finalization_window = window;
+            meter.accounting = next;
+            neutral_native::scope_event(key, before, meter.accounting, None, None, None);
+            Ok(())
         }
-        meter.finalization_window = window;
-        meter.accounting = next;
-        Ok(())
+        #[cfg(not(test))]
+        {
+            let mut next = meter.accounting;
+            let lane = selected.index();
+            let mut sum = 0u64;
+            for (resource, amount) in amounts.into_iter().enumerate() {
+                let prior = next.work[lane][resource];
+                let value = prior.checked_add(amount).ok_or(Error::Overflow)?;
+                let limit = meter.limits.work[lane][resource];
+                if value > limit {
+                    return Err(Error::Limit {
+                        lane: selected,
+                        resource,
+                        prior,
+                        amount,
+                        limit,
+                    });
+                }
+                next.work[lane][resource] = value;
+                sum = sum.checked_add(amount).ok_or(Error::Overflow)?;
+            }
+            next.combined = next.combined.checked_add(sum).ok_or(Error::Overflow)?;
+            if next.combined > meter.limits.combined {
+                return Err(Error::Limit {
+                    lane: selected,
+                    resource: 7,
+                    prior: meter.accounting.combined,
+                    amount: sum,
+                    limit: meter.limits.combined,
+                });
+            }
+            next.live = next.live.checked_add(acquire_live).ok_or(Error::Overflow)?;
+            if next.live > meter.limits.live {
+                return Err(Error::Limit {
+                    lane: selected,
+                    resource: 8,
+                    prior: meter.accounting.live,
+                    amount: acquire_live,
+                    limit: meter.limits.live,
+                });
+            }
+            next.peak = next.peak.max(next.live);
+            let mut window = meter.finalization_window;
+            if let Some(window) = &mut window {
+                for (i, resource) in window.resources.into_iter().enumerate() {
+                    if i == 1 && selected != Lane::I {
+                        continue;
+                    }
+                    let spent = window.spent[i].checked_add(sum).ok_or(Error::Overflow)?;
+                    if spent > window.remaining[i] {
+                        let limit =
+                            usize::try_from(window.remaining[i]).map_err(|_| Error::Overflow)?;
+                        return Err(resource.error(limit));
+                    }
+                    window.spent[i] = spent;
+                }
+            }
+            meter.finalization_window = window;
+            meter.accounting = next;
+            Ok(())
+        }
     }
     pub fn charge(&self, resource: usize, amount: usize) -> Result<()> {
-        let mut amounts = [0; 7];
-        *amounts
-            .get_mut(resource)
-            .ok_or(Error::Malformed("work resource selector"))? =
-            u64::try_from(amount).map_err(|_| Error::Overflow)?;
-        self.atomic(amounts, 0)
+        #[cfg(test)]
+        {
+            let mut amounts = [0; 7];
+            *amounts.get_mut(resource).ok_or_else(|| {
+                neutral_native::error(
+                    Site::ScopeSelector,
+                    Error::Malformed("work resource selector"),
+                )
+            })? = u64::try_from(amount)
+                .map_err(|_| neutral_native::error(Site::ScopeAmountConvert, Error::Overflow))?;
+            neutral_native::child(Site::ScopeAtomic, Site::ChargeAtomic, || {
+                self.atomic(amounts, 0)
+            })
+        }
+        #[cfg(not(test))]
+        {
+            let mut amounts = [0; 7];
+            *amounts
+                .get_mut(resource)
+                .ok_or(Error::Malformed("work resource selector"))? =
+                u64::try_from(amount).map_err(|_| Error::Overflow)?;
+            self.atomic(amounts, 0)
+        }
     }
     pub fn release(&self, bytes: u64) {
-        let mut meter = self.meter.borrow_mut();
-        meter.accounting.live = meter
-            .accounting
-            .live
-            .checked_sub(bytes)
-            .expect("I3 owned allocation census");
+        #[cfg(test)]
+        {
+            let mut meter = self.meter.borrow_mut();
+            let before = meter.accounting;
+            meter.accounting.live = meter
+                .accounting
+                .live
+                .checked_sub(bytes)
+                .expect("I3 owned allocation census");
+            neutral_native::scope_event(
+                self.meter.as_ptr() as usize as u64,
+                before,
+                meter.accounting,
+                None,
+                None,
+                None,
+            );
+        }
+        #[cfg(not(test))]
+        {
+            let mut meter = self.meter.borrow_mut();
+            meter.accounting.live = meter
+                .accounting
+                .live
+                .checked_sub(bytes)
+                .expect("I3 owned allocation census");
+        }
     }
     pub fn compare(&self, left: &[u8], right: &[u8]) -> Result<Ordering> {
         self.charge(
@@ -394,66 +655,155 @@ impl<T> Owned<T> {
         }
     }
     pub fn with_capacity(scope: &Scope, capacity: usize) -> Result<Self> {
-        let mut value = Self::new(scope);
-        value.grow(capacity, false)?;
-        Ok(value)
+        #[cfg(test)]
+        {
+            let mut value = Self::new(scope);
+            neutral_native::child(Site::OwnedGrow, Site::CapacityGrow, || {
+                value.grow(capacity, false)
+            })?;
+            Ok(value)
+        }
+        #[cfg(not(test))]
+        {
+            let mut value = Self::new(scope);
+            value.grow(capacity, false)?;
+            Ok(value)
+        }
     }
     fn grow(&mut self, capacity: usize, canonical: bool) -> Result<()> {
-        if capacity <= self.requested_capacity {
-            return Ok(());
+        #[cfg(test)]
+        {
+            if capacity <= self.requested_capacity {
+                return Ok(());
+            }
+            let bytes =
+                u64::try_from(capacity.checked_mul(size_of::<T>()).ok_or_else(|| {
+                    neutral_native::error(Site::GrowSizeOverflow, Error::Overflow)
+                })?)
+                .map_err(|_| neutral_native::error(Site::GrowSizeConvert, Error::Overflow))?;
+            // A trivial scalar/byte Vec drop does not walk its elements. Nested
+            // owners do; reserve that complete drop walk before allocation.
+            let count = u64::try_from(if needs_drop::<T>() {
+                capacity.checked_add(1).ok_or_else(|| {
+                    neutral_native::error(Site::GrowCleanupOverflow, Error::Overflow)
+                })?
+            } else {
+                1
+            })
+            .map_err(|_| neutral_native::error(Site::GrowCleanupConvert, Error::Overflow))?;
+            let mut amounts = [0; 7];
+            amounts[CLEANUP] = count;
+            // A copied canonical byte is not another consumed semantic record.
+            // Byte-buffer relocation is covered by its READ/WRITE debits below.
+            amounts[VISIT] = if canonical {
+                0
+            } else {
+                u64::try_from(self.values.len()).map_err(|_| {
+                    neutral_native::error(Site::GrowRelocationConvert, Error::Overflow)
+                })?
+            };
+            if canonical {
+                amounts[READ] = self.values.len() as u64;
+                amounts[WRITE] = self.values.len() as u64;
+            }
+            neutral_native::child(Site::ScopeAtomic, Site::GrowAtomic, || {
+                self.scope.atomic(amounts, bytes)
+            })?;
+            // Charge and use only the requested logical capacity. An allocator may
+            // give Vec more capacity; that excess never authorizes an extra element.
+            let mut replacement = Vec::with_capacity(capacity);
+            replacement.append(&mut self.values);
+            let old = std::mem::replace(&mut self.values, replacement);
+            drop(old);
+            self.scope.release(self.bytes);
+            self.bytes = bytes;
+            self.requested_capacity = capacity;
+            Ok(())
         }
-        let bytes = u64::try_from(
-            capacity
-                .checked_mul(size_of::<T>())
-                .ok_or(Error::Overflow)?,
-        )
-        .map_err(|_| Error::Overflow)?;
-        // A trivial scalar/byte Vec drop does not walk its elements. Nested
-        // owners do; reserve that complete drop walk before allocation.
-        let count = u64::try_from(if needs_drop::<T>() {
-            capacity.checked_add(1).ok_or(Error::Overflow)?
-        } else {
-            1
-        })
-        .map_err(|_| Error::Overflow)?;
-        let mut amounts = [0; 7];
-        amounts[CLEANUP] = count;
-        // A copied canonical byte is not another consumed semantic record.
-        // Byte-buffer relocation is covered by its READ/WRITE debits below.
-        amounts[VISIT] = if canonical {
-            0
-        } else {
-            u64::try_from(self.values.len()).map_err(|_| Error::Overflow)?
-        };
-        if canonical {
-            amounts[READ] = self.values.len() as u64;
-            amounts[WRITE] = self.values.len() as u64;
+        #[cfg(not(test))]
+        {
+            if capacity <= self.requested_capacity {
+                return Ok(());
+            }
+            let bytes = u64::try_from(
+                capacity
+                    .checked_mul(size_of::<T>())
+                    .ok_or(Error::Overflow)?,
+            )
+            .map_err(|_| Error::Overflow)?;
+            // A trivial scalar/byte Vec drop does not walk its elements. Nested
+            // owners do; reserve that complete drop walk before allocation.
+            let count = u64::try_from(if needs_drop::<T>() {
+                capacity.checked_add(1).ok_or(Error::Overflow)?
+            } else {
+                1
+            })
+            .map_err(|_| Error::Overflow)?;
+            let mut amounts = [0; 7];
+            amounts[CLEANUP] = count;
+            // A copied canonical byte is not another consumed semantic record.
+            // Byte-buffer relocation is covered by its READ/WRITE debits below.
+            amounts[VISIT] = if canonical {
+                0
+            } else {
+                u64::try_from(self.values.len()).map_err(|_| Error::Overflow)?
+            };
+            if canonical {
+                amounts[READ] = self.values.len() as u64;
+                amounts[WRITE] = self.values.len() as u64;
+            }
+            self.scope.atomic(amounts, bytes)?;
+            // Charge and use only the requested logical capacity. An allocator may
+            // give Vec more capacity; that excess never authorizes an extra element.
+            let mut replacement = Vec::with_capacity(capacity);
+            replacement.append(&mut self.values);
+            let old = std::mem::replace(&mut self.values, replacement);
+            drop(old);
+            self.scope.release(self.bytes);
+            self.bytes = bytes;
+            self.requested_capacity = capacity;
+            Ok(())
         }
-        self.scope.atomic(amounts, bytes)?;
-        // Charge and use only the requested logical capacity. An allocator may
-        // give Vec more capacity; that excess never authorizes an extra element.
-        let mut replacement = Vec::with_capacity(capacity);
-        replacement.append(&mut self.values);
-        let old = std::mem::replace(&mut self.values, replacement);
-        drop(old);
-        self.scope.release(self.bytes);
-        self.bytes = bytes;
-        self.requested_capacity = capacity;
-        Ok(())
     }
     pub fn push(&mut self, value: T) -> Result<()> {
-        if self.values.len() == self.requested_capacity {
-            let needed = self.values.len().checked_add(1).ok_or(Error::Overflow)?;
-            let target = self
-                .requested_capacity
-                .checked_mul(2)
-                .ok_or(Error::Overflow)?
-                .max(needed);
-            self.grow(target, false)?;
+        #[cfg(test)]
+        {
+            if self.values.len() == self.requested_capacity {
+                let needed = self.values.len().checked_add(1).ok_or_else(|| {
+                    neutral_native::error(Site::PushLengthOverflow, Error::Overflow)
+                })?;
+                let target = self
+                    .requested_capacity
+                    .checked_mul(2)
+                    .ok_or_else(|| {
+                        neutral_native::error(Site::PushGrowthOverflow, Error::Overflow)
+                    })?
+                    .max(needed);
+                neutral_native::child(Site::OwnedGrow, Site::PushGrow, || {
+                    self.grow(target, false)
+                })?;
+            }
+            neutral_native::child(Site::ScopeCharge, Site::PushCharge, || {
+                self.scope.charge(VISIT, 1)
+            })?;
+            self.values.push(value);
+            Ok(())
         }
-        self.scope.charge(VISIT, 1)?;
-        self.values.push(value);
-        Ok(())
+        #[cfg(not(test))]
+        {
+            if self.values.len() == self.requested_capacity {
+                let needed = self.values.len().checked_add(1).ok_or(Error::Overflow)?;
+                let target = self
+                    .requested_capacity
+                    .checked_mul(2)
+                    .ok_or(Error::Overflow)?
+                    .max(needed);
+                self.grow(target, false)?;
+            }
+            self.scope.charge(VISIT, 1)?;
+            self.values.push(value);
+            Ok(())
+        }
     }
     pub fn pop(&mut self) -> Result<Option<T>> {
         self.scope.charge(GRAPH, 1)?;
@@ -465,38 +815,100 @@ impl<T> Owned<T> {
 }
 impl Owned<u8> {
     pub fn append(&mut self, bytes: &[u8]) -> Result<()> {
-        let total = self.len().checked_add(bytes.len()).ok_or(Error::Overflow)?;
-        if total > self.requested_capacity {
-            let capacity = self
-                .requested_capacity
-                .checked_mul(2)
-                .ok_or(Error::Overflow)?
-                .max(total);
-            self.grow(capacity, true)?;
+        #[cfg(test)]
+        {
+            let total = self.len().checked_add(bytes.len()).ok_or_else(|| {
+                neutral_native::error(Site::AppendLengthOverflow, Error::Overflow)
+            })?;
+            if total > self.requested_capacity {
+                let capacity = self
+                    .requested_capacity
+                    .checked_mul(2)
+                    .ok_or_else(|| {
+                        neutral_native::error(Site::AppendGrowthOverflow, Error::Overflow)
+                    })?
+                    .max(total);
+                neutral_native::child(Site::OwnedGrow, Site::AppendGrow, || {
+                    self.grow(capacity, true)
+                })?;
+            }
+            let n = u64::try_from(bytes.len())
+                .map_err(|_| neutral_native::error(Site::AppendAmountConvert, Error::Overflow))?;
+            let mut amounts = [0; 7];
+            amounts[READ] = n;
+            amounts[WRITE] = n;
+            neutral_native::child(Site::ScopeAtomic, Site::AppendAtomic, || {
+                self.scope.atomic(amounts, 0)
+            })?;
+            self.values.extend_from_slice(bytes);
+            Ok(())
         }
-        let n = u64::try_from(bytes.len()).map_err(|_| Error::Overflow)?;
-        let mut amounts = [0; 7];
-        amounts[READ] = n;
-        amounts[WRITE] = n;
-        self.scope.atomic(amounts, 0)?;
-        self.values.extend_from_slice(bytes);
-        Ok(())
+        #[cfg(not(test))]
+        {
+            let total = self.len().checked_add(bytes.len()).ok_or(Error::Overflow)?;
+            if total > self.requested_capacity {
+                let capacity = self
+                    .requested_capacity
+                    .checked_mul(2)
+                    .ok_or(Error::Overflow)?
+                    .max(total);
+                self.grow(capacity, true)?;
+            }
+            let n = u64::try_from(bytes.len()).map_err(|_| Error::Overflow)?;
+            let mut amounts = [0; 7];
+            amounts[READ] = n;
+            amounts[WRITE] = n;
+            self.scope.atomic(amounts, 0)?;
+            self.values.extend_from_slice(bytes);
+            Ok(())
+        }
     }
     pub fn u8(&mut self, n: u8) -> Result<()> {
         self.append(&[n])
     }
     pub fn u16(&mut self, n: u16) -> Result<()> {
-        self.append(&n.to_le_bytes())
+        #[cfg(test)]
+        {
+            neutral_native::child(Site::OwnedAppend, Site::U16Append, || {
+                self.append(&n.to_le_bytes())
+            })
+        }
+        #[cfg(not(test))]
+        {
+            self.append(&n.to_le_bytes())
+        }
     }
     pub fn u32(&mut self, n: u32) -> Result<()> {
         self.append(&n.to_le_bytes())
     }
     pub fn len_field(&mut self, n: usize) -> Result<()> {
-        self.append(&u64::try_from(n).map_err(|_| Error::Overflow)?.to_le_bytes())
+        #[cfg(test)]
+        {
+            let bytes = u64::try_from(n)
+                .map_err(|_| neutral_native::error(Site::LengthFieldConvert, Error::Overflow))?
+                .to_le_bytes();
+            neutral_native::child(Site::OwnedAppend, Site::LengthAppend, || {
+                self.append(&bytes)
+            })
+        }
+        #[cfg(not(test))]
+        {
+            self.append(&u64::try_from(n).map_err(|_| Error::Overflow)?.to_le_bytes())
+        }
     }
     pub fn framed(&mut self, bytes: &[u8]) -> Result<()> {
-        self.len_field(bytes.len())?;
-        self.append(bytes)
+        #[cfg(test)]
+        {
+            neutral_native::child(Site::OwnedLenField, Site::FramedLength, || {
+                self.len_field(bytes.len())
+            })?;
+            neutral_native::child(Site::OwnedAppend, Site::FramedAppend, || self.append(bytes))
+        }
+        #[cfg(not(test))]
+        {
+            self.len_field(bytes.len())?;
+            self.append(bytes)
+        }
     }
     pub fn path(&mut self, path: &[u16]) -> Result<()> {
         self.len_field(path.len())?;
@@ -897,4 +1309,26 @@ mod tests {
         assert!(sort(&mut rows, |a, b| s.compare(a, b)).is_err());
         assert_eq!(s.snapshot().work[0][COMPARE], 0);
     }
+}
+
+#[cfg(test)]
+impl Drop for Meter {
+    fn drop(&mut self) {
+        let key = self as *const Self as usize as u64;
+        if let Some(token) = context::current_scope(key) {
+            context::with_route(|h| {
+                h.ea_scope_retire(
+                    token,
+                    key,
+                    &neutral_native::scope_values(self.accounting),
+                    std::thread::panicking(),
+                )
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+fn meter_key(meter: &Meter) -> u64 {
+    meter as *const Meter as usize as u64
 }

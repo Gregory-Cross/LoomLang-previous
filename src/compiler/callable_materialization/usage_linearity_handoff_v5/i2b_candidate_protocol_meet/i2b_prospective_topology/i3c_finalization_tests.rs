@@ -668,97 +668,196 @@ fn i3c_ea4a_work_window_precharges_combined_lanes_and_independent_bytes() {
 #[test]
 fn i3c_ea4a_blocked_open_source_tests_borrowed_record_only() {
     use super::super::super::super::super::super::super::super::source_eligibility::typed_open_for_i3c_record_test;
-    stack512(|| {
-        let source = typed_open_for_i3c_record_test();
-        let PrivateI2paPrepareResultV1::Rejected(failure) =
-            PrivateI2paConstructionSessionV1::entry(source).prepare()
-        else {
-            panic!("Open must remain blocked before P commit");
-        };
-        assert_eq!(failure.stage, I2paFailureStageV1::EligibilityValidation);
-        assert_eq!(failure.error, I2paErrorV1::BlockedSource);
-        let blocked = failure.blocked.as_ref().unwrap();
-        assert_eq!(blocked.core.open_dependencies.len(), 1);
-        let open = &blocked.core.open_dependencies[0];
-        let s = Scope::new(Limits::default()).unwrap();
-        let mut budget =
-            Budget::new(Ea4aBudgets::default().with_limit(Resource::MaximalUnknownObservations, 1))
-                .unwrap();
-        let identity = unknown_record(
-            &s,
-            &mut budget,
-            open.source_owner.canonical_bytes(),
-            open.occurrence.canonical_bytes(),
-            open.semantic_protocol.canonical_bytes(),
-        )
-        .unwrap();
-        let mut expected = UNKNOWN.to_vec();
-        expected.extend_from_slice(&1u16.to_le_bytes());
-        for bytes in [
-            open.source_owner.canonical_bytes(),
-            open.occurrence.canonical_bytes(),
-            open.semantic_protocol.canonical_bytes(),
-        ] {
-            expected.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-            expected.extend_from_slice(bytes);
-        }
-        assert_eq!(identity.bytes.as_ref(), expected);
-        let before = s.snapshot();
-        assert!(matches!(
-            unknown_record(
+    let owner = neutral_native::nd::Owner::new().unwrap(); // parent allocation
+    let handle = owner.handle();
+    let worker_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        stack512(move || {
+            handle.begin(1, &[0; 16]);
+            let context = context::ContextGuard::install(handle.clone()); // first worker guard
+            let source = typed_open_for_i3c_record_test();
+            let PrivateI2paPrepareResultV1::Rejected(failure) =
+                PrivateI2paConstructionSessionV1::entry(source)
+                    .with_neutral(handle.clone())
+                    .prepare()
+            else {
+                panic!("Open must remain blocked before P commit");
+            };
+            assert_eq!(failure.stage, I2paFailureStageV1::EligibilityValidation);
+            assert_eq!(failure.error, I2paErrorV1::BlockedSource);
+            let blocked = failure.blocked.as_ref().unwrap();
+            assert_eq!(blocked.core.open_dependencies.len(), 1);
+            assert!(handle.finish_p_expected_blocked(failure.stage as u64));
+            assert!(context.begin_ea(2));
+            let open = &blocked.core.open_dependencies[0];
+            let operation = context::operation(1, Site::ScopeNew as u64);
+            let s = Scope::new(Limits::default()).unwrap();
+            operation.finish(false);
+
+            let operation = context::operation(2, Site::BudgetNew as u64);
+            let (mut budget_marker, mut budget) = Budget::diagnostic_new(
+                Ea4aBudgets::default().with_limit(Resource::MaximalUnknownObservations, 1),
+                1,
+            )
+            .unwrap();
+            operation.finish(false);
+            let operation = context::operation(3, Site::UnknownRecord as u64);
+            budget_marker.select();
+            let identity = unknown_record(
                 &s,
                 &mut budget,
                 open.source_owner.canonical_bytes(),
                 open.occurrence.canonical_bytes(),
-                open.semantic_protocol.canonical_bytes()
-            ),
-            Err(Error::FinalizationLimit {
-                resource: Resource::MaximalUnknownObservations,
-                limit: 1
-            })
-        ));
-        assert_eq!(s.snapshot(), before); // refused before record allocation
-        let mut one_short =
-            Budget::new(Ea4aBudgets::default().with_limit(Resource::MaximalUnknownObservations, 0))
-                .unwrap();
-        assert!(matches!(
-            unknown_record(
+                open.semantic_protocol.canonical_bytes(),
+            )
+            .unwrap();
+            let mut expected = UNKNOWN.to_vec();
+            expected.extend_from_slice(&1u16.to_le_bytes());
+            for bytes in [
+                open.source_owner.canonical_bytes(),
+                open.occurrence.canonical_bytes(),
+                open.semantic_protocol.canonical_bytes(),
+            ] {
+                expected.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                expected.extend_from_slice(bytes);
+            }
+            assert_eq!(identity.bytes.as_ref(), expected);
+            operation.finish(false);
+            let before = s.snapshot();
+            let operation = context::operation(4, Site::UnknownRecord as u64);
+            budget_marker.select();
+            let result = unknown_record(
+                &s,
+                &mut budget,
+                open.source_owner.canonical_bytes(),
+                open.occurrence.canonical_bytes(),
+                open.semantic_protocol.canonical_bytes(),
+            );
+            assert!(matches!(
+                result,
+                Err(Error::FinalizationLimit {
+                    resource: Resource::MaximalUnknownObservations,
+                    limit: 1
+                })
+            ));
+            assert_eq!(s.snapshot(), before); // refused before record allocation
+            let error = result.unwrap_err();
+            operation.handle_expected(
+                Site::BudgetLimit as u64,
+                neutral_native::classify(&error),
+                true,
+            );
+            budget_marker.final_snapshot(&budget.diagnostic_values(), Site::BudgetFinal as u64);
+
+            let operation = context::operation(5, Site::BudgetNew as u64);
+            let (mut one_short_marker, mut one_short) = Budget::diagnostic_new(
+                Ea4aBudgets::default().with_limit(Resource::MaximalUnknownObservations, 0),
+                2,
+            )
+            .unwrap();
+            operation.finish(false);
+            let operation = context::operation(6, Site::UnknownRecord as u64);
+            one_short_marker.select();
+            let result = unknown_record(
                 &s,
                 &mut one_short,
                 open.source_owner.canonical_bytes(),
                 open.occurrence.canonical_bytes(),
-                open.semantic_protocol.canonical_bytes()
-            ),
-            Err(Error::FinalizationLimit {
-                resource: Resource::MaximalUnknownObservations,
-                limit: 0
-            })
-        ));
-        // A different real occurrence is only a key-sensitivity control. It
-        // is not asserted to be an admitted Open or a second Open source.
-        let other = blocked
-            .core
-            .occurrences
-            .iter()
-            .find(|o| o.identity != open.occurrence)
+                open.semantic_protocol.canonical_bytes(),
+            );
+            assert!(matches!(
+                result,
+                Err(Error::FinalizationLimit {
+                    resource: Resource::MaximalUnknownObservations,
+                    limit: 0
+                })
+            ));
+            let error = result.unwrap_err();
+            operation.handle_expected(
+                Site::BudgetLimit as u64,
+                neutral_native::classify(&error),
+                true,
+            );
+            one_short_marker
+                .final_snapshot(&one_short.diagnostic_values(), Site::BudgetFinal as u64);
+            // A different real occurrence is only a key-sensitivity control. It
+            // is not asserted to be an admitted Open or a second Open source.
+            let other = blocked
+                .core
+                .occurrences
+                .iter()
+                .find(|o| o.identity != open.occurrence)
+                .unwrap();
+            let operation = context::operation(7, Site::UnknownRecord as u64);
+            let other_record = unknown_record_temporary(
+                &s,
+                &mut BudgetTemporary::new(Ea4aBudgets::default(), 3).unwrap(),
+                open.source_owner.canonical_bytes(),
+                other.identity.canonical_bytes(),
+                open.semantic_protocol.canonical_bytes(),
+            )
             .unwrap();
-        let other_record = unknown_record(
-            &s,
-            &mut Budget::new(Ea4aBudgets::default()).unwrap(),
-            open.source_owner.canonical_bytes(),
-            other.identity.canonical_bytes(),
-            open.semantic_protocol.canonical_bytes(),
-        )
-        .unwrap();
-        assert_ne!(identity.bytes.as_ref(), other_record.bytes.as_ref());
-        let mut seen = zeros(&s, 1).unwrap();
-        assert!(complete(&s, &seen).is_err());
-        mark(&s, &mut seen, 0).unwrap();
-        complete(&s, &seen).unwrap();
-        assert!(mark(&s, &mut seen, 0).is_err());
-        // No Prepared candidate, Endpoint, or Session is fabricated here.
-        assert!(failure.source.module().callable_topology.is_none());
-    });
+            assert_ne!(identity.bytes.as_ref(), other_record.bytes.as_ref());
+            operation.finish(false);
+            let operation = context::operation(8, Site::Zeros as u64);
+            let mut seen = zeros(&s, 1).unwrap();
+            operation.finish(false);
+            let operation = context::operation(9, Site::Complete as u64);
+            let result = complete(&s, &seen);
+            assert!(result.is_err());
+            let error = result.unwrap_err();
+            operation.handle_expected(
+                Site::IncompleteOccurrenceCensus as u64,
+                neutral_native::classify(&error),
+                true,
+            );
+            let operation = context::operation(10, Site::Mark as u64);
+            mark(&s, &mut seen, 0).unwrap();
+            operation.finish(false);
+            let operation = context::operation(11, Site::Complete as u64);
+            complete(&s, &seen).unwrap();
+            operation.finish(false);
+            let operation = context::operation(12, Site::Mark as u64);
+            let result = mark(&s, &mut seen, 0);
+            assert!(result.is_err());
+            let error = result.unwrap_err();
+            operation.handle_expected(
+                Site::DuplicateOccurrence as u64,
+                neutral_native::classify(&error),
+                true,
+            );
+            // No Prepared candidate, Endpoint, or Session is fabricated here.
+            let operation = context::operation(13, Site::BlockedOwnerAssertion as u64);
+            assert!(failure.source.module().callable_topology.is_none());
+            operation.finish(false);
+        })
+    }));
+    let report = owner.report();
+    // Parent-only serialization survives a native assertion/refusal; the same
+    // panic is resumed after reporting. Worker stack and native result stay put.
+    println!("ND16_NATIVE_REPORT {report:?}");
+    if let Err(payload) = worker_result {
+        std::panic::resume_unwind(payload);
+    }
+    assert_eq!(report.invalid, 0);
+    assert_eq!(report.compiler[0], 0);
+    let cells = report.slab.unwrap();
+    assert_eq!(
+        cells[neutral_native::nd::LIFECYCLE],
+        neutral_native::nd::EA_CLOSED
+    );
+    assert_eq!(
+        cells[neutral_native::nd::FT_COMPLETED],
+        neutral_native::nd::FT_REQUIRED_MASK
+    );
+    assert_eq!(
+        cells[neutral_native::nd::FT_SUCCEEDED],
+        neutral_native::nd::FT_SUCCESS_MASK
+    );
+    assert_eq!(
+        cells[neutral_native::nd::FT_EXPECTED_ERRORS],
+        neutral_native::nd::FT_ERROR_MASK
+    );
+    assert_ne!(cells[neutral_native::nd::CONTEXT_FOOTER], 0);
 }
 
 #[test]

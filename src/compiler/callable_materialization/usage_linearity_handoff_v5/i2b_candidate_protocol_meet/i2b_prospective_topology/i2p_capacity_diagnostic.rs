@@ -205,11 +205,24 @@ struct FirstDeniedAuthorization {
 /// observes completed field destruction; it does not count freed heap bytes.
 /// A Weak handle cannot keep the observer, meter or diagnostic alive.
 #[derive(Debug, Default)]
-pub(super) struct FrozenInputsDropSentinelV1(Weak<RefCell<PrepareDiagnosticV1>>);
+pub(super) struct FrozenInputsDropSentinelV1(
+    Weak<RefCell<PrepareDiagnosticV1>>,
+    Option<crate::compiler::callable_materialization::usage_linearity_handoff_v5::neutral_diagnostic::Handle>,
+);
 
 impl FrozenInputsDropSentinelV1 {
+    pub(super) fn with_neutral(
+        mut self,
+        handle: Option<crate::compiler::callable_materialization::usage_linearity_handoff_v5::neutral_diagnostic::Handle>,
+    ) -> Self {
+        if let Some(h) = &handle {
+            h.owner_event(3, 1);
+        }
+        self.1 = handle;
+        self
+    }
     pub(super) fn new(diagnostic: Option<&Rc<RefCell<PrepareDiagnosticV1>>>) -> Self {
-        Self(diagnostic.map(Rc::downgrade).unwrap_or_default())
+        Self(diagnostic.map(Rc::downgrade).unwrap_or_default(), None)
     }
 }
 
@@ -225,6 +238,9 @@ impl Eq for FrozenInputsDropSentinelV1 {}
 
 impl Drop for FrozenInputsDropSentinelV1 {
     fn drop(&mut self) {
+        if let Some(h) = &self.1 {
+            h.owner_event(3, 2);
+        }
         if let Some(diagnostic) = self.0.upgrade() {
             let mut diagnostic = diagnostic.borrow_mut();
             let counters = diagnostic
@@ -2372,11 +2388,11 @@ fn i2pa_capacity_sealer_standalone_blockers_and_mint_branches() {
     let families = [
         C4CoreFamilyEncodingV1 {
             tag: 1,
-            records: vec![vec![10, 20], vec![10, 20]],
+            records: vec![vec![10, 20].into(), vec![10, 20].into()],
         },
         C4CoreFamilyEncodingV1 {
             tag: 2,
-            records: vec![vec![30]],
+            records: vec![vec![30].into()],
         },
     ];
     let mut seed = I1Session::new(I1Limits::default());
@@ -2561,6 +2577,7 @@ fn measured_session(
     let original = session.source.clone();
     let plain = expect_prepared(
         PrivateI2paConstructionSessionV1 {
+            neutral: None,
             source: session.source.clone(),
             source_mode: match &session.source_mode {
                 PrivateI2paSourceModeV1::Production => PrivateI2paSourceModeV1::Production,

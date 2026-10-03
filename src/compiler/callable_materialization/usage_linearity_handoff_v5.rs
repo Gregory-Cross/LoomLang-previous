@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::pcg::callable_signature::{CallableEntrySignature, EffectSignature};
+#[cfg(test)]
+#[path = "neutral_front_window.rs"]
+pub(crate) mod neutral_front_window;
 use crate::pcg::ids::SemanticObjectId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -179,6 +182,11 @@ pub(super) fn review_probe_initializer_entry_predecessors(
 }
 
 mod authority_observation;
+#[cfg(test)]
+#[path = "usage_linearity_handoff_v5/neutral_diagnostic/i1_owner_tests.rs"]
+mod i1_owner_tests;
+#[cfg(test)]
+mod neutral_diagnostic;
 use authority_observation::{
     AuthorityObservationFailureV1, AuthorityObservationV1, AuthorityWorkV1,
 };
@@ -518,7 +526,8 @@ enum ResourceKind {
     CaptureRecord,
     CanonicalIdentity,
 }
-#[derive(Clone, Debug)]
+#[derive(Debug)]
+#[cfg_attr(not(test), derive(Clone))]
 struct I1Session {
     observation: AuthorityObservationV1,
     limits: I1Limits,
@@ -526,22 +535,41 @@ struct I1Session {
     collision_index: BTreeMap<StableDigestV1, Box<[u8]>>,
     #[cfg(test)]
     force_digest: Option<StableDigestV1>,
+    #[cfg(test)]
+    neutral_epoch: Option<neutral_diagnostic::Epoch>,
+    #[cfg(test)]
+    neutral_cause: Option<neutral_diagnostic::Cause>,
 }
 impl I1Session {
     fn new(limits: I1Limits) -> Self {
         Self::observed(limits, &AuthorityObservationV1::disabled())
     }
     fn observed(limits: I1Limits, observation: &AuthorityObservationV1) -> Self {
-        Self {
+        let value = Self {
             observation: observation.clone(),
             limits,
             counters: I1Counters::default(),
             collision_index: BTreeMap::new(),
             #[cfg(test)]
             force_digest: None,
-        }
+            #[cfg(test)]
+            neutral_epoch: None,
+            #[cfg(test)]
+            neutral_cause: None,
+        };
+        #[cfg(test)]
+        let value = value.neutral_open(None);
+        value
     }
     fn charge(&mut self, kind: ResourceKind, amount: usize) -> Result<(), I1Error> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.charge_native(kind, amount);
+        #[cfg(test)]
+        self.neutral_observe(&before, amount, &result);
+        result
+    }
+    fn charge_native(&mut self, kind: ResourceKind, amount: usize) -> Result<(), I1Error> {
         self.observation.charge(
             match kind {
                 ResourceKind::CanonicalIdentity => AuthorityWorkV1::Operation,
@@ -602,6 +630,14 @@ impl I1Session {
         Ok(())
     }
     fn observe_depth(&mut self, depth: usize) -> Result<(), I1Error> {
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let result = self.observe_depth_native(depth);
+        #[cfg(test)]
+        self.neutral_observe(&before, depth, &result);
+        result
+    }
+    fn observe_depth_native(&mut self, depth: usize) -> Result<(), I1Error> {
         self.observation.charge(AuthorityWorkV1::Operation, 1)?;
         self.counters.peak_semantic_depth = self.counters.peak_semantic_depth.max(depth);
         if depth > self.limits.semantic_depth {
@@ -634,18 +670,25 @@ impl I1Session {
             .len()
             .checked_add(payload.len())
             .ok_or(I1Error::CanonicalLengthOverflow)?;
-        self.counters.canonical_bytes = self
-            .counters
-            .canonical_bytes
-            .checked_add(total)
-            .ok_or(I1Error::CanonicalLengthOverflow)?;
-        if self.counters.canonical_bytes > self.limits.canonical_bytes {
-            return Err(I1Error::ResourceLimitExceeded {
-                resource: "canonical bytes",
-                limit: self.limits.canonical_bytes,
+        #[cfg(test)]
+        let before = self.neutral_values();
+        let canonical_result = (|| -> Result<(), I1Error> {
+            self.counters.canonical_bytes = self
+                .counters
+                .canonical_bytes
+                .checked_add(total)
+                .ok_or(I1Error::CanonicalLengthOverflow)?;
+            if self.counters.canonical_bytes > self.limits.canonical_bytes {
+                return Err(I1Error::ResourceLimitExceeded {
+                    resource: "canonical bytes",
+                    limit: self.limits.canonical_bytes,
+                });
             }
-            .into());
-        }
+            Ok(())
+        })();
+        #[cfg(test)]
+        self.neutral_observe(&before, total, &canonical_result);
+        canonical_result?;
         meter(AuthorityWorkV1::CanonicalByteWrite, total)?;
         self.observation
             .charge(AuthorityWorkV1::CanonicalByteWrite, total)?;
@@ -706,6 +749,16 @@ impl I1Session {
             }
         }
         Ok(StableCanonicalIdentityV1 { bytes, digest })
+    }
+}
+
+// Called only after this exact owning body returned Err, before session Drop.
+#[cfg(test)]
+fn forward_i1_owner_return<T>(session: &mut I1Session, result: &Result<T, I1Error>, site: u64) {
+    if result.is_err() {
+        if let Some(cause) = session.take_neutral_cause() {
+            let _ = neutral_diagnostic::ea_context::link_cause(cause, 0, site);
+        }
     }
 }
 
@@ -1065,43 +1118,48 @@ impl SourceOwnerAuthoritySetV1 {
     ) -> Result<Self, I1Error> {
         authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
         let mut session = I1Session::observed(I1Limits::default(), authority_observer);
-        let mut by_definition = BTreeMap::new();
-        for (definition, ordinal) in ordinals {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            let data = module
-                .definitions
-                .get(*definition)
-                .ok_or(I1Error::MissingSourceOwnerAuthority(*definition))?;
-            authority_observer.charge(
-                AuthorityWorkV1::CanonicalByteWrite,
-                b"FIXTURE_ONLY_SEALED_BOUND_DECLARATION\0".len(),
-            )?;
-            let mut payload = b"FIXTURE_ONLY_SEALED_BOUND_DECLARATION\0".to_vec();
-            authority_observation::emit_canonical_bytes(
-                &mut payload,
-                &ordinal.to_le_bytes(),
-                authority_observer,
-            )?;
-            authority_observation::emit_canonical_bytes(
-                &mut payload,
-                &[definition_kind_tag(data.kind)],
-                authority_observer,
-            )?;
-            authority_observation::emit_canonical_bytes(
-                &mut payload,
-                &data.user_parameter_count.to_le_bytes(),
-                authority_observer,
-            )?;
-            authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
-            by_definition.insert(
-                *definition,
-                SourceOwnerAuthorityV1::Fixture(StableBoundDeclarationAuthorityV1::mint(
-                    &mut session,
-                    payload,
-                )?),
-            );
-        }
-        Ok(Self { by_definition })
+        let result = (|| {
+            let mut by_definition = BTreeMap::new();
+            for (definition, ordinal) in ordinals {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                let data = module
+                    .definitions
+                    .get(*definition)
+                    .ok_or(I1Error::MissingSourceOwnerAuthority(*definition))?;
+                authority_observer.charge(
+                    AuthorityWorkV1::CanonicalByteWrite,
+                    b"FIXTURE_ONLY_SEALED_BOUND_DECLARATION\0".len(),
+                )?;
+                let mut payload = b"FIXTURE_ONLY_SEALED_BOUND_DECLARATION\0".to_vec();
+                authority_observation::emit_canonical_bytes(
+                    &mut payload,
+                    &ordinal.to_le_bytes(),
+                    authority_observer,
+                )?;
+                authority_observation::emit_canonical_bytes(
+                    &mut payload,
+                    &[definition_kind_tag(data.kind)],
+                    authority_observer,
+                )?;
+                authority_observation::emit_canonical_bytes(
+                    &mut payload,
+                    &data.user_parameter_count.to_le_bytes(),
+                    authority_observer,
+                )?;
+                authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
+                by_definition.insert(
+                    *definition,
+                    SourceOwnerAuthorityV1::Fixture(StableBoundDeclarationAuthorityV1::mint(
+                        &mut session,
+                        payload,
+                    )?),
+                );
+            }
+            Ok(Self { by_definition })
+        })();
+        #[cfg(test)]
+        forward_i1_owner_return(&mut session, &result, 0x7301);
+        result
     }
 
     fn production(module: &MonoCatModule) -> Result<Self, I1Error> {
@@ -2683,88 +2741,94 @@ fn derive_shadow_with_order_selected_observed(
         .as_ref()
         .ok_or(I1Error::MissingConstructionOccurrence)?;
     let mut session = I1Session::observed(limits, authority_observer);
-    let semantic =
-        derive_semantic_identities_observed(module, &mut session, order, authority_observer)?;
-    let owners = derive_owner_identities_observed(
-        module,
-        topology,
-        sources,
-        &mut session,
-        order,
-        authority_observer,
-    )?;
-    let declarations = match mode {
-        EntryDerivationModeV1::Baseline => None,
-        EntryDerivationModeV1::EntryV1 => Some(derive_initializer_declarations_observed(
+    let result = (|| {
+        let semantic =
+            derive_semantic_identities_observed(module, &mut session, order, authority_observer)?;
+        let owners = derive_owner_identities_observed(
+            module,
+            topology,
+            sources,
+            &mut session,
+            order,
+            authority_observer,
+        )?;
+        let declarations = match mode {
+            EntryDerivationModeV1::Baseline => None,
+            EntryDerivationModeV1::EntryV1 => Some(derive_initializer_declarations_observed(
+                module,
+                &semantic,
+                &owners,
+                &mut session,
+                order,
+                authority_observer,
+            )?),
+        };
+        let relations = derive_protocol_relations_selected_observed(
+            module,
+            topology,
+            &semantic,
+            &owners,
+            &mut session,
+            order,
+            mode,
+            authority_observer,
+        )?;
+        let definition_usage = derive_definition_usage_selected_observed(
             module,
             &semantic,
             &owners,
             &mut session,
             order,
+            mode,
             authority_observer,
-        )?),
-    };
-    let relations = derive_protocol_relations_selected_observed(
-        module,
-        topology,
-        &semantic,
-        &owners,
-        &mut session,
-        order,
-        mode,
-        authority_observer,
-    )?;
-    let definition_usage = derive_definition_usage_selected_observed(
-        module,
-        &semantic,
-        &owners,
-        &mut session,
-        order,
-        mode,
-        authority_observer,
-    )?;
-    let initializer_entries = declarations
-        .map(|(derivation, declarations)| {
-            complete_initializer_entries_observed(
-                derivation,
-                declarations,
-                &definition_usage,
+        )?;
+        let initializer_entries = declarations
+            .map(|(derivation, declarations)| {
+                complete_initializer_entries_observed(
+                    derivation,
+                    declarations,
+                    &definition_usage,
+                    authority_observer,
+                )
+            })
+            .transpose()?;
+        let (capture_contracts, recursive_current) =
+            derive_capture_and_recursive_authority_observed(
+                module,
+                &relations,
+                &mut session,
                 authority_observer,
-            )
+            )?;
+        let ordinary_rule = OrdinaryGeneratedCallableRuleV1::frozen();
+        let _ = ordinary_rule.identity_observed(&mut session, authority_observer)?;
+        let payload = canonical_shadow_payload_selected_observed(
+            &semantic,
+            &owners,
+            &relations,
+            &definition_usage,
+            &capture_contracts,
+            &recursive_current,
+            initializer_entries.as_ref(),
+            authority_observer,
+        )?;
+        let root = ShadowAuthorityRootV1::mint_selected(&mut session, payload, mode)?;
+        let readiness = session.counters;
+        Ok(ShadowCallableUsageAuthorityV1 {
+            semantic,
+            owners,
+            relations,
+            definition_usage,
+            capture_contracts,
+            recursive_current,
+            ordinary_rule,
+            initializer_entries,
+            root,
+            readiness,
         })
-        .transpose()?;
-    let (capture_contracts, recursive_current) = derive_capture_and_recursive_authority_observed(
-        module,
-        &relations,
-        &mut session,
-        authority_observer,
-    )?;
-    let ordinary_rule = OrdinaryGeneratedCallableRuleV1::frozen();
-    let _ = ordinary_rule.identity_observed(&mut session, authority_observer)?;
-    let payload = canonical_shadow_payload_selected_observed(
-        &semantic,
-        &owners,
-        &relations,
-        &definition_usage,
-        &capture_contracts,
-        &recursive_current,
-        initializer_entries.as_ref(),
-        authority_observer,
-    )?;
-    let root = ShadowAuthorityRootV1::mint_selected(&mut session, payload, mode)?;
-    let readiness = session.counters;
-    Ok(ShadowCallableUsageAuthorityV1 {
-        semantic,
-        owners,
-        relations,
-        definition_usage,
-        capture_contracts,
-        recursive_current,
-        ordinary_rule,
-        initializer_entries,
-        root,
-        readiness,
-    })
+    })();
+    #[cfg(test)]
+    forward_i1_owner_return(&mut session, &result, 0x7302);
+    result
 }
 fn derive_shadow(
     module: &MonoCatModule,

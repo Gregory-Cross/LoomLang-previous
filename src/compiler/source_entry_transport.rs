@@ -11,6 +11,8 @@ use cranelift_entity::EntityRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod completeness;
+#[cfg(test)]
+use crate::compiler::callable_materialization::neutral_front_window as neutral_front;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransportWork {
@@ -109,33 +111,146 @@ struct Meter<'a> {
 
 impl Meter<'_> {
     fn charge(&mut self, work: TransportWork, amount: usize) -> Result<(), TransportError> {
-        let (used, limit) = match work {
-            TransportWork::Visit | TransportWork::Operation => (&mut self.visits, 1_048_576),
-            TransportWork::Reserve => (&mut self.records, 1_048_576),
-        };
-        let next = used.checked_add(amount).ok_or(TransportError::Limit)?;
-        if next > limit {
-            return Err(TransportError::Limit);
+        #[cfg(test)]
+        {
+            let key = neutral_front::key(self);
+            let before = [self.visits as u64, self.records as u64];
+            let (used, limit) = match work {
+                TransportWork::Visit | TransportWork::Operation => (&mut self.visits, 1_048_576),
+                TransportWork::Reserve => (&mut self.records, 1_048_576),
+            };
+            let next = used.checked_add(amount).ok_or_else(|| {
+                neutral_front::refusal(
+                    6,
+                    key,
+                    neutral_front::Site::TransportAddOverflow,
+                    &before,
+                    &before,
+                    neutral_front::transport_info(&TransportError::Limit),
+                    Some(limit),
+                    Some(amount),
+                );
+                TransportError::Limit
+            })?;
+            if next > limit {
+                neutral_front::refusal(
+                    6,
+                    key,
+                    neutral_front::Site::TransportLimit,
+                    &before,
+                    &before,
+                    neutral_front::transport_info(&TransportError::Limit),
+                    Some(limit),
+                    Some(amount),
+                );
+                return Err(TransportError::Limit);
+            }
+            let observed = neutral_front::observer_child(|| (self.observer)(work, amount));
+            if observed.is_err() {
+                neutral_front::event(
+                    6,
+                    key,
+                    neutral_front::Site::TransportObserverReturn,
+                    &before,
+                    &before,
+                );
+                return Err(TransportError::ObservationInterrupted);
+            }
+            *used = next;
+            neutral_front::event(
+                6,
+                key,
+                neutral_front::Site::TransportCharge,
+                &before,
+                &[self.visits as u64, self.records as u64],
+            );
+            Ok(())
         }
-        (self.observer)(work, amount).map_err(|_| TransportError::ObservationInterrupted)?;
-        *used = next;
-        Ok(())
+        #[cfg(not(test))]
+        {
+            let (used, limit) = match work {
+                TransportWork::Visit | TransportWork::Operation => (&mut self.visits, 1_048_576),
+                TransportWork::Reserve => (&mut self.records, 1_048_576),
+            };
+            let next = used.checked_add(amount).ok_or(TransportError::Limit)?;
+            if next > limit {
+                return Err(TransportError::Limit);
+            }
+            (self.observer)(work, amount).map_err(|_| TransportError::ObservationInterrupted)?;
+            *used = next;
+            Ok(())
+        }
     }
     fn visit(&mut self) -> Result<(), TransportError> {
-        self.charge(TransportWork::Visit, 1)
+        #[cfg(test)]
+        {
+            neutral_front::transport_child(neutral_front::Site::TransportCharge, || {
+                self.charge(TransportWork::Visit, 1)
+            })
+        }
+        #[cfg(not(test))]
+        {
+            self.charge(TransportWork::Visit, 1)
+        }
     }
     fn lookup(&mut self, len: usize) -> Result<(), TransportError> {
-        self.charge(
-            TransportWork::Operation,
-            len.checked_add(1).ok_or(TransportError::Limit)?,
-        )
+        #[cfg(test)]
+        {
+            let before = [self.visits as u64, self.records as u64];
+            let amount = len.checked_add(1).ok_or_else(|| {
+                neutral_front::refusal(
+                    6,
+                    neutral_front::key(self),
+                    neutral_front::Site::TransportLookupOverflow,
+                    &before,
+                    &before,
+                    neutral_front::transport_info(&TransportError::Limit),
+                    None,
+                    None,
+                );
+                TransportError::Limit
+            })?;
+            neutral_front::transport_child(neutral_front::Site::TransportCharge, || {
+                self.charge(TransportWork::Operation, amount)
+            })
+        }
+        #[cfg(not(test))]
+        {
+            self.charge(
+                TransportWork::Operation,
+                len.checked_add(1).ok_or(TransportError::Limit)?,
+            )
+        }
     }
     fn store(&mut self, fields: usize) -> Result<(), TransportError> {
-        // Covers materialization and eventual disposal, including refusal paths.
-        self.charge(
-            TransportWork::Reserve,
-            fields.checked_mul(2).ok_or(TransportError::Limit)?,
-        )
+        #[cfg(test)]
+        {
+            let before = [self.visits as u64, self.records as u64];
+            let amount = fields.checked_mul(2).ok_or_else(|| {
+                neutral_front::refusal(
+                    6,
+                    neutral_front::key(self),
+                    neutral_front::Site::TransportStoreOverflow,
+                    &before,
+                    &before,
+                    neutral_front::transport_info(&TransportError::Limit),
+                    None,
+                    None,
+                );
+                TransportError::Limit
+            })?;
+            neutral_front::transport_child(neutral_front::Site::TransportCharge, || {
+                self.charge(TransportWork::Reserve, amount)
+            })
+        }
+        #[cfg(not(test))]
+        {
+            // Covers materialization and eventual disposal, including refusal paths.
+            self.charge(
+                TransportWork::Reserve,
+                fields.checked_mul(2).ok_or(TransportError::Limit)?,
+            )
+        }
     }
 }
 
@@ -592,582 +707,1185 @@ fn reconstruct_inner(
     observer: &mut dyn FnMut(TransportWork, usize) -> Result<(), ()>,
     mut sink: Option<&mut dyn TransportSeedSink>,
 ) -> Result<CheckedSourceTransports, TransportError> {
-    let mut meter = Meter {
-        observer,
-        visits: 0,
-        records: 0,
-    };
-    let mut checked = CheckedSourceTransports::default();
-    let mut completeness = completeness::Completeness::prepare(module, &mut meter)?;
-    require_source_entry_presence(module, &mut meter)?;
-    if !completeness.selected() {
-        require(
-            module.source_entry_references.is_empty()
-                && module.source_applications.is_empty()
-                && module.source_tail_transfers.is_empty(),
-            "missing declared entry",
-        )?;
-        return Ok(checked);
-    }
-    // An occurrence census, not a unique-node traversal. Definition edges are
-    // inspected separately below; visit_children contains structural edges only.
-    let mut census = CensusIndex::new(module.graph.nodes.len(), &mut meter)?;
-    for (owner, data) in module.definitions.iter() {
-        meter.visit()?;
-        meter.store(1)?;
-        let mut pending = vec![data.root];
-        while let Some(node) = pending.pop() {
-            meter.visit()?;
-            census.record_occurrence(node, owner, &mut meter)?;
-            let value = module
-                .graph
-                .get_node(node)
-                .ok_or(TransportError::Invalid("missing source node"))?;
-            // Gather at most one node's outgoing edges. Authorization precedes
-            // every scratch element, including before a failing later child.
-            let mut failure = None;
-            let mut ordinal = 0usize;
-            value.visit_children(|child| {
-                if failure.is_some() {
-                    return;
-                }
-                let result = (|| {
-                    meter.visit()?;
-                    census.append_incoming(child, (owner, node, ordinal), &mut meter)?;
-                    meter.store(1)?;
-                    pending.push(child);
-                    ordinal += 1;
-                    Ok::<_, TransportError>(())
-                })();
-                if let Err(error) = result {
-                    failure = Some(error);
-                }
-            });
-            if let Some(error) = failure {
-                return Err(error);
+    #[cfg(test)]
+    {
+        let mut meter = Meter {
+            observer,
+            visits: 0,
+            records: 0,
+        };
+
+        #[cfg(test)]
+        let neutral_window = neutral_front::Guard::open(
+            6,
+            neutral_front::Site::Transport,
+            neutral_front::key(&meter),
+            &[meter.visits as u64, meter.records as u64],
+            &[1_048_576, 1_048_576],
+        );
+        let native_result = (|| {
+            let mut checked = CheckedSourceTransports::default();
+            let mut completeness = completeness::Completeness::prepare(module, &mut meter)?;
+            require_source_entry_presence(module, &mut meter)?;
+            if !completeness.selected() {
+                require(
+                    module.source_entry_references.is_empty()
+                        && module.source_applications.is_empty()
+                        && module.source_tail_transfers.is_empty(),
+                    "missing declared entry",
+                )?;
+                return Ok(checked);
             }
-        }
-    }
-    let exact_owner = |node: MonoCatId, meter: &mut Meter<'_>| -> Result<DefId, TransportError> {
-        match census.occurrence(node, meter)? {
-            Some((Some(owner), 1)) => Ok(owner),
-            _ => Err(TransportError::Invalid("selected occurrence multiplicity")),
-        }
-    };
-    completeness.check_graph(module, &census, &mut meter)?;
-    let mut stages = BTreeMap::<(DefId, usize), ResidualConstruction>::new();
-    check_present_let_rows(module, &mut completeness, &census, &mut meter)?;
-    for (entry_id, entry) in &module.source_entries {
-        meter.visit()?;
-        let data = module
-            .definitions
-            .get(*entry_id)
-            .ok_or(TransportError::Invalid("entry owner"))?;
-        require(
-            data.kind == DefinitionKind::GlobalInitializer && data.root == entry.root,
-            "entry root",
-        )?;
-        require(
-            module
-                .source_definition_origins
-                .get(*entry_id)
-                .and_then(Option::as_ref)
-                .is_some(),
-            "entry declaration authority",
-        )?;
-        meter.lookup(completeness.bound_roots.len())?;
-        require(
-            completeness.bound_roots.get(&entry.source_binder) == Some(entry_id),
-            "declared binder association",
-        )?;
-        require(
-            !entry.parameter_binders.is_empty()
-                && entry.parameter_binders.len() == usize::from(data.user_parameter_count)
-                && entry.stages.len() == entry.parameter_binders.len(),
-            "entry parameter spine",
-        )?;
-        require(
-            entry.realization != SourceEntryRealizationV1::SaturatedUnaryIterate
-                || entry.stages.len() == 1,
-            "unary Iterate stage",
-        )?;
-        let mut parameters = BTreeSet::new();
-        for binder in &entry.parameter_binders {
-            meter.visit()?;
-            meter.lookup(parameters.len())?;
-            meter.store(1)?;
-            require(
-                *binder != entry.source_binder && parameters.insert(*binder),
-                "duplicate declared parameter binder",
-            )?;
-        }
-        let mut owner = *entry_id;
-        for (index, stage) in entry.stages.iter().enumerate() {
-            meter.visit()?;
-            meter.charge(TransportWork::Visit, stage.applied_parameters.len())?;
-            meter.charge(
-                TransportWork::Operation,
-                stage
-                    .applied_parameters
-                    .len()
-                    .checked_mul(2)
-                    .ok_or(TransportError::Limit)?,
-            )?;
-            require(
-                stage.applied_parameters.as_ref() == &entry.parameter_binders[..index],
-                "captured parameter prefix",
-            )?;
-            require(
-                module.definitions[owner].root == stage.construction
-                    && exact_owner(stage.construction, &mut meter)? == owner,
-                "stage construction owner",
-            )?;
-            let Some(MonoCatNode::CatCurry { func, captures }) =
-                module.graph.get_node(stage.construction)
-            else {
-                return Err(TransportError::Invalid("stage Curry"));
-            };
-            require(
-                *func == stage.helper && captures.as_slice() == stage.applied_parameters.as_ref(),
-                "stage helper or capture prefix",
-            )?;
-            for (ordinal, binder) in stage.applied_parameters.iter().enumerate() {
+            // An occurrence census, not a unique-node traversal. Definition edges are
+            // inspected separately below; visit_children contains structural edges only.
+            let mut census = CensusIndex::new(module.graph.nodes.len(), &mut meter)?;
+            for (owner, data) in module.definitions.iter() {
                 meter.visit()?;
-                meter.lookup(module.capture_source_authorities.len())?;
+                meter.store(1)?;
+                let mut pending = vec![data.root];
+                while let Some(node) = pending.pop() {
+                    meter.visit()?;
+                    census.record_occurrence(node, owner, &mut meter)?;
+                    let value = module
+                        .graph
+                        .get_node(node)
+                        .ok_or(TransportError::Invalid("missing source node"))?;
+                    // Gather at most one node's outgoing edges. Authorization precedes
+                    // every scratch element, including before a failing later child.
+                    let mut failure = None;
+                    let mut ordinal = 0usize;
+                    value.visit_children(|child| {
+                        if failure.is_some() {
+                            return;
+                        }
+                        let result = (|| {
+                            meter.visit()?;
+                            census.append_incoming(child, (owner, node, ordinal), &mut meter)?;
+                            meter.store(1)?;
+                            pending.push(child);
+                            ordinal += 1;
+                            Ok::<_, TransportError>(())
+                        })();
+                        if let Err(error) = result {
+                            failure = Some(error);
+                        }
+                    });
+                    if let Some(error) = failure {
+                        return Err(error);
+                    }
+                }
+            }
+            let exact_owner =
+                |node: MonoCatId, meter: &mut Meter<'_>| -> Result<DefId, TransportError> {
+                    match census.occurrence(node, meter)? {
+                        Some((Some(owner), 1)) => Ok(owner),
+                        _ => Err(TransportError::Invalid("selected occurrence multiplicity")),
+                    }
+                };
+            completeness.check_graph(module, &census, &mut meter)?;
+            let mut stages = BTreeMap::<(DefId, usize), ResidualConstruction>::new();
+            check_present_let_rows(module, &mut completeness, &census, &mut meter)?;
+            for (entry_id, entry) in &module.source_entries {
+                meter.visit()?;
+                let data = module
+                    .definitions
+                    .get(*entry_id)
+                    .ok_or(TransportError::Invalid("entry owner"))?;
+                require(
+                    data.kind == DefinitionKind::GlobalInitializer && data.root == entry.root,
+                    "entry root",
+                )?;
                 require(
                     module
-                        .capture_source_authorities
-                        .get(&(stage.construction, *binder))
-                        == Some(&CaptureSourceAuthority::LocalLexicalBinder {
-                            lexical_ordinal: ordinal as u32,
-                        }),
-                    "stage capture correspondence",
+                        .source_definition_origins
+                        .get(*entry_id)
+                        .and_then(Option::as_ref)
+                        .is_some(),
+                    "entry declaration authority",
+                )?;
+                meter.lookup(completeness.bound_roots.len())?;
+                require(
+                    completeness.bound_roots.get(&entry.source_binder) == Some(entry_id),
+                    "declared binder association",
+                )?;
+                require(
+                    !entry.parameter_binders.is_empty()
+                        && entry.parameter_binders.len() == usize::from(data.user_parameter_count)
+                        && entry.stages.len() == entry.parameter_binders.len(),
+                    "entry parameter spine",
+                )?;
+                require(
+                    entry.realization != SourceEntryRealizationV1::SaturatedUnaryIterate
+                        || entry.stages.len() == 1,
+                    "unary Iterate stage",
+                )?;
+                let mut parameters = BTreeSet::new();
+                for binder in &entry.parameter_binders {
+                    meter.visit()?;
+                    meter.lookup(parameters.len())?;
+                    meter.store(1)?;
+                    require(
+                        *binder != entry.source_binder && parameters.insert(*binder),
+                        "duplicate declared parameter binder",
+                    )?;
+                }
+                let mut owner = *entry_id;
+                for (index, stage) in entry.stages.iter().enumerate() {
+                    meter.visit()?;
+                    meter.charge(TransportWork::Visit, stage.applied_parameters.len())?;
+                    meter.charge(
+                        TransportWork::Operation,
+                        stage
+                            .applied_parameters
+                            .len()
+                            .checked_mul(2)
+                            .ok_or(TransportError::Limit)?,
+                    )?;
+                    require(
+                        stage.applied_parameters.as_ref() == &entry.parameter_binders[..index],
+                        "captured parameter prefix",
+                    )?;
+                    require(
+                        module.definitions[owner].root == stage.construction
+                            && exact_owner(stage.construction, &mut meter)? == owner,
+                        "stage construction owner",
+                    )?;
+                    let Some(MonoCatNode::CatCurry { func, captures }) =
+                        module.graph.get_node(stage.construction)
+                    else {
+                        return Err(TransportError::Invalid("stage Curry"));
+                    };
+                    require(
+                        *func == stage.helper
+                            && captures.as_slice() == stage.applied_parameters.as_ref(),
+                        "stage helper or capture prefix",
+                    )?;
+                    for (ordinal, binder) in stage.applied_parameters.iter().enumerate() {
+                        meter.visit()?;
+                        meter.lookup(module.capture_source_authorities.len())?;
+                        require(
+                            module
+                                .capture_source_authorities
+                                .get(&(stage.construction, *binder))
+                                == Some(&CaptureSourceAuthority::LocalLexicalBinder {
+                                    lexical_ordinal: ordinal as u32,
+                                }),
+                            "stage capture correspondence",
+                        )?;
+                    }
+                    let helper = module
+                        .definitions
+                        .get(stage.helper)
+                        .ok_or(TransportError::Invalid("stage helper"))?;
+                    require(
+                        helper.kind == DefinitionKind::Closure && helper.user_parameter_count == 1,
+                        "unary helper convention",
+                    )?;
+                    // Selected source self references must denote the declaration.
+                    // Internal CurrentClosure in unrelated helper definitions is unchanged.
+                    meter.store(1)?;
+                    let mut pending = vec![helper.root];
+                    while let Some(node) = pending.pop() {
+                        meter.visit()?;
+                        let node = module
+                            .graph
+                            .get_node(node)
+                            .ok_or(TransportError::Invalid("stage body node"))?;
+                        require(
+                            !matches!(node, MonoCatNode::CatCurrentClosure),
+                            "helper recursion in declared stage",
+                        )?;
+                        let mut failure = None;
+                        node.visit_children(|child| {
+                            if failure.is_none() {
+                                match meter.store(1) {
+                                    Ok(()) => pending.push(child),
+                                    Err(error) => failure = Some(error),
+                                }
+                            }
+                        });
+                        if let Some(error) = failure {
+                            return Err(error);
+                        }
+                    }
+                    let signature = protocol(module, stage.helper, &mut meter)?;
+                    if let Some(next) = entry.stages.get(index + 1) {
+                        meter.charge(TransportWork::Visit, 2)?;
+                        let semantic = module
+                            .callable_signatures
+                            .semantic(signature)
+                            .map_err(|_| TransportError::Invalid("stage signature"))?;
+                        require(
+                            module.callable_signatures.objects.get(semantic.codomain)
+                                == Some(&SemanticObject::Callable(protocol(
+                                    module,
+                                    next.helper,
+                                    &mut meter,
+                                )?)),
+                            "residual protocol",
+                        )?;
+                    }
+                    meter.lookup(stages.len())?;
+                    meter.store(8)?;
+                    stages.insert(
+                        (*entry_id, index),
+                        ResidualConstruction {
+                            owner,
+                            node: stage.construction,
+                            helper: stage.helper,
+                            protocol: signature,
+                            entry: *entry_id,
+                            stage: index,
+                        },
+                    );
+                    owner = stage.helper;
+                }
+            }
+            let mut expected_tails = expected_tail_transfers(module, &mut meter)?;
+            for tail in &module.source_tail_transfers {
+                meter.visit()?;
+                meter.lookup(completeness.bound_roots.len())?;
+                let target = *completeness
+                    .bound_roots
+                    .get(&tail.target)
+                    .ok_or(TransportError::Invalid("tail declaration"))?;
+                let entry = module
+                    .source_entries
+                    .get(&target)
+                    .ok_or(TransportError::Invalid("tail entry"))?;
+                require(
+                    entry.realization == SourceEntryRealizationV1::SaturatedUnaryIterate
+                        && tail.source_owner == tail.target
+                        && tail.actuals.len() == 1,
+                    "saturated tail source",
+                )?;
+                require(
+                    exact_owner(tail.transfer, &mut meter)? == entry.stages[0].helper
+                        && exact_owner(tail.actuals[0], &mut meter)? == entry.stages[0].helper,
+                    "tail occurrence owner",
+                )?;
+                require(
+                    matches!(module.graph.get_node(tail.transfer),
+            Some(MonoCatNode::CatCompose { outer, inner })
+            if *inner == tail.actuals[0] && matches!(module.graph.get_node(*outer), Some(MonoCatNode::CatInr))),
+                    "tail state correspondence",
+                )?;
+                meter.lookup(expected_tails.len())?;
+                require(
+                    expected_tails.remove(&tail.transfer) == Some((target, tail.actuals[0])),
+                    "tail transfer correspondence",
                 )?;
             }
-            let helper = module
-                .definitions
-                .get(stage.helper)
-                .ok_or(TransportError::Invalid("stage helper"))?;
+            require(expected_tails.is_empty(), "complete tail transfer census")?;
+            // Exact declaration references have no graph-child edge into the body.
+            let mut values = BTreeMap::<MonoCatId, ResidualConstruction>::new();
+            for (node, entry) in &module.source_entry_references {
+                meter.visit()?;
+                require(
+                    matches!(
+                        module.graph.get_node(*node),
+                        Some(MonoCatNode::CatConstant(_))
+                    ) && module.static_definition_targets.get(*node).and_then(|x| *x)
+                        == Some(*entry),
+                    "declared reference target",
+                )?;
+                exact_owner(*node, &mut meter)?;
+                meter.lookup(stages.len())?;
+                let value = *stages
+                    .get(&(*entry, 0))
+                    .ok_or(TransportError::Invalid("reference stage"))?;
+                meter.lookup(values.len())?;
+                meter.store(8)?;
+                values.insert(*node, value);
+                meter.lookup(checked.declared_references.len())?;
+                meter.store(2)?;
+                require(
+                    checked
+                        .declared_references
+                        .insert(*node, value.helper)
+                        .is_none(),
+                    "duplicate declared reference",
+                )?;
+            }
+            // Dependency order comes from actual partial-result/Let links; no retained
+            // candidate set, displayed name, or equal-signature search participates.
+            meter.store(module.source_applications.len() + module.generated_let_bindings.len())?;
+            let mut done_apps = vec![false; module.source_applications.len()];
+            let mut done_bindings = vec![false; module.generated_let_bindings.len()];
+            loop {
+                let mut progress = false;
+                for (i, application) in module.source_applications.iter().enumerate() {
+                    meter.visit()?;
+                    if done_apps[i] {
+                        continue;
+                    }
+                    meter.lookup(values.len())?;
+                    let Some(mut selected) = values.get(&application.reference).copied() else {
+                        continue;
+                    };
+                    require(
+                        application.actuals.len() == application.stage_calls.len(),
+                        "source application extent",
+                    )?;
+
+                    let owner = exact_owner(application.reference, &mut meter)?;
+                    let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+                    meter.lookup(completeness.bound_roots.len())?;
+                    require(
+                        completeness
+                            .bound_roots
+                            .get(&application.source_owner)
+                            .copied()
+                            == Some(declared_owner),
+                        "application declared owner",
+                    )?;
+                    let mut previous = application.reference;
+                    let mut known_stage = true;
+                    for (_ordinal, (actual, call)) in application
+                        .actuals
+                        .iter()
+                        .zip(&application.stage_calls)
+                        .enumerate()
+                    {
+                        meter.visit()?;
+                        require(
+                            exact_owner(*call, &mut meter)? == owner
+                                && exact_owner(*actual, &mut meter)? == owner,
+                            "application source owner",
+                        )?;
+                        let Some(MonoCatNode::CatEval { closure, arguments }) =
+                            module.graph.get_node(*call)
+                        else {
+                            return Err(TransportError::Invalid("stage evaluation"));
+                        };
+                        require(
+                            *closure == previous
+                                && arguments.as_slice() == [*actual]
+                                && module
+                                    .graph
+                                    .application_argument_counts
+                                    .get(*call)
+                                    .and_then(|x| *x)
+                                    == Some(1),
+                            "application argument correspondence",
+                        )?;
+                        // Result-callable continuations beyond the declaration are
+                        // still typed as actual unary evaluations. This contract does
+                        // not invent a closed target for their returned values.
+                        if !known_stage {
+                            previous = *call;
+                            continue;
+                        }
+                        meter.lookup(checked.calls.len())?;
+                        meter.store(2)?;
+                        require(
+                            checked.calls.insert(*call, selected.helper).is_none(),
+                            "duplicate stage invocation",
+                        )?;
+                        let next_stage =
+                            selected.stage.checked_add(1).ok_or(TransportError::Limit)?;
+                        meter.lookup(stages.len())?;
+                        if let Some(next) = stages.get(&(selected.entry, next_stage)).copied() {
+                            meter.lookup(checked.results.len())?;
+                            meter.store(8)?;
+                            checked.results.insert(*call, next);
+                            if let Some(sink) = sink.as_mut() {
+                                meter.store(9)?;
+                                sink.capture(TransportSeedV1::from_residual(
+                                    owner,
+                                    *call,
+                                    TransportSeedKind::Result,
+                                    next,
+                                ))?;
+                            }
+                            meter.lookup(values.len())?;
+                            meter.store(8)?;
+                            values.insert(*call, next);
+                            selected = next;
+                        } else {
+                            known_stage = false;
+                        }
+                        previous = *call;
+                    }
+                    done_apps[i] = true;
+                    progress = true;
+                }
+                for (i, binding) in module.generated_let_bindings.iter().enumerate() {
+                    meter.visit()?;
+                    if done_bindings[i] {
+                        continue;
+                    }
+                    meter.lookup(values.len())?;
+                    let Some(residual) = values.get(&binding.value).copied() else {
+                        continue;
+                    };
+                    require(
+                        binding.parameter_ordinal == 0,
+                        "generated binding parameter ordinal",
+                    )?;
+                    let Some(MonoCatNode::CatCurry { func: helper, .. }) =
+                        module.graph.get_node(binding.construction)
+                    else {
+                        return Err(TransportError::Invalid("generated binding construction"));
+                    };
+                    let owner = exact_owner(binding.invocation, &mut meter)?;
+                    let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+                    meter.lookup(completeness.bound_roots.len())?;
+                    require(
+                        completeness.bound_roots.get(&binding.source_owner).copied()
+                            == Some(declared_owner),
+                        "binding declared owner",
+                    )?;
+                    require(
+                        exact_owner(binding.value, &mut meter)? == owner
+                            && exact_owner(binding.construction, &mut meter)? == owner,
+                        "generated binding owner",
+                    )?;
+                    require(
+                        matches!(module.graph.get_node(binding.invocation),
+                Some(MonoCatNode::CatEval { closure, arguments })
+                if *closure == binding.construction && arguments.as_slice() == [binding.value]),
+                        "generated binding invocation",
+                    )?;
+                    require(
+                        module.definitions.get(*helper).is_some_and(|data| {
+                            data.kind == DefinitionKind::Closure && data.user_parameter_count == 1
+                        }),
+                        "generated binding helper",
+                    )?;
+                    require(
+                        !module.exports.contains(helper) && module.entry_point != Some(*helper),
+                        "exported binding helper",
+                    )?;
+                    let helper_protocol = protocol(module, *helper, &mut meter)?;
+                    meter.charge(TransportWork::Visit, 2)?;
+                    let helper_signature = module
+                        .callable_signatures
+                        .semantic(helper_protocol)
+                        .map_err(|_| TransportError::Invalid("binding signature"))?;
+                    require(
+                        module
+                            .callable_signatures
+                            .objects
+                            .get(helper_signature.domain)
+                            == Some(&SemanticObject::Callable(residual.protocol)),
+                        "binding parameter protocol",
+                    )?;
+                    require(
+                        census.incoming_is(
+                            binding.construction,
+                            (owner, binding.invocation, 0),
+                            &mut meter,
+                        )?,
+                        "binding construction escape",
+                    )?;
+                    // All definition references, including unreachable retained nodes,
+                    // are checked. A foreign entrance cannot be hidden by a replay skip.
+                    for (node, value) in module.graph.nodes.iter() {
+                        meter.visit()?;
+                        let referenced = match value {
+                            MonoCatNode::CatCurry { func, .. }
+                            | MonoCatNode::CatFix { func }
+                            | MonoCatNode::CatUncurry { func }
+                            | MonoCatNode::CatTailRec { func } => Some(*func),
+                            MonoCatNode::CatApplyStatic { callee, .. } => Some(*callee),
+                            _ => module.static_definition_targets.get(node).and_then(|x| *x),
+                        };
+                        require(
+                            referenced != Some(*helper) || node == binding.construction,
+                            "unassociated binding ingress",
+                        )?;
+                        if census
+                            .occurrence(node, &mut meter)?
+                            .is_some_and(|(definition, _)| definition == Some(*helper))
+                        {
+                            require(
+                                !matches!(value, MonoCatNode::CatCurrentClosure),
+                                "recursive binding ingress",
+                            )?;
+                        }
+                    }
+                    let mut expected_uses = BTreeSet::new();
+                    parameter_uses(
+                        module,
+                        module.definitions[*helper].root,
+                        InputRole::Root,
+                        0,
+                        &mut expected_uses,
+                        &mut meter,
+                    )?;
+                    require(
+                        expected_uses.len() == binding.uses.len(),
+                        "complete binding use census",
+                    )?;
+                    for node in &binding.uses {
+                        meter.visit()?;
+                        meter.lookup(expected_uses.len())?;
+                        require(
+                            expected_uses.remove(node)
+                                && exact_owner(*node, &mut meter)? == *helper,
+                            "binding use correspondence",
+                        )?;
+                        meter.lookup(values.len())?;
+                        meter.store(8)?;
+                        values.insert(*node, residual);
+                        meter.lookup(checked.uses.len())?;
+                        meter.store(8)?;
+                        checked.uses.insert(*node, residual);
+                        if let Some(sink) = sink.as_mut() {
+                            meter.store(9)?;
+                            sink.capture(TransportSeedV1::from_residual(
+                                *helper,
+                                *node,
+                                TransportSeedKind::Use,
+                                residual,
+                            ))?;
+                        }
+                    }
+                    meter.lookup(checked.inputs.len())?;
+                    meter.store(8)?;
+                    require(
+                        checked.inputs.insert(*helper, residual).is_none(),
+                        "duplicate binding ingress",
+                    )?;
+                    meter.lookup(checked.calls.len())?;
+                    meter.store(2)?;
+                    require(
+                        checked.calls.insert(binding.invocation, *helper).is_none(),
+                        "duplicate binding invocation",
+                    )?;
+                    done_bindings[i] = true;
+                    progress = true;
+                }
+                if !progress {
+                    break;
+                }
+            }
             require(
-                helper.kind == DefinitionKind::Closure && helper.user_parameter_count == 1,
-                "unary helper convention",
+                done_apps.iter().all(|done| *done),
+                "unresolved source application",
             )?;
-            // Selected source self references must denote the declaration.
-            // Internal CurrentClosure in unrelated helper definitions is unchanged.
+            // Unselected non-callable Let initializers grant no origin. Their ordinary
+            // behavior is unaffected; only applications with selected references above
+            // require this narrow returned-stage transport.
+            for (node, value) in module.graph.nodes.iter() {
+                meter.visit()?;
+                if let MonoCatNode::CatEval { closure, arguments } = value {
+                    meter.lookup(values.len())?;
+                    if let Some(residual) = values.get(closure) {
+                        require(arguments.len() == 1, "unary binding invocation")?;
+                        meter.lookup(checked.calls.len())?;
+                        require(
+                            checked.calls.get(&node) == Some(&residual.helper),
+                            "unassociated selected invocation",
+                        )?;
+                    }
+                }
+            }
+            if let Some(sink) = sink.as_mut() {
+                // Only completed, checked maps are requeried. Destination custody is
+                // recovered from the occurrence index, never from captured tuples.
+                for (kind, map) in [
+                    (TransportSeedKind::Result, &checked.results),
+                    (TransportSeedKind::Use, &checked.uses),
+                ] {
+                    for (key, residual) in map {
+                        meter.visit()?;
+                        let dest_owner = exact_owner(*key, &mut meter)?;
+                        meter.store(10)?;
+                        sink.requery(TransportSeedV1::from_residual(
+                            dest_owner, *key, kind, *residual,
+                        ))?;
+                    }
+                }
+            }
+            Ok(checked)
+        })();
+        #[cfg(test)]
+        neutral_window.finish(&[meter.visits as u64, meter.records as u64]);
+        native_result
+    }
+    #[cfg(not(test))]
+    {
+        let mut meter = Meter {
+            observer,
+            visits: 0,
+            records: 0,
+        };
+        let mut checked = CheckedSourceTransports::default();
+        let mut completeness = completeness::Completeness::prepare(module, &mut meter)?;
+        require_source_entry_presence(module, &mut meter)?;
+        if !completeness.selected() {
+            require(
+                module.source_entry_references.is_empty()
+                    && module.source_applications.is_empty()
+                    && module.source_tail_transfers.is_empty(),
+                "missing declared entry",
+            )?;
+            return Ok(checked);
+        }
+        // An occurrence census, not a unique-node traversal. Definition edges are
+        // inspected separately below; visit_children contains structural edges only.
+        let mut census = CensusIndex::new(module.graph.nodes.len(), &mut meter)?;
+        for (owner, data) in module.definitions.iter() {
+            meter.visit()?;
             meter.store(1)?;
-            let mut pending = vec![helper.root];
+            let mut pending = vec![data.root];
             while let Some(node) = pending.pop() {
                 meter.visit()?;
-                let node = module
+                census.record_occurrence(node, owner, &mut meter)?;
+                let value = module
                     .graph
                     .get_node(node)
-                    .ok_or(TransportError::Invalid("stage body node"))?;
-                require(
-                    !matches!(node, MonoCatNode::CatCurrentClosure),
-                    "helper recursion in declared stage",
-                )?;
+                    .ok_or(TransportError::Invalid("missing source node"))?;
+                // Gather at most one node's outgoing edges. Authorization precedes
+                // every scratch element, including before a failing later child.
                 let mut failure = None;
-                node.visit_children(|child| {
-                    if failure.is_none() {
-                        match meter.store(1) {
-                            Ok(()) => pending.push(child),
-                            Err(error) => failure = Some(error),
-                        }
+                let mut ordinal = 0usize;
+                value.visit_children(|child| {
+                    if failure.is_some() {
+                        return;
+                    }
+                    let result = (|| {
+                        meter.visit()?;
+                        census.append_incoming(child, (owner, node, ordinal), &mut meter)?;
+                        meter.store(1)?;
+                        pending.push(child);
+                        ordinal += 1;
+                        Ok::<_, TransportError>(())
+                    })();
+                    if let Err(error) = result {
+                        failure = Some(error);
                     }
                 });
                 if let Some(error) = failure {
                     return Err(error);
                 }
             }
-            let signature = protocol(module, stage.helper, &mut meter)?;
-            if let Some(next) = entry.stages.get(index + 1) {
-                meter.charge(TransportWork::Visit, 2)?;
-                let semantic = module
-                    .callable_signatures
-                    .semantic(signature)
-                    .map_err(|_| TransportError::Invalid("stage signature"))?;
-                require(
-                    module.callable_signatures.objects.get(semantic.codomain)
-                        == Some(&SemanticObject::Callable(protocol(
-                            module,
-                            next.helper,
-                            &mut meter,
-                        )?)),
-                    "residual protocol",
-                )?;
-            }
-            meter.lookup(stages.len())?;
-            meter.store(8)?;
-            stages.insert(
-                (*entry_id, index),
-                ResidualConstruction {
-                    owner,
-                    node: stage.construction,
-                    helper: stage.helper,
-                    protocol: signature,
-                    entry: *entry_id,
-                    stage: index,
-                },
-            );
-            owner = stage.helper;
         }
-    }
-    let mut expected_tails = expected_tail_transfers(module, &mut meter)?;
-    for tail in &module.source_tail_transfers {
-        meter.visit()?;
-        meter.lookup(completeness.bound_roots.len())?;
-        let target = *completeness
-            .bound_roots
-            .get(&tail.target)
-            .ok_or(TransportError::Invalid("tail declaration"))?;
-        let entry = module
-            .source_entries
-            .get(&target)
-            .ok_or(TransportError::Invalid("tail entry"))?;
-        require(
-            entry.realization == SourceEntryRealizationV1::SaturatedUnaryIterate
-                && tail.source_owner == tail.target
-                && tail.actuals.len() == 1,
-            "saturated tail source",
-        )?;
-        require(
-            exact_owner(tail.transfer, &mut meter)? == entry.stages[0].helper
-                && exact_owner(tail.actuals[0], &mut meter)? == entry.stages[0].helper,
-            "tail occurrence owner",
-        )?;
-        require(
-            matches!(module.graph.get_node(tail.transfer),
-            Some(MonoCatNode::CatCompose { outer, inner })
-            if *inner == tail.actuals[0] && matches!(module.graph.get_node(*outer), Some(MonoCatNode::CatInr))),
-            "tail state correspondence",
-        )?;
-        meter.lookup(expected_tails.len())?;
-        require(
-            expected_tails.remove(&tail.transfer) == Some((target, tail.actuals[0])),
-            "tail transfer correspondence",
-        )?;
-    }
-    require(expected_tails.is_empty(), "complete tail transfer census")?;
-    // Exact declaration references have no graph-child edge into the body.
-    let mut values = BTreeMap::<MonoCatId, ResidualConstruction>::new();
-    for (node, entry) in &module.source_entry_references {
-        meter.visit()?;
-        require(
-            matches!(
-                module.graph.get_node(*node),
-                Some(MonoCatNode::CatConstant(_))
-            ) && module.static_definition_targets.get(*node).and_then(|x| *x) == Some(*entry),
-            "declared reference target",
-        )?;
-        exact_owner(*node, &mut meter)?;
-        meter.lookup(stages.len())?;
-        let value = *stages
-            .get(&(*entry, 0))
-            .ok_or(TransportError::Invalid("reference stage"))?;
-        meter.lookup(values.len())?;
-        meter.store(8)?;
-        values.insert(*node, value);
-        meter.lookup(checked.declared_references.len())?;
-        meter.store(2)?;
-        require(
-            checked
-                .declared_references
-                .insert(*node, value.helper)
-                .is_none(),
-            "duplicate declared reference",
-        )?;
-    }
-    // Dependency order comes from actual partial-result/Let links; no retained
-    // candidate set, displayed name, or equal-signature search participates.
-    meter.store(module.source_applications.len() + module.generated_let_bindings.len())?;
-    let mut done_apps = vec![false; module.source_applications.len()];
-    let mut done_bindings = vec![false; module.generated_let_bindings.len()];
-    loop {
-        let mut progress = false;
-        for (i, application) in module.source_applications.iter().enumerate() {
-            meter.visit()?;
-            if done_apps[i] {
-                continue;
-            }
-            meter.lookup(values.len())?;
-            let Some(mut selected) = values.get(&application.reference).copied() else {
-                continue;
+        let exact_owner =
+            |node: MonoCatId, meter: &mut Meter<'_>| -> Result<DefId, TransportError> {
+                match census.occurrence(node, meter)? {
+                    Some((Some(owner), 1)) => Ok(owner),
+                    _ => Err(TransportError::Invalid("selected occurrence multiplicity")),
+                }
             };
+        completeness.check_graph(module, &census, &mut meter)?;
+        let mut stages = BTreeMap::<(DefId, usize), ResidualConstruction>::new();
+        check_present_let_rows(module, &mut completeness, &census, &mut meter)?;
+        for (entry_id, entry) in &module.source_entries {
+            meter.visit()?;
+            let data = module
+                .definitions
+                .get(*entry_id)
+                .ok_or(TransportError::Invalid("entry owner"))?;
             require(
-                application.actuals.len() == application.stage_calls.len(),
-                "source application extent",
+                data.kind == DefinitionKind::GlobalInitializer && data.root == entry.root,
+                "entry root",
             )?;
-
-            let owner = exact_owner(application.reference, &mut meter)?;
-            let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+            require(
+                module
+                    .source_definition_origins
+                    .get(*entry_id)
+                    .and_then(Option::as_ref)
+                    .is_some(),
+                "entry declaration authority",
+            )?;
             meter.lookup(completeness.bound_roots.len())?;
             require(
-                completeness
-                    .bound_roots
-                    .get(&application.source_owner)
-                    .copied()
-                    == Some(declared_owner),
-                "application declared owner",
+                completeness.bound_roots.get(&entry.source_binder) == Some(entry_id),
+                "declared binder association",
             )?;
-            let mut previous = application.reference;
-            let mut known_stage = true;
-            for (_ordinal, (actual, call)) in application
-                .actuals
-                .iter()
-                .zip(&application.stage_calls)
-                .enumerate()
-            {
+            require(
+                !entry.parameter_binders.is_empty()
+                    && entry.parameter_binders.len() == usize::from(data.user_parameter_count)
+                    && entry.stages.len() == entry.parameter_binders.len(),
+                "entry parameter spine",
+            )?;
+            require(
+                entry.realization != SourceEntryRealizationV1::SaturatedUnaryIterate
+                    || entry.stages.len() == 1,
+                "unary Iterate stage",
+            )?;
+            let mut parameters = BTreeSet::new();
+            for binder in &entry.parameter_binders {
                 meter.visit()?;
+                meter.lookup(parameters.len())?;
+                meter.store(1)?;
                 require(
-                    exact_owner(*call, &mut meter)? == owner
-                        && exact_owner(*actual, &mut meter)? == owner,
-                    "application source owner",
+                    *binder != entry.source_binder && parameters.insert(*binder),
+                    "duplicate declared parameter binder",
                 )?;
-                let Some(MonoCatNode::CatEval { closure, arguments }) =
-                    module.graph.get_node(*call)
+            }
+            let mut owner = *entry_id;
+            for (index, stage) in entry.stages.iter().enumerate() {
+                meter.visit()?;
+                meter.charge(TransportWork::Visit, stage.applied_parameters.len())?;
+                meter.charge(
+                    TransportWork::Operation,
+                    stage
+                        .applied_parameters
+                        .len()
+                        .checked_mul(2)
+                        .ok_or(TransportError::Limit)?,
+                )?;
+                require(
+                    stage.applied_parameters.as_ref() == &entry.parameter_binders[..index],
+                    "captured parameter prefix",
+                )?;
+                require(
+                    module.definitions[owner].root == stage.construction
+                        && exact_owner(stage.construction, &mut meter)? == owner,
+                    "stage construction owner",
+                )?;
+                let Some(MonoCatNode::CatCurry { func, captures }) =
+                    module.graph.get_node(stage.construction)
                 else {
-                    return Err(TransportError::Invalid("stage evaluation"));
+                    return Err(TransportError::Invalid("stage Curry"));
                 };
                 require(
-                    *closure == previous
-                        && arguments.as_slice() == [*actual]
-                        && module
-                            .graph
-                            .application_argument_counts
-                            .get(*call)
-                            .and_then(|x| *x)
-                            == Some(1),
-                    "application argument correspondence",
+                    *func == stage.helper
+                        && captures.as_slice() == stage.applied_parameters.as_ref(),
+                    "stage helper or capture prefix",
                 )?;
-                // Result-callable continuations beyond the declaration are
-                // still typed as actual unary evaluations. This contract does
-                // not invent a closed target for their returned values.
-                if !known_stage {
-                    previous = *call;
+                for (ordinal, binder) in stage.applied_parameters.iter().enumerate() {
+                    meter.visit()?;
+                    meter.lookup(module.capture_source_authorities.len())?;
+                    require(
+                        module
+                            .capture_source_authorities
+                            .get(&(stage.construction, *binder))
+                            == Some(&CaptureSourceAuthority::LocalLexicalBinder {
+                                lexical_ordinal: ordinal as u32,
+                            }),
+                        "stage capture correspondence",
+                    )?;
+                }
+                let helper = module
+                    .definitions
+                    .get(stage.helper)
+                    .ok_or(TransportError::Invalid("stage helper"))?;
+                require(
+                    helper.kind == DefinitionKind::Closure && helper.user_parameter_count == 1,
+                    "unary helper convention",
+                )?;
+                // Selected source self references must denote the declaration.
+                // Internal CurrentClosure in unrelated helper definitions is unchanged.
+                meter.store(1)?;
+                let mut pending = vec![helper.root];
+                while let Some(node) = pending.pop() {
+                    meter.visit()?;
+                    let node = module
+                        .graph
+                        .get_node(node)
+                        .ok_or(TransportError::Invalid("stage body node"))?;
+                    require(
+                        !matches!(node, MonoCatNode::CatCurrentClosure),
+                        "helper recursion in declared stage",
+                    )?;
+                    let mut failure = None;
+                    node.visit_children(|child| {
+                        if failure.is_none() {
+                            match meter.store(1) {
+                                Ok(()) => pending.push(child),
+                                Err(error) => failure = Some(error),
+                            }
+                        }
+                    });
+                    if let Some(error) = failure {
+                        return Err(error);
+                    }
+                }
+                let signature = protocol(module, stage.helper, &mut meter)?;
+                if let Some(next) = entry.stages.get(index + 1) {
+                    meter.charge(TransportWork::Visit, 2)?;
+                    let semantic = module
+                        .callable_signatures
+                        .semantic(signature)
+                        .map_err(|_| TransportError::Invalid("stage signature"))?;
+                    require(
+                        module.callable_signatures.objects.get(semantic.codomain)
+                            == Some(&SemanticObject::Callable(protocol(
+                                module,
+                                next.helper,
+                                &mut meter,
+                            )?)),
+                        "residual protocol",
+                    )?;
+                }
+                meter.lookup(stages.len())?;
+                meter.store(8)?;
+                stages.insert(
+                    (*entry_id, index),
+                    ResidualConstruction {
+                        owner,
+                        node: stage.construction,
+                        helper: stage.helper,
+                        protocol: signature,
+                        entry: *entry_id,
+                        stage: index,
+                    },
+                );
+                owner = stage.helper;
+            }
+        }
+        let mut expected_tails = expected_tail_transfers(module, &mut meter)?;
+        for tail in &module.source_tail_transfers {
+            meter.visit()?;
+            meter.lookup(completeness.bound_roots.len())?;
+            let target = *completeness
+                .bound_roots
+                .get(&tail.target)
+                .ok_or(TransportError::Invalid("tail declaration"))?;
+            let entry = module
+                .source_entries
+                .get(&target)
+                .ok_or(TransportError::Invalid("tail entry"))?;
+            require(
+                entry.realization == SourceEntryRealizationV1::SaturatedUnaryIterate
+                    && tail.source_owner == tail.target
+                    && tail.actuals.len() == 1,
+                "saturated tail source",
+            )?;
+            require(
+                exact_owner(tail.transfer, &mut meter)? == entry.stages[0].helper
+                    && exact_owner(tail.actuals[0], &mut meter)? == entry.stages[0].helper,
+                "tail occurrence owner",
+            )?;
+            require(
+                matches!(module.graph.get_node(tail.transfer),
+            Some(MonoCatNode::CatCompose { outer, inner })
+            if *inner == tail.actuals[0] && matches!(module.graph.get_node(*outer), Some(MonoCatNode::CatInr))),
+                "tail state correspondence",
+            )?;
+            meter.lookup(expected_tails.len())?;
+            require(
+                expected_tails.remove(&tail.transfer) == Some((target, tail.actuals[0])),
+                "tail transfer correspondence",
+            )?;
+        }
+        require(expected_tails.is_empty(), "complete tail transfer census")?;
+        // Exact declaration references have no graph-child edge into the body.
+        let mut values = BTreeMap::<MonoCatId, ResidualConstruction>::new();
+        for (node, entry) in &module.source_entry_references {
+            meter.visit()?;
+            require(
+                matches!(
+                    module.graph.get_node(*node),
+                    Some(MonoCatNode::CatConstant(_))
+                ) && module.static_definition_targets.get(*node).and_then(|x| *x) == Some(*entry),
+                "declared reference target",
+            )?;
+            exact_owner(*node, &mut meter)?;
+            meter.lookup(stages.len())?;
+            let value = *stages
+                .get(&(*entry, 0))
+                .ok_or(TransportError::Invalid("reference stage"))?;
+            meter.lookup(values.len())?;
+            meter.store(8)?;
+            values.insert(*node, value);
+            meter.lookup(checked.declared_references.len())?;
+            meter.store(2)?;
+            require(
+                checked
+                    .declared_references
+                    .insert(*node, value.helper)
+                    .is_none(),
+                "duplicate declared reference",
+            )?;
+        }
+        // Dependency order comes from actual partial-result/Let links; no retained
+        // candidate set, displayed name, or equal-signature search participates.
+        meter.store(module.source_applications.len() + module.generated_let_bindings.len())?;
+        let mut done_apps = vec![false; module.source_applications.len()];
+        let mut done_bindings = vec![false; module.generated_let_bindings.len()];
+        loop {
+            let mut progress = false;
+            for (i, application) in module.source_applications.iter().enumerate() {
+                meter.visit()?;
+                if done_apps[i] {
                     continue;
                 }
-                meter.lookup(checked.calls.len())?;
-                meter.store(2)?;
+                meter.lookup(values.len())?;
+                let Some(mut selected) = values.get(&application.reference).copied() else {
+                    continue;
+                };
                 require(
-                    checked.calls.insert(*call, selected.helper).is_none(),
-                    "duplicate stage invocation",
+                    application.actuals.len() == application.stage_calls.len(),
+                    "source application extent",
                 )?;
-                let next_stage = selected.stage.checked_add(1).ok_or(TransportError::Limit)?;
-                meter.lookup(stages.len())?;
-                if let Some(next) = stages.get(&(selected.entry, next_stage)).copied() {
-                    meter.lookup(checked.results.len())?;
+
+                let owner = exact_owner(application.reference, &mut meter)?;
+                let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+                meter.lookup(completeness.bound_roots.len())?;
+                require(
+                    completeness
+                        .bound_roots
+                        .get(&application.source_owner)
+                        .copied()
+                        == Some(declared_owner),
+                    "application declared owner",
+                )?;
+                let mut previous = application.reference;
+                let mut known_stage = true;
+                for (_ordinal, (actual, call)) in application
+                    .actuals
+                    .iter()
+                    .zip(&application.stage_calls)
+                    .enumerate()
+                {
+                    meter.visit()?;
+                    require(
+                        exact_owner(*call, &mut meter)? == owner
+                            && exact_owner(*actual, &mut meter)? == owner,
+                        "application source owner",
+                    )?;
+                    let Some(MonoCatNode::CatEval { closure, arguments }) =
+                        module.graph.get_node(*call)
+                    else {
+                        return Err(TransportError::Invalid("stage evaluation"));
+                    };
+                    require(
+                        *closure == previous
+                            && arguments.as_slice() == [*actual]
+                            && module
+                                .graph
+                                .application_argument_counts
+                                .get(*call)
+                                .and_then(|x| *x)
+                                == Some(1),
+                        "application argument correspondence",
+                    )?;
+                    // Result-callable continuations beyond the declaration are
+                    // still typed as actual unary evaluations. This contract does
+                    // not invent a closed target for their returned values.
+                    if !known_stage {
+                        previous = *call;
+                        continue;
+                    }
+                    meter.lookup(checked.calls.len())?;
+                    meter.store(2)?;
+                    require(
+                        checked.calls.insert(*call, selected.helper).is_none(),
+                        "duplicate stage invocation",
+                    )?;
+                    let next_stage = selected.stage.checked_add(1).ok_or(TransportError::Limit)?;
+                    meter.lookup(stages.len())?;
+                    if let Some(next) = stages.get(&(selected.entry, next_stage)).copied() {
+                        meter.lookup(checked.results.len())?;
+                        meter.store(8)?;
+                        checked.results.insert(*call, next);
+                        if let Some(sink) = sink.as_mut() {
+                            meter.store(9)?;
+                            sink.capture(TransportSeedV1::from_residual(
+                                owner,
+                                *call,
+                                TransportSeedKind::Result,
+                                next,
+                            ))?;
+                        }
+                        meter.lookup(values.len())?;
+                        meter.store(8)?;
+                        values.insert(*call, next);
+                        selected = next;
+                    } else {
+                        known_stage = false;
+                    }
+                    previous = *call;
+                }
+                done_apps[i] = true;
+                progress = true;
+            }
+            for (i, binding) in module.generated_let_bindings.iter().enumerate() {
+                meter.visit()?;
+                if done_bindings[i] {
+                    continue;
+                }
+                meter.lookup(values.len())?;
+                let Some(residual) = values.get(&binding.value).copied() else {
+                    continue;
+                };
+                require(
+                    binding.parameter_ordinal == 0,
+                    "generated binding parameter ordinal",
+                )?;
+                let Some(MonoCatNode::CatCurry { func: helper, .. }) =
+                    module.graph.get_node(binding.construction)
+                else {
+                    return Err(TransportError::Invalid("generated binding construction"));
+                };
+                let owner = exact_owner(binding.invocation, &mut meter)?;
+                let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
+                meter.lookup(completeness.bound_roots.len())?;
+                require(
+                    completeness.bound_roots.get(&binding.source_owner).copied()
+                        == Some(declared_owner),
+                    "binding declared owner",
+                )?;
+                require(
+                    exact_owner(binding.value, &mut meter)? == owner
+                        && exact_owner(binding.construction, &mut meter)? == owner,
+                    "generated binding owner",
+                )?;
+                require(
+                    matches!(module.graph.get_node(binding.invocation),
+                Some(MonoCatNode::CatEval { closure, arguments })
+                if *closure == binding.construction && arguments.as_slice() == [binding.value]),
+                    "generated binding invocation",
+                )?;
+                require(
+                    module.definitions.get(*helper).is_some_and(|data| {
+                        data.kind == DefinitionKind::Closure && data.user_parameter_count == 1
+                    }),
+                    "generated binding helper",
+                )?;
+                require(
+                    !module.exports.contains(helper) && module.entry_point != Some(*helper),
+                    "exported binding helper",
+                )?;
+                let helper_protocol = protocol(module, *helper, &mut meter)?;
+                meter.charge(TransportWork::Visit, 2)?;
+                let helper_signature = module
+                    .callable_signatures
+                    .semantic(helper_protocol)
+                    .map_err(|_| TransportError::Invalid("binding signature"))?;
+                require(
+                    module
+                        .callable_signatures
+                        .objects
+                        .get(helper_signature.domain)
+                        == Some(&SemanticObject::Callable(residual.protocol)),
+                    "binding parameter protocol",
+                )?;
+                require(
+                    census.incoming_is(
+                        binding.construction,
+                        (owner, binding.invocation, 0),
+                        &mut meter,
+                    )?,
+                    "binding construction escape",
+                )?;
+                // All definition references, including unreachable retained nodes,
+                // are checked. A foreign entrance cannot be hidden by a replay skip.
+                for (node, value) in module.graph.nodes.iter() {
+                    meter.visit()?;
+                    let referenced = match value {
+                        MonoCatNode::CatCurry { func, .. }
+                        | MonoCatNode::CatFix { func }
+                        | MonoCatNode::CatUncurry { func }
+                        | MonoCatNode::CatTailRec { func } => Some(*func),
+                        MonoCatNode::CatApplyStatic { callee, .. } => Some(*callee),
+                        _ => module.static_definition_targets.get(node).and_then(|x| *x),
+                    };
+                    require(
+                        referenced != Some(*helper) || node == binding.construction,
+                        "unassociated binding ingress",
+                    )?;
+                    if census
+                        .occurrence(node, &mut meter)?
+                        .is_some_and(|(definition, _)| definition == Some(*helper))
+                    {
+                        require(
+                            !matches!(value, MonoCatNode::CatCurrentClosure),
+                            "recursive binding ingress",
+                        )?;
+                    }
+                }
+                let mut expected_uses = BTreeSet::new();
+                parameter_uses(
+                    module,
+                    module.definitions[*helper].root,
+                    InputRole::Root,
+                    0,
+                    &mut expected_uses,
+                    &mut meter,
+                )?;
+                require(
+                    expected_uses.len() == binding.uses.len(),
+                    "complete binding use census",
+                )?;
+                for node in &binding.uses {
+                    meter.visit()?;
+                    meter.lookup(expected_uses.len())?;
+                    require(
+                        expected_uses.remove(node) && exact_owner(*node, &mut meter)? == *helper,
+                        "binding use correspondence",
+                    )?;
+                    meter.lookup(values.len())?;
                     meter.store(8)?;
-                    checked.results.insert(*call, next);
+                    values.insert(*node, residual);
+                    meter.lookup(checked.uses.len())?;
+                    meter.store(8)?;
+                    checked.uses.insert(*node, residual);
                     if let Some(sink) = sink.as_mut() {
                         meter.store(9)?;
                         sink.capture(TransportSeedV1::from_residual(
-                            owner,
-                            *call,
-                            TransportSeedKind::Result,
-                            next,
+                            *helper,
+                            *node,
+                            TransportSeedKind::Use,
+                            residual,
                         ))?;
                     }
-                    meter.lookup(values.len())?;
-                    meter.store(8)?;
-                    values.insert(*call, next);
-                    selected = next;
-                } else {
-                    known_stage = false;
                 }
-                previous = *call;
-            }
-            done_apps[i] = true;
-            progress = true;
-        }
-        for (i, binding) in module.generated_let_bindings.iter().enumerate() {
-            meter.visit()?;
-            if done_bindings[i] {
-                continue;
-            }
-            meter.lookup(values.len())?;
-            let Some(residual) = values.get(&binding.value).copied() else {
-                continue;
-            };
-            require(
-                binding.parameter_ordinal == 0,
-                "generated binding parameter ordinal",
-            )?;
-            let Some(MonoCatNode::CatCurry { func: helper, .. }) =
-                module.graph.get_node(binding.construction)
-            else {
-                return Err(TransportError::Invalid("generated binding construction"));
-            };
-            let owner = exact_owner(binding.invocation, &mut meter)?;
-            let declared_owner = completeness.source_owner(module, owner, &mut meter)?;
-            meter.lookup(completeness.bound_roots.len())?;
-            require(
-                completeness.bound_roots.get(&binding.source_owner).copied()
-                    == Some(declared_owner),
-                "binding declared owner",
-            )?;
-            require(
-                exact_owner(binding.value, &mut meter)? == owner
-                    && exact_owner(binding.construction, &mut meter)? == owner,
-                "generated binding owner",
-            )?;
-            require(
-                matches!(module.graph.get_node(binding.invocation),
-                Some(MonoCatNode::CatEval { closure, arguments })
-                if *closure == binding.construction && arguments.as_slice() == [binding.value]),
-                "generated binding invocation",
-            )?;
-            require(
-                module.definitions.get(*helper).is_some_and(|data| {
-                    data.kind == DefinitionKind::Closure && data.user_parameter_count == 1
-                }),
-                "generated binding helper",
-            )?;
-            require(
-                !module.exports.contains(helper) && module.entry_point != Some(*helper),
-                "exported binding helper",
-            )?;
-            let helper_protocol = protocol(module, *helper, &mut meter)?;
-            meter.charge(TransportWork::Visit, 2)?;
-            let helper_signature = module
-                .callable_signatures
-                .semantic(helper_protocol)
-                .map_err(|_| TransportError::Invalid("binding signature"))?;
-            require(
-                module
-                    .callable_signatures
-                    .objects
-                    .get(helper_signature.domain)
-                    == Some(&SemanticObject::Callable(residual.protocol)),
-                "binding parameter protocol",
-            )?;
-            require(
-                census.incoming_is(
-                    binding.construction,
-                    (owner, binding.invocation, 0),
-                    &mut meter,
-                )?,
-                "binding construction escape",
-            )?;
-            // All definition references, including unreachable retained nodes,
-            // are checked. A foreign entrance cannot be hidden by a replay skip.
-            for (node, value) in module.graph.nodes.iter() {
-                meter.visit()?;
-                let referenced = match value {
-                    MonoCatNode::CatCurry { func, .. }
-                    | MonoCatNode::CatFix { func }
-                    | MonoCatNode::CatUncurry { func }
-                    | MonoCatNode::CatTailRec { func } => Some(*func),
-                    MonoCatNode::CatApplyStatic { callee, .. } => Some(*callee),
-                    _ => module.static_definition_targets.get(node).and_then(|x| *x),
-                };
+                meter.lookup(checked.inputs.len())?;
+                meter.store(8)?;
                 require(
-                    referenced != Some(*helper) || node == binding.construction,
-                    "unassociated binding ingress",
+                    checked.inputs.insert(*helper, residual).is_none(),
+                    "duplicate binding ingress",
                 )?;
-                if census
-                    .occurrence(node, &mut meter)?
-                    .is_some_and(|(definition, _)| definition == Some(*helper))
-                {
+                meter.lookup(checked.calls.len())?;
+                meter.store(2)?;
+                require(
+                    checked.calls.insert(binding.invocation, *helper).is_none(),
+                    "duplicate binding invocation",
+                )?;
+                done_bindings[i] = true;
+                progress = true;
+            }
+            if !progress {
+                break;
+            }
+        }
+        require(
+            done_apps.iter().all(|done| *done),
+            "unresolved source application",
+        )?;
+        // Unselected non-callable Let initializers grant no origin. Their ordinary
+        // behavior is unaffected; only applications with selected references above
+        // require this narrow returned-stage transport.
+        for (node, value) in module.graph.nodes.iter() {
+            meter.visit()?;
+            if let MonoCatNode::CatEval { closure, arguments } = value {
+                meter.lookup(values.len())?;
+                if let Some(residual) = values.get(closure) {
+                    require(arguments.len() == 1, "unary binding invocation")?;
+                    meter.lookup(checked.calls.len())?;
                     require(
-                        !matches!(value, MonoCatNode::CatCurrentClosure),
-                        "recursive binding ingress",
+                        checked.calls.get(&node) == Some(&residual.helper),
+                        "unassociated selected invocation",
                     )?;
                 }
             }
-            let mut expected_uses = BTreeSet::new();
-            parameter_uses(
-                module,
-                module.definitions[*helper].root,
-                InputRole::Root,
-                0,
-                &mut expected_uses,
-                &mut meter,
-            )?;
-            require(
-                expected_uses.len() == binding.uses.len(),
-                "complete binding use census",
-            )?;
-            for node in &binding.uses {
-                meter.visit()?;
-                meter.lookup(expected_uses.len())?;
-                require(
-                    expected_uses.remove(node) && exact_owner(*node, &mut meter)? == *helper,
-                    "binding use correspondence",
-                )?;
-                meter.lookup(values.len())?;
-                meter.store(8)?;
-                values.insert(*node, residual);
-                meter.lookup(checked.uses.len())?;
-                meter.store(8)?;
-                checked.uses.insert(*node, residual);
-                if let Some(sink) = sink.as_mut() {
-                    meter.store(9)?;
-                    sink.capture(TransportSeedV1::from_residual(
-                        *helper,
-                        *node,
-                        TransportSeedKind::Use,
-                        residual,
+        }
+        if let Some(sink) = sink.as_mut() {
+            // Only completed, checked maps are requeried. Destination custody is
+            // recovered from the occurrence index, never from captured tuples.
+            for (kind, map) in [
+                (TransportSeedKind::Result, &checked.results),
+                (TransportSeedKind::Use, &checked.uses),
+            ] {
+                for (key, residual) in map {
+                    meter.visit()?;
+                    let dest_owner = exact_owner(*key, &mut meter)?;
+                    meter.store(10)?;
+                    sink.requery(TransportSeedV1::from_residual(
+                        dest_owner, *key, kind, *residual,
                     ))?;
                 }
             }
-            meter.lookup(checked.inputs.len())?;
-            meter.store(8)?;
-            require(
-                checked.inputs.insert(*helper, residual).is_none(),
-                "duplicate binding ingress",
-            )?;
-            meter.lookup(checked.calls.len())?;
-            meter.store(2)?;
-            require(
-                checked.calls.insert(binding.invocation, *helper).is_none(),
-                "duplicate binding invocation",
-            )?;
-            done_bindings[i] = true;
-            progress = true;
         }
-        if !progress {
-            break;
-        }
+        Ok(checked)
     }
-    require(
-        done_apps.iter().all(|done| *done),
-        "unresolved source application",
-    )?;
-    // Unselected non-callable Let initializers grant no origin. Their ordinary
-    // behavior is unaffected; only applications with selected references above
-    // require this narrow returned-stage transport.
-    for (node, value) in module.graph.nodes.iter() {
-        meter.visit()?;
-        if let MonoCatNode::CatEval { closure, arguments } = value {
-            meter.lookup(values.len())?;
-            if let Some(residual) = values.get(closure) {
-                require(arguments.len() == 1, "unary binding invocation")?;
-                meter.lookup(checked.calls.len())?;
-                require(
-                    checked.calls.get(&node) == Some(&residual.helper),
-                    "unassociated selected invocation",
-                )?;
-            }
-        }
-    }
-    if let Some(sink) = sink.as_mut() {
-        // Only completed, checked maps are requeried. Destination custody is
-        // recovered from the occurrence index, never from captured tuples.
-        for (kind, map) in [
-            (TransportSeedKind::Result, &checked.results),
-            (TransportSeedKind::Use, &checked.uses),
-        ] {
-            for (key, residual) in map {
-                meter.visit()?;
-                let dest_owner = exact_owner(*key, &mut meter)?;
-                meter.store(10)?;
-                sink.requery(TransportSeedV1::from_residual(
-                    dest_owner, *key, kind, *residual,
-                ))?;
-            }
-        }
-    }
-    Ok(checked)
 }
 
 pub(crate) fn reconstruct_local(
@@ -1195,3 +1913,7 @@ mod c2_baseline_tests;
 #[cfg(test)]
 #[path = "source_entry_transport/c3_seed_tests.rs"]
 mod c3_seed_tests;
+
+#[cfg(test)]
+#[path = "source_entry_transport_neutral_tests.rs"]
+mod neutral_native_tests;
