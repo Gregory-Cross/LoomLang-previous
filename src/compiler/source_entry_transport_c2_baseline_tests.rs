@@ -48,6 +48,9 @@ const S_ITERATE: &str = "fn{factory, {}, fn{loop, {n, acc}, if{eq{n, 0}, acc, lo
 const S_ZERO_LAMBDA: &str = "fn{main, {}, fn{_, {}, fn{_, {}, 1}}}\n";
 const S_EMPTY: &str = "fn{main, {}, 1}\n";
 
+#[path = "source_entry_transport_c2_o1_tests.rs"]
+mod o1_tests;
+
 fn on_stack(run: impl FnOnce() + Send + 'static) {
     // Serial within this module even if the parent accidentally omits
     // --test-threads=1. This does not serialize unrelated test modules.
@@ -87,6 +90,7 @@ fn source_hash(subject: &str) -> &'static str {
         "S-TWO-OWNERS" => "0bbd700bba35a4b77044ad455a84b05065440289feeae6da0657901dc8561fb2",
         "S-ITERATE" => "975e2054a7b7ac95d729acf7d7507b142656b1808a4558e0efcabdc6ac3f7a71",
         "S-ZERO-LAMBDA" => "0d4ff9586c3702fe79ece33f16be5250f0a538a8c9b4cd0b8cf75c9c118d65f5",
+        "MA-CF5" => "cb011b660a53bbe676553af4aea12583a88a8161875ad5dbb9e4bab10768ff3e",
         _ => panic!("unknown exact fixture {subject}"),
     }
 }
