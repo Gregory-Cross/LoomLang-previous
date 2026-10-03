@@ -9,6 +9,8 @@ use std::mem::size_of;
 
 #[path = "i2p_b12_census.rs"]
 pub(super) mod b12;
+#[path = "i2p_c4_admission.rs"]
+mod c4;
 #[path = "i2p_complete_reservation.rs"]
 pub(super) mod complete;
 #[path = "i2p_transport_acquisition.rs"]
@@ -333,6 +335,25 @@ struct Extents {
     transport: transport::Extents,
 }
 
+/// Only the sizing facts known before semantic summaries. The original and
+/// installed fresh topology remain borrowed from this exact prepare context.
+struct EarlyExtents {
+    source_records: usize,
+    source_context: Option<[usize; 2]>,
+    fixture_ordinals: usize,
+    old: Option<[usize; 16]>,
+    fresh: [usize; 16],
+    transport: transport::Extents,
+}
+
+struct EarlyInputs<'a> {
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    allowance: Allowance,
+    extents: EarlyExtents,
+}
+
 struct Acquired<'a> {
     module: &'a MonoCatModule,
     original: Option<&'a CallableTopology>,
@@ -488,14 +509,13 @@ fn acquire<'a>(
     Ok(acquired)
 }
 
-fn acquire_selected<'a>(
+fn query_early<'a>(
     module: &'a MonoCatModule,
     original: Option<&'a CallableTopology>,
     mode: &'a PrivateI2paSourceModeV1,
     observer: &AuthorityObservationV1,
     allowance: Allowance,
-    projection_enabled: bool,
-) -> Result<Acquired<'a>, Error> {
+) -> Result<EarlyInputs<'a>, Error> {
     let (source_records, source_context, fixture_ordinals) = query_source(module, mode, observer)?;
     let old = original
         .map(|v| topology_extents(v, false, observer))
@@ -508,7 +528,48 @@ fn acquire_selected<'a>(
         false,
         observer,
     )?;
-    let summary = summarize(module, roots(module), observer, allowance)?;
+    let transport = transport::query(module, false, 0, allowance, observer)?;
+    // Expanded inline transfer: EarlyExtents60 + outer owner references/allowance5.
+    // Optional payload maxima are prepaid even when the option is absent.
+    operation(observer, 65)?;
+    Ok(EarlyInputs {
+        module,
+        original,
+        mode,
+        allowance,
+        extents: EarlyExtents {
+            source_records,
+            source_context,
+            fixture_ordinals,
+            old,
+            fresh,
+            transport,
+        },
+    })
+}
+
+/// Consume the already-bound sizing entrance. No second raw source tuple can
+/// be substituted, and unknown summary values never appear as placeholder 0s.
+fn complete_early<'a>(
+    early: EarlyInputs<'a>,
+    observer: &AuthorityObservationV1,
+    projection_enabled: bool,
+) -> Result<Acquired<'a>, Error> {
+    operation(observer, 6)?; // owners5 and the one owned extent-product extraction
+    let EarlyInputs {
+        module,
+        original,
+        mode,
+        allowance,
+        extents,
+    } = early;
+    let summary = summarize_measured(
+        module,
+        roots(module),
+        observer,
+        allowance,
+        Measure::CallableLeaves,
+    )?;
     let consulted_leaf_maximum = check_summary(module, roots(module), &summary, observer)?;
     drop(summary); // no summary table crosses into protected construction
     // Sequential summaries reuse the same fixed scratch policy. Only actual
@@ -543,24 +604,42 @@ fn acquire_selected<'a>(
             }
         }
     }
-    let transport = transport::query(module, false, 0, allowance, observer)?;
+    // Same expanded transfer65 + two summary scalars + absent-census selector.
+    operation(observer, 68)?;
     Ok(Acquired {
         module,
         original,
         mode,
         allowance,
         extents: Extents {
-            source_records,
-            source_context,
-            fixture_ordinals,
-            old,
-            fresh,
+            source_records: extents.source_records,
+            source_context: extents.source_context,
+            fixture_ordinals: extents.fixture_ordinals,
+            old: extents.old,
+            fresh: extents.fresh,
             consulted_leaf_maximum,
             projection_seed_nodes,
-            transport,
+            transport: extents.transport,
         },
         b12: None,
     })
+}
+
+// Existing non-issuing probes still construct their own raw acquisition. The
+// mandatory private route consumes CheckedEarlyCensus instead.
+fn acquire_selected<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+    projection_enabled: bool,
+) -> Result<Acquired<'a>, Error> {
+    complete_early(
+        query_early(module, original, mode, observer, allowance)?,
+        observer,
+        projection_enabled,
+    )
 }
 
 impl Acquired<'_> {

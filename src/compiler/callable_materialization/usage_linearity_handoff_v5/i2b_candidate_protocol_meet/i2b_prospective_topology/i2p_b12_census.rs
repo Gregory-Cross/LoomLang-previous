@@ -14,94 +14,163 @@ mod tests;
 
 /// Only an independently requeried census crosses acquisition. Its countdowns
 /// are consumed at the owning post-A boundary, before B is constructed.
+pub(in super::super) struct CheckedWeights {
+    pub(in super::super) origin_catalogue: Vec<u64>,
+    pub(in super::super) max_origin_list: Vec<u64>,
+}
+
 pub(in super::super) struct Retained {
     pub(in super::super) ord: Vec<usize>,
     pub(in super::super) trav: Vec<usize>,
     pub(in super::super) current: Vec<usize>,
     pub(in super::super) total: usize,
     pub(in super::super) seeds: Vec<TransportSeedV1>,
+    // The source-authorized request survives shrinking the logical population.
+    pub(in super::super) seed_requested: usize,
+    pub(in super::super) weights: Option<CheckedWeights>,
 }
+
+/// Bounded selectors enter only private diagnostic errors, never identity bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum CensusPart {
+    Ordinary,
+    Traversal,
+    Current,
+    Local,
+    Helpers,
+    Total,
+    Occurrences,
+    PathElements,
+    MaximumDepth,
+    DirectCalls,
+    Iterations,
+    CurrentClosures,
+}
+
+#[derive(Default)]
+pub(super) struct WalkScalars {
+    occurrences: usize,
+    path_elements: usize,
+    maximum_depth: usize,
+    direct_calls: usize,
+    iterations: usize,
+    current_closures: usize,
+}
+
+#[path = "i2p_c4_census_check.rs"]
+mod independent;
 
 pub(super) struct Census {
     pub(super) retained: Retained,
     pub(super) local: Vec<usize>,
     pub(super) helpers: Vec<usize>,
+    pub(super) scalars: WalkScalars,
+}
+
+/// Borrowed sizing view; does not pretend the later semantic summary exists.
+struct CensusSource<'a> {
+    module: &'a MonoCatModule,
+    allowance: Allowance,
+    source_records: usize,
+    fixture_ordinals: usize,
+    old: Option<&'a [usize; 16]>,
+    fresh: &'a [usize; 16],
+    transport: &'a transport::Extents,
+}
+
+impl<'a> CensusSource<'a> {
+    fn early(input: &'a EarlyInputs<'_>, observer: &AuthorityObservationV1) -> Result<Self, Error> {
+        operation(observer, 8)?; // seven descriptor fields plus optional-old tag
+        Ok(Self {
+            module: input.module,
+            allowance: input.allowance,
+            source_records: input.extents.source_records,
+            fixture_ordinals: input.extents.fixture_ordinals,
+            old: input.extents.old.as_ref(),
+            fresh: &input.extents.fresh,
+            transport: &input.extents.transport,
+        })
+    }
+
+    fn acquired(input: &'a Acquired<'_>, observer: &AuthorityObservationV1) -> Result<Self, Error> {
+        operation(observer, 8)?;
+        Ok(Self {
+            module: input.module,
+            allowance: input.allowance,
+            source_records: input.extents.source_records,
+            fixture_ordinals: input.extents.fixture_ordinals,
+            old: input.extents.old.as_ref(),
+            fresh: &input.extents.fresh,
+            transport: &input.extents.transport,
+        })
+    }
+}
+
+pub(super) fn acquire_early(
+    early: &EarlyInputs<'_>,
+    observer: &AuthorityObservationV1,
+    authorize: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
+    #[cfg(test)] seed_fault: bool,
+    #[cfg(test)] walk_fault: Option<WalkFault>,
+    #[cfg(test)] census_tamper: Option<CensusTamper>,
+) -> Result<Census, Error> {
+    let source = CensusSource::early(early, observer)?;
+    acquire_inner(
+        &source,
+        observer,
+        authorize,
+        #[cfg(test)]
+        seed_fault,
+        #[cfg(test)]
+        walk_fault,
+        #[cfg(test)]
+        census_tamper,
+    )
 }
 
 fn mul(a: usize, b: usize) -> Result<usize, Error> {
     a.checked_mul(b).ok_or(Error::Arithmetic)
 }
 
-fn sum(values: impl IntoIterator<Item = usize>) -> Result<usize, Error> {
-    values.into_iter().try_fold(0, add)
-}
-
-/// Exact checked arithmetic; a saturated reservation is never permission to
-/// allocate. This is separate from the later whole-predecessor authorizer.
-fn storage_bound(acquired: &Acquired<'_>) -> Result<usize, Error> {
-    let x = acquired.extents.transport;
-    let structural = x.b12_kinds != [0; 3];
-    let resident = sum([
-        acquired.extents.source_records,
-        acquired
-            .extents
-            .old
-            .as_ref()
-            .map(super::resident)
-            .transpose()?
-            .unwrap_or(0),
-        super::resident(&acquired.extents.fresh)?,
-        16,
-        acquired.extents.fixture_ordinals,
-    ])?;
-    let walk = add(
-        resident,
-        if structural {
-            add(mul(6, x.definitions)?, 1)?
-        } else {
-            0
-        },
-    )?;
-    let checker = if x.selected {
-        sum([
-            mul(4, x.graph_nodes)?,
-            x.child_edges,
-            1,
-            x.roots,
-            x.origins,
-            x.census_lets,
-            x.census_lambdas,
-            x.census_lambda_layers,
-            mul(3, x.definitions)?,
-            x.stages,
-            x.parameters,
-            mul(2, x.references)?,
-            mul(3, x.application_calls)?,
-            mul(4, x.bindings)?,
-            mul(3, x.binding_uses)?,
-        ])?
-    } else {
-        x.roots
+/// Price operand acquisition separately from the reviewed arithmetic leaf.
+/// No authorization or allocation occurs until both charges and Q_L2 succeed.
+fn admission_parts(
+    acquired: &CensusSource<'_>,
+    observer: &AuthorityObservationV1,
+) -> Result<super::c4::Parts, Error> {
+    // Two resident calls: each 15 scalar reads + 15 checked adds. Other
+    // reads: old, fresh, source_records, fixture_ordinals, transport = 5.
+    // One old-presence decision and five Operands writes. Maximum = 71.
+    // Locals/call/return/fixed-loop control use the leaf's documented rule.
+    operation(observer, 2 * (15 + 15) + 5 + 1 + 5)?;
+    let old_resident = match acquired.old {
+        Some(extents) => Some(super::resident(extents)?),
+        None => None,
     };
-    let checking = sum([
-        resident,
-        if structural {
-            add(mul(5, x.definitions)?, 1)?
-        } else {
-            0
-        },
-        checker,
-        mul(2, seed_bound(x)?)?,
-    ])?;
-    Ok(walk.max(checking))
-}
-
-fn seed_bound(x: transport::Extents) -> Result<usize, Error> {
-    if x.selected {
-        add(x.application_calls, x.binding_uses)
-    } else {
-        Ok(0)
+    let fresh_resident = super::resident(acquired.fresh)?;
+    let operands = super::c4::Operands {
+        source_records: acquired.source_records,
+        old_resident,
+        fresh_resident,
+        fixture_ordinals: acquired.fixture_ordinals,
+        extents: acquired.transport,
+    };
+    // Exact reviewed leaf: maximum85 under its R/A/M/B/C/W unit rule.
+    // Denial prevents invocation; shorter paths/Arithmetic retain the charge.
+    operation(observer, 85)?;
+    let result = super::c4::q_l2(&operands);
+    #[cfg(test)]
+    if matches!(&result, Err(Error::Arithmetic)) {
+        use neutral_front_window::{Site, predicate_refusal};
+        let payload = [
+            operands.source_records as u64,
+            operands.fresh_resident as u64,
+            u64::from(operands.old_resident.is_some()),
+            operands.old_resident.unwrap_or(0) as u64,
+        ];
+        predicate_refusal(Site::B12AdmissionArithmetic, 71, 0, &payload, None, None);
     }
+    result
 }
 
 fn zeros(n: usize) -> Result<Vec<usize>, Error> {
@@ -117,11 +186,12 @@ fn increment(values: &mut [usize], key: DefId) -> Result<(), Error> {
 }
 
 fn structural_census(
-    acquired: &Acquired<'_>,
+    acquired: &CensusSource<'_>,
     observer: &AuthorityObservationV1,
 ) -> Result<Census, Error> {
+    operation(observer, 6)?; // module, kind comparisons3, selected extent and length
     let module = acquired.module;
-    let structural = acquired.extents.transport.b12_kinds != [0; 3];
+    let structural = acquired.transport.b12_kinds != [0; 3];
     let d = if structural {
         module.definitions.len()
     } else {
@@ -131,6 +201,12 @@ fn structural_census(
     // paid before the six arrays are materialized, including later refusals.
     transport::visit(observer, mul(2, d)?)?;
     operation(observer, mul(8, d)?)?;
+    // Six scalar initializations and six prepaid disposal actions.
+    operation(observer, 12)?;
+    // Six vector-header lifetimes, six requests, six resize headers, the empty
+    // seed header and absent-weight tag. Existing8d covers selected element work.
+    operation(observer, 20)?;
+    operation(observer, 1)?; // requested-seed metadata initialization
     let mut out = Census {
         retained: Retained {
             ord: zeros(d)?,
@@ -138,9 +214,12 @@ fn structural_census(
             current: zeros(d)?,
             total: 0,
             seeds: Vec::new(),
+            seed_requested: 0,
+            weights: None,
         },
         local: zeros(d)?,
         helpers: zeros(d)?,
+        scalars: WalkScalars::default(),
     };
     let mut candidates = zeros(d)?;
     if !structural {
@@ -171,6 +250,7 @@ fn structural_census(
             while let Some(frame) = pending.frames.last().copied() {
                 transport::visit(observer, 1)?;
                 operation(observer, 32)?;
+                operation(observer, 2)?; // max-depth comparison and assignment
                 pending.frames.pop();
                 #[cfg(test)]
                 neutral_front_window::mapped_error(
@@ -188,6 +268,7 @@ fn structural_census(
                 )?;
                 #[cfg(not(test))]
                 census_step(&mut occurrences, &mut paths, frame.depth, &limits)?;
+                out.scalars.maximum_depth = out.scalars.maximum_depth.max(frame.depth);
                 let node = module
                     .graph
                     .nodes
@@ -201,6 +282,9 @@ fn structural_census(
                         ) {
                             increment(&mut out.retained.ord, owner)?;
                             out.retained.total = add(out.retained.total, 1)?;
+                        } else {
+                            operation(observer, 2)?; // checked addition, assignment
+                            out.scalars.direct_calls = add(out.scalars.direct_calls, 1)?;
                         }
                         None
                     }
@@ -212,7 +296,19 @@ fn structural_census(
                         out.retained.total = add(out.retained.total, 1)?;
                         None
                     }
+                    MonoCatNode::CatApplyStatic { .. } | MonoCatNode::CatTailRec { .. } => {
+                        operation(observer, 2)?;
+                        out.scalars.direct_calls = add(out.scalars.direct_calls, 1)?;
+                        None
+                    }
+                    MonoCatNode::CatIterate { .. } => {
+                        operation(observer, 2)?;
+                        out.scalars.iterations = add(out.scalars.iterations, 1)?;
+                        None
+                    }
                     MonoCatNode::CatCurrentClosure => {
+                        operation(observer, 2)?;
+                        out.scalars.current_closures = add(out.scalars.current_closures, 1)?;
                         increment(&mut out.retained.current, owner)?;
                         None
                     }
@@ -297,6 +393,9 @@ fn structural_census(
     #[cfg(test)]
     census_window.finish(&[occurrences as u64, paths as u64]);
     census_result?;
+    operation(observer, 2)?; // retain the two already-computed window scalars
+    out.scalars.occurrences = occurrences;
+    out.scalars.path_elements = paths;
     Ok(out)
 }
 
@@ -365,12 +464,17 @@ pub(super) fn acquire(
     observer: &AuthorityObservationV1,
     authorize: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
 ) -> Result<Census, Error> {
+    let source = CensusSource::acquired(acquired, observer)?;
     acquire_inner(
-        acquired,
+        &source,
         observer,
         authorize,
         #[cfg(test)]
         false,
+        #[cfg(test)]
+        None,
+        #[cfg(test)]
+        None,
     )
 }
 
@@ -380,21 +484,45 @@ pub(super) fn acquire_with_seed_fault(
     observer: &AuthorityObservationV1,
     authorize: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
 ) -> Result<Census, Error> {
-    acquire_inner(acquired, observer, authorize, true)
+    let source = CensusSource::acquired(acquired, observer)?;
+    acquire_inner(&source, observer, authorize, true, None, None)
 }
 
 fn acquire_inner(
-    acquired: &Acquired<'_>,
+    acquired: &CensusSource<'_>,
     observer: &AuthorityObservationV1,
     authorize: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
     #[cfg(test)] seed_fault: bool,
+    #[cfg(test)] walk_fault: Option<WalkFault>,
+    #[cfg(test)] census_tamper: Option<CensusTamper>,
 ) -> Result<Census, Error> {
-    // Constant checked arithmetic covers both peak branches and every source
-    // scalar conversion before the first new allocation.
-    operation(observer, 96)?;
-    authorize(storage_bound(acquired)?).map_err(Error::Observed)?;
+    let bound = {
+        let parts = admission_parts(acquired, observer)?;
+        // Two result-field reads, admission comparison and two bounded error
+        // fields; the existing authorizer supplies the unchanged hard limit.
+        operation(observer, 5)?;
+        authorize(parts.total).map_err(Error::Observed)?;
+        parts.sb
+    };
+    #[cfg(test)]
+    let source_for_walk = CensusSource {
+        allowance: match walk_fault {
+            Some(WalkFault::ProducerFrames(bytes)) => Allowance {
+                scratch_bytes: bytes,
+            },
+            _ => acquired.allowance,
+        },
+        ..*acquired
+    };
+    #[cfg(test)]
+    let mut out = structural_census(&source_for_walk, observer)?;
+    #[cfg(not(test))]
     let mut out = structural_census(acquired, observer)?;
-    let bound = seed_bound(acquired.extents.transport)?;
+    // Array and seed populations use Q_L2 logical-record admission.
+    // Both seed requests coexist; the separate byte allowance covers frames.
+    // Two headers, two requests, bound field and retained requested-capacity move.
+    operation(observer, 6)?;
+    out.retained.seed_requested = bound;
     let mut buffers = SeedBuffers {
         captured: reserve(bound)?,
         requeried: reserve(bound)?,
@@ -455,18 +583,79 @@ fn acquire_inner(
         seed.stage = seed.stage.checked_add(1).ok_or(Error::Arithmetic)?;
     }
     out.retained.seeds = finalize_seeds(buffers, expected, observer)?;
+    operation(observer, 3)?; // repeated complete kind predicate
+    let structural = acquired.transport.b12_kinds != [0; 3];
+    // Cleared CB-WRITE-05 R1: after complete seeds, before fresh expected data.
+    #[cfg(test)]
+    if let Some(tamper) = census_tamper {
+        tamper_census(&mut out, tamper)?;
+    }
+    let expected = independent::reconstruct(
+        acquired.module,
+        structural,
+        acquired.allowance,
+        observer,
+        #[cfg(test)]
+        walk_fault,
+    )?;
+    #[cfg(test)]
+    let expected = release_owner(expected, observer, "c4 checker release");
+    operation(observer, 2)?; // comparison extent selection and definition length
+    #[allow(unused_mut)]
+    let mut compare = || {
+        independent::compare(
+            &out,
+            &expected,
+            if structural {
+                acquired.module.definitions.len()
+            } else {
+                0
+            },
+            observer,
+        )
+    };
+    #[cfg(test)]
+    neutral_front_window::mapped_error(
+        neutral_front_window::Site::B12CensusCompareCall,
+        neutral_front_window::Site::B12CensusCompareReturn,
+        compare,
+    )?;
+    #[cfg(not(test))]
+    compare()?;
     Ok(out)
 }
 
 impl Census {
     /// R2: L/k/t stay alive until the independent reverse catalogue finishes.
     /// Reuse t's allocation for the retained bit mask; do not build a new one.
-    pub(super) fn finish(mut self, observer: &AuthorityObservationV1) -> Result<Retained, Error> {
+    pub(super) fn finish(
+        mut self,
+        weights: CheckedWeights,
+        observer: &AuthorityObservationV1,
+    ) -> Result<Retained, Error> {
+        operation(observer, 3)?; // two extent checks and one owning move
+        if weights.origin_catalogue.len() != self.retained.ord.len()
+            || weights.max_origin_list.len() != self.retained.ord.len()
+        {
+            return Err(Error::ExtentMismatch);
+        }
+        self.retained.weights = Some(weights);
         operation(observer, self.retained.current.len())?;
         for current in &mut self.retained.current {
             *current = usize::from(*current != 0);
         }
-        Ok(self.retained)
+        let Self {
+            retained,
+            local,
+            helpers,
+            scalars,
+        } = self;
+        #[cfg(test)]
+        observer.operation_boundary("c4 local release", false);
+        drop((local, helpers, scalars));
+        #[cfg(test)]
+        observer.operation_boundary("c4 local release", true);
+        Ok(retained)
     }
 }
 
@@ -580,6 +769,143 @@ fn census_step(
     result
 }
 
+/// CB-WRITE-05 test-only producer-census change, applied once after seeds and
+/// before the independent checker. It never touches the checker, its inputs
+/// or any limit. `owner` is a dense definition index from fixture authority.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum CensusTamper {
+    /// Add one to one array cell, the total or one scalar.
+    Increment { part: CensusPart, owner: usize },
+    /// Remove an array's last cell, or append one zero cell.
+    Length { part: CensusPart, longer: bool },
+    /// C4-B2: ord[owner] and total together.
+    OrdinaryWithTotal { owner: usize },
+    /// C4-B2: local[owner] and helpers[helper] together.
+    LocalWithHelpers { owner: usize, helper: usize },
+}
+
+#[cfg(test)]
+fn tamper_census(census: &mut Census, tamper: CensusTamper) -> Result<(), Error> {
+    fn one_more(value: &mut usize) -> Result<(), Error> {
+        *value = add(*value, 1)?;
+        Ok(())
+    }
+    fn cell(values: &mut [usize], index: usize) -> Result<&mut usize, Error> {
+        values.get_mut(index).ok_or(Error::ExtentMismatch)
+    }
+    fn column(census: &mut Census, part: CensusPart) -> Result<&mut Vec<usize>, Error> {
+        Ok(match part {
+            CensusPart::Ordinary => &mut census.retained.ord,
+            CensusPart::Traversal => &mut census.retained.trav,
+            CensusPart::Current => &mut census.retained.current,
+            CensusPart::Local => &mut census.local,
+            CensusPart::Helpers => &mut census.helpers,
+            _ => return Err(Error::ExtentMismatch),
+        })
+    }
+    match tamper {
+        CensusTamper::Increment { part, owner } => match part {
+            CensusPart::Ordinary
+            | CensusPart::Traversal
+            | CensusPart::Current
+            | CensusPart::Local
+            | CensusPart::Helpers => one_more(cell(column(census, part)?, owner)?),
+            CensusPart::Total => one_more(&mut census.retained.total),
+            CensusPart::Occurrences => one_more(&mut census.scalars.occurrences),
+            CensusPart::PathElements => one_more(&mut census.scalars.path_elements),
+            CensusPart::MaximumDepth => one_more(&mut census.scalars.maximum_depth),
+            CensusPart::DirectCalls => one_more(&mut census.scalars.direct_calls),
+            CensusPart::Iterations => one_more(&mut census.scalars.iterations),
+            CensusPart::CurrentClosures => one_more(&mut census.scalars.current_closures),
+        },
+        CensusTamper::Length { part, longer } => {
+            let values = column(census, part)?;
+            if longer {
+                values.push(0);
+            } else {
+                values.pop().ok_or(Error::ExtentMismatch)?;
+            }
+            Ok(())
+        }
+        CensusTamper::OrdinaryWithTotal { owner } => {
+            one_more(cell(&mut census.retained.ord, owner)?)?;
+            one_more(&mut census.retained.total)
+        }
+        CensusTamper::LocalWithHelpers { owner, helper } => {
+            one_more(cell(&mut census.local, owner)?)?;
+            one_more(cell(&mut census.helpers, helper)?)
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "i2p_b12_census_window_tests.rs"]
 mod census_window_tests;
+
+#[cfg(test)]
+#[path = "i2p_c4_component_tests.rs"]
+mod c4_component_tests;
+
+/// Test-only boundary controls; never selected from program data.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum WalkFault {
+    ProducerFrames(usize),
+    CheckerFrames(usize),
+    CheckerCounters { occurrences: usize, paths: usize },
+}
+
+/// Field drop order brackets actual owned storage destruction on success/error.
+/// Test-only observer plumbing; no native work, reservation or authority change.
+#[cfg(test)]
+pub(in super::super) struct ReleaseOwner<T> {
+    before: ReleaseMark,
+    value: T,
+    after: ReleaseMark,
+}
+#[cfg(test)]
+struct ReleaseMark {
+    observer: AuthorityObservationV1,
+    name: &'static str,
+    after: bool,
+}
+#[cfg(test)]
+impl Drop for ReleaseMark {
+    fn drop(&mut self) {
+        self.observer.operation_boundary(self.name, self.after);
+    }
+}
+#[cfg(test)]
+impl<T> std::ops::Deref for ReleaseOwner<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+#[cfg(test)]
+impl<T> std::ops::DerefMut for ReleaseOwner<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+#[cfg(test)]
+pub(in super::super) fn release_owner<T>(
+    value: T,
+    observer: &AuthorityObservationV1,
+    name: &'static str,
+) -> ReleaseOwner<T> {
+    ReleaseOwner {
+        before: ReleaseMark {
+            observer: observer.clone(),
+            name,
+            after: false,
+        },
+        value,
+        after: ReleaseMark {
+            observer: observer.clone(),
+            name,
+            after: true,
+        },
+    }
+}

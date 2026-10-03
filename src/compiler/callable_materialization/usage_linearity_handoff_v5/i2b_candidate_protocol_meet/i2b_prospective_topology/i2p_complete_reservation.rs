@@ -288,6 +288,27 @@ pub(in super::super) enum Mutation {
     LateCheck,
     /// Fault after complete checker/requery; changes no population count.
     B12SeedField,
+    /// CB-WRITE-05: change only the produced census before its checker.
+    B12Census(b12::CensusTamper),
+    /// Replace one checked retained weight after finish and before post-A.
+    RetainedWeight {
+        catalogue: bool,
+        owner: usize,
+        from: u64,
+        to: u64,
+    },
+    C4EarlyLimit {
+        expected: usize,
+        limit: usize,
+    },
+    C4FullLimit {
+        expected: usize,
+        limit: usize,
+    },
+    C4Walk(b12::WalkFault),
+    C4Release {
+        late: bool,
+    },
 }
 
 #[cfg(test)]
@@ -303,6 +324,7 @@ pub(in super::super) struct Trace {
     pub(in super::super) prospective_derived: bool,
     pub(in super::super) derive_profile: Option<SelectedProfile>,
     pub(in super::super) post_d_operand: Option<usize>,
+    pub(in super::super) releases: [Option<I2paReadinessCountersV1>; 10],
 }
 
 #[cfg(test)]
@@ -326,6 +348,34 @@ impl Default for Options {
             mutation: Mutation::None,
             trace: Rc::new(RefCell::new(Trace::default())),
         }
+    }
+}
+
+#[cfg(test)]
+impl Options {
+    pub(in super::super) fn c4_limit(&self, early: bool, actual: usize) -> Result<(), I2paErrorV1> {
+        let selected = match self.mutation {
+            Mutation::C4EarlyLimit { expected, limit } if early => Some((expected, limit)),
+            Mutation::C4FullLimit { expected, limit } if !early => Some((expected, limit)),
+            _ => None,
+        };
+        if let Some((expected, limit)) = selected {
+            assert_eq!(
+                actual, expected,
+                "source-bound complete reservation operand"
+            );
+            if actual > limit {
+                return Err(I2paErrorV1::ResourceLimitExceeded {
+                    resource: if early {
+                        "C4 Q owning control"
+                    } else {
+                        "C4 R_pre owning control"
+                    },
+                    limit,
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -420,7 +470,15 @@ pub(in super::super) fn export_oracle_before_prepare_selected(
     usize::try_from(catalogue::Catalogue::reservation_value(&evaluated).unwrap()).unwrap()
 }
 
-pub(in super::super) fn acquire_checked<'a>(
+/// Move-only proof of the selected source entrance and completed L2 checks.
+/// No Clone, public fields, alternate source tuple or unchecked constructor.
+pub(in super::super) struct CheckedEarlyCensus<'a> {
+    inputs: EarlyInputs<'a>,
+    census: b12::Census,
+    policy: &'a Policy,
+}
+
+pub(in super::super) fn prepare_early<'a>(
     module: &'a MonoCatModule,
     original: Option<&'a CallableTopology>,
     mode: &'a PrivateI2paSourceModeV1,
@@ -428,7 +486,7 @@ pub(in super::super) fn acquire_checked<'a>(
     policy: &'a Policy,
     authorize_b12: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
     #[cfg(test)] options: &'a Options,
-) -> Result<CheckedReservation<'a>, I2paErrorV1> {
+) -> Result<CheckedEarlyCensus<'a>, I2paErrorV1> {
     policy.profile.check(observer)?;
     observer
         .charge(AuthorityWorkV1::Operation, 1)
@@ -438,39 +496,77 @@ pub(in super::super) fn acquire_checked<'a>(
             FailureKind::ProfileMismatch,
         ));
     }
+    operation(observer, 1).map_err(|e| error(e, policy.scratch_bytes))?;
     let allowance = Allowance {
         scratch_bytes: policy.scratch_bytes,
     };
+    let inputs = query_early(module, original, mode, observer, allowance)
+        .map_err(|e| error(e, policy.scratch_bytes))?;
+    let census = b12::acquire_early(
+        &inputs,
+        observer,
+        authorize_b12,
+        #[cfg(test)]
+        {
+            options.mutation == Mutation::B12SeedField
+        },
+        #[cfg(test)]
+        {
+            match options.mutation {
+                Mutation::C4Walk(fault) => Some(fault),
+                _ => None,
+            }
+        },
+        #[cfg(test)]
+        {
+            match options.mutation {
+                Mutation::B12Census(tamper) => Some(tamper),
+                _ => None,
+            }
+        },
+    )
+    .map_err(|e| error(e, policy.scratch_bytes))?;
+    operation(observer, 4).map_err(|e| error(e, policy.scratch_bytes))?;
+    Ok(CheckedEarlyCensus {
+        inputs,
+        census,
+        policy,
+    })
+}
+
+pub(in super::super) fn acquire_from_early<'a>(
+    early: CheckedEarlyCensus<'a>,
+    observer: &AuthorityObservationV1,
+    #[cfg(test)] options: &'a Options,
+) -> Result<CheckedReservation<'a>, I2paErrorV1> {
+    // Token fields3, borrowed owner tuple5, selected projection predicate2.
+    operation(observer, 10).map_err(|e| error(e, early.policy.scratch_bytes))?;
+    let CheckedEarlyCensus {
+        inputs,
+        census,
+        policy,
+    } = early;
+    let (module, original, mode, allowance) = (
+        inputs.module,
+        inputs.original,
+        inputs.mode,
+        inputs.allowance,
+    );
     let result = (|| {
-        let mut acquired = acquire_selected(
-            module,
-            original,
-            mode,
+        let mut acquired = complete_early(
+            inputs,
             observer,
-            allowance,
             policy.selected_mode == EntryDerivationModeV1::EntryV1,
         )?;
+        operation(observer, 2)?; // ownership attachment and Some selector
+        acquired.b12 = Some(census);
         #[cfg(test)]
-        let seed_fault = options.mutation == Mutation::B12SeedField;
-        #[cfg(not(test))]
-        let seed_fault = false;
-        acquired.b12 = Some(if seed_fault {
-            #[cfg(test)]
-            {
-                super::b12::acquire_with_seed_fault(&acquired, observer, authorize_b12)?
-            }
-            #[cfg(not(test))]
-            {
-                unreachable!("test-only seed fault")
-            }
-        } else {
-            super::b12::acquire(&acquired, observer, authorize_b12)?
-        });
+        let mut acquired = b12::release_owner(acquired, observer, "c4 acquired release");
         // The checked leaf table was released by acquire. Only its scalar
         // maximum overlaps the following source catalogues.
         let catalogue = catalogue::read_unchecked(&acquired, observer, allowance)?;
         #[cfg(test)]
-        let mut catalogue = catalogue;
+        let mut catalogue = b12::release_owner(catalogue, observer, "c4 catalogue release");
         #[cfg(test)]
         if options.mutation == Mutation::WrongAssociation
             && !catalogue.swap_origin_catalogues_for_test(DefId::new(0), DefId::new(1))
@@ -503,10 +599,18 @@ pub(in super::super) fn acquire_checked<'a>(
         // checker allocates. No large evaluation/catalogue product crosses F.
         drop(evaluated);
         #[cfg(test)]
-        if options.mutation == Mutation::LateCheck {
+        if options.mutation == Mutation::LateCheck
+            || options.mutation == (Mutation::C4Release { late: true })
+        {
             acquired.extents.fresh[11] = add(acquired.extents.fresh[11], 1)?;
         }
         catalogue::check(&catalogue, &acquired, observer, allowance)?;
+        operation(observer, 4)?; // definition length and three kind comparisons
+        let weights = catalogue.copy_checked_weights(
+            module.definitions.len(),
+            acquired.extents.transport.b12_kinds != [0; 3],
+            observer,
+        )?;
         drop(catalogue);
         #[cfg(test)]
         {
@@ -519,12 +623,26 @@ pub(in super::super) fn acquire_checked<'a>(
             .b12
             .take()
             .ok_or(Error::ExtentMismatch)?
-            .finish(observer);
+            .finish(weights, observer);
         #[cfg(test)]
         if let Some(h) = observer.neutral_handle() {
             h.dimension(8, &[u64::from(census.is_ok())]);
         }
         let census = census?;
+        #[cfg(test)]
+        let census = {
+            let mut census = census;
+            if let Mutation::RetainedWeight {
+                catalogue,
+                owner,
+                from,
+                to,
+            } = options.mutation
+            {
+                tamper_retained_weight(&mut census, catalogue, owner, from, to)?;
+            }
+            census
+        };
         Ok((value, census))
     })();
     #[cfg(test)]
@@ -542,6 +660,32 @@ pub(in super::super) fn acquire_checked<'a>(
         #[cfg(test)]
         trace: &options.trace,
     })
+}
+
+/// Existing test-only entrance uses exactly the new preparer and consumer.
+#[cfg(test)]
+pub(in super::super) fn acquire_checked<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    policy: &'a Policy,
+    authorize_b12: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
+    options: &'a Options,
+) -> Result<CheckedReservation<'a>, I2paErrorV1> {
+    acquire_from_early(
+        prepare_early(
+            module,
+            original,
+            mode,
+            observer,
+            policy,
+            authorize_b12,
+            options,
+        )?,
+        observer,
+        options,
+    )
 }
 
 impl<'source> CheckedReservation<'source> {
@@ -747,3 +891,36 @@ mod checked_handoff_tests;
 #[cfg(test)]
 #[path = "i2p_complete_reservation_c3_raw_weighting_tests.rs"]
 mod c3_raw_weighting_tests;
+
+#[cfg(test)]
+#[path = "i2p_c4_reservation_tests.rs"]
+mod c4_reservation_tests;
+
+/// CB-WRITE-05: replace exactly one copied checked weight, only while it still
+/// holds the independently expected source value. No count, containment,
+/// seed or reservation operand changes, so the post-A boundary must refuse.
+#[cfg(test)]
+fn tamper_retained_weight(
+    census: &mut super::b12::Retained,
+    catalogue: bool,
+    owner: usize,
+    from: u64,
+    to: u64,
+) -> Result<(), Error> {
+    let weights = census.weights.as_mut().ok_or(Error::ExtentMismatch)?;
+    let values = if catalogue {
+        &mut weights.origin_catalogue
+    } else {
+        &mut weights.max_origin_list
+    };
+    let slot = values.get_mut(owner).ok_or(Error::ExtentMismatch)?;
+    if *slot != from {
+        return Err(Error::ExtentMismatch);
+    }
+    *slot = to;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "i2p_c4_owning_tests.rs"]
+mod c4_owning_tests;

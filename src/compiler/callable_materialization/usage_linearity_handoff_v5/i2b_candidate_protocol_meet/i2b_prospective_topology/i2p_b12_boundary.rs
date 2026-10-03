@@ -281,6 +281,188 @@ fn containment(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WeightField {
+    Presence,
+    CatalogueExtent,
+    ListExtent,
+    ArmOrigins,
+    UseOrigins,
+}
+
+fn weight_error(
+    field: WeightField,
+    owner: Option<DefId>,
+    ordinary: bool,
+    use_ordinal: Option<usize>,
+    arm: Option<u32>,
+    expected: u64,
+    actual: u64,
+) -> I2paErrorV1 {
+    #[cfg(test)]
+    {
+        use neutral_front_window::{Site, predicate_refusal};
+        let selector = match field {
+            WeightField::Presence => 1,
+            WeightField::CatalogueExtent => 2,
+            WeightField::ListExtent => 3,
+            WeightField::ArmOrigins => 4,
+            WeightField::UseOrigins => 5,
+        };
+        let payload = [
+            selector,
+            u64::from(owner.is_some()),
+            owner.map(|id| id.index() as u64).unwrap_or(0),
+            u64::from(ordinary),
+            u64::from(use_ordinal.is_some()),
+            use_ordinal.unwrap_or(0) as u64,
+            u64::from(arm.is_some()),
+            arm.unwrap_or(0) as u64,
+            expected,
+            actual,
+        ];
+        predicate_refusal(
+            Site::B12WeightViolation,
+            73,
+            selector,
+            &payload,
+            Some(expected),
+            Some(actual),
+        );
+    }
+    I2paErrorV1::B12WeightViolation {
+        field,
+        owner,
+        ordinary,
+        use_ordinal,
+        arm,
+        expected,
+        actual,
+    }
+}
+
+fn checked_weight_extents(
+    census: &Retained,
+    observer: &AuthorityObservationV1,
+) -> Result<(), I2paErrorV1> {
+    // One presence test, three length reads/conversions, two comparisons,
+    // and a bounded seven-field error plus its tag. Prepay before access.
+    operation(observer, 1 + 6 + 2 + 8)?;
+    let weights = census
+        .weights
+        .as_ref()
+        .ok_or_else(|| weight_error(WeightField::Presence, None, false, None, None, 1, 0))?;
+    let expected =
+        u64::try_from(census.ord.len()).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?;
+    let catalogue = u64::try_from(weights.origin_catalogue.len())
+        .map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?;
+    let maximum = u64::try_from(weights.max_origin_list.len())
+        .map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?;
+    if catalogue != expected {
+        return Err(weight_error(
+            WeightField::CatalogueExtent,
+            None,
+            false,
+            None,
+            None,
+            expected,
+            catalogue,
+        ));
+    }
+    if maximum != expected {
+        return Err(weight_error(
+            WeightField::ListExtent,
+            None,
+            false,
+            None,
+            None,
+            expected,
+            maximum,
+        ));
+    }
+    Ok(())
+}
+
+fn weights_for_use(
+    weights: &super::dimension_acquisition::b12::CheckedWeights,
+    owner: DefId,
+    ordinary: bool,
+    use_ordinal: usize,
+    candidates: &OriginAwareCandidateKnowledgeV1,
+    observer: &AuthorityObservationV1,
+) -> Result<(), I2paErrorV1> {
+    operation(observer, 1)?;
+    let OriginAwareCandidateKnowledgeV1::Closed { arms } = candidates else {
+        return Ok(()); // Open is not an empty closed origin population.
+    };
+    // Owner index, two indexed reads, two scalar copies, zero accumulator,
+    // bounded diagnostic fields, and the one reached diagnostic arm-ordinal
+    // read. The preceding extent check is retained.
+    operation(observer, 1 + 2 + 2 + 1 + 8 + 1)?;
+    let index = owner.index();
+    let c = weights
+        .origin_catalogue
+        .get(index)
+        .copied()
+        .ok_or_else(|| {
+            weight_error(
+                WeightField::CatalogueExtent,
+                Some(owner),
+                ordinary,
+                Some(use_ordinal),
+                None,
+                1,
+                0,
+            )
+        })?;
+    let k = weights.max_origin_list.get(index).copied().ok_or_else(|| {
+        weight_error(
+            WeightField::ListExtent,
+            Some(owner),
+            ordinary,
+            Some(use_ordinal),
+            None,
+            1,
+            0,
+        )
+    })?;
+    let mut origins = 0u64;
+    for arm in arms.iter() {
+        // Length read, checked width conversion, K comparison, checked sum,
+        // and accumulator assignment. No unpriced inner origin scan or set.
+        operation(observer, 5)?;
+        let amount =
+            u64::try_from(arm.origins.len()).map_err(|_| I2paErrorV1::CanonicalLengthOverflow)?;
+        if amount > k {
+            return Err(weight_error(
+                WeightField::ArmOrigins,
+                Some(owner),
+                ordinary,
+                Some(use_ordinal),
+                Some(arm.ordinal),
+                k,
+                amount,
+            ));
+        }
+        origins = origins
+            .checked_add(amount)
+            .ok_or(I2paErrorV1::CanonicalLengthOverflow)?;
+    }
+    operation(observer, 1)?;
+    if origins > c {
+        return Err(weight_error(
+            WeightField::UseOrigins,
+            Some(owner),
+            ordinary,
+            Some(use_ordinal),
+            None,
+            c,
+            origins,
+        ));
+    }
+    Ok(())
+}
+
 /// Consuming the retained source census keeps it out of B/C/reverse F/D.
 /// A is the sole origin producer at this call site; raw-F validation is separate.
 pub(super) fn check(
@@ -291,16 +473,20 @@ pub(super) fn check(
     ordinary: &PrivateOrdinaryOriginReplayV1,
     observer: &AuthorityObservationV1,
 ) -> Result<(), I2paErrorV1> {
+    #[cfg(test)]
+    let mut census =
+        dimension_acquisition::b12::release_owner(census, observer, "c4 retained release");
     if census.ord.is_empty() && census.trav.is_empty() && census.current.is_empty() {
-        return if census.total == 0
-            && census.seeds.is_empty()
-            && traversal.invocations.is_empty()
-            && ordinary.invocations.is_empty()
+        if census.total != 0
+            || !census.seeds.is_empty()
+            || !traversal.invocations.is_empty()
+            || !ordinary.invocations.is_empty()
         {
-            Ok(())
-        } else {
-            Err(count_error(None, "empty"))
-        };
+            return Err(count_error(None, "empty"));
+        }
+        // Preserve the existing empty-population refusal before new checks.
+        checked_weight_extents(&census, observer)?;
+        return Ok(());
     }
     let definitions = module.definitions.len();
     if census.ord.len() != definitions
@@ -400,6 +586,40 @@ pub(super) fn check(
             shadow,
             &census,
             record.owner_definition,
+            &record.candidates,
+            observer,
+        )?;
+    }
+    // Keep all existing count, membership, completion and containment checks
+    // ahead of the added weight phase, including their refusal precedence.
+    checked_weight_extents(&census, observer)?;
+    // Origin sets are unique within each arm, arms have distinct definitions,
+    // and containment just proved each origin's one produced definition agrees
+    // with that arm. Therefore summing arm lengths counts distinct use origins.
+    // This is the actual A producer route; no raw supplied replay is admitted.
+    operation(observer, 1)?;
+    let weights = census
+        .weights
+        .as_ref()
+        .ok_or_else(|| weight_error(WeightField::Presence, None, false, None, None, 1, 0))?;
+    for (ordinal, record) in traversal.invocations.iter().enumerate() {
+        operation(observer, 2)?; // owner read and candidate borrow before call
+        weights_for_use(
+            weights,
+            record.owner_definition,
+            false,
+            ordinal,
+            &record.candidates,
+            observer,
+        )?;
+    }
+    for (ordinal, record) in ordinary.invocations.iter().enumerate() {
+        operation(observer, 2)?; // owner read and candidate borrow before call
+        weights_for_use(
+            weights,
+            record.owner_definition,
+            true,
+            ordinal,
             &record.candidates,
             observer,
         )?;

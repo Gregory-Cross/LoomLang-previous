@@ -1041,11 +1041,11 @@ impl AMode {
     }
 }
 
-/// Checked resident upper allowance M4, retained through the interval even
+/// Checked resident upper allowance M4 + two weight arrays, retained even
 /// though the actual census is released at the post-A boundary.
 fn b12_retained(x: TransportInput) -> Cap {
     let arrays = if x.b12_kinds != [0; 3] {
-        times(3, cp(x.definitions)).add(cp(1))
+        times(5, cp(x.definitions)).add(cp(1))
     } else {
         cp(0)
     };

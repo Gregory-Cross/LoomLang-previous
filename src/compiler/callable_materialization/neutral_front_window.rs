@@ -77,6 +77,20 @@ pub(crate) enum Site {
     B12CensusPathMultiply,
     B12CensusPathLimit,
     B12CensusSuccess,
+    B12IndependentCensus = 0x6141,
+    B12IndependentCensusCall = 0x6142,
+    B12IndependentCensusReturn = 0x6143,
+    B12IndependentCensusOccurrenceAdd = 0x6144,
+    B12IndependentCensusPathAdd = 0x6145,
+    B12IndependentCensusOccurrenceLimit = 0x6146,
+    B12IndependentCensusPathMultiply = 0x6147,
+    B12IndependentCensusPathLimit = 0x6148,
+    B12IndependentCensusSuccess = 0x6149,
+    B12CensusMismatch = 0x6161,
+    B12CensusCompareCall = 0x6162,
+    B12CensusCompareReturn = 0x6163,
+    B12WeightViolation = 0x6164,
+    B12AdmissionArithmetic = 0x6169,
 }
 fn active() -> bool {
     context::with_route(|h| h.front_active()).unwrap_or(false)
@@ -204,6 +218,35 @@ pub(crate) fn census_info(
         prior: 0,
     })
 }
+/// A typed native predicate failure, with no fictitious counter mutation.
+pub(crate) fn predicate_refusal(
+    site: Site,
+    code: u64,
+    resource: u64,
+    payload: &[u64],
+    expected: Option<u64>,
+    actual: Option<u64>,
+) {
+    if !active() {
+        return;
+    }
+    let guard = Guard::open(7, site, key(&payload), payload, &[]);
+    let info = ErrorInfo(context::ErrorInfo {
+        failure: nd::NativeFailure {
+            code,
+            resource,
+            limit: expected.unwrap_or(0),
+            amount: actual.unwrap_or(0),
+        },
+        presence: u64::from(expected.is_some()) | (u64::from(actual.is_some()) << 1),
+        detail: site as u64,
+        lane: 0,
+        prior: 0,
+    });
+    guard.refusal(site, payload, payload, info);
+    guard.finish(payload);
+}
+
 pub(crate) fn transport_info(error: &TransportError) -> ErrorInfo {
     ErrorInfo(transport_info_inner(error))
 }

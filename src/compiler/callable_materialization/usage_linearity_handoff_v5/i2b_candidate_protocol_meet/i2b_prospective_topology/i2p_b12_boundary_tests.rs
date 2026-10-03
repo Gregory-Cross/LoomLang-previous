@@ -17,13 +17,21 @@ fn shadow(module: &MonoCatModule) -> ShadowCallableUsageAuthorityV1 {
 }
 
 // Independent source-form count walk, preserving path multiplicity.
-fn retained(module: &MonoCatModule) -> Retained {
+// Weights are independent fixture inputs: no checked-catalogue/A-result oracle.
+fn retained(module: &MonoCatModule, c: &[u64], k: &[u64]) -> Retained {
+    assert_eq!(c.len(), module.definitions.len());
+    assert_eq!(k.len(), module.definitions.len());
     let mut out = Retained {
         ord: vec![0; module.definitions.len()],
         trav: vec![0; module.definitions.len()],
         current: vec![0; module.definitions.len()],
         total: 0,
         seeds: vec![],
+        seed_requested: 0,
+        weights: Some(super::super::dimension_acquisition::b12::CheckedWeights {
+            origin_catalogue: c.to_vec(),
+            max_origin_list: k.to_vec(),
+        }),
     };
     for (owner, definition) in module.definitions.iter() {
         let mut pending = vec![definition.root];
@@ -72,7 +80,7 @@ fn c3_boundary_local_current_open_and_empty_products() {
     let (traversal, ordinary) = products(&module, &authority);
     assert!(!traversal.invocations.is_empty());
     check(
-        retained(&module),
+        retained(&module, &[0, 2], &[0, 2]),
         &module,
         &authority,
         &traversal,
@@ -90,7 +98,7 @@ fn c3_boundary_local_current_open_and_empty_products() {
             .iter()
             .any(|row| row.owner_definition == helper)
     );
-    let mut without_current = retained(&module);
+    let mut without_current = retained(&module, &[1, 1], &[1, 1]);
     without_current.current[helper.index()] = 0;
     assert!(matches!(
         check(
@@ -104,7 +112,7 @@ fn c3_boundary_local_current_open_and_empty_products() {
         Err(I2paErrorV1::ReservationUniverseViolation { .. })
     ));
     check(
-        retained(&module),
+        retained(&module, &[1, 1], &[1, 1]),
         &module,
         &authority,
         &traversal,
@@ -121,7 +129,7 @@ fn c3_boundary_local_current_open_and_empty_products() {
         OriginAwareCandidateKnowledgeV1::Open
     ));
     check(
-        retained(&module),
+        retained(&module, &[0], &[0]),
         &module,
         &authority,
         &traversal,
@@ -133,25 +141,50 @@ fn c3_boundary_local_current_open_and_empty_products() {
     module.callable_topology = Some(build_topology(&module).unwrap());
     let authority = shadow(&module);
     let (empty_traversal, empty_ordinary) = products(&module, &authority);
-    let empty = Retained {
-        ord: vec![],
-        trav: vec![],
-        current: vec![],
-        total: 0,
-        seeds: vec![],
-    };
+    // Lawful empty populations still validate the new weight extents.
+    for limit in [17, 16] {
+        let (observer, spent) = allowance("C3 operation", limit);
+        let result = check(
+            retained(&module, &[], &[]),
+            &module,
+            &authority,
+            &empty_traversal,
+            &empty_ordinary,
+            &observer,
+        );
+        if limit == 17 {
+            result.unwrap();
+            assert_eq!(spent.get(), 17);
+        } else {
+            assert_eq!(
+                result,
+                Err(I2paErrorV1::ResourceLimitExceeded {
+                    resource: "C3 operation",
+                    limit: 16,
+                })
+            );
+            assert_eq!(spent.get(), 0);
+        }
+    }
+    // Malformed prior populations retain their original error priority, even
+    // with missing new weights and no Operation budget.
+    let mut malformed = retained(&module, &[], &[]);
+    malformed.total = 1;
+    malformed.weights = None;
     let observer = AuthorityObservationV1::new(|_, _| {
-        panic!("empty route must not run a census/search access")
+        panic!("empty-population integrity check must precede observation")
     });
-    check(
-        empty,
-        &module,
-        &authority,
-        &empty_traversal,
-        &empty_ordinary,
-        &observer,
-    )
-    .unwrap();
+    assert!(matches!(
+        check(
+            malformed,
+            &module,
+            &authority,
+            &empty_traversal,
+            &empty_ordinary,
+            &observer
+        ),
+        Err(I2paErrorV1::B12CountMismatch { mode: "empty", .. })
+    ));
 }
 
 #[test]
@@ -159,7 +192,7 @@ fn c3_boundary_count_path_and_membership_mutations_refuse() {
     let (module, owner) = fixtures::occurrence_origin_fixture(0);
     let authority = shadow(&module);
     let (traversal, ordinary) = products(&module, &authority);
-    let mut too_small = retained(&module);
+    let mut too_small = retained(&module, &[0, 2], &[0, 2]);
     assert!(too_small.trav[owner.index()] > 0);
     too_small.trav[owner.index()] -= 1;
     assert!(matches!(
@@ -173,7 +206,7 @@ fn c3_boundary_count_path_and_membership_mutations_refuse() {
         ),
         Err(I2paErrorV1::B12CountMismatch { .. })
     ));
-    let mut too_large = retained(&module);
+    let mut too_large = retained(&module, &[0, 2], &[0, 2]);
     too_large.trav[owner.index()] += 1;
     assert!(matches!(
         check(
@@ -193,7 +226,7 @@ fn c3_boundary_count_path_and_membership_mutations_refuse() {
     changed.invocations[0].structural_occurrence = Box::new([u16::MAX]);
     assert!(matches!(
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &changed,
@@ -206,7 +239,7 @@ fn c3_boundary_count_path_and_membership_mutations_refuse() {
     changed.invocations[0].callback_component_path = Box::new([1]);
     assert!(matches!(
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &changed,
@@ -241,7 +274,7 @@ fn c3_boundary_produced_owner_and_arm_mismatches_refuse() {
     *produced_definition = authority.owners.get(&owner).unwrap().clone();
     assert!(matches!(
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &changed,
@@ -258,7 +291,7 @@ fn c3_boundary_produced_owner_and_arm_mismatches_refuse() {
     arms[0].definition = owner;
     assert!(matches!(
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &changed,
@@ -291,7 +324,7 @@ fn c3_boundary_missing_relation_and_owner_stop_at_owning_step() {
         containment(
             &module,
             &missing,
-            &retained(&module),
+            &retained(&module, &[0, 2], &[0, 2]),
             record.owner_definition,
             &record.candidates,
             &observer
@@ -313,7 +346,7 @@ fn c3_boundary_missing_relation_and_owner_stop_at_owning_step() {
     });
     assert!(matches!(
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &traversal,
@@ -363,7 +396,7 @@ fn c3_boundary_transported_seed_protocol_and_removal_mutations() {
         entry: r.owner,
         stage: 0,
     };
-    let mut census = retained(&module);
+    let mut census = retained(&module, &[0, 2], &[0, 2]);
     census.current[destination.index()] = 0;
     census.seeds = vec![transport];
     let knowledge = OriginAwareCandidateKnowledgeV1::Closed {
@@ -457,7 +490,7 @@ fn boundary_census(
     assert_eq!(authority.owners.len(), 2);
     let helper = module.definitions.keys().find(|d| *d != owner).unwrap();
     // No ordinary invocation, current-closure contribution or transported seed.
-    let source = retained(module);
+    let source = retained(module, &[0, 2], &[0, 2]);
     assert_eq!(source.ord, vec![0; 2]);
     assert_eq!(source.current, vec![0; 2]);
     assert!(source.seeds.is_empty());
@@ -559,10 +592,13 @@ fn boundary_census(
     let operations = traversal.invocations.len() * SETUP
         + steps * BINARY_STEP
         + (definitions + definitions)
-        + origins * (PROBES + lookup + 1 + 1);
+        + origins * (PROBES + lookup + 1 + 1)
+        // Extent/presence check, weight borrow, then one closed singleton arm
+        // in each of the three independently enumerated traversal uses.
+        + 17 + 1 + 3 * (2 + 1 + 15 + 5 + 1);
     assert_eq!(
         (traversal.invocations.len(), steps, origins, operations),
-        (3, 11, 4, 71)
+        (3, 11, 4, 161)
     );
     // Two ordering precharges and one equality precharge at the equal
     // construction width, then the complete equal-length owner comparison.
@@ -580,7 +616,7 @@ fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
     let authority = shadow(&module);
     let (traversal, ordinary) = products(&module, &authority);
     let census = boundary_census(&module, owner, &authority, &traversal, &ordinary);
-    // One short denies the final operand: the last local-owner operation unit,
+    // One short denies the final operand: the last weight-total operation unit,
     // or the last complete helper-owner comparison.
     for (resource, work, total, last) in [
         (
@@ -598,7 +634,7 @@ fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
     ] {
         let (measure, measured) = allowance(resource, usize::MAX);
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &traversal,
@@ -609,7 +645,7 @@ fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
         assert_eq!(measured.get(), total);
         let (exact, spent) = allowance(resource, total);
         check(
-            retained(&module),
+            retained(&module, &[0, 2], &[0, 2]),
             &module,
             &authority,
             &traversal,
@@ -626,7 +662,7 @@ fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
             sink.set(Some((kind, amount)));
         });
         assert!(
-            matches!(check(retained(&module), &module, &authority, &traversal, &ordinary, &short), Err(I2paErrorV1::ResourceLimitExceeded { resource: actual, limit }) if actual == resource && limit == total - 1)
+            matches!(check(retained(&module, &[0, 2], &[0, 2]), &module, &authority, &traversal, &ordinary, &short), Err(I2paErrorV1::ResourceLimitExceeded { resource: actual, limit }) if actual == resource && limit == total - 1)
         );
         assert_eq!(
             short.failure(),
@@ -783,4 +819,70 @@ fn c3_relation_lower_bound_uneven_below_between_above_and_work_bound() {
             }
         }
     }
+}
+
+#[test]
+fn c4_boundary_lowered_weights_reject_at_distinct_checked_relations() {
+    let (module, owner) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    check(
+        retained(&module, &[0, 2], &[0, 2]),
+        &module,
+        &authority,
+        &traversal,
+        &ordinary,
+        &AuthorityObservationV1::disabled(),
+    )
+    .unwrap();
+    // Source fixture contains two constructions of one helper. Exactly one
+    // invocation combines those two origins; the other invocations select one.
+    let combined = traversal
+        .invocations
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            let OriginAwareCandidateKnowledgeV1::Closed { arms } = &row.candidates else {
+                panic!("closed traversal fixture")
+            };
+            assert_eq!(arms.len(), 1);
+            (arms[0].origins.len() == 2).then_some((i, arms[0].ordinal))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(combined.len(), 1);
+    let (ordinal, arm) = combined[0];
+    for (c, k, selector, expected_arm) in [
+        ([0, 2], [0, 1], WeightField::ArmOrigins, Some(arm)),
+        ([0, 1], [0, 2], WeightField::UseOrigins, None),
+    ] {
+        assert_eq!(
+            check(
+                retained(&module, &c, &k),
+                &module,
+                &authority,
+                &traversal,
+                &ordinary,
+                &AuthorityObservationV1::disabled()
+            ),
+            Err(I2paErrorV1::B12WeightViolation {
+                field: selector,
+                owner: Some(owner),
+                ordinary: false,
+                use_ordinal: Some(ordinal),
+                arm: expected_arm,
+                expected: 1,
+                actual: 2,
+            })
+        );
+    }
+    // These are boundary corruption controls, not alternate admitted sources.
+    check(
+        retained(&module, &[0, 2], &[0, 2]),
+        &module,
+        &authority,
+        &traversal,
+        &ordinary,
+        &AuthorityObservationV1::disabled(),
+    )
+    .unwrap();
 }

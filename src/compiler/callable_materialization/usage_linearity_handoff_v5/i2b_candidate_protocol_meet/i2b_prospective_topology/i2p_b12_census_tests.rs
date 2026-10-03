@@ -321,7 +321,7 @@ fn topology_records(module: &MonoCatModule, topology: &CallableTopology) -> usiz
         + path_ordinals
 }
 
-fn expected_peak(acquired: &Acquired<'_>) -> (usize, usize, usize) {
+fn expected_peak(acquired: &Acquired<'_>) -> (usize, usize, usize, usize) {
     let module = acquired.module;
     let source = source_records(module);
     assert_eq!(acquired.extents.source_records, source);
@@ -442,18 +442,26 @@ fn expected_peak(acquired: &Acquired<'_>) -> (usize, usize, usize) {
     };
     // Capture and requery are distinct simultaneous record buffers.
     let checking = resident + checker_arrays.into_iter().sum::<usize>() + checker + seeds + seeds;
-    (walk.max(checking), walk, checking)
+    // The producer's five arrays and total coexist with the independent
+    // checker's six arrays and total, and one requested seed buffer.
+    let reverse = resident + if structural { 11 * d + 2 } else { 0 } + seeds;
+    (walk.max(checking).max(reverse), walk, checking, reverse)
 }
 
 fn p1_control(acquired: &Acquired<'_>) {
-    let (expected, _, _) = expected_peak(acquired);
+    let (expected, _, _, _) = expected_peak(acquired);
     let (observer, trace) = observed(None);
     let mut operands = Vec::new();
     let out = acquire(acquired, &observer, &mut |operand| {
         operands.push(operand);
         assert_eq!(
             trace.borrow().attempted,
-            vec![(AuthorityWorkV1::Operation, 96)]
+            vec![
+                (AuthorityWorkV1::Operation, 8),
+                (AuthorityWorkV1::Operation, 71),
+                (AuthorityWorkV1::Operation, 85),
+                (AuthorityWorkV1::Operation, 5)
+            ]
         );
         if operand <= expected {
             Ok(())
@@ -489,7 +497,15 @@ fn p1_control(acquired: &Acquired<'_>) {
     );
     assert_eq!(operands, vec![expected]);
     let trace = trace.borrow();
-    assert_eq!(trace.attempted, vec![(AuthorityWorkV1::Operation, 96)]);
+    assert_eq!(
+        trace.attempted,
+        vec![
+            (AuthorityWorkV1::Operation, 8),
+            (AuthorityWorkV1::Operation, 71),
+            (AuthorityWorkV1::Operation, 85),
+            (AuthorityWorkV1::Operation, 5)
+        ]
+    );
     assert_eq!(
         trace.accepted, trace.attempted,
         "paid arithmetic remains; no P2/P3 event occurred"
@@ -497,14 +513,15 @@ fn p1_control(acquired: &Acquired<'_>) {
 }
 
 #[test]
-fn c3_b12_p1_walk_peak_exact_and_one_short_from_live_buffers() {
+fn c4_b12_p1_reverse_peak_exact_and_one_short_from_live_buffers() {
     let (module, _) = occurrence_origin_fixture(0);
     let mode = raw_mode(&module);
     let acquired = selected(&module, &mode, module.callable_topology.as_ref());
     assert!(!acquired.extents.transport.selected);
-    let (peak, walk, checking) = expected_peak(&acquired);
+    let (peak, walk, checking, reverse) = expected_peak(&acquired);
     assert_eq!(walk - checking, module.definitions.len());
-    assert_eq!(peak, walk);
+    assert_eq!(reverse - walk, 5 * module.definitions.len() + 1);
+    assert_eq!(peak, reverse);
     p1_control(&acquired);
 }
 
@@ -519,8 +536,12 @@ fn c3_b12_p1_checker_seed_peak_exact_and_one_short_from_live_buffers() {
             acquired.extents.transport.application_calls + acquired.extents.transport.binding_uses
                 > 0
         );
-        let (peak, walk, checking) = expected_peak(&acquired);
+        let (peak, walk, checking, reverse) = expected_peak(&acquired);
         assert!(checking > walk);
+        assert!(
+            checking > reverse,
+            "transport/requery is this fixture's peak"
+        );
         assert_eq!(peak, checking);
         p1_control(&acquired);
     });
@@ -553,7 +574,17 @@ fn c3_b12_raw_occurrences_and_finish_preserve_buffers_without_seed_storage() {
             out.retained.trav.as_ptr(),
             out.retained.current.as_ptr(),
         );
-        let retained = out.finish(&AuthorityObservationV1::disabled()).unwrap();
+        let retained = out
+            .finish(
+                CheckedWeights {
+                    // The owner makes two distinct constructions of helper 0. Neither
+                    // helper has another origin source; these are fixture facts.
+                    origin_catalogue: vec![0, 2],
+                    max_origin_list: vec![0, 2],
+                },
+                &AuthorityObservationV1::disabled(),
+            )
+            .unwrap();
         assert_eq!(
             pointers,
             (
@@ -774,4 +805,25 @@ fn c3_b12_p4_ordering_and_tuple_work_exact_and_one_short_keep_prior_debits() {
     ));
     assert_eq!(trace.borrow().attempted, complete[..2]);
     assert_eq!(trace.borrow().accepted, complete[..1]);
+}
+
+#[test]
+fn c4_b12_zero_definition_kind_present_keeps_reverse_headers() {
+    let mut module = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
+    module
+        .graph
+        .add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let mode = raw_mode(&module);
+    let acquired = selected(&module, &mode, None);
+    assert!(module.definitions.is_empty());
+    assert_ne!(acquired.extents.transport.b12_kinds, [0; 3]);
+    assert!(!acquired.extents.transport.selected);
+    let (peak, walk, checking, reverse) = expected_peak(&acquired);
+    // d=0 does not erase the kind-present selection. The producer's total and
+    // the checker's total coexist even with no dense-array payload or seed.
+    assert_eq!(walk, checking);
+    assert_eq!(reverse, walk + 1);
+    assert_eq!(peak, reverse);
+    p1_control(&acquired);
 }

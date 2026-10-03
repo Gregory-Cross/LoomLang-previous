@@ -163,6 +163,21 @@ pub(super) enum I2paErrorV1 {
     DerivedIndexMismatch,
     ReconstructionMismatch,
     ReadinessMismatch,
+    B12CensusMismatch {
+        array: dimension_acquisition::b12::CensusPart,
+        owner: Option<crate::pcg::ids::DefId>,
+        expected: usize,
+        actual: usize,
+    },
+    B12WeightViolation {
+        field: b12_boundary::WeightField,
+        owner: Option<crate::pcg::ids::DefId>,
+        ordinary: bool,
+        use_ordinal: Option<usize>,
+        arm: Option<u32>,
+        expected: u64,
+        actual: u64,
+    },
     CanonicalLengthOverflow,
     ResourceCounterOverflow(&'static str),
     ResourceLimitExceeded {
@@ -6004,13 +6019,17 @@ fn derive_frozen_source_inputs_with_census_observed(
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
     )?);
     if let Some(census) = census {
-        b12_boundary::check(
-            census,
-            module,
-            &shadow,
-            &traversal,
-            &ordinary,
-            authority_observer,
+        neutral_mapped_edge!(
+            0x6165,
+            0x6166,
+            b12_boundary::check(
+                census,
+                module,
+                &shadow,
+                &traversal,
+                &ordinary,
+                authority_observer,
+            )
         )?;
     }
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
@@ -6695,6 +6714,30 @@ impl PrivateI2paConstructionSessionV1 {
                             &shared_meter,
                         )
                     };
+                    #[cfg(test)]
+                    let authority_observer = if matches!(
+                        options.mutation,
+                        dimension_acquisition::complete::Mutation::C4Release { .. }
+                    ) {
+                        assert!(neutral.is_none() && diagnostic.is_none());
+                        let counters = Rc::clone(&shared_meter);
+                        let trace = Rc::clone(&options.trace);
+                        authority_observer.with_operation_boundary(move |name, after| {
+                            let base = match name {
+                                "c4 checker release" => 0,
+                                "c4 catalogue release" => 2,
+                                "c4 local release" => 4,
+                                "c4 retained release" => 6,
+                                "c4 acquired release" => 8,
+                                _ => return,
+                            };
+                            let slot = base + usize::from(after);
+                            assert!(trace.borrow().releases[slot].is_none());
+                            trace.borrow_mut().releases[slot] = Some(counters.borrow().snapshot());
+                        })
+                    } else {
+                        authority_observer
+                    };
                     macro_rules! frozen_try {
                         ($expression:expr) => {
                             match $expression {
@@ -6759,15 +6802,32 @@ impl PrivateI2paConstructionSessionV1 {
                     }
                     #[cfg(test)]
                     let neutral_role = neutral.as_ref().map(|h| h.begin_role(1));
-                    let checked_result = dimension_acquisition::complete::acquire_checked(
-                        &module,
-                        original_topology.as_ref(),
-                        &source_mode,
-                        &authority_observer,
-                        &policy,
-                        &mut |bound| shared_meter.borrow().authorize_b12_reservation(bound),
-                        #[cfg(test)]
-                        &options,
+                    let checked_result = neutral_mapped_edge!(
+                        0x6167,
+                        0x6168,
+                        (|| {
+                            let early = dimension_acquisition::complete::prepare_early(
+                                &module,
+                                original_topology.as_ref(),
+                                &source_mode,
+                                &authority_observer,
+                                &policy,
+                                &mut |bound| {
+                                    shared_meter.borrow().authorize_b12_reservation(bound)?;
+                                    #[cfg(test)]
+                                    options.c4_limit(true, bound)?;
+                                    Ok(())
+                                },
+                                #[cfg(test)]
+                                &options,
+                            )?;
+                            dimension_acquisition::complete::acquire_from_early(
+                                early,
+                                &authority_observer,
+                                #[cfg(test)]
+                                &options,
+                            )
+                        })()
                     );
                     #[cfg(test)]
                     if let Some(guard) = neutral_role {
@@ -6779,10 +6839,13 @@ impl PrivateI2paConstructionSessionV1 {
                     if let Some(h) = &neutral {
                         h.dimension(2, &[predecessor_peak as u64, 1]);
                     }
-                    if let Err(error) = shared_meter
+                    let authorization = shared_meter
                         .borrow()
-                        .authorize_peak_reservation(predecessor_peak)
-                    {
+                        .authorize_peak_reservation(predecessor_peak);
+                    #[cfg(test)]
+                    let authorization =
+                        authorization.and_then(|()| options.c4_limit(false, predecessor_peak));
+                    if let Err(error) = authorization {
                         break 'frozen Err(reject(
                             I2paFailureStageV1::FrozenSourceDerivation,
                             error,

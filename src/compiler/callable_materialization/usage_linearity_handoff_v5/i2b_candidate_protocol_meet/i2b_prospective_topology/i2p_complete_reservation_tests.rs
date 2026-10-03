@@ -884,8 +884,13 @@ fn i2pa_complete_entry_profile_mismatches_stop_before_acquisition() {
                     prospective_derived: false,
                     derive_profile: None,
                     post_d_operand: None,
+                    ..
                 }
             ),
+            "{name}"
+        );
+        assert!(
+            trace.borrow().releases.iter().all(Option::is_none),
             "{name}"
         );
         assert!(observer.failure().is_none(), "{name}");

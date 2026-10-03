@@ -9,8 +9,9 @@ const CENSUS_OPERAND_STATE: usize = 213;
 const CENSUS_OPERAND: usize = 214;
 const TRANSPORT_CENSUS: u64 = 0x6101;
 const B12_CENSUS: u64 = 0x6121;
+const B12_INDEPENDENT_CENSUS: u64 = 0x6141;
 fn census_site(site: u64) -> bool {
-    matches!(site, TRANSPORT_CENSUS | B12_CENSUS)
+    matches!(site, TRANSPORT_CENSUS | B12_CENSUS | B12_INDEPENDENT_CENSUS)
 }
 
 #[derive(Clone, Copy)]

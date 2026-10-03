@@ -384,5 +384,7 @@ pub(super) fn outer_error_code(error: &I2paErrorV1) -> u64 {
         I2paErrorV1::CallableMaterialization(_) => 29,
         I2paErrorV1::SourceAuthority(_) => 30,
         I2paErrorV1::ProspectiveTopology(_) => 31,
+        I2paErrorV1::B12CensusMismatch { .. } => 32,
+        I2paErrorV1::B12WeightViolation { .. } => 33,
     }
 }

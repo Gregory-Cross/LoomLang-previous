@@ -198,6 +198,8 @@ pub(super) struct Catalogue {
     fixture_ordinals: u64,
     population: Population,
     /// Conservative payload bound that remains live while the evaluator runs.
+    // Existing catalogue byte scope. Census arrays and checked weights have
+    // separate logical-record admission; they do not narrow this allowance.
     retained_scratch_bytes: usize,
 }
 
@@ -2494,3 +2496,52 @@ impl Catalogue {
 #[cfg(test)]
 #[path = "c3_weighting_textual_tests.rs"]
 mod c3_weighting_textual_tests;
+
+impl Catalogue {
+    /// Called immediately after the independent complete catalogue check and
+    /// before dropping this forward owner. Preserve its exact u64 operands.
+    pub(super) fn copy_checked_weights(
+        &self,
+        definitions: usize,
+        structural: bool,
+        observer: &AuthorityObservationV1,
+    ) -> Result<super::super::b12::CheckedWeights, Error> {
+        operation(observer, 3)?; // source/row extent comparison and d selection
+        if self.definitions.len() != definitions {
+            return Err(Error::ExtentMismatch);
+        }
+        let d = if structural { definitions } else { 0 };
+        operation(observer, 2)?; // the two debit-operand multiplications
+        let lookup_work = d.checked_mul(4).ok_or_else(arithmetic)?;
+        let elements = d.checked_mul(2).ok_or_else(arithmetic)?;
+        // Each key: ordinal conversion, indexed access, key read, equality.
+        // No second owner lookup is hidden in the later copying traversal.
+        operation(observer, lookup_work)?;
+        for index in 0..d {
+            let key = u64_from(index)?;
+            let row = self.definitions.get(index).ok_or(Error::ExtentMismatch)?;
+            if row.key != key {
+                return Err(Error::ExtentMismatch);
+            }
+        }
+        // The requested 2d values are authorized by Q/M4 logical records.
+        // Their coexistence with the catalogue is a storage-account horizon,
+        // not an extension of the pre-existing catalogue byte cap.
+        // Two vector headers + two allocation requests. Disposal of all
+        // requested elements is prepaid, including copy refusals.
+        operation(observer, 4)?;
+        operation(observer, elements)?;
+        let mut c = reserve(d)?;
+        let mut k = reserve(d)?;
+        operation(observer, elements)?; // selected 2d copied-value component
+        for row in self.definitions.iter().take(d) {
+            c.push(row.origin_catalogue);
+            k.push(row.max_origin_list);
+        }
+        operation(observer, 2)?; // move two owned vector descriptors
+        Ok(super::super::b12::CheckedWeights {
+            origin_catalogue: c,
+            max_origin_list: k,
+        })
+    }
+}

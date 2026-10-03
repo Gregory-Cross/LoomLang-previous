@@ -110,6 +110,7 @@ struct Evidence {
     local_current: Vec<usize>,
     arms: Vec<(DefId, DefId, usize)>,
     seeds: Vec<TransportSeedV1>,
+    retained_weights: Vec<(DefId, u64, u64)>,
 }
 
 fn diagnose(source: &MonoCatModule) -> Result<Evidence, String> {
@@ -232,13 +233,34 @@ fn diagnose(source: &MonoCatModule) -> Result<Evidence, String> {
             (local_current[owner.index()] + distinct) as u64
         );
     }
+    // Actual checked operands feed the new owning handoff. They do not supply
+    // the independent expected source/seed counts above. This diagnostic keeps
+    // catalogue rows for its returned Evidence; production drops them earlier.
+    let weights = catalogue
+        .copy_checked_weights(
+            module.definitions.len(),
+            acquired.extents.transport.b12_kinds != [0; 3],
+            &observer,
+        )
+        .map_err(|e| format!("checked weights: {e:?}"))?;
+    let retained = acquired
+        .b12
+        .take()
+        .unwrap()
+        .finish(weights, &observer)
+        .map_err(|e| format!("checked census finish: {e:?}"))?;
+    let retained_weights = retained
+        .weights
+        .as_ref()
+        .unwrap()
+        .origin_catalogue
+        .iter()
+        .zip(&retained.weights.as_ref().unwrap().max_origin_list)
+        .enumerate()
+        .map(|(i, (c, k))| (DefId::new(i), *c, *k))
+        .collect();
     super::super::super::super::b12_boundary::check(
-        acquired.b12.take().unwrap().finish(&observer).unwrap(),
-        &module,
-        &shadow,
-        &traversal,
-        &ordinary,
-        &observer,
+        retained, &module, &shadow, &traversal, &ordinary, &observer,
     )
     .map_err(|e| format!("owning boundary: {e:?}"))?;
     Ok(Evidence {
@@ -246,6 +268,7 @@ fn diagnose(source: &MonoCatModule) -> Result<Evidence, String> {
         local_current,
         arms,
         seeds,
+        retained_weights,
     })
 }
 
@@ -319,6 +342,166 @@ fn c3_w1_genuine_external_let_two_uses_checked_weights_and_actual_arms() {
     });
 }
 
+// The expected side reads source-entry, application and structural authority
+// before any catalogue, seed reconstruction or A replay is constructed.
+fn w5_source_expected(
+    module: &MonoCatModule,
+) -> (
+    Vec<(DefId, u64, u64)>,
+    Vec<TransportSeedV1>,
+    Vec<(DefId, DefId, usize)>,
+) {
+    use crate::pcg::source_entry::SourceEntryRealizationV1;
+    use std::collections::{BTreeMap, BTreeSet};
+    let entries = module
+        .source_entries
+        .iter()
+        .filter(|(_, e)| e.parameter_binders.len() == 2)
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    let (&entry_id, entry) = entries[0];
+    assert_eq!(entry.realization, SourceEntryRealizationV1::CurriedStages);
+    assert_eq!(entry.stages.len(), 2);
+    let h0 = entry.stages[0].helper;
+    let h1 = entry.stages[1].helper;
+    assert!(module.source_root_binders.contains_key(&entry_id));
+    let other = module
+        .source_root_binders
+        .keys()
+        .copied()
+        .filter(|id| *id != entry_id)
+        .collect::<Vec<_>>();
+    assert_eq!(other.len(), 1);
+    let main = other[0];
+    assert!(!module.source_entries.contains_key(&main));
+    assert_eq!(BTreeSet::from([entry_id, h0, h1, main]).len(), 4);
+    assert_eq!(module.definitions.len(), 4);
+    assert_eq!(module.definitions[entry_id].root, entry.root);
+    assert_eq!(entry.root, entry.stages[0].construction);
+    assert_eq!(module.definitions[h0].root, entry.stages[1].construction);
+    assert!(module.generated_let_bindings.is_empty());
+    assert!(module.nested_closure_layers.is_empty());
+    assert!(module.source_tail_transfers.is_empty());
+    for stage in &entry.stages {
+        assert!(matches!(module.graph.nodes[stage.construction],
+            MonoCatNode::CatCurry { func, .. } if func == stage.helper));
+    }
+    // Count structural paths without deduplicating shared nodes. Reject any
+    // extra contributor instead of inferring the expected local rows from B12.
+    let mut local = BTreeMap::<(DefId, DefId), usize>::new();
+    let mut constructors = Vec::new();
+    for (owner, definition) in module.definitions.iter() {
+        let mut pending = vec![definition.root];
+        while let Some(node) = pending.pop() {
+            let value = &module.graph.nodes[node];
+            let helper = match value {
+                MonoCatNode::CatCurry { func, .. } => Some(*func),
+                MonoCatNode::CatConstant(_) => module
+                    .static_definition_targets
+                    .get(node)
+                    .and_then(|v| *v)
+                    .map(|target| {
+                        assert_eq!(target, entry_id);
+                        assert_eq!(module.source_entry_references.get(&node), Some(&entry_id));
+                        h0
+                    }),
+                MonoCatNode::CatCurrentClosure
+                | MonoCatNode::CatFix { .. }
+                | MonoCatNode::CatUncurry { .. } => panic!("unexpected W5 contributor {node:?}"),
+                _ => None,
+            };
+            if let Some(helper) = helper {
+                *local.entry((owner, helper)).or_default() += 1;
+                constructors.push((owner, node));
+            }
+            value.visit_children(|child| pending.push(child));
+        }
+    }
+    assert_eq!(
+        local,
+        BTreeMap::from([
+            ((entry_id, h0), 1),
+            ((h0, h1), 1),
+            ((main, h0), 1),
+            ((h1, h0), 1),
+        ])
+    );
+    assert_eq!(constructors.len(), 4);
+    for (owner, node) in constructors {
+        assert_eq!(exact_owner(module, node), owner);
+    }
+    assert_eq!(module.source_applications.len(), 2);
+    assert_eq!(module.source_entry_references.len(), 2);
+    let mut destinations = Vec::new();
+    let mut seeds = Vec::new();
+    for application in &module.source_applications {
+        assert_eq!(
+            module.source_entry_references.get(&application.reference),
+            Some(&entry_id)
+        );
+        assert_eq!(application.actuals.len(), 2);
+        assert_eq!(application.stage_calls.len(), 2);
+        let owner = exact_owner(module, application.reference);
+        assert!(owner == main || owner == h1);
+        let declared = if owner == main { main } else { entry_id };
+        assert_eq!(
+            module.source_root_binders.get(&declared),
+            Some(&application.source_owner)
+        );
+        let mut previous = application.reference;
+        for (&actual, &call) in application.actuals.iter().zip(&application.stage_calls) {
+            assert_eq!(exact_owner(module, actual), owner);
+            assert_eq!(exact_owner(module, call), owner);
+            let MonoCatNode::CatEval { closure, arguments } = &module.graph.nodes[call] else {
+                panic!("W5 stage is not an Eval");
+            };
+            assert_eq!(*closure, previous);
+            assert_eq!(arguments.as_slice(), &[actual]);
+            assert_eq!(
+                module
+                    .graph
+                    .application_argument_counts
+                    .get(call)
+                    .and_then(|v| *v),
+                Some(1)
+            );
+            previous = call;
+        }
+        destinations.push(owner);
+        seeds.push(TransportSeedV1 {
+            dest_owner: owner,
+            key: application.stage_calls[0],
+            key_kind: TransportSeedKind::Result,
+            origin_owner: h0,
+            origin_node: entry.stages[1].construction,
+            helper: h1,
+            protocol: module.callable_signatures.by_definition[h1].unwrap(),
+            entry: entry_id,
+            stage: 1,
+        });
+    }
+    destinations.sort();
+    let mut expected_destinations = vec![main, h1];
+    expected_destinations.sort();
+    assert_eq!(destinations, expected_destinations);
+    seeds.sort_by_key(|s| {
+        (
+            s.dest_owner,
+            s.helper,
+            s.origin_owner,
+            s.origin_node,
+            s.key_kind,
+            s.key,
+        )
+    });
+    let mut weights = vec![(entry_id, 1, 1), (h0, 1, 1), (main, 2, 1), (h1, 2, 1)];
+    weights.sort_by_key(|row| row.0);
+    // Both source applications execute stage0 and stage1, each with one origin.
+    let mut arms = vec![(main, h0, 1), (main, h1, 1), (h1, h0, 1), (h1, h1, 1)];
+    arms.sort();
+    (weights, seeds, arms)
+}
+
 #[test]
 fn c3_w5_genuine_tail_and_non_tail_self_reapplication_checked_weights() {
     on_stack(|| {
@@ -331,7 +514,33 @@ fn c3_w5_genuine_tail_and_non_tail_self_reapplication_checked_weights() {
                 .find(|e| e.stages.len() == 2)
                 .unwrap();
             let owner = entry.stages.last().unwrap().helper;
+            let (expected_weights, expected_seeds, expected_arms) =
+                w5_source_expected(typed.module());
             let e = diagnose(typed.module()).unwrap();
+            assert_eq!(
+                e.seeds, expected_seeds,
+                "complete independently selected nine-field tuples"
+            );
+            let mut rows = e
+                .rows
+                .iter()
+                .map(|r| {
+                    (
+                        DefId::new(r.key as usize),
+                        r.origin_catalogue,
+                        r.max_origin_list,
+                    )
+                })
+                .collect::<Vec<_>>();
+            rows.sort_by_key(|row| row.0);
+            assert_eq!(rows, expected_weights);
+            assert_eq!(e.retained_weights, expected_weights);
+            let mut arms = e.arms.clone();
+            arms.sort();
+            assert_eq!(
+                arms, expected_arms,
+                "actual A population, separately from retained bounds"
+            );
             let row = e
                 .rows
                 .iter()
@@ -383,5 +592,54 @@ fn c3_w3_one_genuine_alias_direct_reference_attempt_reports_support_boundary() {
         // per-owner bounds/tuple checks passed. No alternate producer is tried.
         prepare_same(typed);
         println!("C3_W3_SUPPORT genuine_two_origin_arm_and_prepare");
+    });
+}
+
+#[test]
+fn c4_e2_genuine_scalar_source_keeps_root_authority_without_new_census_payload() {
+    on_stack(|| {
+        let typed = acquire_text("fn{main, {}, 1}\n").unwrap();
+        assert_eq!(typed.module().source_root_binders.len(), 1);
+        assert!(typed.module().generated_let_bindings.is_empty());
+        assert!(typed.module().nested_closure_layers.is_empty());
+        let mut module = typed.module().clone();
+        let original = module.callable_topology.take();
+        module.callable_topology = Some(build_topology(&module).unwrap());
+        let observer = AuthorityObservationV1::disabled();
+        let allowance = Allowance {
+            scratch_bytes: 8 * 1024 * 1024,
+        };
+        let mode = PrivateI2paSourceModeV1::Production;
+        let early =
+            da::query_early(&module, original.as_ref(), &mode, &observer, allowance).unwrap();
+        assert!(early.extents.transport.source_authority);
+        assert!(!early.extents.transport.selected);
+        assert_eq!(early.extents.transport.b12_kinds, [0; 3]);
+        let census = da::b12::acquire_early(
+            &early,
+            &observer,
+            &mut authorize_b12_stage,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(census.local.is_empty() && census.helpers.is_empty());
+        assert!(
+            census.retained.ord.is_empty()
+                && census.retained.trav.is_empty()
+                && census.retained.current.is_empty()
+                && census.retained.seeds.is_empty()
+        );
+        assert_eq!(
+            (census.retained.total, census.retained.seed_requested),
+            (0, 0)
+        );
+        // Existing C2 root authority was actually queried, not fixture-name gated.
+        assert_eq!(early.extents.transport.roots, 1);
+        drop(census);
+        drop(early);
+        drop(module);
+        prepare_same(typed);
     });
 }
