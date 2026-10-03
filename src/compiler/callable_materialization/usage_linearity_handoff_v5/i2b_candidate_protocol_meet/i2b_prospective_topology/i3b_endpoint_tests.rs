@@ -1450,3 +1450,124 @@ fn i2b_c_v2_accounting_owning_output_limit_preserves_source_and_spent_account() 
 
 #[path = "i3b_invocation_phase_tests.rs"]
 mod invocation_phase_tests;
+
+#[test]
+fn i3b_ea3d_fpre_iterate_capture_kind_separates_encoding_and_reconstruction() {
+    use crate::compiler::semantic_signature::IterateCaptureKind;
+    stack512(|| {
+        let candidate = iteration_with_capture(true);
+        let custody = Custody::take(&candidate);
+        let d = resolve(candidate);
+        let mut iterate = Vec::new();
+        for (definition, def) in d.product.definitions.iter().enumerate() {
+            for (row, r) in def.as_ref().unwrap().rows.iter().enumerate() {
+                if let Some(control::Equation::Iterate { .. }) = &r.as_ref().unwrap().control {
+                    iterate.push(control::Coordinate { definition, row });
+                }
+            }
+        }
+        assert_eq!(iterate.len(), 1);
+        let coordinate = iterate[0];
+        let ea2 = &d.predecessor;
+        assert!(matches!(
+            ea2.definitions[coordinate.definition].records[coordinate.row].kind,
+            plan::Kind::Iterate { .. }
+        ));
+        let s = ea2.resolution_scope.as_ref().unwrap();
+        let original = &get_row(&d.product, coordinate.definition, coordinate.row)
+            .unwrap()
+            .control;
+        let Some(control::Equation::Iterate {
+            step,
+            capture_count,
+            capture_kind,
+            components,
+            result,
+            state,
+        }) = original
+        else {
+            panic!("the capturing fixture must retain its checked Iterate equation")
+        };
+        assert_eq!(*capture_kind, IterateCaptureKind::SourceProduct);
+        assert_eq!(*capture_count, 1);
+        let kind = |equation: &Option<control::Equation>| match equation {
+            Some(control::Equation::Iterate { capture_kind, .. }) => Some(*capture_kind),
+            _ => None,
+        };
+        let same_except_kind = |equation: &Option<control::Equation>| {
+            let Some(control::Equation::Iterate {
+                step: other_step,
+                capture_count: other_count,
+                components: other_components,
+                result: other_result,
+                state: other_state,
+                ..
+            }) = equation
+            else {
+                return false;
+            };
+            other_step == step
+                && other_count == capture_count
+                && other_components.as_ref() == components.as_ref()
+                && other_result == result
+                && other_state == state
+        };
+        let encode = |equation: &Option<control::Equation>| {
+            let mut out = Owned::new(s);
+            control::encode(s, ea2, &mut out, coordinate, equation.as_ref().unwrap()).unwrap();
+            out
+        };
+        let live = s.snapshot().live;
+        let visible = encode(original);
+        control::equal(s, original, original).unwrap();
+
+        // Post-production test-only discriminator mutation: a faithful copy of the
+        // retained equation with only its capture kind changed. It is not a second
+        // admitted source or a producer-issued hidden authority.
+        let mut copied = Owned::with_capacity(s, components.len()).unwrap();
+        for id in components.iter() {
+            copied.push(*id).unwrap();
+        }
+        let mut mutated = Some(control::Equation::Iterate {
+            step: *step,
+            capture_count: *capture_count,
+            capture_kind: IterateCaptureKind::HiddenClosureEnvironment,
+            components: copied,
+            result: *result,
+            state: *state,
+        });
+        assert!(same_except_kind(&mutated));
+        let hidden = encode(&mutated);
+        assert_eq!(visible.len(), hidden.len());
+        let tail = visible.len() - 2;
+        assert_eq!(visible[..tail], hidden[..tail]);
+        assert_eq!(visible[tail..], [0, 1]);
+        assert_eq!(hidden[tail..], [1, 1]);
+        assert_ne!(visible[..], hidden[..]);
+        for (a, b) in [(original, &mutated), (&mutated, original)] {
+            assert_eq!(
+                control::equal(s, a, b),
+                Err(Error::Malformed("EA-3D equation reconstruction"))
+            );
+        }
+
+        if let Some(control::Equation::Iterate { capture_kind, .. }) = &mut mutated {
+            *capture_kind = IterateCaptureKind::SourceProduct;
+        }
+        assert_eq!(kind(&mutated), Some(IterateCaptureKind::SourceProduct));
+        assert!(same_except_kind(&mutated));
+        let restored = encode(&mutated);
+        assert_eq!(restored[..], visible[..]);
+        control::equal(s, original, &mutated).unwrap();
+        control::equal(s, &mutated, original).unwrap();
+        drop((visible, hidden, restored, mutated));
+        assert_eq!(s.snapshot().live, live);
+        custody.check(
+            &d.into_ea2()
+                .into_preparation()
+                .into_inputs()
+                .into_predecessor()
+                .candidate,
+        );
+    });
+}
