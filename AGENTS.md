@@ -1,5 +1,7 @@
 # Loom repository guidance
 
+**Question assumptions, question the spec**
+
 ## Scope and authority
 
 New-session recovery: read [COORDINATION_STATE.md](C:/Users/grego/.codex/reviews/COORDINATION_STATE.md), then check current HEAD/status and your lane's latest hash-bound HANDOFF. The state file is operational only; repository authority and HANDOFFs take precedence. Claude A maintains it; send corrections rather than editing it.
