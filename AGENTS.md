@@ -146,7 +146,13 @@ native build. It remains default reviewer for work it did not write; another
 peer reviews its patches and conformance. Reviews A is waiting on take priority
 over outside writing. Further repository patches by D need a separate decision;
 D's authorized external evaluator work continues.
-Watch commit memory: ACER1 has dropped to about 2% headroom during builds. Only a directly assigned
+Owner build-jobs preference (2026-10-03): prefer 16, 8 or 4 jobs wherever the
+selected run protocol and machine conditions permit. Record jobs, wall time,
+minimum available physical memory and minimum simultaneous commit headroom;
+document the cause of any lower count, including two jobs. Preserve memory
+preflight, monitoring and warning inspection, one native build at a time, and
+required serial tests. Each retry needs its own configuration and evidence.
+Watch current commit headroom and physical pressure. Only a directly assigned
 `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
 children and all other roles are leaves. Team size is limited only by host capacity.
 Read-only roles stay read-only; writers use exclusive assigned paths/scratch. Do not
