@@ -435,12 +435,167 @@ fn allowance(resource: &'static str, limit: usize) -> (AuthorityObservationV1, R
     )
 }
 
+// Whole-boundary allowance for occurrence_origin_fixture(0), derived from the
+// fixed source populations and the boundary's per-operand prices. It never
+// calls the boundary or production search/lookup helpers and never reads an
+// emitted total; any shape drift fails here instead of selecting another price.
+struct BoundaryCensus {
+    operations: usize,
+    canonical: usize,
+    helper_width: usize,
+}
+
+fn boundary_census(
+    module: &MonoCatModule,
+    owner: DefId,
+    authority: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+) -> BoundaryCensus {
+    let definitions = module.definitions.len();
+    assert_eq!(definitions, 2);
+    assert_eq!(authority.owners.len(), 2);
+    let helper = module.definitions.keys().find(|d| *d != owner).unwrap();
+    // No ordinary invocation, current-closure contribution or transported seed.
+    let source = retained(module);
+    assert_eq!(source.ord, vec![0; 2]);
+    assert_eq!(source.current, vec![0; 2]);
+    assert!(source.seeds.is_empty());
+    assert_eq!(
+        (
+            source.trav[owner.index()],
+            source.trav[helper.index()],
+            source.total
+        ),
+        (3, 0, 3)
+    );
+    assert!(ordinary.invocations.is_empty());
+    // Two local relations of equal canonical width, sorted for lower-bound search.
+    let relations = &authority.relations.constructions;
+    assert_eq!(relations.len(), 2);
+    let width = relations[0].construction.canonical_bytes().len();
+    assert!(
+        relations[0].construction.canonical_bytes() < relations[1].construction.canonical_bytes()
+    );
+    for r in relations.iter() {
+        assert_eq!((r.owner, r.helper), (owner, helper));
+        assert_eq!(r.construction.canonical_bytes().len(), width);
+    }
+    let helper_identity = authority.owners.get(&helper).unwrap().canonical_bytes();
+    let helper_width = helper_identity.len();
+    assert!(width > 0 && helper_width > 0);
+    let mut steps = 0;
+    let mut origins = 0;
+    let mut shape = vec![];
+    for record in traversal.invocations.iter() {
+        assert_eq!(record.owner_definition, owner);
+        assert!(record.primitive == PrimitiveId::VectorMap);
+        assert!(record.callback_component_path.as_ref() == [0]);
+        let mut node = module.definitions.get(owner).unwrap().root;
+        for ordinal in record.structural_occurrence.iter() {
+            let value = &module.graph.nodes[node];
+            assert!(matches!(
+                value,
+                MonoCatNode::CatCompose { .. } | MonoCatNode::CatFanout { .. }
+            ));
+            let mut children = vec![];
+            value.visit_children(|child| children.push(child));
+            assert_eq!(children.len(), 2);
+            node = children[usize::from(*ordinal)];
+            steps += 1;
+        }
+        assert!(matches!(
+            module.graph.nodes[node],
+            MonoCatNode::CatPrimitive {
+                primitive: PrimitiveId::VectorMap,
+                ..
+            }
+        ));
+        let OriginAwareCandidateKnowledgeV1::Closed { arms } = &record.candidates else {
+            panic!("closed source fixture");
+        };
+        let mut multiplicity = 0;
+        for arm in arms.iter() {
+            assert_eq!(arm.definition, helper);
+            for origin in arm.origins.iter() {
+                let CallableCandidateOriginV1::Construction {
+                    construction,
+                    produced_definition,
+                    ..
+                } = origin
+                else {
+                    panic!("construction producer");
+                };
+                // Local-owner class: its one relation is owned by this owner.
+                let matching = relations
+                    .iter()
+                    .filter(|r| r.construction.canonical_bytes() == construction.canonical_bytes())
+                    .count();
+                assert_eq!(matching, 1);
+                assert_eq!(produced_definition.canonical_bytes(), helper_identity);
+                multiplicity += 1;
+            }
+        }
+        origins += multiplicity;
+        shape.push((record.structural_occurrence.to_vec(), multiplicity));
+    }
+    shape.sort();
+    assert_eq!(
+        shape,
+        vec![
+            (vec![0, 0, 0], 1),
+            (vec![0, 1, 0, 0], 1),
+            (vec![0, 1, 1, 0], 2)
+        ]
+    );
+    // Prices: record setup 2; a binary path step charges its two children plus
+    // one; completion charges definitions twice; each origin makes two
+    // lower-bound probes over two sorted relations, one owner lookup priced at
+    // owners + 1, then the helper and local-owner checks.
+    const SETUP: usize = 2;
+    const BINARY_STEP: usize = 2 + 1;
+    const PROBES: usize = 2;
+    let lookup = authority.owners.len() + 1;
+    let operations = traversal.invocations.len() * SETUP
+        + steps * BINARY_STEP
+        + (definitions + definitions)
+        + origins * (PROBES + lookup + 1 + 1);
+    assert_eq!(
+        (traversal.invocations.len(), steps, origins, operations),
+        (3, 11, 4, 71)
+    );
+    // Two ordering precharges and one equality precharge at the equal
+    // construction width, then the complete equal-length owner comparison.
+    let canonical = origins * (PROBES * width + width + helper_width);
+    BoundaryCensus {
+        operations,
+        canonical,
+        helper_width,
+    }
+}
+
 #[test]
 fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
-    let (module, _) = fixtures::occurrence_origin_fixture(0);
+    let (module, owner) = fixtures::occurrence_origin_fixture(0);
     let authority = shadow(&module);
     let (traversal, ordinary) = products(&module, &authority);
-    for resource in ["C3 canonical", "C3 operation"] {
+    let census = boundary_census(&module, owner, &authority, &traversal, &ordinary);
+    // One short denies the final operand: the last local-owner operation unit,
+    // or the last complete helper-owner comparison.
+    for (resource, work, total, last) in [
+        (
+            "C3 canonical",
+            AuthorityWorkV1::CanonicalByteRead,
+            census.canonical,
+            census.helper_width,
+        ),
+        (
+            "C3 operation",
+            AuthorityWorkV1::Operation,
+            census.operations,
+            1,
+        ),
+    ] {
         let (measure, measured) = allowance(resource, usize::MAX);
         check(
             retained(&module),
@@ -451,8 +606,7 @@ fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
             &measure,
         )
         .unwrap();
-        let total = measured.get();
-        assert!(total > 0);
+        assert_eq!(measured.get(), total);
         let (exact, spent) = allowance(resource, total);
         check(
             retained(&module),
@@ -464,11 +618,27 @@ fn c3_boundary_exact_and_one_short_debits_keep_observer_failure() {
         )
         .unwrap();
         assert_eq!(spent.get(), total);
+        assert_eq!(exact.failure(), None);
         let (short, spent) = allowance(resource, total - 1);
+        let denied = Rc::new(Cell::new(None::<(AuthorityWorkV1, usize)>));
+        let sink = denied.clone();
+        let short = short.with_denied_authorization(move |kind, amount, _, _| {
+            sink.set(Some((kind, amount)));
+        });
         assert!(
             matches!(check(retained(&module), &module, &authority, &traversal, &ordinary, &short), Err(I2paErrorV1::ResourceLimitExceeded { resource: actual, limit }) if actual == resource && limit == total - 1)
         );
-        assert!(spent.get() <= total - 1);
+        assert_eq!(
+            short.failure(),
+            Some(
+                authority_observation::AuthorityObservationFailureV1::Limit {
+                    resource,
+                    limit: total - 1,
+                }
+            )
+        );
+        assert_eq!(denied.get(), Some((work, last)));
+        assert_eq!(spent.get(), total - last);
     }
 }
 
