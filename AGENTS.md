@@ -41,10 +41,16 @@ Deliverables go in fresh dated folders under
 SHA-256 input/output bindings. Never edit a delivered folder; add `-R1`, an addendum
 or an erratum. Label claims SOURCE, INFERENCE or PROPOSED, and mark proposed controls
 NOT RUN. Reviewers verify with their own finite checks, never by running the author's
-scripts. Preserve line endings; do not convert LF/CRLF. Stop after delivering; do not
-poll or wait in a loop. Claude A may route messages as pointer files in
+scripts. Preserve line endings; do not convert LF/CRLF. Write OUTPUT_BINDINGS.json last.
+Stop after delivering unless a pre-approved continuation card names the next task.
+A pointer card may name the next card: continue only when the owner has pointed to
+or pre-approved it, it is independent of the work just delivered, and no review
+gate, owner decision, conflicting finding or source drift intervenes. No polling,
+inbox scanning or inferred consent. Claude A may route messages as pointer files in
 `C:\Users\grego\.codex\reviews\_relay\outbox\<agent>\` (see its README); act only on
 the file the owner points you to. Pointer files are routing, not authority.
+For the next two increments (2026-10-02 pilot), D may prepare receipts only in
+A's assigned external prep/ folder; A verifies decisive facts, seals and delivers.
 
 ## Verification and evidence
 
@@ -131,8 +137,9 @@ These are owner preferences. Higher effort cannot fix missing inputs. Never
 silently substitute an unavailable model or effort; report unsupported selections.
 
 The primary schedules within host capacity, with **one active repository writer**
-across the team and **one native build at a time**; watch commit memory, since
-ACER1 has dropped to about 2% headroom during builds. Only a directly assigned
+across the team and **one native build at a time**. Owner TP-2 permits one bounded
+external leaf/test patch by D; A integrates, builds and commits, with peer review.
+Watch commit memory: ACER1 has dropped to about 2% headroom during builds. Only a directly assigned
 `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
 children and all other roles are leaves. Team size is limited only by host capacity.
 Read-only roles stay read-only; writers use exclusive assigned paths/scratch. Do not
@@ -145,6 +152,8 @@ Fast mode stays off; Muse/OpenCode remain disabled. Scoring/performance logging
 stays paused (2026-09-15): no grades, attempt/telemetry records, scoring-only audits
 or backfills until explicitly resumed. Preserve historical logs; continue ordinary
 verification, bug reporting and task provenance without weakening acceptance gates.
+Owner TP-4 (2026-10-02) permits Claude A's narrow pilot-provenance table: recorded
+times, revisions, verdicts and relay counts only; no grades or guessed backfills.
 
 ## Scoped context
 
