@@ -19,7 +19,7 @@ lower bound. Cooperation happens when B actually uses their conjunction.
 The ordinary client asks for a solution, not a proof-logging research platform.
 Library authors and admitted producers establish reusable contracts; callers
 meet the applicability conditions of their chosen operations. The
-[library lesson](../../spec/drafts/specification-suite/language/structural-algorithms-and-library-contracts.md)
+[library lesson](../../spec/suite/language/10-structural-algorithms-and-library-contracts.md)
 shows the same pattern with sorting and slicing. Research may explore much richer
 questions without imposing them on ordinary compilation.
 

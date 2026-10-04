@@ -160,7 +160,7 @@ does not require every context-independent decoder or closed-term cache to key
 on the whole session. Immutable open syntax may be shared while its checked
 judgments remain context-bound. These are informative refinements of the
 existing query, admission and publication boundaries, not three new allocators
-or an implementation mandate. The [incremental-answer companion](specification-suite/compiler/checking-summaries-and-incremental-answers.md)
+or an implementation mandate. The [incremental-answer companion](../suite/compiler/11-checking-summaries-and-incremental-answers.md)
 develops the alternative-support and changed-request examples.
 
 ## 4. Structure, Relation, and Sort: organizing concepts, not three unchecked tags

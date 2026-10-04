@@ -68,7 +68,7 @@ does not override them or transfer a same-spelled gate's evidence.
 Call the initial document **Loom Preview Language Guide** or **Public Preview
 Specification**, qualified by its release claim. Do not label a Foundation-only
 export “the Public Language Profile.” The existing
-[profile register](../spec/drafts/specification-suite/profiles.json) explicitly
+[profile register](../spec/suite/profiles.json) explicitly
 distinguishes these concepts; the draft suite itself remains unadopted.
 
 ### 2.1 Bounded route to the first runnable candidate

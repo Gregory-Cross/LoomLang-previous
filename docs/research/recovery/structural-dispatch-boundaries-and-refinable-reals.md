@@ -395,9 +395,9 @@ into new RC identities or implementation programs.
 
 ## 8. Suggested reading and stopping point
 
-Read the [structural algorithm lesson](../../spec/drafts/specification-suite/language/structural-algorithms-and-library-contracts.md),
-the [summary lesson](../../spec/drafts/specification-suite/language/summaries-observations-and-reusable-answers.md),
-and the [compiler consumption lesson](../../spec/drafts/specification-suite/compiler/checked-transformation-and-consumption.md)
+Read the [structural algorithm lesson](../../spec/suite/language/10-structural-algorithms-and-library-contracts.md),
+the [summary lesson](../../spec/suite/language/11-summaries-observations-and-reusable-answers.md),
+and the [compiler consumption lesson](../../spec/suite/compiler/10-checked-transformation-and-consumption.md)
 before this companion. Then use the [consumer-relative planning account](consumer-relative-abstractions-and-plans.md)
 for common contracts and the [live roadmap](../../roadmaps/LOOM_NEAR_TERM_EXECUTION_STATUS.md)
 for selectable sequencing.

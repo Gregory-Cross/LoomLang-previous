@@ -269,7 +269,7 @@ contract. Report cold and subsequent-update work separately; an amortized claim
 states its workload and horizon, rather than omitting initialization costs.
 
 Changing the candidate schema cannot acquire newly required information. The
-[language upgrade example](../../spec/drafts/specification-suite/language/summaries-observations-and-reusable-answers.md#3-refine-the-representation-when-a-consumer-exposes-a-lost-distinction)
+[language upgrade example](../../spec/suite/language/11-summaries-observations-and-reusable-answers.md#3-refine-the-representation-when-a-consumer-exposes-a-lost-distinction)
 requires source access or another admitted fact when old summary fields do not
 determine the new one. A retained leaf-bearing tree can be annotated bottom-up,
 possibly visiting the whole tree initially; later path-local updates have a
@@ -298,7 +298,7 @@ completeness, canonicality and selection conditions. A tied optimal witness need
 not equal one reference solver's witness under an any-optimum contract. A sound
 old lower bound can remain admissible when a stronger one is newly proved for
 the same problem, but need not satisfy an inventory-relative strongest-bound
-request. The [compiler lesson](../../spec/drafts/specification-suite/compiler/checking-summaries-and-incremental-answers.md#3-bind-an-incremental-answer-to-the-new-query)
+request. The [compiler lesson](../../spec/suite/compiler/11-checking-summaries-and-incremental-answers.md#3-bind-an-incremental-answer-to-the-new-query)
 works these distinctions through. The receiving contract chooses equality or
 the required relation; a maintenance strategy cannot relax that request.
 

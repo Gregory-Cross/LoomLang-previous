@@ -1089,7 +1089,7 @@ mathematical correctness.
 
 ## Decision horizons, not blanket front-loading
 
-The [transition account](../spec/drafts/specification-suite/transition-map.md)
+The [transition account](../spec/suite/transition-map.md)
 owns rationale and existing ADRs own alternatives. This table owns timing and
 expected rework, not a new decision registry.
 

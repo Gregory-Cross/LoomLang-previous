@@ -31,7 +31,7 @@ carries checked metric-law evidence.
 The intended compiler journey continues from SurfaceGraph through MonoCat,
 representation, ownership, storage, LIR, and native lowering. This is not a
 claim that today's production entry point reaches every stage. Consult the
-[pinned implementation baseline](../../spec/drafts/specification-suite/implementation-baseline.md)
+[pinned implementation baseline](../../spec/suite/implementation-baseline.md)
 and active lane authority for the established stopping point. LoomLab cannot
 authorize a production rewrite without the existing proof/evidence boundary.
 

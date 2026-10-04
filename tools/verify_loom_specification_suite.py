@@ -21,6 +21,22 @@ TRACEABLE_DECISION_FIELDS={
     'affected_rules','blocks_transitions','scope_authority','scope_profiles',
     'scope_lane','retained_scope','put_into_effect_by','claims_to_realize',
     'evidence_checks','supersedes','reconsider_when'}
+MARKDOWN_LINK=r'\[[^\]\n]+\]\(([^)\n]+)\)'
+LIVE_SUITE_ORIGIN='docs/spec/suite'
+# Closed allowlist for the frozen implementation baseline: its original snapshot
+# and exactly the two links it wrote from the former suite directory. Navigation
+# only; it supplies no evidence. A visible copy in suite-manifest.json must equal
+# it exactly, and only while that original snapshot is present.
+FROZEN_BASELINE_LINK_ORIGIN={
+    'component':'implementation-baseline.md',
+    'sha256':'224a5c5918985c37386456d7718b8c2ea2384feb40e23daa66bf50b833393ffd',
+    'bytes':11519,
+    'baseline_identity':'eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966',
+    'former_directory':'docs/spec/drafts/specification-suite',
+    'role':'FROZEN_BASELINE_NAVIGATION_ONLY',
+    'links':{
+        '../../../compiler/USAGE_LINEARITY_CM_I2_P_A_PRODUCTION_SHAPED_V5_AUTHORITY.md':'production_stop',
+        '../../../audits/USAGE_LINEARITY_CM_I2_P_A_R1_IMPLEMENTATION_REVIEW_INPUT.md':'private_review'}}
 
 def sha(b): return hashlib.sha256(b).hexdigest()
 def enc(o): return (json.dumps(o,indent=2,ensure_ascii=False)+'\n').encode()
@@ -185,6 +201,47 @@ def validate_decision_traceability(registry_bytes, source_inputs, source_bytes, 
         'semantic_or_implementation_authorization':False,
         'readiness_or_adoption_evaluated':False}
 
+def historical_link_origin(manifest, files):
+    """Return the frozen baseline link origin while its original snapshot is present, else None."""
+    origin=FROZEN_BASELINE_LINK_ORIGIN
+    component={r['path']:r for r in manifest['components']}.get(origin['component'],{})
+    present=(component.get('sha256')==origin['sha256'] and component.get('bytes')==origin['bytes']
+             and manifest['identities']['ImplementationBaselineIdentity']==origin['baseline_identity'])
+    if 'historical_link_origins' not in manifest:
+        assert not present, 'historical link origin missing'
+        return None
+    # Typed comparison: current metadata can never refresh or widen the allowlist.
+    assert json.dumps(manifest['historical_link_origins'],sort_keys=True)==json.dumps([origin],sort_keys=True), 'historical link origin allowlist'
+    assert present, 'historical link origin binding'
+    # Defensive: implied by the pinned bytes and identity, kept against an edited constant.
+    outward=[link for link in re.findall(MARKDOWN_LINK,files[origin['component']].decode('utf-8'))
+             if not re.match(r'[a-z]+://',link) and link.partition('#')[0]
+             and posixpath.normpath(posixpath.join(posixpath.dirname(origin['component']),link.partition('#')[0])).startswith('../')]
+    assert sorted(outward)==sorted(origin['links']), 'historical link origin coverage'
+    sources=manifest['identity_payloads']['implementation_baseline']['source_inputs']
+    for link,key in origin['links'].items():
+        assert key in sources and posixpath.normpath(posixpath.join(origin['former_directory'],link))==sources[key]['path'], 'historical link origin referent'
+    return origin
+
+def historical_link(origin, path, link):
+    return origin is not None and path==origin['component'] and link in origin['links']
+
+def frozen_link_referent(repo, origin, link):
+    """Resolve one frozen baseline link lexically from its former directory, inside the repository."""
+    rel=posixpath.normpath(posixpath.join(origin['former_directory'],link.partition('#')[0]))
+    root=Path(repo).resolve(); p=(root/rel).resolve()
+    assert rel!='..' and not rel.startswith(('../','/')) and p.is_relative_to(root) and p.is_file(), ('historical repo link',link)
+    return p
+
+def repo_link_referent(repo, origin, path, link):
+    """Resolve one outward suite link: an allowlisted frozen baseline link from its former directory while the
+    exception is active, every other link from the live suite directory."""
+    if historical_link(origin,path,link):
+        return 'historical_origin',frozen_link_referent(repo,origin,link)
+    rel=posixpath.normpath(posixpath.join(posixpath.dirname(path),link.partition('#')[0]))
+    p=(Path(repo)/LIVE_SUITE_ORIGIN/rel).resolve(); assert p.is_file(),('external repo link',link)
+    return 'repository_external',p
+
 def main():
     if not __debug__:
         raise SystemExit('Run without -O: documentary assertions must be enabled.')
@@ -256,12 +313,13 @@ def main():
         assert sha(enc(payload))==m['identities'][identity]
     assert transition['normative_comparison']==m['identities']['NormativeSpecificationIdentity'], 'transition normative comparison'
     assert transition['baseline_comparison']==m['identities']['ImplementationBaselineIdentity'], 'transition baseline comparison'
+    frozen=historical_link_origin(m,files)
     assert m['adoption'] is None and n['adoption'] is None and m['conformance_claim']=='NONE'
     assert re.fullmatch(r'[0-9a-f]{64}',m.get('prior_review_identity','')), 'declared predecessor identity'
     assert m['prior_review_identity']!=sha(files['suite-manifest.json']), 'self predecessor identity'
 
     rx=re.compile(rb'^<!-- rule:([A-Z0-9-]+) -->\n.*?^<!-- /rule:\1 -->\n?',re.M|re.S)
-    blocks={}; definitions={}; anchors={}; links=internal=external=0
+    blocks={}; definitions={}; anchors={}; links=internal=external=historical=0
     definition_rx=re.compile(rb'^<!-- definition:(DEF-[A-Z0-9-]+) -->\n.*?^<!-- /definition:\1 -->\n?',re.M|re.S)
     for path,b in files.items():
         if not path.endswith('.md'): continue
@@ -272,14 +330,14 @@ def main():
             id=hit[1].decode(); assert id not in blocks; blocks[id]=(path,hit[0])
         for hit in definition_rx.finditer(b):
             id=hit[1].decode(); assert id not in definitions; definitions[id]=(path,hit[0])
-        for link in re.findall(r'\[[^\]\n]+\]\(([^)\n]+)\)',text):
+        for link in re.findall(MARKDOWN_LINK,text):
             links+=1
             if re.match(r'[a-z]+://',link): external+=1; continue
             target,_,fragment=link.partition('#'); rel=posixpath.normpath(posixpath.join(posixpath.dirname(path),target)) if target else path
             if rel.startswith('../'):
-                external+=1
-                if args.repo:
-                    p=(Path(args.repo)/'docs/spec/drafts/specification-suite'/rel).resolve(); assert p.is_file(),('external repo link',link)
+                if historical_link(frozen,path,link): historical+=1
+                else: external+=1
+                if args.repo: repo_link_referent(args.repo,frozen,path,link)
                 continue
             assert rel in files,('broken internal link',path,link)
             if fragment: assert f'id="{fragment}"'.encode() in files[rel],('fragment',link)
@@ -527,7 +585,7 @@ def main():
     status=('DOCUMENTARY_PORTABLE_CHECKS_PASSED_DECISION_INPUTS_NOT_CHECKED'
             if decision_report['status']=='NOT_CHECKED_INPUTS_UNAVAILABLE'
             else 'DOCUMENTARY_CHECK_PASSED')
-    report={'status':status,'review_identity':sha(files['suite-manifest.json']),'normative_identity':m['identities']['NormativeSpecificationIdentity'],'suite_files':len(files),'rules':len(rules),'migration_atoms':len(maps),'target_ids':len(targets),'partially_excerpted_target_ids':sum(bool(t['atom_ids']) for t in targets),'example_clusters':len(ids),'unexecuted_cases':cases,'links':{'total':links,'included':internal,'repository_external':external},'normative_dependency_cycle':False,'definition_owners':len(model['definition_owners']),'source_records_checked':checked_sources,'source_verification':bool(args.repo),'compiler_tests_run':False,'semantic_equivalence_proven':False}
+    report={'status':status,'review_identity':sha(files['suite-manifest.json']),'normative_identity':m['identities']['NormativeSpecificationIdentity'],'suite_files':len(files),'rules':len(rules),'migration_atoms':len(maps),'target_ids':len(targets),'partially_excerpted_target_ids':sum(bool(t['atom_ids']) for t in targets),'example_clusters':len(ids),'unexecuted_cases':cases,'links':{'total':links,'included':internal,'repository_external':external,'historical_origin':historical},'normative_dependency_cycle':False,'definition_owners':len(model['definition_owners']),'source_records_checked':checked_sources,'source_verification':bool(args.repo),'compiler_tests_run':False,'semantic_equivalence_proven':False}
     report['decision_traceability']=decision_report
     report['candidate_vectors']=len(vectors['vectors'])
     report['candidate_vectors_adopted']=False

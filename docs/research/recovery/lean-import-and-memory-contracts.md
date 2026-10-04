@@ -315,7 +315,7 @@ another accepted recoverable support, or an explicit loss of future availability
 None of those storage events makes the mathematical proposition false. An already
 admitted conclusion can be consumed without reloading its proof only when that
 consumer's policy allows it; a fresh-check request may need the cold body.
-The [evidence-portfolio account](../../spec/drafts/specification-suite/compiler/checking-summaries-and-incremental-answers.md)
+The [evidence-portfolio account](../../spec/suite/compiler/11-checking-summaries-and-incremental-answers.md)
 keeps exact alternative supports separate from present availability and cost.
 
 A context-independent decoder can share open syntax once. Scope-dependent

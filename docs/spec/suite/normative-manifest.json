@@ -1,0 +1,323 @@
+{
+  "schema": "loom.normative-specification-assembly.draft.v3",
+  "status": "DRAFT_NOT_ADOPTED",
+  "adoption": null,
+  "corpus": [
+    {
+      "path": "README.md",
+      "sha256": "366c1f56e5e777cca1fd8c7042c45273e4b1d08b0bf8d3c098e38cc8f4694ff7",
+      "bytes": 40690
+    },
+    {
+      "path": "language/01-values-bindings-and-functions.md",
+      "sha256": "2a25eeaf2d6ed6f781462642b29c1c3715d8f38d2494618d9cb9b9a39ee613f4",
+      "bytes": 9099
+    },
+    {
+      "path": "language/07-operations-definedness-and-failure.md",
+      "sha256": "76a5c282583dd18ff46a85fe508bbe0d6d7462a941deb3a23e9822bad1d26a62",
+      "bytes": 20263
+    },
+    {
+      "path": "compiler/01-binding-and-semantic-identities.md",
+      "sha256": "3a8f0f9b5c92b7484ba305d2d1c678dcb2fa93248cdc4ae91c6edb150d62dd9d",
+      "bytes": 5854
+    },
+    {
+      "path": "compiler/07-establishing-operation-authority.md",
+      "sha256": "309118a9d306a62c5af6f9e2a05b36e3bab39a4f58683d1a852d3c1cf5588c86",
+      "bytes": 17275
+    },
+    {
+      "path": "profiles.json",
+      "sha256": "3a0cca53645e551c121659994c26f5b41c111b722597db636e1b1dafd17a672d",
+      "bytes": 2917
+    },
+    {
+      "path": "rule-model.json",
+      "sha256": "a73f039e05cadefc0665ebf4cbaa81a59bcfb77d908a623d6d57e29304c809d9",
+      "bytes": 93426
+    },
+    {
+      "path": "language/02-expressions-and-evaluation.md",
+      "sha256": "cc1a3a240470bf5b5bbc373042bd265ea6fefffdb39250bd36ff9f41c9038e6c",
+      "bytes": 12705
+    },
+    {
+      "path": "compiler/02-preserving-evaluation.md",
+      "sha256": "c91232b3742c56dccc9bb732b3dedec3e41e2aeb5f31ab6c0dc04e7b648387f6",
+      "bytes": 23006
+    },
+    {
+      "path": "language/03-functions-scope-and-callables.md",
+      "sha256": "243ef0acadd9f288ed6ed6617ea97237d37254f4e989b76b34c1b8460336d1f2",
+      "bytes": 23946
+    },
+    {
+      "path": "compiler/03-establishing-callable-authority.md",
+      "sha256": "f7c1fdafbf77579555e49bf1e5f5d34b870cd5b656b39365b6efcd1f4c2106f4",
+      "bytes": 25029
+    },
+    {
+      "path": "language/05-effects-failure-and-continuations.md",
+      "sha256": "a8ce619395a028fc58a5d917d692937d53180a9a7873ebde38b5deca64ab6cde",
+      "bytes": 19574
+    },
+    {
+      "path": "compiler/05-preserving-effects-and-continuations.md",
+      "sha256": "de1692708e2a4ccca76f3c34ad51e7a0386aab411dea8afc855aa11647f545f6",
+      "bytes": 12588
+    },
+    {
+      "path": "language/06-modules-and-interfaces.md",
+      "sha256": "dfa68159f3404bbb7c4f0d7a25f8760c176820c96bb8ca8066c3bf075e242433",
+      "bytes": 14985
+    },
+    {
+      "path": "compiler/06-validating-module-interfaces.md",
+      "sha256": "befc71bf8629743caa2cacf33b98f80474409df305c24e792c04eb25ba6caec4",
+      "bytes": 10160
+    },
+    {
+      "path": "language/04-avs-constructors-and-matching.md",
+      "sha256": "8c23ce9ab5b70f5fab426ab6206c693d3643a8c74ea0a32c5874338934a6025c",
+      "bytes": 7996
+    },
+    {
+      "path": "compiler/04-preserving-constructors-and-matching.md",
+      "sha256": "e5eee4f1138c419f39d5256e72df2132f2ec2e6a70aacc2b4bd1e9dbf24bad8b",
+      "bytes": 7040
+    },
+    {
+      "path": "language/08-theories-models-and-interpretations.md",
+      "sha256": "a4d08fb47cbd460a98577187f7132663842a7a346328c271ce445d818be77ac2",
+      "bytes": 13634
+    },
+    {
+      "path": "compiler/08-establishing-model-authority.md",
+      "sha256": "e68330a80eea5f1fac48dd31320c8c97b7f489bb4209f0b192c527b39ec5c060",
+      "bytes": 16097
+    },
+    {
+      "path": "language/09-generics-and-staged-requirements.md",
+      "sha256": "30ad2b8028750b71172d7c085deb1350687306749b8ae24aca603d20a10a3614",
+      "bytes": 11786
+    },
+    {
+      "path": "compiler/09-specialization-witnesses-and-erasure.md",
+      "sha256": "1ebf2dedde0a9cf1051649b22e14a9b734438d167fb2da131cca8377ca673422",
+      "bytes": 16681
+    },
+    {
+      "path": "language/10-structural-algorithms-and-library-contracts.md",
+      "sha256": "20dcedda5de338fd22feabfcc273d08867981cb475e28c047f5ee5c9ecdca70e",
+      "bytes": 29305
+    },
+    {
+      "path": "compiler/10-checked-transformation-and-consumption.md",
+      "sha256": "f18035ff7a63d701397a1c696b864937031485e58e9549331781540ab67657c7",
+      "bytes": 28281
+    },
+    {
+      "path": "language/11-summaries-observations-and-reusable-answers.md",
+      "sha256": "30b704f703668b7d537e4248f4f9d0bbebb57e4d96f4a8609ff6b8e93e27cb53",
+      "bytes": 14702
+    },
+    {
+      "path": "compiler/11-checking-summaries-and-incremental-answers.md",
+      "sha256": "31f70a0025b5545a0d5756a55b5aadd0cc7ac7010bab72af936cb57c495463f8",
+      "bytes": 18388
+    }
+  ],
+  "machine_metadata_authority": {
+    "role": "Draft normative suite interpretation only; not independent semantic or compiler conformance authority",
+    "field_selection": "Named top-level fields include their nested content; named rule fields apply to every rules array entry. All other machine fields are descriptive/review metadata.",
+    "profiles.json": {
+      "normative_top_level_fields": [
+        "applicability_authority",
+        "inheritance_model",
+        "profiles",
+        "claims",
+        "capabilities",
+        "reference_fragments",
+        "required_acceptance",
+        "relation_kinds",
+        "relations",
+        "evidence_policies",
+        "logic_schemas"
+      ]
+    },
+    "rule-model.json": {
+      "normative_top_level_fields": [
+        "edge_kinds",
+        "definition_owners",
+        "mutually_defined_groups",
+        "profile_view_contract",
+        "statement_role_contract"
+      ],
+      "normative_rule_fields": [
+        "id",
+        "path",
+        "conformance_subjects",
+        "applicability",
+        "depends_on",
+        "open_semantic_dependencies",
+        "statement_role"
+      ]
+    },
+    "adoption_effect": "A later explicit assembly adoption includes only these declared interpretation fields in that role. This draft has no adoption. Retained contracts govern; conflicts require correction before adoption."
+  },
+  "retained_normative_inputs": {
+    "target": {
+      "path": "docs/spec/LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.5.0-review.2.md",
+      "bytes": 248647,
+      "sha256": "bcff14deaec6fe81cd6391e0d2369a2576c1b65b988787bdcf1e909be4fbc66b"
+    },
+    "profile_map": {
+      "path": "docs/spec/LOOM_TARGET_REQUIREMENT_PROFILE_MAP_v0.4-review.2.tsv",
+      "bytes": 47786,
+      "sha256": "86e6b0d3ea139aea321c94356cb0824dfb42d6e323801543b8826442a8884475"
+    },
+    "algebra": {
+      "path": "docs/compiler/LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md",
+      "bytes": 17953,
+      "sha256": "33e809537aca9376ad02854e79ec313152f465f52548d47c620c3eb468b28928"
+    },
+    "charter_addendum": {
+      "path": "docs/compiler/semantic-charter-v1.3-local-algebra-proposal.1.md",
+      "bytes": 5822,
+      "sha256": "8ee8d3ed4ae7c39295759da8bb2039f2525c5ef26064eb574cbcb52e1aa47034"
+    },
+    "kernel_addendum": {
+      "path": "docs/compiler/semantic-kernel-v1.3-local-algebra-proposal.1.md",
+      "bytes": 15239,
+      "sha256": "d92409ca61c4e61460298bf9104778a3d18cc15e44748d8f5bea908f3dfe6bea"
+    },
+    "storage_addendum": {
+      "path": "docs/compiler/mastergraph-storage-v1.3-local-algebra-proposal.1.md",
+      "bytes": 6818,
+      "sha256": "ba2368ebff1c16f5d0ce8b75cb10bf0bc04f56f3cff77241de8be9ff7c6da38d"
+    },
+    "kernel_base": {
+      "path": "docs/compiler/semantic-specification-v1.md",
+      "bytes": 51182,
+      "sha256": "ac34a4896b7993fc5077fc116b421fbd600d5c0cadcf91198807d9f6363f4ef0"
+    },
+    "primitive": {
+      "path": "docs/compiler/PRIMITIVE_SEMANTICS_AND_STATUS_SPEC.md",
+      "bytes": 7529,
+      "sha256": "c3c0f5c1e55909d9bf22bc1e6d30b34ec59a165c2ca49ee5f98596ae94838f22"
+    },
+    "finite_profile": {
+      "path": "docs/compiler/LOCAL_STATIC_ALGEBRA_PROFILE_v1-proposal.1.json",
+      "bytes": 4835,
+      "sha256": "4bcdb2a0e7e9e7dbdbe2fa5ff4faf5911058ab159f2c79583dc4e1f1450d1355"
+    },
+    "generic": {
+      "path": "docs/compiler/GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md",
+      "sha256": "9bdc9772199cba908ad5299aaa4e8ea07f04633e8e8b5b89ae3ed20e10ded92b",
+      "bytes": 6768
+    },
+    "charter_base": {
+      "path": "docs/compiler/semantic-charter-v1.md",
+      "sha256": "287043543c25a17d6017620224fde83babb9b67c3193c76a0e0438511fe1a4c8",
+      "bytes": 10666
+    },
+    "schema_base": {
+      "path": "docs/compiler/mastergraph-schema-v1.md",
+      "sha256": "60a8672e1556653b85a6437eeba5cff9d8e19cf0f303e5bbde8e5f5bdb9a5ad9",
+      "bytes": 35242
+    },
+    "storage_base": {
+      "path": "docs/compiler/mastergraph-storage-v1.md",
+      "sha256": "16e7d8197e21e2b19188f88e7a28cab2e4dd7dcde7e453837317f7845f3e4c66",
+      "bytes": 10720
+    },
+    "schema_addendum": {
+      "path": "docs/compiler/mastergraph-schema-v1.3-local-algebra-proposal.1.md",
+      "sha256": "1ca063cb2b33146953418265f04d5cf57d1a6db67bdf8b75e3e81bded1b755ca",
+      "bytes": 11243
+    },
+    "derived_amendments": {
+      "path": "docs/compiler/DERIVED_CONTRACT_AMENDMENTS.md",
+      "sha256": "3d923345552ed9cda4439ca54074a568cb4e1150a489a79b90f078517aa3e321",
+      "bytes": 4785
+    },
+    "umbrella": {
+      "path": "docs/compiler/UMBRELLA_INTERPRETATION_ADDENDUM_v0.5.0-review.2-foundation.1.md",
+      "sha256": "ef4b4dc7b10c95406df606e040c93be9f18890f653ab37b0fb55181945534cd0",
+      "bytes": 6153
+    }
+  },
+  "identity_excludes": [
+    "compiler source",
+    "implementation baseline",
+    "transition account",
+    "review notes",
+    "migration maps",
+    "unadopted architecture proposals",
+    "candidate conformance-vector selection"
+  ],
+  "identity_meaning": "Exact documentary assembly, not proof of semantic equivalence; Markdown rules use explicit source blocks; machine interpretation fields are declared in machine_metadata_authority. Bound informative bytes do not acquire normative force.",
+  "semantic_edition": null,
+  "semantic_edition_status": "OWNER_UNASSIGNED_NO_AUTOMATIC_EQUIVALENCE_OR_COMPATIBILITY",
+  "informative_module_index": [
+    {
+      "id": "Foundations",
+      "language": "language/01-values-bindings-and-functions.md",
+      "compiler": "compiler/01-binding-and-semantic-identities.md"
+    },
+    {
+      "id": "ExpressionsAndEvaluation",
+      "language": "language/02-expressions-and-evaluation.md",
+      "compiler": "compiler/02-preserving-evaluation.md"
+    },
+    {
+      "id": "FunctionsAndCallables",
+      "language": "language/03-functions-scope-and-callables.md",
+      "compiler": "compiler/03-establishing-callable-authority.md"
+    },
+    {
+      "id": "AVSsAndMatching",
+      "language": "language/04-avs-constructors-and-matching.md",
+      "compiler": "compiler/04-preserving-constructors-and-matching.md"
+    },
+    {
+      "id": "EffectsAndContinuations",
+      "language": "language/05-effects-failure-and-continuations.md",
+      "compiler": "compiler/05-preserving-effects-and-continuations.md"
+    },
+    {
+      "id": "ModulesAndInterfaces",
+      "language": "language/06-modules-and-interfaces.md",
+      "compiler": "compiler/06-validating-module-interfaces.md"
+    },
+    {
+      "id": "Operations",
+      "language": "language/07-operations-definedness-and-failure.md",
+      "compiler": "compiler/07-establishing-operation-authority.md"
+    },
+    {
+      "id": "models",
+      "language": "language/08-theories-models-and-interpretations.md",
+      "compiler": "compiler/08-establishing-model-authority.md"
+    },
+    {
+      "id": "staging",
+      "language": "language/09-generics-and-staged-requirements.md",
+      "compiler": "compiler/09-specialization-witnesses-and-erasure.md"
+    },
+    {
+      "id": "algorithms",
+      "language": "language/10-structural-algorithms-and-library-contracts.md",
+      "compiler": "compiler/10-checked-transformation-and-consumption.md"
+    },
+    {
+      "id": "summaries",
+      "language": "language/11-summaries-observations-and-reusable-answers.md",
+      "compiler": "compiler/11-checking-summaries-and-incremental-answers.md"
+    }
+  ],
+  "module_index_authority": "Organizational prototype only; no applicability, adoption unit or complete authority closure inferred",
+  "assembly_revision": "suite-draft13-recovery-reorg-stage1-2026-10-03.1"
+}

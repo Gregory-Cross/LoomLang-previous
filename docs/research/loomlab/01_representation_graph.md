@@ -19,7 +19,7 @@ Here the identities name research representation/evidence instances: a view
 binds schema, artifact and admission; an edge additionally binds its adapter,
 relation and witness. They do not name only mathematical model content. A second
 admissible justification need not change the model described in the
-[language volume](../../spec/drafts/specification-suite/language/theories-models-and-interpretations.md),
+[language volume](../../spec/suite/language/08-theories-models-and-interpretations.md),
 even when its evidence-sensitive research identity differs. A checking or
 admission receipt can additionally identify a particular attempt and policy.
 These are different subjects, not a new common identity schema. Preserve existing

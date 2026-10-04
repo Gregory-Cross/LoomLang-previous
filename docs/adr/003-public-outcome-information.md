@@ -4,7 +4,7 @@ Registry identity: ADL-RESEARCH-004. Status: ResearchOnly; decision state: Open.
 
 ## Question and constraints
 
-Can an opaque caller know or do enough to fulfill the outcome and usage contract it is promised? Exact governing clauses and SHA-256 source pins are in [the registry](../architecture-decisions.toml): `target` TARGET-EFFECT-004, TARGET-EFFECT-005, TARGET-EFFECT-009, TARGET-CHECK-001, TARGET-CHECK-008, TARGET-REUSE-003, TARGET-PIPE-005, TARGET-PIPE-008 and TARGET-PIPE-009; `generic` G-04. The [module chapter](../spec/drafts/specification-suite/compiler/validating-module-interfaces.md) separates public mathematical truth, admitted projection, actual call premises and complete execution outcomes.
+Can an opaque caller know or do enough to fulfill the outcome and usage contract it is promised? Exact governing clauses and SHA-256 source pins are in [the registry](../architecture-decisions.toml): `target` TARGET-EFFECT-004, TARGET-EFFECT-005, TARGET-EFFECT-009, TARGET-CHECK-001, TARGET-CHECK-008, TARGET-REUSE-003, TARGET-PIPE-005, TARGET-PIPE-008 and TARGET-PIPE-009; `generic` G-04. The [module chapter](../spec/suite/compiler/06-validating-module-interfaces.md) separates public mathematical truth, admitted projection, actual call premises and complete execution outcomes.
 
 ## Decisive counterexample and alternatives
 

@@ -18,7 +18,7 @@ import unittest
 import zipfile
 
 DEFAULT_REPO = Path(__file__).resolve().parents[2]
-SUITE = DEFAULT_REPO / 'docs/spec/drafts/specification-suite'
+SUITE = DEFAULT_REPO / 'docs/spec/suite'
 CHECKER = Path(__file__).resolve().parents[1] / 'verify_loom_specification_suite.py'
 REVIEW_INPUTS = Path(__file__).resolve().parents[1] / 'review-inputs'
 if not REVIEW_INPUTS.is_dir():
@@ -172,6 +172,7 @@ class IdentityBindings(unittest.TestCase):
         self.assertEqual(report['declared_chapters'], len(chapters))
         self.assertEqual(report['expository_only_chapters'],
                          sum(b'<!-- rule:' not in data for data in chapters))
+        self.assertEqual(report['links']['historical_origin'], 2)
 
     def test_archive_with_declared_registry_requires_review_inputs(self):
         manifest=json.loads(self.source['suite-manifest.json'])
@@ -259,7 +260,127 @@ class IdentityBindings(unittest.TestCase):
             refresh_identity(manifest, 'implementation_baseline')
             manifest['identity_payloads']['transition_account']['baseline_comparison'] = manifest['identities']['ImplementationBaselineIdentity']
             refresh_identity(manifest, 'transition_account')
-        self.assertEqual(self.check_copy(mutate)['status'], self.expected_portable_status())
+            # A rebound baseline does not carry the frozen link exception.
+            manifest.pop('historical_link_origins')
+        report = self.check_copy(mutate)
+        self.assertEqual(report['status'], self.expected_portable_status())
+        self.assertEqual(report['links']['historical_origin'], 0)
+
+    def test_historical_link_origin_record_rejections(self):
+        manifest = json.loads(self.source['suite-manifest.json'])
+        original = manifest['historical_link_origins'][0]
+        production, review = list(original['links'])
+        third = '../../../../src/compiler/linker.rs'
+
+        def rebind(files, manifest, markdown=b'\nConsistently bound new observation.\n', inventory=False):
+            if inventory:
+                files['baseline-source-inventory.json'] += b'\n'
+            else:
+                files['implementation-baseline.md'] += markdown
+            baseline = manifest['identity_payloads']['implementation_baseline']
+            for component in baseline['components']:
+                component.update(record(component['path'], files[component['path']]))
+            refresh_identity(manifest, 'implementation_baseline')
+            manifest['identity_payloads']['transition_account']['baseline_comparison'] = manifest['identities']['ImplementationBaselineIdentity']
+            refresh_identity(manifest, 'transition_account')
+
+        def refreshed(files, manifest, extra=None):
+            origin = copy.deepcopy(original)
+            origin.update(sha256=hashlib.sha256(files['implementation-baseline.md']).hexdigest(),
+                          bytes=len(files['implementation-baseline.md']),
+                          baseline_identity=manifest['identities']['ImplementationBaselineIdentity'])
+            origin['links'].update(extra or {})
+            manifest['historical_link_origins'] = [origin]
+
+        def changed(edit):
+            def mutate(files, manifest):
+                origin = copy.deepcopy(original)
+                result = edit(origin)
+                manifest['historical_link_origins'] = result if isinstance(result, list) else [origin]
+            return mutate
+
+        def rebound_third_link(files, manifest):
+            rebind(files, manifest, b'\n[extra](' + third.encode() + b')\n')
+            refreshed(files, manifest, {third: 'source_linker'})
+
+        cases = [
+            ('rebound baseline, original record', lambda f, m: rebind(f, m), 'historical link origin binding'),
+            ('rebound baseline, refreshed record', lambda f, m: (rebind(f, m), refreshed(f, m)), 'historical link origin allowlist'),
+            ('rebound baseline with a third link and pair', rebound_third_link, 'historical link origin allowlist'),
+            ('rebound inventory only, original record', lambda f, m: rebind(f, m, inventory=True), 'historical link origin binding'),
+            ('third pair', changed(lambda o: o['links'].update({third: 'source_linker'})), 'historical link origin allowlist'),
+            ('hash', changed(lambda o: o.update(sha256='0' * 64)), 'historical link origin allowlist'),
+            ('length', changed(lambda o: o.update(bytes=o['bytes'] + 1)), 'historical link origin allowlist'),
+            ('identity', changed(lambda o: o.update(baseline_identity='0' * 64)), 'historical link origin allowlist'),
+            ('directory', changed(lambda o: o.update(former_directory='docs/spec/suite')), 'historical link origin allowlist'),
+            ('role', changed(lambda o: o.update(role='LIVE_LINK')), 'historical link origin allowlist'),
+            ('component', changed(lambda o: o.update(component='README.md')), 'historical link origin allowlist'),
+            ('swapped keys', changed(lambda o: o.update(links={production: 'private_review', review: 'production_stop'})),
+             'historical link origin allowlist'),
+            ('changed spelling', changed(lambda o: o.update(links={production.replace('../../../', '../../'): 'production_stop',
+                                                                   review: 'private_review'})),
+             'historical link origin allowlist'),
+            ('extra field', changed(lambda o: o.update(note='widened')), 'historical link origin allowlist'),
+            ('missing field', changed(lambda o: o.pop('role')), 'historical link origin allowlist'),
+            ('two records', changed(lambda o: [o, copy.deepcopy(o)]), 'historical link origin allowlist'),
+            ('float length', changed(lambda o: o.update(bytes=float(o['bytes']))), 'historical link origin allowlist'),
+            ('record removed', lambda f, m: m.pop('historical_link_origins'), 'historical link origin missing')]
+        for name, mutate, failure in cases:
+            with self.subTest(case=name):
+                self.check_copy(mutate, failure)
+
+    def test_historical_link_origin_repo_resolution(self):
+        checker = load_checker()
+        origin = json.loads(self.source['suite-manifest.json'])['historical_link_origins'][0]
+        self.assertEqual(origin, checker.FROZEN_BASELINE_LINK_ORIGIN)
+        production, review = list(origin['links'])
+        production_path = 'docs/compiler/USAGE_LINEARITY_CM_I2_P_A_PRODUCTION_SHAPED_V5_AUTHORITY.md'
+        review_path = 'docs/audits/USAGE_LINEARITY_CM_I2_P_A_R1_IMPLEMENTATION_REVIEW_INPUT.md'
+        chapter = 'language/01-values-bindings-and-functions.md'
+        third = '../../../../src/compiler/linker.rs'
+        temp_parent = Path(tempfile.gettempdir()).resolve()
+        with tempfile.TemporaryDirectory(prefix='loom-spec-history-', dir=temp_parent) as directory:
+            repo = Path(directory).resolve()
+            for path in (production_path, review_path):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_bytes(b'Navigation referent.\n')
+
+            def resolve(active, path, link):
+                return checker.repo_link_referent(repo, active, path, link)
+
+            with self.subTest(case='frozen links resolve from the former directory'):
+                self.assertEqual(resolve(origin, origin['component'], production), ('historical_origin', repo / production_path))
+                self.assertEqual(resolve(origin, origin['component'], review), ('historical_origin', repo / review_path))
+            with self.subTest(case='chapter keeping an old-depth spelling is not rescued'):
+                with self.assertRaisesRegex(AssertionError, 'external repo link'):
+                    resolve(origin, chapter, '../' + production)
+            with self.subTest(case='corrected live spelling resolves'):
+                self.assertEqual(resolve(origin, chapter, production), ('repository_external', repo / production_path))
+            with self.subTest(case='README using a frozen spelling is not rescued'):
+                with self.assertRaisesRegex(AssertionError, 'external repo link'):
+                    resolve(origin, 'README.md', production)
+            with self.subTest(case='escaping join is rejected'):
+                with self.assertRaisesRegex(AssertionError, 'historical repo link'):
+                    checker.frozen_link_referent(repo, dict(origin, former_directory='docs'), '../../outside.md')
+            with self.subTest(case='rebound baseline without the record has no exception'):
+                files = copy.deepcopy(self.source)
+                manifest = json.loads(files['suite-manifest.json'])
+                files['implementation-baseline.md'] += b'\n[extra](' + third.encode() + b')\n'
+                baseline = manifest['identity_payloads']['implementation_baseline']
+                for component in baseline['components']:
+                    component.update(record(component['path'], files[component['path']]))
+                refresh_identity(manifest, 'implementation_baseline')
+                manifest.pop('historical_link_origins')
+                bind_manifest(files, manifest)
+                active = checker.historical_link_origin(manifest, files)
+                self.assertIsNone(active)
+                for link in (production, review, third):
+                    with self.assertRaisesRegex(AssertionError, 'external repo link'):
+                        resolve(active, origin['component'], link)
+            with self.subTest(case='missing review input'):
+                (repo / review_path).unlink()
+                with self.assertRaisesRegex(AssertionError, 'historical repo link'):
+                    resolve(origin, origin['component'], review)
 
     def test_domain_motion_closure(self):
         report = self.check_copy()
@@ -384,7 +505,7 @@ class IdentityBindings(unittest.TestCase):
 
     def test_definition_anchor_must_be_inside_its_span(self):
         def mutate(files, manifest):
-            path = 'language/operations-definedness-and-failure.md'
+            path = 'language/07-operations-definedness-and-failure.md'
             anchor = b'<a id="DEF-EXACT-DOMAIN"></a>\n'
             marker = b'<!-- definition:DEF-EXACT-DOMAIN -->\n'
             files[path] = files[path].replace(anchor, b'').replace(marker, anchor + marker)
@@ -512,13 +633,13 @@ class IdentityBindings(unittest.TestCase):
         def mutate(files, manifest):
             model=json.loads(files['rule-model.json'])
             rule=next(r for r in model['rules'] if r['id']=='LANG-FOUND-005')
-            source=rule['path']; target='language/values-bindings-and-functions.md'
+            source=rule['path']; target='language/01-values-bindings-and-functions.md'
             block_rx=re.compile(rb'^<!-- rule:LANG-FOUND-005 -->\n.*?^<!-- /rule:LANG-FOUND-005 -->\n?',re.M|re.S)
             block=block_rx.search(files[source])[0]
             files[source]=block_rx.sub(b'',files[source],count=1)
             files[target]=files[target].rstrip(b'\n')+b'\n\n'+block
-            old_link=b'functions-scope-and-callables.md#LANG-FOUND-005'
-            new_link=b'values-bindings-and-functions.md#LANG-FOUND-005'
+            old_link=b'03-functions-scope-and-callables.md#LANG-FOUND-005'
+            new_link=b'01-values-bindings-and-functions.md#LANG-FOUND-005'
             for path in list(files):
                 if path.endswith('.md'):
                     files[path]=files[path].replace(old_link,new_link)
