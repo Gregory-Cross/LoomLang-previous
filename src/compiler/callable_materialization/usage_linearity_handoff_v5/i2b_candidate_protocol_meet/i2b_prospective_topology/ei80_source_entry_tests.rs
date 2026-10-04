@@ -336,9 +336,9 @@ fn prepare_one(subject: Subject, initial: i64, extended: bool) {
     };
     let expected_refusal = if matches!(subject, Subject::Mixed) {
         Some(("I2-P-A predecessor admission reservation", 12_582_912))
-    } else if !extended {
-        Some(("I2-P-A source canonical bytes", 134_217_728))
     } else {
+        // LIMITS-DEFAULTS-32X: the raised default budget admits these subjects,
+        // as the finite semantic test budget does.
         None
     };
     let source = acquire(subject, initial);

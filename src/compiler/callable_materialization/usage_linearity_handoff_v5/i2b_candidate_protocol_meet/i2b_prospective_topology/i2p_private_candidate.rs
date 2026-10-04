@@ -236,7 +236,7 @@ impl Default for I2paLimitsV1 {
     fn default() -> Self {
         Self {
             source_records: 4_194_304,
-            source_canonical_bytes: 134_217_728,
+            source_canonical_bytes: 4_294_967_296,
             owners: 1_048_576,
             occurrences: 4_194_304,
             concrete_relations: 1_048_576,
@@ -246,11 +246,27 @@ impl Default for I2paLimitsV1 {
             scc_records: 1_048_576,
             scc_references: 4_194_304,
             derived_index_entries: 16_777_216,
-            canonical_output_bytes: 134_217_728,
+            canonical_output_bytes: 4_294_967_296,
             canonical_ordering_work: 134_217_728,
+            reconstruction_work: 4_294_967_296,
+            aggregate_work: 17_179_869_184,
+            peak_live_authority_records: 12_582_912,
+        }
+    }
+}
+
+#[cfg(test)]
+impl I2paLimitsV1 {
+    /// This limit struct as it was before LIMITS-DEFAULTS-32X. It restores this
+    /// struct only, not P's identity session or any predecessor limit. The EI40
+    /// bracket and the 16,384-definition observation are pinned to it.
+    fn pre_32x_for_test() -> Self {
+        Self {
+            source_canonical_bytes: 134_217_728,
+            canonical_output_bytes: 134_217_728,
             reconstruction_work: 134_217_728,
             aggregate_work: 536_870_912,
-            peak_live_authority_records: 12_582_912,
+            ..Self::default()
         }
     }
 }
@@ -1320,7 +1336,7 @@ fn i2pa_identity_session() -> I1Session {
         capture_records: 1_048_576,
         canonical_identity_work: 16_777_216,
         aggregate_work: 67_108_864,
-        canonical_bytes: 134_217_728,
+        canonical_bytes: 4_294_967_296,
         semantic_depth: 256,
     })
 }
@@ -10457,10 +10473,16 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
         expected_resource: &'static str,
     ) {
         let source = semantically_typed_fixture(module);
+        // Pinned to the pre-LIMITS-DEFAULTS-32X I2-P-A limit struct only; P's
+        // identity session and the predecessor limits keep their defaults.
+        // The expected first denial (canonical output bytes, 134_217_728) is
+        // already stale under these pinned limits: the chain-23 fixture is
+        // admitted, so the chain assertion fails first and the SCC bracket is
+        // not reached.
         match PrivateI2paConstructionSessionV1::fixture(
             source,
             ordinals.iter().copied().collect(),
-            I2paLimitsV1::default(),
+            I2paLimitsV1::pre_32x_for_test(),
             None,
         )
         .prepare()

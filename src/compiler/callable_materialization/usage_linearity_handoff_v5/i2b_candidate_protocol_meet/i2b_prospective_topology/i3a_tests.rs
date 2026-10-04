@@ -775,6 +775,8 @@ fn i3a_real_large_recipe_finite_controls() {
     });
 }
 
+// Pinned to the pre-LIMITS-DEFAULTS-32X I2-P-A limit struct; re-observed at
+// the raised defaults when M-LR-CAPACITY resumes.
 #[test]
 #[ignore = "explicit large whole-route admission observation, not a helper substitute"]
 fn i3a_real_16384_whole_route_admission_observation() {
@@ -791,7 +793,7 @@ fn i3a_real_16384_whole_route_admission_observation() {
             let mut session = PrivateI2paConstructionSessionV1::fixture(
                 source,
                 ordinals.into_iter().collect(),
-                I2paLimitsV1::default(),
+                I2paLimitsV1::pre_32x_for_test(),
                 None,
             );
             session.terminal = Some(terminal.clone());
@@ -823,7 +825,7 @@ fn i3a_real_16384_whole_route_admission_observation() {
                     println!("EI49_REAL_LARGE cycle={cycle} trace={trace:?}");
                     println!(
                         "I3A_REAL_LARGE P_LIMITS={:?} I3_LIMITS_NOT_REACHED={:?}",
-                        I2paLimitsV1::default(),
+                        I2paLimitsV1::pre_32x_for_test(),
                         Limits::default()
                     );
                 }

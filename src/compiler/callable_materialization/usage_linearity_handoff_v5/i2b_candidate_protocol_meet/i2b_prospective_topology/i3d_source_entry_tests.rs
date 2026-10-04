@@ -413,7 +413,11 @@ fn check_typed_join(
 /// A finite test-local caller budget for semantic route coverage. This does
 /// not change production defaults, the fixed predecessor reservation ceiling,
 /// the canonical record peak limit, or any allocation/accounting operation.
-/// Default-budget refusals are independently exercised by the EI80 subjects.
+/// Since LIMITS-DEFAULTS-32X the default budget admits the EI80 Tail, NonTail,
+/// ExternalResidual and InternalResidual subjects; Mixed still exercises a
+/// default-budget refusal, at the unchanged predecessor admission reservation.
+/// The EI40 bracket pins the former I2-P-A limit struct only, and its stale
+/// chain-23 assertion fails first, so it establishes neither former refusal.
 fn semantic_test_budget(session: &mut PrivateI2paConstructionSessionV1) {
     session.limits.source_canonical_bytes = 1_073_741_824;
     session.limits.canonical_output_bytes = 1_073_741_824;

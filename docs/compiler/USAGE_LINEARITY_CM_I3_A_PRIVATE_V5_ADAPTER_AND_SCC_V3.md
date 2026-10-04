@@ -468,7 +468,7 @@ Cardinality limits per input/output population:
 | Direct + candidate + open relations (combined) | 262,144 |
 | Iterations | 262,144 |
 | Unique adjacency pairs, condensation edges (each) | 262,144 |
-| Newly owned shallow payload bytes live at once, including nested buffers | 268,435,456 (256 MiB) |
+| Newly owned shallow payload bytes live at once, including nested buffers | 8,589,934,592 (8 GiB) |
 
 Use one invocation-wide meter with two fixed phase lanes: **A** for entry guards,
 authoritative projection/construction/encoding; **I** for independent entry
@@ -478,21 +478,26 @@ a helper or retries under a fresh allowance. All arithmetic is checked `u64`.
 
 | Cumulative debit | A ceiling | I ceiling |
 |---|---:|---:|
-| Input/read bytes (including hashing and explicit retained-buffer copies' reads) | 268,435,456 | 536,870,912 |
-| Encoded/copied output bytes | 134,217,728 | 134,217,728 |
-| Full-byte comparison allowance | 536,870,912 | 536,870,912 |
+| Input/read bytes (including hashing and explicit retained-buffer copies' reads) | 8,589,934,592 | 17,179,869,184 |
+| Encoded/copied output bytes | 4,294,967,296 | 4,294,967,296 |
+| Full-byte comparison allowance | 536,870,912 | 17,179,869,184 |
 | Input/derived record visits | 4,194,304 | 4,194,304 |
 | Lookup probes / scalar-key comparisons | 8,388,608 | 8,388,608 |
 | Graph/membership/scheduler steps | 8,388,608 | 8,388,608 |
 | Prepaid cleanup element/container visits | 2,097,152 | 2,097,152 |
 
 Combined logical work is the checked sum of these fourteen cumulative debits,
-ceiling **2,147,483,648**. This mixed logical allowance is not time, heap bytes
+ceiling **68,719,476,736**. This mixed logical allowance is not time, heap bytes
 or peak memory. Cardinalities and the live-byte high-water mark are independent
-guards, not repeatedly added to that sum. At the proposed per-lane maxima the
-sum is 2,193,620,992; thus the combined ceiling can deny before every individual
-lane reaches its maximum. Test this combined guard separately. These numbers
+guards, not repeatedly added to that sum. At the per-lane maxima above the sum
+is 52,122,615,808, which is 16,596,860,928 below the combined ceiling, so under
+the default limits the combined guard cannot deny before an individual lane
+does. Test this combined guard separately, with reduced limits. These numbers
 remain admission policy, not a derived upper bound on every permitted input.
+
+PROPOSED (LIMITS-SWEEP-01): the combined ceiling, the raised read, write and
+comparison ceilings above and the live-payload ceiling are provisional defaults
+set by measurement at 32 times their former values, not derived bounds.
 
 | Operation | Debit before the operation / ownership consequence |
 |---|---|

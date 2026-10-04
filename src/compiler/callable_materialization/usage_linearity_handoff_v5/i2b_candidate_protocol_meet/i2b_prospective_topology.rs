@@ -510,13 +510,26 @@ impl Default for I2bDTopologyLimits {
             graph_edges: MAX_D_GRAPH_EDGES,
             scc_vertices: MAX_D_SCC_VERTICES,
             scc_edges: MAX_D_SCC_EDGES,
-            canonical_bytes: MAX_D_CANONICAL_BYTES,
-            aggregate_work: MAX_D_AGGREGATE_WORK,
+            // LIMITS-DEFAULTS-32X: 32 times MAX_D_CANONICAL_BYTES and MAX_D_AGGREGATE_WORK
+            // (provisional defaults set by measurement).
+            canonical_bytes: 4_294_967_296,
+            aggregate_work: 2_147_483_648,
             family_work: I2bDResourceVectorV1::uniform(MAX_D_AGGREGATE_WORK),
             reconstruction_work: MAX_D_AGGREGATE_WORK,
             v4_comparison_work: MAX_D_AGGREGATE_WORK,
             peak_live_authority_records: MAX_D_RECORDS,
         }
+    }
+}
+
+/// D's own I1 identity sessions (derivation, independent validation and V4
+/// comparison): the I1 defaults with canonical bytes raised 32 times by
+/// LIMITS-DEFAULTS-32X, a provisional value set by measurement. I1's own
+/// handoff defaults are unchanged.
+fn i2b_d_identity_limits() -> I1Limits {
+    I1Limits {
+        canonical_bytes: 2_147_483_648,
+        ..I1Limits::default()
     }
 }
 
@@ -11800,7 +11813,7 @@ fn compare_native_i2b_d_with_v4_selected_observed(
             identity.validate_for_observed(mode, authority_observer)?
         }
     }
-    let mut session = I1Session::observed(I1Limits::default(), authority_observer);
+    let mut session = I1Session::observed(i2b_d_identity_limits(), authority_observer);
     let mut budget = I2bDTopologyBudget::new(limits);
     #[cfg(test)]
     budget.neutral_attach(authority_observer);
@@ -12498,7 +12511,7 @@ fn independently_validate_native_i2b_d_selected_observed(
         authority_observer,
     )?;
     let predecessor = &core.predecessor;
-    let mut session = I1Session::observed(I1Limits::default(), authority_observer);
+    let mut session = I1Session::observed(i2b_d_identity_limits(), authority_observer);
     let mut budget = I2bDTopologyBudget::new(limits);
     #[cfg(test)]
     budget.neutral_attach(authority_observer);
@@ -14564,7 +14577,7 @@ fn derive_native_with_order_selected_observed(
     if meets.subject_requirement_root != subjects.root {
         return Err(I2bDTopologyError::GraphRelationMismatch);
     }
-    let mut session = I1Session::observed(I1Limits::default(), authority_observer);
+    let mut session = I1Session::observed(i2b_d_identity_limits(), authority_observer);
     let mut budget = I2bDTopologyBudget::new(limits);
     #[cfg(test)]
     budget.neutral_attach(authority_observer);
