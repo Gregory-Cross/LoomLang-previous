@@ -114,7 +114,14 @@ pub struct ProtocolArmInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolUseInput<'a> {
     Open,
-    Closed { arms: &'a [ProtocolArmInput] },
+    Closed {
+        arms: &'a [ProtocolArmInput],
+    },
+    /// A source-only upper price, never a semantic closed-candidate population.
+    Potential {
+        owner: u64,
+        arms: &'a [ProtocolArmInput],
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,7 +475,7 @@ fn oracle_json_with_profile(
             "\"origins\":{},\"census_lets\":{},\"census_lambdas\":{},\"census_lambda_layers\":{},",
             "\"child_edges\":{},\"roots\":{},\"stages\":{},\"parameters\":{},",
             "\"references\":{},\"application_calls\":{},\"bindings\":{},\"binding_uses\":{},",
-            "\"b12_kinds\":[{},{},{}],\"b12_retained_allowance\":{}}}}},\"definitions\":["
+            "\"b12_kinds\":[{},{},{}],\"c4_checked_weights\":true,\"b12_retained_allowance\":{}}}}},\"definitions\":["
         ),
         mode,
         input.source.source_records,
@@ -557,8 +564,16 @@ fn oracle_json_with_profile(
         }
         match use_input {
             ProtocolUseInput::Open => output.push_str("{\"kind\":\"open\"}"),
-            ProtocolUseInput::Closed { arms } => {
-                output.push_str("{\"kind\":\"closed\",\"arms\":[");
+            ProtocolUseInput::Closed { arms } | ProtocolUseInput::Potential { arms, .. } => {
+                if let ProtocolUseInput::Potential { owner, .. } = use_input {
+                    write!(
+                        output,
+                        "{{\"kind\":\"potential\",\"owner\":{owner},\"arms\":["
+                    )
+                    .expect("writing to String cannot fail");
+                } else {
+                    output.push_str("{\"kind\":\"closed\",\"arms\":[");
+                }
                 for (arm_ordinal, arm) in arms.iter().enumerate() {
                     if arm_ordinal != 0 {
                         output.push(',');
@@ -659,6 +674,7 @@ fn oracle_json_with_profile(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputError {
+    InvalidPotential(&'static str),
     DuplicateDefinitionKey(u64),
     MissingDefinitionKey(u64),
     ActiveDefinitionHasZeroLeafBound(u64),
@@ -672,6 +688,7 @@ pub enum InputError {
 impl fmt::Display for InputError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidPotential(reason) => write!(formatter, "invalid potential: {reason}"),
             Self::DuplicateDefinitionKey(key) => {
                 write!(formatter, "duplicate definition key {key}")
             }
@@ -735,7 +752,9 @@ fn shape_counts(input: &ReservationInput<'_>) -> Result<(u64, u64, u64, u64), In
     let direct = slice_len(input.d.direct)?;
     let mut arms = 0_u64;
     for use_input in input.c_uses {
-        if let ProtocolUseInput::Closed { arms: use_arms } = use_input {
+        if let ProtocolUseInput::Closed { arms: use_arms }
+        | ProtocolUseInput::Potential { arms: use_arms, .. } = use_input
+        {
             arms = checked_add_bound(arms, slice_len(use_arms)?, "arm count")?;
         }
     }
@@ -832,7 +851,7 @@ pub fn bound_query_work(input: &ReservationInput<'_>) -> Result<u64, InputError>
     let uses = slice_len(input.c_uses)?;
     checked_add_bound(
         32,
-        checked_mul_bound(4, uses, "bound query work")?,
+        checked_mul_bound(8, uses, "bound query work")?,
         "bound query work",
     )
 }
@@ -858,6 +877,20 @@ pub fn evaluation_work_bound(input: &ReservationInput<'_>) -> Result<u64, InputE
     let use_work = checked_mul_bound(128, uses, "evaluation work")?;
     let arm_work = checked_mul_bound(128, arms, "evaluation work")?;
     let direct_work = checked_mul_bound(128, direct, "evaluation work")?;
+    // Potential: cache lifetime (16D), owner lookup/header (64u), complete
+    // repeated H comparison and new arm validation/cost (64a_occ). Charging
+    // a_occ rather than h is conservative; no cached-work savings is claimed.
+    let cache_work = checked_mul_bound(
+        16,
+        if uses == 0 { 0 } else { definitions },
+        "potential cache",
+    )?;
+    let potential_uses = checked_mul_bound(
+        checked_add_bound(64, lookup_depth, "potential lookup")?,
+        uses,
+        "potential uses",
+    )?;
+    let potential_arms = checked_mul_bound(64, arms, "potential arms")?;
     let terms = [
         4_096,
         index_work,
@@ -867,6 +900,9 @@ pub fn evaluation_work_bound(input: &ReservationInput<'_>) -> Result<u64, InputE
         use_work,
         arm_work,
         direct_work,
+        cache_work,
+        potential_uses,
+        potential_arms,
     ];
     terms.into_iter().try_fold(0_u64, |total, term| {
         checked_add_bound(total, term, "evaluation work")
@@ -893,10 +929,20 @@ pub fn selected_evaluation_work_bound(
 /// value. Compact mode retains only the checked scalar definition index; names
 /// and per-definition history rows belong to the separate diagnostic route.
 pub fn scratch_bytes_bound(input: &ReservationInput<'_>) -> Result<u64, InputError> {
-    let (definitions, _, _, _) = shape_counts(input)?;
+    let (definitions, uses, _, _) = shape_counts(input)?;
     let index_size = u64::try_from(std::mem::size_of::<DefinitionIndexEntry>())
         .map_err(|_| InputError::LengthDoesNotFitU64)?;
-    checked_mul_bound(definitions, index_size, "scratch bytes")
+    let cache_size = u64::try_from(std::mem::size_of::<Option<PotentialCost<'_>>>())
+        .map_err(|_| InputError::LengthDoesNotFitU64)?;
+    checked_add_bound(
+        checked_mul_bound(definitions, index_size, "scratch bytes")?,
+        checked_mul_bound(
+            if uses == 0 { 0 } else { definitions },
+            cache_size,
+            "potential cache bytes",
+        )?,
+        "scratch bytes",
+    )
 }
 
 #[cfg(test)]
@@ -1010,6 +1056,54 @@ fn definition_requirement_count(definition: &DefinitionInput) -> Cap {
             .mul(cp(definition.current_closures))
             .mul(cp(definition.noncurrent_constructions)),
     )
+}
+
+#[derive(Clone, Copy)]
+struct PotentialCost<'a> {
+    arms: &'a [ProtocolArmInput],
+    returned: Cap,
+    extra: Cap,
+    contributors: Cap,
+    arity: Cap,
+}
+
+fn potential_cost<'a>(
+    definitions: &[DefinitionInput],
+    index: &[DefinitionIndexEntry],
+    arms: &'a [ProtocolArmInput],
+) -> Result<PotentialCost<'a>, InputError> {
+    let (mut sum_arms, mut contributors, mut arity, mut max_z) = (cp(0), cp(0), cp(0), cp(0));
+    let mut previous = None;
+    for arm in arms {
+        if previous.is_some_and(|key| key >= arm.definition_key) {
+            return Err(InputError::InvalidPotential("non-increasing helper keys"));
+        }
+        previous = Some(arm.definition_key);
+        let definition = find_definition(definitions, index, arm.definition_key)?;
+        let z = definition_requirement_count(definition);
+        let l = cp(definition.profile_arity);
+        sum_arms = sum_arms.add(cp(5).add(l).add(times(3, z)).max(cp(7).add(times(7, z))));
+        contributors = contributors.add(z);
+        arity = arity.add(l);
+        max_z = max_z.max(z);
+    }
+    let count = cp(slice_len(arms)?);
+    // Empty H deliberately retains the conservative 9/1 price. It does not
+    // install an empty Closed result in A, C or any semantic owner.
+    Ok(PotentialCost {
+        arms,
+        returned: cp(4).max(
+            cp(5).add(times(2, sum_arms)).add(
+                cp(2)
+                    .add(arity)
+                    .add(count)
+                    .max(cp(4).add(times(4, contributors))),
+            ),
+        ),
+        extra: cp(1).max(cp(1).add(times(3, count)).add(times(2, max_z))),
+        contributors,
+        arity,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -1433,6 +1527,16 @@ fn evaluate_selected_with_detail(
     detail: EvaluationDetail,
 ) -> Result<Evaluation, InputError> {
     let definition_index = definition_index(input.definitions)?;
+    let cache_len = if input.c_uses.is_empty() {
+        0
+    } else {
+        input.definitions.len()
+    };
+    let mut potential_cache: Vec<Option<PotentialCost<'_>>> = Vec::new();
+    potential_cache
+        .try_reserve_exact(cache_len)
+        .map_err(|_| InputError::AllocationInterrupted)?;
+    potential_cache.resize(cache_len, None);
     let named_capacity = if detail.retains_diagnostics() {
         usize::try_from(named_value_count(input)?).map_err(|_| InputError::LengthDoesNotFitU64)?
     } else {
@@ -1622,6 +1726,89 @@ fn evaluate_selected_with_detail(
     let mut c_native_extra = cp(0);
     for (use_ordinal, use_input) in input.c_uses.iter().enumerate() {
         match use_input {
+            ProtocolUseInput::Potential { owner, arms } => {
+                let position = definition_index
+                    .binary_search_by_key(owner, |entry| entry.key)
+                    .ok()
+                    .and_then(|i| definition_index.get(i))
+                    .map(|entry| entry.position)
+                    .ok_or(InputError::MissingDefinitionKey(*owner))?;
+                let cached = potential_cache
+                    .get_mut(position)
+                    .ok_or(InputError::MissingDefinitionKey(*owner))?;
+                let cost = match *cached {
+                    Some(value) => {
+                        // Complete ordered equality, not equal counts, costs or fingerprints.
+                        if value.arms != *arms {
+                            return Err(InputError::InvalidPotential(
+                                "owner helper population changed",
+                            ));
+                        }
+                        value
+                    }
+                    None => {
+                        let value = potential_cost(input.definitions, &definition_index, arms)?;
+                        *cached = Some(value);
+                        value
+                    }
+                };
+                c_returned = c_returned.add(cost.returned);
+                c_native_extra = c_native_extra.max(cost.extra);
+                // This reconstruction is diagnostic-only, after the protected
+                // compact evaluation. No diagnostic loop runs in compact mode.
+                if detail.retains_diagnostics() {
+                    for (arm_ordinal, arm) in arms.iter().enumerate() {
+                        let definition = find_definition(
+                            input.definitions,
+                            &definition_index,
+                            arm.definition_key,
+                        )?;
+                        let z = definition_requirement_count(definition);
+                        let l = cp(definition.profile_arity);
+                        let e = cp(5).add(l).add(times(3, z)).max(cp(7).add(times(7, z)));
+                        push_raw(
+                            &mut values,
+                            format_args!("c.use[{use_ordinal}].arm[{arm_ordinal}].key"),
+                            arm.definition_key,
+                        );
+                        push(
+                            &mut values,
+                            format_args!("c.use[{use_ordinal}].arm[{arm_ordinal}].l"),
+                            l,
+                        );
+                        push(
+                            &mut values,
+                            format_args!("c.use[{use_ordinal}].arm[{arm_ordinal}].z"),
+                            z,
+                        );
+                        push(
+                            &mut values,
+                            format_args!("c.use[{use_ordinal}].arm[{arm_ordinal}].e"),
+                            e,
+                        );
+                    }
+                }
+                push(
+                    &mut values,
+                    format_args!("c.use[{use_ordinal}].c"),
+                    cost.returned,
+                );
+                push(
+                    &mut values,
+                    format_args!("c.use[{use_ordinal}].a"),
+                    cp(slice_len(arms)?),
+                );
+                push(
+                    &mut values,
+                    format_args!("c.use[{use_ordinal}].Z"),
+                    cost.contributors,
+                );
+                push(
+                    &mut values,
+                    format_args!("c.use[{use_ordinal}].L"),
+                    cost.arity,
+                );
+            }
             ProtocolUseInput::Open => {
                 c_returned = c_returned.add(cp(4));
                 c_native_extra = c_native_extra.max(cp(1));
@@ -2296,6 +2483,151 @@ mod tests {
     }
 
     #[test]
+    fn c4_slice2_alpha_literal_prices_and_oracle() {
+        let mut rows = [definition(41, 1, true), definition(7, 1, true)];
+        rows[0].profile_arity = 1;
+        rows[0].noncurrent_constructions = 1;
+        rows[1].profile_arity = 2;
+        rows[1].noncurrent_constructions = 2;
+        let arms = [
+            ProtocolArmInput { definition_key: 7 },
+            ProtocolArmInput { definition_key: 41 },
+        ];
+        let uses = [ProtocolUseInput::Potential {
+            owner: 41,
+            arms: &arms,
+        }; 2];
+        let data = input(&rows, &uses);
+        for profile in [DerivationProfile::Baseline, DerivationProfile::EntryV1] {
+            let compact = evaluate_selected(&data, profile).unwrap();
+            let diagnostic = evaluate_selected_diagnostic(&data, profile).unwrap();
+            assert_eq!(compact.interval, diagnostic.interval);
+            let named = |name| {
+                diagnostic
+                    .values
+                    .iter()
+                    .find(|n| n.name.as_str() == name)
+                    .unwrap()
+                    .value
+            };
+            // z=(2,3), e=(21,28), use=5+98+24=127, extra=1+6+6=13.
+            assert_eq!((named("c.returned"), named("c.peak")), (255, 269));
+            assert_eq!(
+                diagnostic.values.len() as u64,
+                named_value_count(&data).unwrap()
+            );
+            println!("\n{}", oracle_json_selected(&data, &diagnostic, profile));
+        }
+        let index = definition_index(&rows).unwrap();
+        let expected = 2 * std::mem::size_of::<DefinitionIndexEntry>()
+            + 2 * std::mem::size_of::<Option<PotentialCost<'_>>>();
+        assert_eq!(scratch_bytes_bound(&data).unwrap(), expected as u64);
+        assert_eq!(
+            potential_cost(&rows, &index, &[]).unwrap().returned.value(),
+            9
+        );
+        assert_eq!(potential_cost(&rows, &index, &[]).unwrap().extra.value(), 1);
+    }
+
+    #[test]
+    fn c4_slice2_alpha_owner_cache_rejects_complete_population_changes() {
+        let rows = [definition(41, 1, true), definition(7, 1, true)];
+        let a = [ProtocolArmInput { definition_key: 7 }];
+        let b = [ProtocolArmInput { definition_key: 41 }];
+        let uses = [
+            ProtocolUseInput::Potential {
+                owner: 41,
+                arms: &a,
+            },
+            ProtocolUseInput::Potential {
+                owner: 41,
+                arms: &b,
+            },
+        ];
+        assert!(matches!(
+            evaluate(&input(&rows, &uses)),
+            Err(InputError::InvalidPotential(
+                "owner helper population changed"
+            ))
+        ));
+        let uses = [
+            ProtocolUseInput::Potential {
+                owner: 41,
+                arms: &a,
+            },
+            ProtocolUseInput::Potential { owner: 7, arms: &b },
+            ProtocolUseInput::Potential {
+                owner: 41,
+                arms: &a,
+            },
+        ];
+        evaluate(&input(&rows, &uses)).unwrap();
+        for arms in [vec![b[0], a[0]], vec![a[0], a[0]]] {
+            assert!(matches!(
+                evaluate(&input(
+                    &rows,
+                    &[ProtocolUseInput::Potential {
+                        owner: 41,
+                        arms: &arms
+                    }]
+                )),
+                Err(InputError::InvalidPotential("non-increasing helper keys"))
+            ));
+        }
+        assert!(matches!(
+            evaluate(&input(
+                &rows,
+                &[ProtocolUseInput::Potential {
+                    owner: 999,
+                    arms: &a
+                }]
+            )),
+            Err(InputError::MissingDefinitionKey(999))
+        ));
+        let missing = [ProtocolArmInput {
+            definition_key: 999,
+        }];
+        assert!(matches!(
+            evaluate(&input(
+                &rows,
+                &[ProtocolUseInput::Potential {
+                    owner: 41,
+                    arms: &missing
+                }]
+            )),
+            Err(InputError::MissingDefinitionKey(999))
+        ));
+    }
+
+    #[test]
+    fn c4_slice2_alpha_empty_support_and_zero_uses_are_prices_only() {
+        let rows = [definition(41, 1, false)];
+        for (uses, expected) in [
+            (vec![], (1, 2)),
+            (
+                vec![ProtocolUseInput::Potential {
+                    owner: 41,
+                    arms: &[],
+                }],
+                (10, 12),
+            ),
+        ] {
+            let data = input(&rows, &uses);
+            let result = evaluate_selected_diagnostic(&data, DerivationProfile::Baseline).unwrap();
+            let named = |name| {
+                result
+                    .values
+                    .iter()
+                    .find(|n| n.name.as_str() == name)
+                    .unwrap()
+                    .value
+            };
+            assert_eq!((named("c.returned"), named("c.peak")), expected);
+            println!("\n{}", oracle_json(&data, &result));
+        }
+    }
+
+    #[test]
     fn i2pa_compact_and_diagnostic_share_ordered_fold_with_generic_keys() {
         // Definition order is deliberately unrelated to scalar-key order. The
         // inactive middle row must still contribute 5N+13 to W_raw.
@@ -2495,4 +2827,13 @@ mod tests {
             }
         }
     }
+}
+
+// Test layout operands, not an evaluated byte total or a replicated representation.
+#[cfg(test)]
+pub(super) fn compact_layout_for_test() -> (usize, usize) {
+    (
+        std::mem::size_of::<DefinitionIndexEntry>(),
+        std::mem::size_of::<Option<PotentialCost<'static>>>(),
+    )
 }

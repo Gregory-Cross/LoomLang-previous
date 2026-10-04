@@ -6,9 +6,9 @@
 //! Exact/one-short resource allowances and wrapper prefixes remain Codex A's;
 //! nothing here claims those controls. Component-only corruption elsewhere is
 //! not P custody evidence.
-use super::*;
-use super::super::b12::{CensusPart, CensusTamper};
 use super::super::super::b12_boundary::WeightField;
+use super::super::b12::{CensusPart, CensusTamper};
+use super::*;
 use crate::compiler::callable_materialization::usage_linearity_handoff_v5 as h5;
 use crate::compiler::linker::Linker;
 use crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram;
@@ -63,14 +63,21 @@ fn rw2_ordinals(module: &MonoCatModule) -> Vec<(DefId, u32)> {
         .keys()
         .enumerate()
         .map(|(ordinal, definition)| {
-            (definition, u32::try_from(ordinal).expect("fixture ordinal fits u32"))
+            (
+                definition,
+                u32::try_from(ordinal).expect("fixture ordinal fits u32"),
+            )
         })
         .collect()
 }
 
 fn rw2_source() -> (MonoCatModule, DefId) {
     let (module, owner) = h5::tests::occurrence_origin_fixture(0);
-    assert_eq!(owner, DefId::new(RW2_OWNER), "fixture authority names the owner");
+    assert_eq!(
+        owner,
+        DefId::new(RW2_OWNER),
+        "fixture authority names the owner"
+    );
     assert_eq!(module.definitions.len(), RW2_DEFINITIONS);
     (module, owner)
 }
@@ -128,8 +135,14 @@ fn rejected_owner(run: Run) -> (I2paErrorV1, Trace) {
         "{:?}",
         failure.error
     );
-    assert!(failure.blocked.is_none(), "no blocked authority is published");
-    assert!(semantic_authority_preserved_for_test(&before, &failure.source));
+    assert!(
+        failure.blocked.is_none(),
+        "no blocked authority is published"
+    );
+    assert!(semantic_authority_preserved_for_test(
+        &before,
+        &failure.source
+    ));
     assert_eq!(
         failure
             .source
@@ -156,8 +169,14 @@ fn rejected_owner(run: Run) -> (I2paErrorV1, Trace) {
 /// B1/B2 refuse inside the early census handoff: the B12 admission was spent,
 /// and nothing after the checker ran.
 fn assert_refused_in_early_census(trace: &Trace) {
-    assert!(trace.b12_authorizer_operand.is_some(), "early admission was spent");
-    assert!(trace.computed.is_none(), "no acquisition catalogue was evaluated");
+    assert!(
+        trace.b12_authorizer_operand.is_some(),
+        "early admission was spent"
+    );
+    assert!(
+        trace.computed.is_none(),
+        "no acquisition catalogue was evaluated"
+    );
     assert!(!trace.checked);
     assert!(trace.authorizer_operand.is_none());
     assert!(!trace.protected_entered);
@@ -172,10 +191,16 @@ fn assert_refused_in_early_census(trace: &Trace) {
 /// derive_frozen_source_inputs: b12_boundary::check precedes the subjects).
 fn assert_refused_at_post_a(trace: &Trace) {
     assert!(trace.computed.is_some());
-    assert!(trace.checked, "weights were copied from the checked catalogue");
+    assert!(
+        trace.checked,
+        "weights were copied from the checked catalogue"
+    );
     assert!(trace.authorizer_operand.is_some());
     assert!(trace.protected_entered);
-    assert!(!trace.frozen_inputs_derived, "F production stopped at the boundary");
+    assert!(
+        !trace.frozen_inputs_derived,
+        "F production stopped at the boundary"
+    );
     assert!(!trace.prospective_derived, "D was not entered");
     assert!(trace.post_d_operand.is_none());
 }
@@ -233,7 +258,10 @@ fn c4_rw2_unmutated_baseline_passes_census_and_post_a_boundary() {
     let outcome = match &run.result {
         PrivateI2paPrepareResultV1::Prepared(_) => "prepared".to_string(),
         PrivateI2paPrepareResultV1::Rejected(failure) => {
-            format!("rejected stage={:?} error={:?}", failure.stage, failure.error)
+            format!(
+                "rejected stage={:?} error={:?}",
+                failure.stage, failure.error
+            )
         }
     };
     println!("C4_OWNING_RW2_BASELINE outcome={outcome} trace={trace:?}");
@@ -248,9 +276,19 @@ fn c4_b1_rw2_each_field_increment_names_its_selector_and_restores_the_owner() {
     let cases = [
         (CensusPart::Ordinary, RW2_OWNER, owner, RW2_ORD[RW2_OWNER]),
         (CensusPart::Traversal, RW2_OWNER, owner, RW2_TRAV[RW2_OWNER]),
-        (CensusPart::Current, RW2_OWNER, owner, RW2_CURRENT[RW2_OWNER]),
+        (
+            CensusPart::Current,
+            RW2_OWNER,
+            owner,
+            RW2_CURRENT[RW2_OWNER],
+        ),
         (CensusPart::Local, RW2_OWNER, owner, RW2_LOCAL[RW2_OWNER]),
-        (CensusPart::Helpers, RW2_HELPER, helper, RW2_HELPERS[RW2_HELPER]),
+        (
+            CensusPart::Helpers,
+            RW2_HELPER,
+            helper,
+            RW2_HELPERS[RW2_HELPER],
+        ),
         (CensusPart::Total, 0, None, RW2_TOTAL),
         (CensusPart::Occurrences, 0, None, RW2_OCCURRENCES),
         (CensusPart::PathElements, 0, None, RW2_PATH_ELEMENTS),
@@ -288,7 +326,10 @@ fn c4_b1_rw2_short_and_long_arrays_refuse_before_any_value_comparison() {
         CensusPart::Helpers,
     ] {
         for (grow, actual) in [(false, shorter), (true, longer)] {
-            let run = run_rw2(Mutation::B12Census(CensusTamper::Length { part, longer: grow }));
+            let run = run_rw2(Mutation::B12Census(CensusTamper::Length {
+                part,
+                longer: grow,
+            }));
             let (error, trace) = rejected_owner(run);
             assert_eq!(
                 error,
@@ -348,7 +389,10 @@ fn rw2_joined_use() -> (usize, u32) {
     let mut lengths = Vec::new();
     let mut joined = None;
     for (ordinal, invocation) in replay.invocations.iter().enumerate() {
-        assert_eq!(invocation.owner_definition, owner, "only the owner traverses");
+        assert_eq!(
+            invocation.owner_definition, owner,
+            "only the owner traverses"
+        );
         let OriginAwareCandidateKnowledgeV1::Closed { arms } = &invocation.candidates else {
             panic!("raw callback must remain closed");
         };
@@ -420,11 +464,8 @@ fn acquire_text(text: &str) -> SemanticallyTypedMonoCatProgram {
     let id = NEXT
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
         .expect("temporary-directory counter exhausted");
-    let dir = std::env::temp_dir().join(format!(
-        "loom_c4_owning_text_{}_{}",
-        std::process::id(),
-        id
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("loom_c4_owning_text_{}_{}", std::process::id(), id));
     std::fs::create_dir(&dir).unwrap();
     struct Owned(std::path::PathBuf);
     impl Drop for Owned {
@@ -498,7 +539,11 @@ fn occurrence_node(module: &MonoCatModule, owner: DefId, path: &[u16]) -> MonoCa
     node
 }
 
-fn reaches_one_of(module: &MonoCatModule, start: MonoCatId, targets: &[MonoCatId]) -> Option<MonoCatId> {
+fn reaches_one_of(
+    module: &MonoCatModule,
+    start: MonoCatId,
+    targets: &[MonoCatId],
+) -> Option<MonoCatId> {
     let mut pending = vec![start];
     while let Some(node) = pending.pop() {
         if targets.contains(&node) {
@@ -516,7 +561,11 @@ fn reaches_one_of(module: &MonoCatModule, start: MonoCatId, targets: &[MonoCatId
 /// no boundary runs. The replay supplies only the coordinates; the 1-to-0
 /// operands stay independent, and nothing is read from a returned error.
 /// Returns the affected ordinary use ordinal and its one arm ordinal.
-fn gw1_locus(typed: &SemanticallyTypedMonoCatProgram, owner: DefId, uses: &[MonoCatId]) -> (usize, u32) {
+fn gw1_locus(
+    typed: &SemanticallyTypedMonoCatProgram,
+    owner: DefId,
+    uses: &[MonoCatId],
+) -> (usize, u32) {
     let mut module = typed.module().clone();
     module.callable_topology = Some(build_topology(&module).unwrap());
     let profile = SelectedProfile::entry().with_invocation_v2();
@@ -530,7 +579,11 @@ fn gw1_locus(typed: &SemanticallyTypedMonoCatProgram, owner: DefId, uses: &[Mono
     )
     .unwrap();
     assert!(
-        inputs.traversal.invocations.iter().all(|use_| use_.owner_definition != owner),
+        inputs
+            .traversal
+            .invocations
+            .iter()
+            .all(|use_| use_.owner_definition != owner),
         "the generated helper has no traversal use, so ordinary uses come first for it"
     );
     let owned: Vec<_> = inputs
@@ -540,7 +593,11 @@ fn gw1_locus(typed: &SemanticallyTypedMonoCatProgram, owner: DefId, uses: &[Mono
         .enumerate()
         .filter(|(_, use_)| use_.owner_definition == owner)
         .collect();
-    assert_eq!(owned.len(), 2, "two ordinary uses of the generated let helper");
+    assert_eq!(
+        owned.len(),
+        2,
+        "two ordinary uses of the generated let helper"
+    );
     let mut bound = BTreeSet::new();
     let mut first = None;
     for (ordinal, use_) in owned {
@@ -623,4 +680,87 @@ fn c4_w1_gw1_retained_weight_one_to_zero_refuses_at_post_a_before_b() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn c4_slice2_late_comparison_resource_refusal_restores_source_and_retains_prefix() {
+    let worker = std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            // R-W2: D2, no direct, three Potential uses with one helper each,
+            // two constructions, three offsets and one distinct H entry.
+            let work = 128
+                + 22
+                + 18 * 2
+                + 2 * (3 * 3 * (16 * 4 + 16))
+                + 64 * 3
+                + 2 * 3
+                + 16 * 2
+                + 3
+                + 1
+                + 32;
+            assert_eq!(work, 1892);
+            let exact = run_rw2(Mutation::C4ComparisonLimit {
+                expected: work,
+                limit: work,
+            });
+            let exact_trace = exact.trace.borrow().clone();
+            assert!(
+                exact_trace.computed.is_some()
+                    && exact_trace.checked
+                    && exact_trace.protected_entered
+            );
+            let prefix = exact_trace.comparison[0].unwrap();
+            assert_eq!(
+                exact_trace.comparison[1].unwrap().reconstruction_work - prefix.reconstruction_work,
+                work
+            );
+            assert_eq!(exact_trace.comparison_after_failure_attempts, 0);
+            let short = run_rw2(Mutation::C4ComparisonLimit {
+                expected: work,
+                limit: work - 1,
+            });
+            let short_trace = short.trace.borrow().clone();
+            assert_eq!(short_trace.comparison[0], Some(prefix));
+            assert!(short_trace.comparison[1].is_none());
+            assert!(short_trace.computed.is_some());
+            assert!(!short_trace.checked && !short_trace.protected_entered);
+            assert!(short_trace.authorizer_operand.is_none());
+            assert!(!short_trace.frozen_inputs_derived && !short_trace.prospective_derived);
+            assert_eq!(short_trace.comparison_after_failure_attempts, 0);
+            let counters = short.terminal.borrow().unwrap();
+            assert_eq!(counters.reconstruction_work, prefix.reconstruction_work);
+            assert_eq!(counters.aggregate_work, prefix.aggregate_work);
+            let PrivateI2paPrepareResultV1::Rejected(failure) = &short.result else {
+                panic!("late refusal");
+            };
+            let recovered = failure.source.clone();
+            let (error, _) = rejected_owner(short);
+            assert!(matches!(
+                error,
+                I2paErrorV1::ResourceLimitExceeded {
+                    resource: "I2-P-A reconstruction work",
+                    ..
+                }
+            ));
+            let ordinals = rw2_ordinals(recovered.module());
+            let mut retry = PrivateI2paConstructionSessionV1::fixture(
+                recovered,
+                ordinals.into_iter().collect(),
+                I2paLimitsV1::default(),
+                None,
+            );
+            let options = Options::default();
+            let trace = options.trace.clone();
+            retry.reservation = Some(options);
+            let _result = retry.prepare();
+            assert!(
+                trace.borrow().checked && trace.borrow().frozen_inputs_derived,
+                "recovered owner remains usable; later support result is separate"
+            );
+        })
+        .unwrap();
+    if let Err(payload) = worker.join() {
+        std::panic::resume_unwind(payload);
+    }
 }

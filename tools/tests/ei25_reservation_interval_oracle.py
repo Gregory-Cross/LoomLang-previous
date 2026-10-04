@@ -128,11 +128,18 @@ def validate_c3_transport(transport: Mapping[str, Any]) -> None:
 def b12_retained_bound(source: Mapping[str, Any]) -> int:
     transport = source.get("transport")
     if transport is None or "b12_kinds" not in transport:
-        if transport is not None and "b12_retained_allowance" in transport:
+        if transport is not None and ("b12_retained_allowance" in transport or "c4_checked_weights" in transport):
             raise ValueError("C3 allowance diagnostic requires b12_kinds marker")
         return 0  # Explicitly historical record, before C3's resident allowance.
     validate_c3_transport(transport)
-    arrays = 3 * transport["definitions"] + 1 if any(transport["b12_kinds"]) else 0
+    c4_weights = transport.get("c4_checked_weights", False)
+    if type(c4_weights) is not bool:
+        raise ValueError("C4 checked-weight marker must be boolean")
+    # C3 kept three census arrays. C4 Slice 1 also retains the two checked
+    # c-prime/K-prime arrays. An explicit diagnostic marker preserves replay
+    # of older C3 records; the reported allowance never selects this formula.
+    columns = 5 if c4_weights else 3
+    arrays = columns * transport["definitions"] + 1 if any(transport["b12_kinds"]) else 0
     seeds = transport["application_calls"] + transport["binding_uses"] if transport["selected"] else 0
     return arrays + seeds
 
@@ -450,13 +457,24 @@ def evaluate_input(
 
     c_returned = 1
     c_extra = 0
+    potential_owners = {}
     for use_ordinal, use_input in enumerate(data["c_uses"]):
         if use_input["kind"] == "open":
             use_bound = 4
             arm_count = contributor_total = arity_total = 0
             c_extra = max(c_extra, 1)
-        elif use_input["kind"] == "closed":
+        elif use_input["kind"] in ("closed", "potential"):
             arms = use_input["arms"]
+            if use_input["kind"] == "potential":
+                owner = use_input["owner"]
+                if owner not in by_key:
+                    raise ValueError(f"missing definition key {owner}")
+                keys = tuple(arm["definition_key"] for arm in arms)
+                if any(a >= b for a, b in zip(keys, keys[1:])):
+                    raise ValueError("non-increasing helper keys")
+                if owner in potential_owners and potential_owners[owner] != keys:
+                    raise ValueError("owner helper population changed")
+                potential_owners[owner] = keys
             arm_count = len(arms)
             contributor_total = 0
             arity_total = 0
@@ -483,7 +501,11 @@ def evaluate_input(
                 2 + arity_total + arm_count,
                 4 + 4 * contributor_total,
             )
-            c_extra = max(c_extra, 1 + 3 * arm_count + 2 * max_contributors)
+            extra = 1 + 3 * arm_count + 2 * max_contributors
+            if use_input["kind"] == "potential":
+                use_bound = max(4, use_bound)
+                extra = max(1, extra)
+            c_extra = max(c_extra, extra)
         else:
             raise ValueError(f"unknown use kind {use_input['kind']!r}")
         c_returned += use_bound
@@ -888,7 +910,7 @@ def records(lines: Iterable[str]) -> Iterable[Mapping[str, Any]]:
         marker = next(
             (
                 item
-                for item in ("EI25_ORACLE ", "EI26_ORACLE ", "EI35_ENTRY_ORACLE ")
+                for item in ("EI25_ORACLE ", "EI26_ORACLE ", "EI35_ENTRY_ORACLE ", "C4_SLICE2_ORACLE ")
                 if item in line
             ),
             None,

@@ -48,13 +48,7 @@ pub(super) fn reconstruct(
         scalars: WalkScalars::default(),
     };
     let mut recursive_members = zeros(definitions)?;
-    if !structural {
-        operation(observer, 2)?; // two owning result-field moves
-        return Ok(Reconstruction {
-            census: expected,
-            _recursive_members: recursive_members,
-        });
-    }
+    // The independent reverse walk also measures d=0; all six arrays stay empty.
 
     #[cfg(test)]
     let allowance = match walk_fault {

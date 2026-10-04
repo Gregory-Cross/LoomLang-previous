@@ -309,6 +309,10 @@ pub(in super::super) enum Mutation {
     C4Release {
         late: bool,
     },
+    C4ComparisonLimit {
+        expected: usize,
+        limit: usize,
+    },
 }
 
 #[cfg(test)]
@@ -325,6 +329,8 @@ pub(in super::super) struct Trace {
     pub(in super::super) derive_profile: Option<SelectedProfile>,
     pub(in super::super) post_d_operand: Option<usize>,
     pub(in super::super) releases: [Option<I2paReadinessCountersV1>; 10],
+    pub(in super::super) comparison: [Option<I2paReadinessCountersV1>; 2],
+    pub(in super::super) comparison_after_failure_attempts: usize,
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
-//! EI25 test-only bounded source/fresh-V4 catalogue reader.
+//! Bounded source-derived reservation catalogue with a separate V4 terminal join.
 //!
-//! It reads only the frozen source module and its freshly rebuilt V4 topology. I1 and
-//! I2B A/B/C/D products are not inputs.
+//! Native rows come from the source and checked B12 seeds; V4 remains an
+//! independent comparison input. I1 and I2B A/B/C/D products are not inputs.
 
 use super::super::super::{
     AuthorityObservationV1, AuthorityWorkV1, EntryDerivationModeV1, PrivateI2paSourceModeV1,
@@ -25,6 +25,9 @@ use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use cranelift_entity::EntityRef;
 use std::mem::size_of;
+
+#[path = "i2p_c4_source_catalogue.rs"]
+mod source_catalogue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DirectKind {
@@ -56,6 +59,12 @@ enum UseKey {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum OwnedUse {
+    Potential {
+        key: UseKey,
+        owner: DefId,
+        node: MonoCatId,
+        path_ordinal: usize,
+    },
     Open {
         key: UseKey,
     },
@@ -68,15 +77,33 @@ enum OwnedUse {
 impl OwnedUse {
     fn key(&self) -> UseKey {
         match self {
-            Self::Open { key } | Self::Closed { key, .. } => *key,
+            Self::Open { key } | Self::Closed { key, .. } | Self::Potential { key, .. } => *key,
         }
     }
 
-    fn input(&self) -> ProtocolUseInput<'_> {
-        match self {
+    fn input<'a>(&'a self, catalogue: &'a Catalogue) -> Result<ProtocolUseInput<'a>, Error> {
+        Ok(match self {
             Self::Open { .. } => ProtocolUseInput::Open,
             Self::Closed { arms, .. } => ProtocolUseInput::Closed { arms },
-        }
+            Self::Potential { owner, .. } => {
+                let start = *catalogue
+                    .potential_offsets
+                    .get(owner.index())
+                    .ok_or(Error::ExtentMismatch)?;
+                let end = *catalogue
+                    .potential_offsets
+                    .get(add(owner.index(), 1)?)
+                    .ok_or(Error::ExtentMismatch)?;
+                let arms = catalogue
+                    .potential_arms
+                    .get(start..end)
+                    .ok_or(Error::ExtentMismatch)?;
+                ProtocolUseInput::Potential {
+                    owner: u64_from(owner.index())?,
+                    arms,
+                }
+            }
+        })
     }
 }
 
@@ -185,6 +212,10 @@ impl PopulationCounts {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Catalogue {
+    source_bounds: Option<source_catalogue::Bounds>,
+    source_constructions: Vec<source_catalogue::Construction>,
+    potential_offsets: Vec<usize>,
+    potential_arms: Vec<ProtocolArmInput>,
     source: SourceInput,
     definitions: Vec<DefinitionInput>,
     a: AInputs,
@@ -215,7 +246,9 @@ fn evaluator_error(value: InputError) -> Error {
         | InputError::MissingDefinitionKey(_)
         | InputError::ActiveDefinitionHasZeroLeafBound(_)
         | InputError::OriginListExceedsCatalogue(_) => Error::ExtentMismatch,
-        InputError::AmplifyingFanoutsExceedExtent(_) => Error::ExtentMismatch,
+        InputError::AmplifyingFanoutsExceedExtent(_) | InputError::InvalidPotential(_) => {
+            Error::ExtentMismatch
+        }
     }
 }
 
@@ -1506,6 +1539,7 @@ fn scan_traversals(
     Ok((candidates, open))
 }
 
+#[cfg(test)]
 fn scan(
     acquired: &Acquired<'_>,
     reverse: bool,
@@ -1858,6 +1892,248 @@ fn scan(
         v4_max_ordinary_candidates: ordinary_max,
     };
     Ok(Catalogue {
+        source_bounds: None,
+        source_constructions: Vec::new(),
+        potential_offsets: Vec::new(),
+        potential_arms: Vec::new(),
+        source,
+        definitions,
+        a,
+        uses,
+        direct_keys,
+        direct,
+        d,
+        terminal,
+        original_v4: acquired
+            .extents
+            .old
+            .as_ref()
+            .map(resident_fields)
+            .transpose()?,
+        fresh_v4: resident_fields(&acquired.extents.fresh)?,
+        fixture_ordinals: u64_from(acquired.extents.fixture_ordinals)?,
+        population,
+        retained_scratch_bytes: 0,
+    })
+}
+
+fn scan_source(
+    acquired: &Acquired<'_>,
+    reverse: bool,
+    bounds: source_catalogue::Bounds,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+    retained: usize,
+) -> Result<Catalogue, Error> {
+    let module = acquired.module;
+    let definition_count = module.definitions.len();
+    operation(
+        observer,
+        add_many([
+            96,
+            mul(24, definition_count)?,
+            module.callable_signatures.objects.len(),
+            module.callable_signatures.entries.len(),
+        ])?,
+    )?;
+    let mut semantic_links = module
+        .callable_signatures
+        .entries
+        .len()
+        .checked_mul(2)
+        .ok_or_else(arithmetic)?;
+    let mut max_product_width = 0usize;
+    for value in module.callable_signatures.objects.values() {
+        match value {
+            crate::pcg::callable_signature::SemanticObject::Product(fields) => {
+                semantic_links = semantic_links
+                    .checked_add(fields.len())
+                    .ok_or_else(arithmetic)?;
+                max_product_width = max_product_width.max(fields.len());
+            }
+            crate::pcg::callable_signature::SemanticObject::Sum(fields) => {
+                semantic_links = semantic_links
+                    .checked_add(fields.len())
+                    .ok_or_else(arithmetic)?;
+            }
+            crate::pcg::callable_signature::SemanticObject::Callable(_) => {
+                semantic_links = semantic_links.checked_add(1).ok_or_else(arithmetic)?;
+            }
+            _ => {}
+        }
+    }
+
+    let parts = source_catalogue::scan(
+        acquired,
+        reverse,
+        bounds,
+        u64_from(max_product_width)?,
+        observer,
+        allowance,
+        retained,
+    )?;
+    let terminal = source_catalogue::terminal(
+        acquired,
+        &parts,
+        reverse,
+        observer,
+        allowance,
+        add(retained, bounds.storage()?)?,
+    )?;
+    let source_catalogue::Parts {
+        definitions,
+        recursive: recursive_origins,
+        constructions: source_constructions,
+        direct_keys,
+        direct,
+        uses,
+        offsets: potential_offsets,
+        arms: potential_arms,
+        noncurrent: noncurrent_paths,
+        captures: unique_captures,
+        weighted_captures,
+        candidate_edges,
+        iterations: iteration_paths,
+    } = parts;
+    operation(observer, add(16, mul(16, uses.len())?)?)?;
+    let mut population = Population {
+        direct: direct.len(),
+        ..Population::default()
+    };
+    for value in &uses {
+        let OwnedUse::Potential { key, owner, .. } = value else {
+            return Err(Error::ExtentMismatch);
+        };
+        let arms = potential_offsets[owner.index() + 1] - potential_offsets[owner.index()];
+        match key {
+            UseKey::Ordinary { .. } => {
+                population.ordinary_closed = add(population.ordinary_closed, 1)?;
+                population.ordinary_arms = add(population.ordinary_arms, arms)?;
+            }
+            UseKey::Traversal { .. } => {
+                population.traversal_closed = add(population.traversal_closed, 1)?;
+                population.traversal_arms = add(population.traversal_arms, arms)?;
+            }
+        }
+    }
+    let direct_edges = u64_from(direct.len())?;
+    let open_dependencies = u64_from(uses.len())?; // every Potential also prices an Open outcome
+    let prospective_uses = u64_from(uses.len())?;
+    let recursive_authorities = u64_from(
+        recursive_origins
+            .iter()
+            .filter(|&&count| count != 0)
+            .count(),
+    )?;
+    let owners = u64_from(definition_count)?;
+    let concrete_edges = direct_edges
+        .checked_add(candidate_edges)
+        .ok_or_else(arithmetic)?;
+    let cross_relations = concrete_edges
+        .checked_add(open_dependencies)
+        .ok_or_else(arithmetic)?;
+
+    let traversal_catalogue_union = definitions
+        .iter()
+        .filter(|row| row.traversal_active)
+        .try_fold(0u64, |sum, row| {
+            sum.checked_add(row.origin_catalogue).ok_or_else(arithmetic)
+        })?;
+    let ordinary_catalogue_union = definitions
+        .iter()
+        .filter(|row| row.ordinary_active)
+        .try_fold(0u64, |sum, row| {
+            sum.checked_add(row.origin_catalogue).ok_or_else(arithmetic)
+        })?;
+
+    let user_parameters = module.definitions.values().try_fold(0u64, |sum, value| {
+        sum.checked_add(definition_arity(value.kind, value.user_parameter_count))
+            .ok_or_else(arithmetic)
+    })?;
+    let [imports, units] = acquired.extents.source_context.unwrap_or([0, 0]);
+    let source = SourceInput {
+        mode: match acquired.mode {
+            #[cfg(test)]
+            PrivateI2paSourceModeV1::Fixture(_) => SourceMode::Fixture,
+            PrivateI2paSourceModeV1::Production => SourceMode::Production,
+        },
+        source_records: u64_from(acquired.extents.source_records)?,
+        imports: u64_from(imports)?,
+        units: u64_from(units)?,
+        required_definitions: u64_from(module.source_definition_authority_required.len())?,
+        semantic_objects: u64_from(module.callable_signatures.objects.len())?,
+        protocol_entries: u64_from(module.callable_signatures.entries.len())?,
+        semantic_links: u64_from(semantic_links)?,
+        user_parameters,
+        topology_constructions: u64_from(source_constructions.len())?,
+        topology_capture_paths: unique_captures,
+        noncurrent_occurrence_paths: noncurrent_paths,
+        occurrence_weighted_capture_paths: weighted_captures,
+        projection_seed_nodes: u64_from(acquired.extents.projection_seed_nodes)?,
+        transport: TransportInput {
+            selected: acquired.extents.transport.selected,
+            source_authority: acquired.extents.transport.source_authority,
+            definitions: u64_from(acquired.extents.transport.definitions)?,
+            origin_slots: u64_from(acquired.extents.transport.origin_slots)?,
+            origins: u64_from(acquired.extents.transport.origins)?,
+            census_lets: u64_from(acquired.extents.transport.census_lets)?,
+            census_lambdas: u64_from(acquired.extents.transport.census_lambdas)?,
+            census_lambda_layers: u64_from(acquired.extents.transport.census_lambda_layers)?,
+            layers: u64_from(acquired.extents.transport.layers)?,
+            graph_nodes: u64_from(acquired.extents.transport.graph_nodes)?,
+            occurrences: u64_from(acquired.extents.transport.occurrences)?,
+            child_edges: u64_from(acquired.extents.transport.child_edges)?,
+            roots: u64_from(acquired.extents.transport.roots)?,
+            stages: u64_from(acquired.extents.transport.stages)?,
+            parameters: u64_from(acquired.extents.transport.parameters)?,
+            references: u64_from(acquired.extents.transport.references)?,
+            application_calls: u64_from(acquired.extents.transport.application_calls)?,
+            bindings: u64_from(acquired.extents.transport.bindings)?,
+            binding_uses: u64_from(acquired.extents.transport.binding_uses)?,
+            b12_kinds: [
+                u64_from(acquired.extents.transport.b12_kinds[0])?,
+                u64_from(acquired.extents.transport.b12_kinds[1])?,
+                u64_from(acquired.extents.transport.b12_kinds[2])?,
+            ],
+        },
+    };
+    let a = AInputs {
+        traversal_invocations: u64_from(population.traversal_closed)?,
+        traversal_catalogue_union,
+        ordinary_invocations: u64_from(
+            uses.iter()
+                .filter(|value| matches!(value.key(), UseKey::Ordinary { .. }))
+                .count(),
+        )?,
+        ordinary_catalogue_union,
+    };
+    shadow_use_census(acquired, &definitions, a)?;
+    let lookup = LookupInput {
+        construction_relations: noncurrent_paths,
+        recursive_authorities,
+    };
+    let index = IndexInput {
+        direct_edges,
+        candidate_edges,
+        open_edges: open_dependencies,
+        cross_relations,
+    };
+    let d = DScalars {
+        topology_owners: owners,
+        concrete_edges,
+        open_dependencies,
+        iterations: iteration_paths,
+        sccs: owners, // s<=O; source-only conservative choice.
+        has_protocol_uses: prospective_uses != 0,
+        lookup,
+        prospective_uses,
+        index,
+    };
+    Ok(Catalogue {
+        source_bounds: Some(bounds),
+        source_constructions,
+        potential_offsets,
+        potential_arms,
         source,
         definitions,
         a,
@@ -1938,6 +2214,10 @@ fn keyed_equal<T: Copy + Ord>(
 
 fn check_reverse_requery(forward: &Catalogue, reverse: &Catalogue) -> Result<(), Error> {
     let scalar_equal = forward.source == reverse.source
+        && forward.source_bounds == reverse.source_bounds
+        && forward.source_constructions == reverse.source_constructions
+        && forward.potential_offsets == reverse.potential_offsets
+        && forward.potential_arms == reverse.potential_arms
         && forward.definitions == reverse.definitions
         && forward.a == reverse.a
         && forward.d == reverse.d
@@ -2197,23 +2477,13 @@ pub(super) fn read_unchecked(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
 ) -> Result<Catalogue, Error> {
-    let population = measured_population(acquired, observer)?;
-    let retained_scratch_bytes = scan_storage_bound(acquired, population)?;
-    #[cfg(test)]
-    if let Some(h) = observer.neutral_handle() {
-        h.scratch(
-            2,
-            allowance.scratch_bytes as u64,
-            retained_scratch_bytes as u64,
-            retained_scratch_bytes <= allowance.scratch_bytes,
-        );
-    }
+    let bounds = source_catalogue::Bounds::query(acquired, observer)?;
+    operation(observer, 32)?; // all checked storage-bound products/sums
+    let retained_scratch_bytes = bounds.storage()?;
     if retained_scratch_bytes > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
-    operation(observer, scan_work_bound(acquired, population)?)?;
-    precharge_c3_scan(acquired, observer)?;
-    let mut forward = scan(acquired, false, population)?;
+    let mut forward = scan_source(acquired, false, bounds, observer, allowance, 0)?;
     forward.retained_scratch_bytes = retained_scratch_bytes;
     Ok(forward)
 }
@@ -2227,39 +2497,71 @@ pub(super) fn check(
     allowance: Allowance,
 ) -> Result<(), Error> {
     acquired.check_extents(observer, catalogue.retained_scratch_bytes)?;
-    let population = measured_population(acquired, observer)?;
-    if population != catalogue.population {
+    let bounds = source_catalogue::Bounds::query(acquired, observer)?;
+    if catalogue.source_bounds != Some(bounds) {
         return Err(Error::ExtentMismatch);
     }
-    let reverse_bytes = scan_storage_bound(acquired, population)?;
+    authorize_comparison_storage(catalogue, bounds, observer, allowance)?;
+    let reverse = scan_source(
+        acquired,
+        true,
+        bounds,
+        observer,
+        allowance,
+        catalogue.retained_scratch_bytes,
+    )?;
+    compare_catalogues(
+        catalogue,
+        &reverse,
+        acquired.module.definitions.len(),
+        observer,
+    )?;
+    drop(reverse);
+    Ok(())
+}
+
+// The advance storage guard precedes the reverse producer. Kept separately so
+// the exact comparison coexistence can also be exercised after ample scans.
+fn authorize_comparison_storage(
+    catalogue: &Catalogue,
+    bounds: source_catalogue::Bounds,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+) -> Result<(), Error> {
+    operation(observer, 48)?;
     let overlap = add_many([
         catalogue.retained_scratch_bytes,
-        reverse_bytes,
-        comparison_storage_bound(population)?,
+        bounds.storage()?,
+        comparison_storage_bound(catalogue.population)?,
     ])?;
-    #[cfg(test)]
-    if let Some(h) = observer.neutral_handle() {
-        h.scratch(
-            3,
-            allowance.scratch_bytes as u64,
-            overlap as u64,
-            overlap <= allowance.scratch_bytes,
-        );
-    }
     if overlap > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
+    Ok(())
+}
+
+fn compare_catalogues(
+    catalogue: &Catalogue,
+    reverse: &Catalogue,
+    definition_count: usize,
+    observer: &AuthorityObservationV1,
+) -> Result<(), Error> {
+    #[cfg(test)]
+    observer.operation_boundary("c4 complete comparison", false);
+    // Full source rows/CSR equality in addition to the existing keyed comparisons.
     operation(
         observer,
-        add(
-            scan_work_bound(acquired, population)?,
-            comparison_work_bound(acquired.module.definitions.len(), population)?,
-        )?,
+        add_many([
+            comparison_work_bound(definition_count, catalogue.population)?,
+            mul(16, catalogue.source_constructions.len())?,
+            catalogue.potential_offsets.len(),
+            catalogue.potential_arms.len(),
+            32,
+        ])?,
     )?;
-    precharge_c3_scan(acquired, observer)?;
-    let reverse = scan(acquired, true, population)?;
-    check_reverse_requery(catalogue, &reverse)?;
-    drop(reverse);
+    check_reverse_requery(catalogue, reverse)?;
+    #[cfg(test)]
+    observer.operation_boundary("c4 complete comparison", true);
     Ok(())
 }
 
@@ -2277,8 +2579,41 @@ pub(super) fn read_checked(
 impl Catalogue {
     fn use_inputs(&self) -> Result<Vec<ProtocolUseInput<'_>>, Error> {
         let mut result = reserve(self.uses.len())?;
-        result.extend(self.uses.iter().map(OwnedUse::input));
+        for value in &self.uses {
+            result.push(value.input(self)?);
+        }
         Ok(result)
+    }
+
+    fn checked_use_inputs(
+        &self,
+        observer: &AuthorityObservationV1,
+        allowance: Allowance,
+    ) -> Result<(Vec<ProtocolUseInput<'_>>, usize), Error> {
+        operation(observer, 8)?; // checked layout arithmetic, before the first query
+        let view_bytes = self
+            .uses
+            .len()
+            .checked_mul(size_of::<ProtocolUseInput<'_>>())
+            .ok_or_else(arithmetic)?;
+        let view_overlap = add(self.retained_scratch_bytes, view_bytes)?;
+        #[cfg(test)]
+        if let Some(h) = observer.neutral_handle() {
+            h.scratch(
+                4,
+                allowance.scratch_bytes as u64,
+                view_overlap as u64,
+                view_overlap <= allowance.scratch_bytes,
+            );
+        }
+        if view_overlap > allowance.scratch_bytes {
+            return Err(Error::ScratchAllowance);
+        }
+        // Each Potential view: variant/owner reads, two checked offset reads,
+        // checked range, owner conversion, borrowed descriptor write, loop and
+        // prepaid disposal. This precedes use_inputs; evaluator work is later.
+        operation(observer, mul(24, self.uses.len())?)?;
+        Ok((self.use_inputs()?, view_bytes))
     }
 
     fn input<'a>(&'a self, use_inputs: &'a [ProtocolUseInput<'a>]) -> ReservationInput<'a> {
@@ -2327,26 +2662,7 @@ impl Catalogue {
             EntryDerivationModeV1::Baseline => reservation_interval::DerivationProfile::Baseline,
             EntryDerivationModeV1::EntryV1 => reservation_interval::DerivationProfile::EntryV1,
         };
-        let view_bytes = self
-            .uses
-            .len()
-            .checked_mul(size_of::<ProtocolUseInput<'_>>())
-            .ok_or_else(arithmetic)?;
-        let view_overlap = add(self.retained_scratch_bytes, view_bytes)?;
-        #[cfg(test)]
-        if let Some(h) = observer.neutral_handle() {
-            h.scratch(
-                4,
-                allowance.scratch_bytes as u64,
-                view_overlap as u64,
-                view_overlap <= allowance.scratch_bytes,
-            );
-        }
-        if view_overlap > allowance.scratch_bytes {
-            return Err(Error::ScratchAllowance);
-        }
-        operation(observer, add(self.uses.len(), 1)?)?;
-        let use_inputs = self.use_inputs()?;
+        let (use_inputs, view_bytes) = self.checked_use_inputs(observer, allowance)?;
         operation(observer, 22)?; // C2/N1 tuple and all three B12 kind scalars
         let input = self.input(&use_inputs);
         // The compact evaluator publishes its retained index scratch and work
@@ -2383,8 +2699,14 @@ impl Catalogue {
                 .map_err(evaluator_error)?,
         )
         .map_err(|_| Error::Arithmetic)?;
+        #[cfg(test)]
+        observer.operation_boundary("c4 compact evaluator", false);
         operation(observer, evaluator_work)?;
-        reservation_interval::evaluate_selected(&input, profile).map_err(evaluator_error)
+        let result =
+            reservation_interval::evaluate_selected(&input, profile).map_err(evaluator_error)?;
+        #[cfg(test)]
+        observer.operation_boundary("c4 compact evaluator", true);
+        Ok(result)
     }
 
     /// Diagnostic only: call after the protected interval. Its JSON allocation
@@ -2444,14 +2766,16 @@ impl Catalogue {
         } else {
             if self.uses.len() < 2
                 || self.uses[0].key() == self.uses[1].key()
-                || self.uses[0].input() != self.uses[1].input()
+                || self.uses[0].input(self) != self.uses[1].input(self)
             {
                 return false;
             }
             // Equal payloads allow a zero-allocation duplicate/omit mutation.
             let duplicate = self.uses[0].key();
             match &mut self.uses[1] {
-                OwnedUse::Open { key } | OwnedUse::Closed { key, .. } => *key = duplicate,
+                OwnedUse::Open { key }
+                | OwnedUse::Closed { key, .. }
+                | OwnedUse::Potential { key, .. } => *key = duplicate,
             }
         }
         true

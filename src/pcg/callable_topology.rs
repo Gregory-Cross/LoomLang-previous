@@ -580,6 +580,42 @@ impl CallableTopology {
         true
     }
 
+    /// C4 terminal-bijection corruption: cardinality and row field widths stay.
+    #[cfg(test)]
+    pub(crate) fn c4_alias_second_row_for_test(&mut self, construction: bool) -> bool {
+        if construction {
+            let Some(first) = self.constructions.values().next().cloned() else {
+                return false;
+            };
+            let Some(second) = self.constructions.values_mut().nth(1) else {
+                return false;
+            };
+            *second = first;
+        } else {
+            let Some(first) = self.call_sites.values().next().cloned() else {
+                return false;
+            };
+            let Some(second) = self.call_sites.values_mut().nth(1) else {
+                return false;
+            };
+            *second = first;
+        }
+        true
+    }
+
+    /// C4 iteration population corruption: duplicate one site and omit another.
+    #[cfg(test)]
+    pub(crate) fn c4_alias_second_iteration_for_test(&mut self) -> bool {
+        let Some(first) = self.iterations.values().next().cloned() else {
+            return false;
+        };
+        let Some(second) = self.iterations.values_mut().nth(1) else {
+            return false;
+        };
+        *second = first;
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn duplicate_first_call_site_for_test(&mut self) -> bool {
         let Some(call) = self.call_sites.values().next().cloned() else {

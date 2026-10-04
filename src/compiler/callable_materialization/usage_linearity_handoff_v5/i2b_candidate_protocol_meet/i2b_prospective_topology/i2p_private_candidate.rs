@@ -57,6 +57,9 @@ use source_transport_encoding_integration::*;
 #[path = "i2p_capped_arithmetic.rs"]
 mod capped_arithmetic;
 
+#[cfg(test)]
+include!("i2p_c4_actual_peak_ledger.rs");
+
 stable_identity_type!(
     StableExactCallableTopologyV5SourceWitnessIdentityV1,
     b"LOOM\0EXACT_CALLABLE_TOPOLOGY_V5_SOURCE_WITNESS\0V1"
@@ -6754,6 +6757,54 @@ impl PrivateI2paConstructionSessionV1 {
                     } else {
                         authority_observer
                     };
+                    #[cfg(test)]
+                    let authority_observer =
+                        if let dimension_acquisition::complete::Mutation::C4ComparisonLimit {
+                            expected,
+                            limit,
+                        } = options.mutation
+                        {
+                            assert!(neutral.is_none() && diagnostic.is_none());
+                            let counters = Rc::clone(&shared_meter);
+                            let trace = Rc::clone(&options.trace);
+                            let attempts = Rc::clone(&options.trace);
+                            let previous_limit = shared_meter.borrow().limits.reconstruction_work;
+                            authority_observer
+                                .with_operation_boundary(move |name, after| {
+                                    if name != "c4 complete comparison" {
+                                        return;
+                                    }
+                                    let mut m = counters.borrow_mut();
+                                    let mut t = trace.borrow_mut();
+                                    let slot = usize::from(after);
+                                    assert!(t.comparison[slot].is_none());
+                                    t.comparison[slot] = Some(m.snapshot());
+                                    if after {
+                                        let before = t.comparison[0].unwrap();
+                                        assert_eq!(
+                                            m.counters.reconstruction_work
+                                                - before.reconstruction_work,
+                                            expected
+                                        );
+                                        m.limits.reconstruction_work = previous_limit;
+                                    } else {
+                                        // Bound a real native resource window after its spent prefix.
+                                        m.limits.reconstruction_work = m
+                                            .counters
+                                            .reconstruction_work
+                                            .checked_add(limit)
+                                            .unwrap();
+                                    }
+                                })
+                                .with_charge_attempt(move |_, _, failed| {
+                                    if failed {
+                                        attempts.borrow_mut().comparison_after_failure_attempts +=
+                                            1;
+                                    }
+                                })
+                        } else {
+                            authority_observer
+                        };
                     macro_rules! frozen_try {
                         ($expression:expr) => {
                             match $expression {

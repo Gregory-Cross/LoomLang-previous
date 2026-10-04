@@ -57,6 +57,19 @@ pub(super) struct WalkScalars {
     current_closures: usize,
 }
 
+impl WalkScalars {
+    pub(super) fn source_operands(&self) -> [usize; 6] {
+        [
+            self.occurrences,
+            self.path_elements,
+            self.maximum_depth,
+            self.direct_calls,
+            self.iterations,
+            self.current_closures,
+        ]
+    }
+}
+
 #[path = "i2p_c4_census_check.rs"]
 mod independent;
 
@@ -222,9 +235,8 @@ fn structural_census(
         scalars: WalkScalars::default(),
     };
     let mut candidates = zeros(d)?;
-    if !structural {
-        return Ok(out);
-    }
+    // Slice 2 measures the six source scalars even when d=0. The complete
+    // all-arena kind census excludes every per-definition array-write branch.
     let limits = crate::compiler::callable_materialization::TopologyLimits::default();
     let mut pending = transport::Pending::default();
     let mut occurrences = 0usize;

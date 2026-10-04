@@ -189,6 +189,8 @@ struct ObservationStateV1 {
     #[cfg(test)]
     operation_boundary: Option<Box<dyn FnMut(&'static str, bool)>>,
     #[cfg(test)]
+    charge_attempt: Option<Box<dyn FnMut(AuthorityWorkV1, usize, bool)>>,
+    #[cfg(test)]
     diagnostic: Option<Box<dyn FnMut(AuthorityDiagnosticEventV1)>>,
     #[cfg(test)]
     denied_authorization: Option<
@@ -314,6 +316,8 @@ impl AuthorityObservationV1 {
                 #[cfg(test)]
                 operation_boundary: None,
                 #[cfg(test)]
+                charge_attempt: None,
+                #[cfg(test)]
                 diagnostic: None,
                 #[cfg(test)]
                 denied_authorization: None,
@@ -359,6 +363,20 @@ impl AuthorityObservationV1 {
             .expect("enabled test observer")
             .borrow_mut()
             .operation_boundary = Some(Box::new(callback));
+        self
+    }
+
+    /// Test-only attempt observer, including sticky-failure suppressed attempts.
+    #[cfg(test)]
+    pub(super) fn with_charge_attempt(
+        self,
+        callback: impl FnMut(AuthorityWorkV1, usize, bool) + 'static,
+    ) -> Self {
+        self.0
+            .as_ref()
+            .expect("enabled test observer")
+            .borrow_mut()
+            .charge_attempt = Some(Box::new(callback));
         self
     }
 
@@ -503,6 +521,13 @@ impl AuthorityObservationV1 {
             return Ok(());
         };
         let mut state = state.borrow_mut();
+        #[cfg(test)]
+        {
+            let already_failed = state.failure.is_some();
+            if let Some(callback) = state.charge_attempt.as_mut() {
+                callback(work, amount, already_failed);
+            }
+        }
         if state.failure.is_some() {
             #[cfg(test)]
             if let Some(handle) = &self.1 {

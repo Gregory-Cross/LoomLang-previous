@@ -900,7 +900,7 @@ fn raw_double_curry(second: Option<bool>) -> (MonoCatModule, DefId, DefId) {
     (module, owner, helper)
 }
 
-fn raw_reference_fixture(twin: u8) -> (MonoCatModule, DefId, DefId, Option<DefId>) {
+pub(super) fn raw_reference_fixture(twin: u8) -> (MonoCatModule, DefId, DefId, Option<DefId>) {
     let (mut module, initializer, helper) = raw_current_fixture();
     module.definitions[initializer].kind = DefinitionKind::GlobalInitializer;
     module.definitions[initializer].user_parameter_count = 0;

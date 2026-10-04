@@ -529,3 +529,12 @@ fn fms1_raw_known_only_twin_has_exact_transported_origin() {
 fn fms1_raw_transported_known_and_open_same_callee_records_open() {
     on_stack(|| run_raw(true));
 }
+
+/// C4 reuses the existing raw builder; this does not admit textual computed heads.
+pub(in crate::compiler::callable_materialization::usage_linearity_handoff_v5) fn c4_raw_fixture(
+    mixed: bool,
+) -> (MonoCatModule, DefId, DefId) {
+    let typed = acquire(SEED_TEXT, "c4-raw-transport").unwrap();
+    let raw = raw_fixture(&typed, mixed);
+    (raw.module, raw.owner, raw.residual.helper)
+}

@@ -30,7 +30,7 @@ mod transport_lookup_tests;
 
 #[cfg(test)]
 #[path = "i2b_candidate_origin_fms1_tests.rs"]
-mod fms1_tests;
+pub(super) mod fms1_tests;
 
 #[cfg(test)]
 #[path = "i2b_candidate_origin_ir_probe.rs"]
