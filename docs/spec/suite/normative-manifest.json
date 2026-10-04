@@ -5,28 +5,28 @@
   "corpus": [
     {
       "path": "README.md",
-      "sha256": "366c1f56e5e777cca1fd8c7042c45273e4b1d08b0bf8d3c098e38cc8f4694ff7",
-      "bytes": 40690
+      "sha256": "7ea11077e55658369072198b57bfde7ab37fb521e7538c2bf30459bb1bf5c30e",
+      "bytes": 44706
     },
     {
       "path": "language/01-values-bindings-and-functions.md",
-      "sha256": "2a25eeaf2d6ed6f781462642b29c1c3715d8f38d2494618d9cb9b9a39ee613f4",
-      "bytes": 9099
+      "sha256": "347b479b7dfb8776e2c01489b07b949dad9819c39f7b7f027241f5df93bb9cb2",
+      "bytes": 9957
     },
     {
       "path": "language/07-operations-definedness-and-failure.md",
-      "sha256": "76a5c282583dd18ff46a85fe508bbe0d6d7462a941deb3a23e9822bad1d26a62",
-      "bytes": 20263
+      "sha256": "d72f3cb6902cec66a757e8aa78b7542c8922fd0789e0fcc3169ff4ec404c847e",
+      "bytes": 20357
     },
     {
       "path": "compiler/01-binding-and-semantic-identities.md",
-      "sha256": "3a8f0f9b5c92b7484ba305d2d1c678dcb2fa93248cdc4ae91c6edb150d62dd9d",
-      "bytes": 5854
+      "sha256": "fceffe2a426ef49cf18a1b56bff355e05fdc634198b7a0d2104a369801717fa1",
+      "bytes": 5936
     },
     {
       "path": "compiler/07-establishing-operation-authority.md",
-      "sha256": "309118a9d306a62c5af6f9e2a05b36e3bab39a4f58683d1a852d3c1cf5588c86",
-      "bytes": 17275
+      "sha256": "e8801cad53e1eb85f74e0ce213e53d266a00ca16255a4426d3d207a98a4681d5",
+      "bytes": 17377
     },
     {
       "path": "profiles.json",
@@ -40,93 +40,93 @@
     },
     {
       "path": "language/02-expressions-and-evaluation.md",
-      "sha256": "cc1a3a240470bf5b5bbc373042bd265ea6fefffdb39250bd36ff9f41c9038e6c",
-      "bytes": 12705
+      "sha256": "ee47ece13a462d5af79ea306998ab10f5a103d8aec5eb626cef3722d0a123b71",
+      "bytes": 12800
     },
     {
       "path": "compiler/02-preserving-evaluation.md",
-      "sha256": "c91232b3742c56dccc9bb732b3dedec3e41e2aeb5f31ab6c0dc04e7b648387f6",
-      "bytes": 23006
+      "sha256": "2628074d20e1413109419d7e7ef2d47e1293c574cb55ecbc875f0abda7fdb614",
+      "bytes": 23114
     },
     {
       "path": "language/03-functions-scope-and-callables.md",
-      "sha256": "243ef0acadd9f288ed6ed6617ea97237d37254f4e989b76b34c1b8460336d1f2",
-      "bytes": 23946
+      "sha256": "552e9320e3974efc15f003930b2f80a9d56d27bfd8afde6fcb8b535b700dabee",
+      "bytes": 24038
     },
     {
       "path": "compiler/03-establishing-callable-authority.md",
-      "sha256": "f7c1fdafbf77579555e49bf1e5f5d34b870cd5b656b39365b6efcd1f4c2106f4",
-      "bytes": 25029
+      "sha256": "d06f28a9232204048d4a961e6ff410a1e84cd98f7dd78a6d9ae2e0bac1e034f4",
+      "bytes": 25138
     },
     {
       "path": "language/05-effects-failure-and-continuations.md",
-      "sha256": "a8ce619395a028fc58a5d917d692937d53180a9a7873ebde38b5deca64ab6cde",
-      "bytes": 19574
+      "sha256": "3d6ece5d406b2697ea56bdad8d4cf0939d8b98793e685f0009a950f8ca2c8459",
+      "bytes": 19685
     },
     {
       "path": "compiler/05-preserving-effects-and-continuations.md",
-      "sha256": "de1692708e2a4ccca76f3c34ad51e7a0386aab411dea8afc855aa11647f545f6",
-      "bytes": 12588
+      "sha256": "30f2545b19ca7378877882228261917420d31df445a7d4f7c3de43cd9564d5be",
+      "bytes": 12669
     },
     {
       "path": "language/06-modules-and-interfaces.md",
-      "sha256": "dfa68159f3404bbb7c4f0d7a25f8760c176820c96bb8ca8066c3bf075e242433",
-      "bytes": 14985
+      "sha256": "48bcfe3c6c9e3557468ad6c63cfbaad175e34b8d7de90142a0b4aa98ca39f137",
+      "bytes": 15071
     },
     {
       "path": "compiler/06-validating-module-interfaces.md",
-      "sha256": "befc71bf8629743caa2cacf33b98f80474409df305c24e792c04eb25ba6caec4",
-      "bytes": 10160
+      "sha256": "da0ec3b82fc2685218c30ca87496a6dabc60d779f70023a272fb27c38705b8d8",
+      "bytes": 10270
     },
     {
       "path": "language/04-avs-constructors-and-matching.md",
-      "sha256": "8c23ce9ab5b70f5fab426ab6206c693d3643a8c74ea0a32c5874338934a6025c",
-      "bytes": 7996
+      "sha256": "bd76dcf7179857ef43501dcb9691ce2bb0284cdd77ed062ebc87a8082bcc6579",
+      "bytes": 8098
     },
     {
       "path": "compiler/04-preserving-constructors-and-matching.md",
-      "sha256": "e5eee4f1138c419f39d5256e72df2132f2ec2e6a70aacc2b4bd1e9dbf24bad8b",
-      "bytes": 7040
+      "sha256": "998dc5282f3bf9e6df77bd0e897aa4dca837e60300ecf1dc37c694624ad141ef",
+      "bytes": 7138
     },
     {
       "path": "language/08-theories-models-and-interpretations.md",
-      "sha256": "a4d08fb47cbd460a98577187f7132663842a7a346328c271ce445d818be77ac2",
-      "bytes": 13634
+      "sha256": "d4bcc6cd115caedb21b5c3f9377d3debdbc298dfea52d31be6bf4a88e0868ad7",
+      "bytes": 13717
     },
     {
       "path": "compiler/08-establishing-model-authority.md",
-      "sha256": "e68330a80eea5f1fac48dd31320c8c97b7f489bb4209f0b192c527b39ec5c060",
-      "bytes": 16097
+      "sha256": "963c3457a2483f9a98cebdfbfd41b89603c5b1ca17db3fbf8756ff2bfa0b9090",
+      "bytes": 16191
     },
     {
       "path": "language/09-generics-and-staged-requirements.md",
-      "sha256": "30ad2b8028750b71172d7c085deb1350687306749b8ae24aca603d20a10a3614",
-      "bytes": 11786
+      "sha256": "60261249ad380fddbfd741c06cf91f163fcbae82b0040a9e74b5f169abc1fb17",
+      "bytes": 11897
     },
     {
       "path": "compiler/09-specialization-witnesses-and-erasure.md",
-      "sha256": "1ebf2dedde0a9cf1051649b22e14a9b734438d167fb2da131cca8377ca673422",
-      "bytes": 16681
+      "sha256": "0d38602d601891c7326f3b33db3bd2bd021c80c66114fbf2d0bd5fc7c8d04dd1",
+      "bytes": 16797
     },
     {
       "path": "language/10-structural-algorithms-and-library-contracts.md",
-      "sha256": "20dcedda5de338fd22feabfcc273d08867981cb475e28c047f5ee5c9ecdca70e",
-      "bytes": 29305
+      "sha256": "4d8c4f0980f94c7d95192c5ce53151aed9bc54ab6f2b57cac9940a6f8e633baf",
+      "bytes": 29418
     },
     {
       "path": "compiler/10-checked-transformation-and-consumption.md",
-      "sha256": "f18035ff7a63d701397a1c696b864937031485e58e9549331781540ab67657c7",
-      "bytes": 28281
+      "sha256": "0c1105bca3cbf714e17aade665975e89569317ad784ba4426a3b104b9848d8ee",
+      "bytes": 28398
     },
     {
       "path": "language/11-summaries-observations-and-reusable-answers.md",
-      "sha256": "30b704f703668b7d537e4248f4f9d0bbebb57e4d96f4a8609ff6b8e93e27cb53",
-      "bytes": 14702
+      "sha256": "0994d9a0978d5f263249c66b346f794cf9764a6f8f5f205671de9f6acfee84c2",
+      "bytes": 14816
     },
     {
       "path": "compiler/11-checking-summaries-and-incremental-answers.md",
-      "sha256": "31f70a0025b5545a0d5756a55b5aadd0cc7ac7010bab72af936cb57c495463f8",
-      "bytes": 18388
+      "sha256": "9370fc51076b565fbf42a71966dd6a378d8361a086c030249ca9efa679a0d485",
+      "bytes": 18481
     }
   ],
   "machine_metadata_authority": {
@@ -319,5 +319,5 @@
     }
   ],
   "module_index_authority": "Organizational prototype only; no applicability, adoption unit or complete authority closure inferred",
-  "assembly_revision": "suite-draft13-recovery-reorg-stage1-2026-10-03.1"
+  "assembly_revision": "suite-draft13-recovery-navigation-2026-10-04.1"
 }

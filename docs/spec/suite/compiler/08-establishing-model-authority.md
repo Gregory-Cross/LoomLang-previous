@@ -143,3 +143,5 @@ a soundness proof or a new admission method for the rules above.
 Model certification ends with a precise mathematical guarantee. [Operation realization](10-checked-transformation-and-consumption.md#COMP-OP-005) connects the exact selected operation to executable behavior, including every applicable termination, failure, effect, resource, usage, and call-domain obligation. The next [specialization chapter](09-specialization-witnesses-and-erasure.md) retains that connection when generic assumptions meet actual arguments and proof representation disappears.
 
 The governing sources are local algebra LA-01–LA-11, schema S-01–S-04, generic G-01/G-02/G-04, and target `TARGET-CHECK-001–003`, `TARGET-ALG-002–004`, and `TARGET-MG-003–005`. The [research companion](../../../research/recovery/recovery-to-target-design.md) keeps broader recognizers, construction grammars, query profiles, and working-overlay exchanges as explicit proposals rather than additional marked rules.
+
+Next: [Generics and staged requirements](../language/09-generics-and-staged-requirements.md)

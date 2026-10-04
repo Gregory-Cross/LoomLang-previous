@@ -142,3 +142,5 @@ Source `Result` is an ordinary coproduct, distinct from native recoverable statu
 <!-- /rule:LANG-OP-008 -->
 
 **Dependencies and provenance.** Domain/use and ordered evaluation remain owned by [Operations](07-operations-definedness-and-failure.md), including LANG-OP-005 and LANG-OP-006. The full-realization and domain-hoisting examples remain there. RuntimeFailure retains LANG-OP-008 as its definition owner. Sources: TARGET-SEM-008/009, TARGET-CHECK-008, TARGET-ENTITY-003, TARGET-EFFECT-002/007; algebra LA-08/09; charter_addendum CH-04; primitive §3.
+
+Next: [Preserving effects and continuation authority](../compiler/05-preserving-effects-and-continuations.md)

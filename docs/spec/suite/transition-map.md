@@ -195,3 +195,5 @@ open ADRs remain open. The full-rescan transformation example and accepted-root
 handoff teach required responsibilities without accepting source repairs or
 advancing the production stop. Canonical checked-translation probes are finite
 research mathematics, not tests that satisfy those implementation gates.
+
+Next: [Independent decision-sensitive review questions](review-questions.md)

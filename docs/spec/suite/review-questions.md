@@ -74,3 +74,5 @@ companion and exact source account before reading example expectations.
 
 These questions concern open records. An answer selects no option, and the
 owner's stated preferences are not adopted semantics.
+
+Next: [Review notes](review-notes.md)

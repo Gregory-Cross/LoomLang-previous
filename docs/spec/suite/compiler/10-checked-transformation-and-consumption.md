@@ -297,3 +297,5 @@ The [Draft13 research companion](../../../research/recovery/structural-dispatch-
 keeps these proposals with their W7-REAL destination and standalone experiment
 status. `TARGET-CORE-005` remains an explicit language target; the proposed
 Collins-style protocol is not claimed implemented or adopted.
+
+Next: [Summaries, observations and reusable answers](../language/11-summaries-observations-and-reusable-answers.md)

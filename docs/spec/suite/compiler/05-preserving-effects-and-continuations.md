@@ -81,3 +81,5 @@ UsageLinearityAudit separately establishes semantic usage permission. Effects or
 **Dependencies and provenance.** The semantic predecessor is established in [Operations](09-specialization-witnesses-and-erasure.md#COMP-OP-007); [callable authority](03-establishing-callable-authority.md) remains distinct from operational and usage fulfillment. Target signing follows both audits. Sources: TARGET-PIPE-007 through TARGET-PIPE-010.
 
 **Editorial history.** CORE6 relocated COMP-OP-008 here unchanged from Operations; the stable rule and its sole ownership remain unchanged.
+
+Next: [Modules and usable interfaces](../language/06-modules-and-interfaces.md)

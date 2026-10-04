@@ -70,3 +70,5 @@ First, [Preserving an expression through compilation](02-preserving-evaluation.m
 `TARGET-PIPE-003`, `TARGET-PIPE-004`, `TARGET-PIPE-006`.
 
 </details>
+
+Next: [Expressions and evaluation](../language/02-expressions-and-evaluation.md)

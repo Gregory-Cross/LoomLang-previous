@@ -261,3 +261,5 @@ Concrete producer/validator allocation is discussed in the [selected-F05 compile
 `TARGET-SEM-006`, `TARGET-PIPE-004`, `TARGET-PIPE-005`; `algebra` LA-10; `kernel_addendum` K-08.
 
 </details>
+
+Next: [Establishing operation authority](../compiler/07-establishing-operation-authority.md)

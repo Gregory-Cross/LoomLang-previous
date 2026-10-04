@@ -141,3 +141,5 @@ The last row deliberately describes a different program using different operatio
 Strict ordered evaluation is a baseline obligation across adopted profiles. The retained profile map assigns parser/source obligations to the admitted Foundation subset and full Public Language scope, and compiler preservation/primitive obligations to their named Core Compiler scope. Merely mentioning ValueSpace expressions does not require every entity or schema variant in every profile.
 
 These rules describe common semantic obligations on the road toward Public Language/W2. They do not declare a W2 preview, choose the Foundation release subset, admit generics or dynamic dictionaries, or claim current source-to-native completion. The [baseline](../implementation-baseline.md) remains the implementation account. The next [compiler chapter](../compiler/02-preserving-evaluation.md) distinguishes a valid computation, sufficient compiler authority and an authorized successor.
+
+Next: [Preserving an expression through compilation](../compiler/02-preserving-evaluation.md)

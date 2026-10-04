@@ -198,3 +198,5 @@ A malformed source body, a missing binding, an unestablished operational claim a
 A compiler may reject an unsupported executable request at its owning boundary or refuse an unestablished transformation. That does not waive any positive support required by the applicable profile. `TARGET-SEM-008` applies across adopted profiles; the retained profile map assigns frontend, primitive, audit and transformation obligations to their exact source scopes. An O0 route need not perform heuristic search, but it retains the required audits and downstream gates.
 
 The language and compiler descriptions therefore answer complementary questions: what behavior the expression means, and what has been established before an implementation may rely on a particular artifact. Neither a chapter nor a successful documentary check establishes a Public Language/W2 release claim.
+
+Next: [Functions, lexical scope, and callable interfaces](../language/03-functions-scope-and-callables.md)

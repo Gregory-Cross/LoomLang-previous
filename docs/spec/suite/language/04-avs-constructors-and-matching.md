@@ -90,3 +90,5 @@ Failure before the consuming commit leaves the parent live. After commit, the pa
 The active alternative is computational information when it determines which continuation runs. Erasing a static proof does not license losing that distinction. The compiler may realize it through its admitted representation contract; these closed examples do not resolve the separate open question of what information an opaque module interface must expose.
 
 Sources: `TARGET-AVS-001`–`006`, `TARGET-AVS-009`, `TARGET-SEM-008/009`; `kernel_base` SEM-PRODUCT-001, SEM-COPRODUCT-001 and SEM-EVALUATION-ORDER-001. Generic and recursive declarations have additional contracts; these examples do not exercise them or expand a selected release profile.
+
+Next: [Preserving constructors and matching](../compiler/04-preserving-constructors-and-matching.md)

@@ -175,3 +175,5 @@ The lesson explains why a valid declaration, a correct binding, a shape-compatib
 The unchanged [implementation baseline](../implementation-baseline.md) records its source-bound observations and review state, including the production stop at `UsageLinearityAuditUnavailable`. Its private V5 work is not a route around that stop. No callable, effect or usage implementation was built or exercised for this chapter.
 
 Continue to [Establishing operation authority](07-establishing-operation-authority.md) for the separate certification, realization and actual-domain obligations. The open application-order and follow-on interface questions remain in the [transition account](../transition-map.md), not hidden inside the callable table.
+
+Next: [Algebraic Value Spaces, constructors, and matching](../language/04-avs-constructors-and-matching.md)

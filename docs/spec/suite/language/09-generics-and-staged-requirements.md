@@ -87,3 +87,5 @@ The [compiler companion](../compiler/09-specialization-witnesses-and-erasure.md)
 ## Sources and continuation
 
 Retained authority: target `TARGET-GEN-001–007`, `TARGET-ALG-003–004`; generic G-01–G-04; local algebra LA-08–LA-10; Sorts `SORT-PIPE-002–004`. Proposed sequence contracts develop recovery priority P4 and both supplied CORE9 reviews, with views and boundary composition continuing into P7/P6.
+
+Next: [Specialization, scoped witnesses, and erasure](../compiler/09-specialization-witnesses-and-erasure.md)

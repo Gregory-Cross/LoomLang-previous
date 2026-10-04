@@ -366,3 +366,5 @@ places this structural-dispatch example with complete residual case trees,
 boundary certificates and refinable numeric consumers. Those are selectable
 experiments, not new syntax, a universal relation IR or a current compiler
 capability.
+
+Next: [Checked transformation and result consumption](../compiler/10-checked-transformation-and-consumption.md)

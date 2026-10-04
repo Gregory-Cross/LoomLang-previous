@@ -240,3 +240,5 @@ At such a boundary, source references should name the rule its output permits co
 `TARGET-SEM-010`, `TARGET-CHECK-002`, `TARGET-CHECK-008`, `TARGET-PIPE-018`; `storage_addendum` ST-01–ST-03.
 
 </details>
+
+Next: [Theories, models, and interpretations](../language/08-theories-models-and-interpretations.md)

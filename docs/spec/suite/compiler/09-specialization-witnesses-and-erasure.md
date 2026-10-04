@@ -136,3 +136,5 @@ connects these target answers with bounded recursion-family and importer leads.
 After specialization and erasure, callable, effect, usage, target, representation, and backend consumers still require their own authority. The [checked-transformation continuation](10-checked-transformation-and-consumption.md) follows how a candidate's established relationship reaches the actual downstream consumer. The [research companion](../../../research/recovery/recovery-to-target-design.md) develops reusable witnesses and staged dispatchers as bounded proposals.
 
 Retained sources are generic G-01–G-04, local algebra LA-08–LA-10, target `TARGET-GEN-003–007`, `TARGET-PIPE-004–006`, and Sorts `SORT-PIPE-002–004`. Sequence recognition, property transport, and observation-preserving check elimination develop the supplied CORE9 reviews; they are not reports of compiler execution.
+
+Next: [Structural algorithms and library contracts](../language/10-structural-algorithms-and-library-contracts.md)

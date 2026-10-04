@@ -685,3 +685,5 @@ REV4 contained nine informative clusters and 31 unexecuted cases, including its 
 The export checker verifies exact components and identities, rule boundaries and references, typed dependency closure, migration inventory, profile-row bindings, proposed-vector boundaries and internal links. Repository mode additionally checks source/route hashes and TARGET digests. The separate Foundation verifier checks its unchanged installed route. Neither replaces source-conformance testing or independent owner adoption.
 
 This remains a repository-relative reading export, with external parent-repository links and producer-side receipts clearly identified. No Cargo build, compiler test or source execution is performed by this editorial task.
+
+Next: [Suggested reading order](README.md)

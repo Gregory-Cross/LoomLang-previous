@@ -302,3 +302,5 @@ mathematical example is not a current source audit, a new budget policy, or a
 waiver of injected-guard, matrix or reconstruction checks. A useful certificate
 answers a selected question under an exact construction, not every question
 about the mathematical set union.
+
+Next: [Implementation baseline — a bounded source account](../implementation-baseline.md)

@@ -2,6 +2,58 @@
 
 Editorial draft; adoption remains pending. The manifests identify the exact source and review assemblies without imposing a shared revision banner on every component.
 
+## Suggested reading order
+
+Read a language lesson, then its compiler companion to see what an implementation
+must establish or preserve. The numbers below are reading steps across both
+volumes; the filenames retain their separate chapter numbering.
+
+This suite is an editorial draft with adoption pending. Examples explain retained
+contracts or explicitly proposed interfaces; they are not reports of newly run
+compiler tests. The implementation baseline records a historical source snapshot,
+and the transition account is descriptive planning.
+
+Start with this guide and use the detailed charter as a reference. Early chapters
+preview some operation and model concepts; the later pairs develop them fully.
+
+1. [Charter and reading guide (this page)](README.md) — Use this page for the draft status and route; consult the detailed charter when a term or authority distinction needs it.
+2. [Values, bindings, and functions](language/01-values-bindings-and-functions.md) — Begin with values, ValueSpaces, morphisms, Sorts and binding; this supplies the vocabulary for both volumes.
+3. [Binding and semantic identities](compiler/01-binding-and-semantic-identities.md) — Follow those values and declarations into source preservation and exact binding before examining execution.
+4. [Expressions and evaluation](language/02-expressions-and-evaluation.md) — Turn the foundation into computations with value dependencies, strict evaluation and selected control flow.
+5. [Preserving an expression through compilation](compiler/02-preserving-evaluation.md) — Follow the same arithmetic example through compilation, separating valid candidates from preserved observations.
+6. [Functions, lexical scope, and callable interfaces](language/03-functions-scope-and-callables.md) — Distinguish declarations, captures, closure construction, invocation and the continuation after a call.
+7. [Establishing callable authority](compiler/03-establishing-callable-authority.md) — Ask which boundary establishes each callable claim and which actual-use obligations remain.
+8. [Algebraic Value Spaces, constructors, and matching](language/04-avs-constructors-and-matching.md) — Use structured values and alternatives to explain constructors, active arms and field permissions.
+9. [Preserving constructors and matching](compiler/04-preserving-constructors-and-matching.md) — Preserve constructor identity, selected arms and complete obligation transfer through representation.
+10. [Effects, failure, and continuations](language/05-effects-failure-and-continuations.md) — Expand call outcomes into observable prefixes, surviving facts, ownership states and joins.
+11. [Preserving effects and continuation authority](compiler/05-preserving-effects-and-continuations.md) — Separate ordered effect authority, usage fulfillment and completed cleanup at the compiler boundary.
+12. [Modules and usable interfaces](language/06-modules-and-interfaces.md) — Move callable and continuation requirements across a fixed public/private module boundary.
+13. [Validating module interfaces](compiler/06-validating-module-interfaces.md) — Follow projected contracts through import, exact use and consumer-specific reuse without choosing an unresolved mechanism.
+14. [Operations, definedness, evidence, and failure](language/07-operations-definedness-and-failure.md) — Fully develop partial operations, exact domains and strict partial-term reasoning after the earlier concrete previews.
+15. [Establishing operation authority](compiler/07-establishing-operation-authority.md) — Distinguish mathematical certification, executable realization and permission for the actual operation use.
+16. [Theories, models, and interpretations](language/08-theories-models-and-interpretations.md) — Generalize the concrete operation into presentations, complete interpretations and selected model alternatives.
+17. [Establishing model authority](compiler/08-establishing-model-authority.md) — Establish model formation and independently reconstructed obligations under the selected evidence policy.
+18. [Generics and staged requirements](language/09-generics-and-staged-requirements.md) — Separate meaning fixed at instantiation from invocation data and facts established for a particular use.
+19. [Specialization, scoped witnesses, and erasure](compiler/09-specialization-witnesses-and-erasure.md) — Carry exact-use bindings and scoped assumptions through specialization, residual checking and erasure.
+20. [Structural algorithms and library contracts](language/10-structural-algorithms-and-library-contracts.md) — Apply established laws and transported properties to algorithms, views and structured constructions.
+21. [Checked transformation and result consumption](compiler/10-checked-transformation-and-consumption.md) — Follow realization and correspondence to the accepted successor and the downstream consumer that actually uses it.
+22. [Summaries, observations and reusable answers](language/11-summaries-observations-and-reusable-answers.md) — Develop compositional summaries, lost distinctions and the answer a particular consumer needs.
+23. [Checking summaries and incremental answers](compiler/11-checking-summaries-and-incremental-answers.md) — Check summary composition, answer reconstruction and maintenance for the exact successor query.
+24. [Implementation baseline — a bounded source account](implementation-baseline.md) — Compare the understood target contracts with the retained 9 September source account and its separately recorded evidence dimensions.
+25. [Transition account — current compiler to the target books](transition-map.md) — Bring the target and historical account together, keeping planning, open decisions and implementation authority distinct.
+26. [Independent decision-sensitive review questions](review-questions.md) — Optional: test your understanding by deriving answers from the governing closure before consulting expected examples or prior reviews.
+27. [Review notes](review-notes.md) — Optional: trace revisions, provenance and the exact scope of past documentary reviews after working through the independent questions.
+
+Steps 26–27 are optional side tracks. The data files are reference companions,
+not additional reading steps: consult the profile and rule records for their
+declared interpretation fields, the examples after deriving your own answers,
+and the manifests, inventories and maps when tracing exact provenance.
+
+The historical baseline is preserved as recorded. Continue through its existing
+transition-account link, or use step 25 in this list.
+
+## Background and revision history
+
 The exact predecessor archive SHA-256
 `a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b`
 received bounded review acceptance: EI18 only for its delivered regression
@@ -44,22 +96,7 @@ historical subject already recorded, not an inventory of today's compiler.
 Documentary assembly checks do not revalidate current compiler source, transfer
 old execution evidence or change that baseline's identity.
 
-**Start learning here:** [Values, bindings, and functions](language/01-values-bindings-and-functions.md), [Expressions and evaluation](language/02-expressions-and-evaluation.md), then [Functions, lexical scope, and callable interfaces](language/03-functions-scope-and-callables.md). The compiler companions explain [preserving evaluation](compiler/02-preserving-evaluation.md) and [establishing callable authority](compiler/03-establishing-callable-authority.md). This charter is a reference for authority and interpretation, not a prerequisite first lesson.
-
 The suite is one versioned source corpus with two logical volumes: **The Loom Language and Semantic Model** and **The Loom Compiler and Execution Contract**. The language volume explains meaning and semantic requirements. The suite's retained conformance registry identifies required support; the compiler volume explains how admitted evidence establishes acceptance and what an implementation must preserve. Neither book independently owns a duplicate definition.
-
-The language sequence is foundations, expressions and evaluation, functions and callables, [Algebraic Value Spaces, constructors, and matching](language/04-avs-constructors-and-matching.md), [Effects, failure, and continuations](language/05-effects-failure-and-continuations.md), [Modules and usable interfaces](language/06-modules-and-interfaces.md), then [Operations, definedness, evidence, and failure](language/07-operations-definedness-and-failure.md). The compiler sequence pairs those lessons with [Binding and semantic identities](compiler/01-binding-and-semantic-identities.md), expression preservation, callable authority, [Preserving constructors and matching](compiler/04-preserving-constructors-and-matching.md), [Preserving effects and continuation authority](compiler/05-preserving-effects-and-continuations.md), [Validating module interfaces](compiler/06-validating-module-interfaces.md), and [Establishing operation authority](compiler/07-establishing-operation-authority.md). The [implementation baseline](implementation-baseline.md) and [transition account](transition-map.md) describe the code and the journey toward the target.
-
-## Continue from operations to reusable mathematics
-
-After the common-core chapters above, read these four pairs in order:
-
-| Language: meaning and useful methods | Compiler: what must be established |
-|---|---|
-| [Theories, models and interpretations](language/08-theories-models-and-interpretations.md) | [Establishing model authority](compiler/08-establishing-model-authority.md) |
-| [Generics and staged requirements](language/09-generics-and-staged-requirements.md) | [Specialization, scoped witnesses and erasure](compiler/09-specialization-witnesses-and-erasure.md) |
-| [Structural algorithms and library contracts](language/10-structural-algorithms-and-library-contracts.md) | [Checked transformation and result consumption](compiler/10-checked-transformation-and-consumption.md) |
-| [Summaries, observations and reusable answers](language/11-summaries-observations-and-reusable-answers.md) | [Checking summaries and incremental answers](compiler/11-checking-summaries-and-incremental-answers.md) |
 
 One selected Boolean operation leads into usable algorithm laws; one sequence
 carries properties through checks, views and incremental construction; one
@@ -306,3 +343,5 @@ The baseline is a frozen record: the move to this directory left its bytes, pin 
 The draft normative assembly pins the current target, profile map and relevant semantic/compiler companions through exact bindings. The broader review manifest records the documentary route, code, roadmap, historical reading material and the [MG/SSG/PSG proposal](../drafts/LOOM_MG_SSG_PSG_ARCHITECTURE_v0.1-draft.1.md) with their respective roles. That proposal is available to the transition discussion but is excluded from normative prerequisites.
 
 Source keys: `target` is the [coordinated target](../LOOM_LANGUAGE_COMPILER_TARGET_SPEC_v0.5.0-review.2.md); `algebra` is [local static algebra](../../compiler/LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md); `kernel_addendum` is the [kernel successor](../../compiler/semantic-kernel-v1.3-local-algebra-proposal.1.md); `kernel_base` is its [pinned base](../../compiler/semantic-specification-v1.md); `charter_addendum` is the [charter successor](../../compiler/semantic-charter-v1.3-local-algebra-proposal.1.md); `storage_addendum` is the [storage successor](../../compiler/mastergraph-storage-v1.3-local-algebra-proposal.1.md); `generic` is the [generic substitution handoff](../../compiler/GENERIC_VALUE_SPACE_SUBSTITUTION_SPEC.md); `primitive` is the [primitive/status contract](../../compiler/PRIMITIVE_SEMANTICS_AND_STATUS_SPEC.md). Exact source hashes are in the manifests.
+
+Next: [Values, bindings, and functions](language/01-values-bindings-and-functions.md)

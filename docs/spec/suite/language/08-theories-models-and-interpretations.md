@@ -64,7 +64,7 @@ Explicit structure and recognition are both useful ways to reach a consumer. A u
 Fix an explicitly selected BoolAndSemigroup and its exact associativity claim. Supplying a second independently complete, admissible witness for that same claim gives another justification. It does not create a second model. The selected finite policy permits multiple complete witnesses; an illustrative proof through a different theorem system would need its own admission and is not added here.
 
 This names mathematical model content. A [LoomLab representation/evidence
-instance](../../../../research/loomlab/01_representation_graph.md) can instead bind
+instance](../../../research/loomlab/01_representation_graph.md) can instead bind
 the particular witness and have a different research identity; an admission
 receipt can bind the checking attempt and policy. Neither replaces the model's
 semantic identity. These qualifications preserve the existing research replay
@@ -117,3 +117,5 @@ These are informative future constructions, not additions to F01–F05.
 ## Sources and continuation
 
 Retained authority: target `TARGET-ALG-001–006`, `TARGET-MG-001–007`; local algebra LA-01–LA-09; schema S-01–S-04; Sorts `SORT-MAP-001–003` and `SORT-KNOW-001–003`. Proposed examples develop recovery priorities P1/P2, ledger §§21.5, 22.1–22.2, 28.4–28.5, and the CORE9 reviews' distinction between evidence, models, and implementations.
+
+Next: [Establishing model authority](../compiler/08-establishing-model-authority.md)

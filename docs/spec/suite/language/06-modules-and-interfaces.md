@@ -102,3 +102,5 @@ A proof explaining why one of these paths is safe may erase without runtime repr
 | Replace I0 by I1 as an equivalence-preserving transformation | Not justified: returned 0 versus 1 is distinguishable under this observation contract |
 
 Weak specification does not make either fixed implementation nondeterministic. An ordinary caller may use the unchanged validated public contract; an optimizer that inspected or inlined I0 relies on body facts that public-contract equality does not preserve. This example does not establish actual reuse authority while the concrete mechanism remains unresolved. No automatic module swapping, binary compatibility or cache permission follows (TARGET-REUSE-003; TARGET-CHECK-008).
+
+Next: [Validating module interfaces](../compiler/06-validating-module-interfaces.md)

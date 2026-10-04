@@ -203,3 +203,5 @@ In abstract `make_callable()(argument_a(), argument_b())`, obtaining the callabl
 Partial application can have an early stage producing a callable and a later invocation. An ordered capture mapping does not prescribe execution order for arbitrary capture-producing expressions. Source-form or operation contracts can settle particular cases; named vector traversal order does not become a global application rule.
 
 The [transition account](../transition-map.md) and the [application-order research decision](../../../adr/004-application-evaluation-order.md) compare unselected alternatives for callee evaluation, arguments, captures and partial-application stages. The decision remains research-only here: unresolved is not deliberately unspecified and grants no arbitrary reordering permission. The [compiler companion](../compiler/03-establishing-callable-authority.md) also shows why moving construction into a body can change frequency, not merely order.
+
+Next: [Establishing callable authority](../compiler/03-establishing-callable-authority.md)

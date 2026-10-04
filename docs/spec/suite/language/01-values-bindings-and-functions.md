@@ -84,7 +84,21 @@ first occurrence r1       → X
 second occurrence r2      → X
 ```
 
-The two occurrences remain distinct occurrences. Their common reference is established by scope; another declaration spelled `x` need not denote `X`. This is an abstract binding picture, not additional source syntax.
+Read the picture this way:
+
+- **Two uses, one meaning.** `r1` and `r2` are two separate places where `x` is written. Binding
+  does not merge them. Each keeps its own occurrence identity, so later phases can still tell the
+  uses apart, for example when checking how often a value is used, or pointing an error at the
+  exact use.
+- **Scope decides, not spelling.** Both uses mean `X` because, at each use, lexical scope resolves
+  the name `x` to the declaration `d`. Matching spelling proves nothing. A parameter spelled `x`
+  in another function, or an inner declaration that shadows `d`, has its own bound identity
+  (say `Y`), and its uses mean `Y`, not `X`.
+- **Notation only.** The labels `d`, `X`, `r1` and `r2`, and the arrows, are notation for
+  explaining binding. They are not Loom syntax; no program writes them.
+
+Section 4 states this as rule LANG-FOUND-004: names resolve to stable bound identities, and later
+phases never look a declaration up again by its spelling.
 
 <!-- rule:LANG-FOUND-004 -->
 <a id="LANG-FOUND-004"></a>
@@ -127,3 +141,5 @@ Before that, continue to [Expressions and evaluation](02-expressions-and-evaluat
 `TARGET-FN-002`, `TARGET-FN-003`, `TARGET-FN-004`.
 
 </details>
+
+Next: [Binding and semantic identities](../compiler/01-binding-and-semantic-identities.md)

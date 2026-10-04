@@ -256,3 +256,5 @@ A shared producer can avoid repeated work, but cold recomputation may exhaust
 a budget that a warm cache meets. The subject remains unchanged; bounded-run
 outcomes need their own resource contract. These are proposed interface details,
 not current compiler support or a floating-point replacement for the target.
+
+Next: [Checking summaries and incremental answers](../compiler/11-checking-summaries-and-incremental-answers.md)
