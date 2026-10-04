@@ -98,11 +98,13 @@ old execution evidence or change that baseline's identity.
 
 The suite is one versioned source corpus with two logical volumes: **The Loom Language and Semantic Model** and **The Loom Compiler and Execution Contract**. The language volume explains meaning and semantic requirements. The suite's retained conformance registry identifies required support; the compiler volume explains how admitted evidence establishes acceptance and what an implementation must preserve. Neither book independently owns a duplicate definition.
 
-One selected Boolean operation leads into usable algorithm laws; one sequence
-carries properties through checks, views and incremental construction; one
-checked-arithmetic block shows what a summary preserves and forgets, including
-permission for its continuation. Thirteen existing rules now live with these
-explanations. Their stable identities and substantive bodies are retained.
+The chapter pairs on theories and models, generics, structural algorithms, and
+summaries give three worked explanations: a selected Boolean operation leading
+into usable algorithm laws; a sequence carrying properties through checks, views
+and incremental construction; and a checked-arithmetic block showing what a
+summary preserves and forgets, including permission for its continuation.
+Thirteen existing rules now accompany these explanations; their stable identities
+and substantive bodies are retained.
 CORE9-R1 additionally clarifies the completeness heading of LANG-OP-003 without
 changing its governing body; exact heading bytes are recorded in the manifest.
 The old Operations pair remains the owner of strict definedness and its local

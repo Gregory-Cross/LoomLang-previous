@@ -8,8 +8,8 @@
   "components": [
     {
       "path": "README.md",
-      "sha256": "7ea11077e55658369072198b57bfde7ab37fb521e7538c2bf30459bb1bf5c30e",
-      "bytes": 44706
+      "sha256": "c7b5f26a6732da355e9998515c83670cd400ed3b739d89eded10ef02462ba07b",
+      "bytes": 44830
     },
     {
       "path": "authority-dispositions.tsv",
@@ -78,8 +78,8 @@
     },
     {
       "path": "normative-manifest.json",
-      "sha256": "ad01fe541bd085dd4018d59a49169a4dde658764bbe8cbd711afd333ae78f2ef",
-      "bytes": 12196
+      "sha256": "8e5c3d6a0e298bf600758d699d372c23db4a495aa34d88e2986e626644316e26",
+      "bytes": 12209
     },
     {
       "path": "profiles.json",
@@ -188,9 +188,9 @@
     }
   ],
   "identities": {
-    "NormativeSpecificationIdentity": "ad01fe541bd085dd4018d59a49169a4dde658764bbe8cbd711afd333ae78f2ef",
+    "NormativeSpecificationIdentity": "8e5c3d6a0e298bf600758d699d372c23db4a495aa34d88e2986e626644316e26",
     "ImplementationBaselineIdentity": "eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966",
-    "TransitionAccountIdentity": "4496592c191916c80a27c9322b1e6631bdda995a2b3fbcd935387a530e95052b",
+    "TransitionAccountIdentity": "ed2f206147328a4704bf6884bc230c185aa6fb91b1e6b58dde7a52183a90662a",
     "ReviewPackageIdentity": "SHA256 of these manifest bytes; recorded externally to avoid self-reference"
   },
   "identity_payloads": {
@@ -339,7 +339,7 @@
           "sha256": "d92409ca61c4e61460298bf9104778a3d18cc15e44748d8f5bea908f3dfe6bea"
         }
       },
-      "normative_comparison": "ad01fe541bd085dd4018d59a49169a4dde658764bbe8cbd711afd333ae78f2ef",
+      "normative_comparison": "8e5c3d6a0e298bf600758d699d372c23db4a495aa34d88e2986e626644316e26",
       "baseline_comparison": "eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966"
     }
   },
@@ -990,7 +990,7 @@
   },
   "scope_note": "Repository-relative reading export; source-input records are fingerprints, not bundled source verification.",
   "prior_review_identity": "ceaf7f0369a29c11e610ed674805e4e0998263d4bb968f669738ac225da77ff0",
-  "assembly_revision": "suite-draft13-recovery-editorial-2026-10-04.1",
+  "assembly_revision": "suite-draft13-recovery-editorial-e14-proposed-2026-10-04.1",
   "prior_review_identity_status": "REVIEW_ACCEPTED_WORKING_DOCUMENTARY_PREDECESSOR_BOUND_TO_EXACT_ARCHIVE; predecessor bytes not bundled in portable suite",
   "prior_review_identity_note": "The prior identity is the suite manifest in exact archive SHA-256 a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b. Review accepted EI18 only as its bounded regression increment and Draft13 only as informative documentary integration. Acceptance does not transfer to this follow-through, adoption, compiler conformance or historical-baseline transfer.",
   "research_inputs_authority": "Recovery inputs and companions, including Draft13, are informative documentary bindings, not normative sources, implementation authorization or acceptance evidence. The live roadmap is scheduling context; the versioned roadmap retains its exact separate binding."

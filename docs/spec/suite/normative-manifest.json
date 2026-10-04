@@ -5,8 +5,8 @@
   "corpus": [
     {
       "path": "README.md",
-      "sha256": "7ea11077e55658369072198b57bfde7ab37fb521e7538c2bf30459bb1bf5c30e",
-      "bytes": 44706
+      "sha256": "c7b5f26a6732da355e9998515c83670cd400ed3b739d89eded10ef02462ba07b",
+      "bytes": 44830
     },
     {
       "path": "language/01-values-bindings-and-functions.md",
@@ -319,5 +319,5 @@
     }
   ],
   "module_index_authority": "Organizational prototype only; no applicability, adoption unit or complete authority closure inferred",
-  "assembly_revision": "suite-draft13-recovery-editorial-2026-10-04.1"
+  "assembly_revision": "suite-draft13-recovery-editorial-e14-proposed-2026-10-04.1"
 }
