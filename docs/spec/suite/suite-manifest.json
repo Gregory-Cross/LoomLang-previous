@@ -23,13 +23,13 @@
     },
     {
       "path": "compiler/01-binding-and-semantic-identities.md",
-      "sha256": "fceffe2a426ef49cf18a1b56bff355e05fdc634198b7a0d2104a369801717fa1",
-      "bytes": 5936
+      "sha256": "cbee79f087b623962c0375adf0a264f216d36371deda5cf52c837fa9c0970281",
+      "bytes": 6035
     },
     {
       "path": "compiler/03-establishing-callable-authority.md",
-      "sha256": "d06f28a9232204048d4a961e6ff410a1e84cd98f7dd78a6d9ae2e0bac1e034f4",
-      "bytes": 25138
+      "sha256": "e42d590221041a239052f28a32a3a1fd7398fab23bca5cb7ed04e1d8ad87e068",
+      "bytes": 25623
     },
     {
       "path": "compiler/07-establishing-operation-authority.md",
@@ -38,8 +38,8 @@
     },
     {
       "path": "compiler/02-preserving-evaluation.md",
-      "sha256": "2628074d20e1413109419d7e7ef2d47e1293c574cb55ecbc875f0abda7fdb614",
-      "bytes": 23114
+      "sha256": "ab9e12a8e84b524ce261fdc93a5ad02cb594f06bb17ae9cc6ed5b3c07c4f53b5",
+      "bytes": 23726
     },
     {
       "path": "conformance-vectors.json",
@@ -58,13 +58,13 @@
     },
     {
       "path": "language/02-expressions-and-evaluation.md",
-      "sha256": "ee47ece13a462d5af79ea306998ab10f5a103d8aec5eb626cef3722d0a123b71",
-      "bytes": 12800
+      "sha256": "abdcaaafcadd76dd8869908c449f4594512c41ec8fac07dff9ed6cbd7cdc58d2",
+      "bytes": 12909
     },
     {
       "path": "language/03-functions-scope-and-callables.md",
-      "sha256": "552e9320e3974efc15f003930b2f80a9d56d27bfd8afde6fcb8b535b700dabee",
-      "bytes": 24038
+      "sha256": "11e559de2b086b215e2ff954c101f9d5edd7555745e52913cccffcbea3422187",
+      "bytes": 24085
     },
     {
       "path": "language/07-operations-definedness-and-failure.md",
@@ -73,12 +73,12 @@
     },
     {
       "path": "language/01-values-bindings-and-functions.md",
-      "sha256": "347b479b7dfb8776e2c01489b07b949dad9819c39f7b7f027241f5df93bb9cb2",
-      "bytes": 9957
+      "sha256": "4fa803309d4b3c53605bf42ca8fa500deeb76a5eae00b303fa254d34dff5fcfc",
+      "bytes": 10093
     },
     {
       "path": "normative-manifest.json",
-      "sha256": "d892d3b58b79d4945c491cb0cfb9594277b06bd857efec08b888c2d25100a41f",
+      "sha256": "ad01fe541bd085dd4018d59a49169a4dde658764bbe8cbd711afd333ae78f2ef",
       "bytes": 12196
     },
     {
@@ -188,9 +188,9 @@
     }
   ],
   "identities": {
-    "NormativeSpecificationIdentity": "d892d3b58b79d4945c491cb0cfb9594277b06bd857efec08b888c2d25100a41f",
+    "NormativeSpecificationIdentity": "ad01fe541bd085dd4018d59a49169a4dde658764bbe8cbd711afd333ae78f2ef",
     "ImplementationBaselineIdentity": "eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966",
-    "TransitionAccountIdentity": "6abc6f5324c5320f939abc848bf72abe4a192ec04b580121924d7ca681406d48",
+    "TransitionAccountIdentity": "4496592c191916c80a27c9322b1e6631bdda995a2b3fbcd935387a530e95052b",
     "ReviewPackageIdentity": "SHA256 of these manifest bytes; recorded externally to avoid self-reference"
   },
   "identity_payloads": {
@@ -339,7 +339,7 @@
           "sha256": "d92409ca61c4e61460298bf9104778a3d18cc15e44748d8f5bea908f3dfe6bea"
         }
       },
-      "normative_comparison": "d892d3b58b79d4945c491cb0cfb9594277b06bd857efec08b888c2d25100a41f",
+      "normative_comparison": "ad01fe541bd085dd4018d59a49169a4dde658764bbe8cbd711afd333ae78f2ef",
       "baseline_comparison": "eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966"
     }
   },
@@ -990,7 +990,7 @@
   },
   "scope_note": "Repository-relative reading export; source-input records are fingerprints, not bundled source verification.",
   "prior_review_identity": "ceaf7f0369a29c11e610ed674805e4e0998263d4bb968f669738ac225da77ff0",
-  "assembly_revision": "suite-draft13-recovery-navigation-2026-10-04.1",
+  "assembly_revision": "suite-draft13-recovery-editorial-2026-10-04.1",
   "prior_review_identity_status": "REVIEW_ACCEPTED_WORKING_DOCUMENTARY_PREDECESSOR_BOUND_TO_EXACT_ARCHIVE; predecessor bytes not bundled in portable suite",
   "prior_review_identity_note": "The prior identity is the suite manifest in exact archive SHA-256 a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b. Review accepted EI18 only as its bounded regression increment and Draft13 only as informative documentary integration. Acceptance does not transfer to this follow-through, adoption, compiler conformance or historical-baseline transfer.",
   "research_inputs_authority": "Recovery inputs and companions, including Draft13, are informative documentary bindings, not normative sources, implementation authorization or acceptance evidence. The live roadmap is scheduling context; the versioned roadmap retains its exact separate binding."

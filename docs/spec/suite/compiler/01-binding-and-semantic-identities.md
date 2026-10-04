@@ -55,11 +55,21 @@ The Cat-to-Mono boundary resolves the enabled concrete semantic substitutions, s
 
 **Explanation.**
 
-Source-level `double_plus_one` and a generated closure helper need not be the same internal declaration. The inspected source is written to create an initializer and a callable helper; that is a static source observation, not an executed compilation or a requirement for all future frontends. What the target requires is that the semantic identities, signatures and call conventions remain correctly related.
+The source-level declaration double_plus_one and a generated closure helper may be different internal declarations.
+
+Source inspection finds code written to create an initializer and a callable helper. This describes what the inspected source is written to do. It does not report a completed compilation, and it does not require every future frontend to use that arrangement.
+
+The target requires the semantic identities, signatures and call conventions to remain correctly related.
 
 The [operation-authority chapter](07-establishing-operation-authority.md) explains how certification, realization and actual-use obligations enter this concrete route.
 
-The same discipline makes implementation traceability useful. A constructor that publishes semantic-signature authority should identify the exact governing requirement and the boundary its output crosses. A design-decision link explains why that implementation strategy was chosen; a test or validation receipt checks a named claim for a particular source subject. Resolving those links does not establish that the constructor enforces the requirement. Utility helpers need not repeat its canonical invariant in comments.
+Governing requirement. A constructor that publishes semantic-signature authority should identify the exact requirement governing that authority and the boundary its output crosses.
+
+Design choice. A design-decision link explains why that implementation strategy was chosen.
+
+Check. A test or validation receipt checks a named claim about a particular source subject.
+
+Limit. Following these links does not establish that the constructor actually enforces the requirement. Utility helpers need not repeat the canonical invariant in their comments.
 
 The existing [traceability pilot](../../../adr/001-specification-traceability.md) uses Loom-owned requirement and implementation-marker identities, rather than mutable section numbers. The [decision-link conventions](../../../adr/README.md) retain that approach. This lesson proposes no new source annotation deployment, changes no compiler file, and does not restore historical PSG-before-MG lookup advice. Stable declaration identity, stable rule identity and a source-bound implementation claim are three different relationships.
 

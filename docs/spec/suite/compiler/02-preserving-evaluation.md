@@ -171,13 +171,21 @@ decide which claim has been established; physical sharing alone decides none.
 
 The source-to-candidate statement includes what its consumer observes. Consider `EX-OBSERVATION-SCOPE`, using the admitted cleanup example: source trace `A, C, failure F`, candidate trace `A, failure F`. A projection that retains only the final status returns F for both. The stronger contract also observes required cleanup C, so it distinguishes them. Status agreement neither establishes authorized discharge nor licenses reuse as complete preservation evidence.
 
-Write the weak observation as `Oweak = pi(Ostrong)`, where `pi` is the exact declared projection. Equality of strong observations implies equality of their weak projections. The converse fails in this example. Evidence for a strong statement can support the projected weaker statement when its subject, assumptions, trust, policy and applicability are still established. Evidence checked only for final value/status cannot become evidence for cleanup, ownership or nontermination observations by retaining the same program hash. For refinement rather than equality, the required relation and direction need their own transport argument; this elementary equality result is not a universal refinement rule.
+A weaker observation keeps a specified part of a stronger one. Write this as Oweak = pi(Ostrong), where pi is the exact declared projection. If two strong observations are equal, their weak projections are equal too. The reverse does not follow: in the cleanup example, the same final status does not show that both executions performed cleanup C.
+
+Evidence for the stronger statement can support the projected weaker statement only while its subject, assumptions, trust, policy and applicability remain established. Keeping the same program hash does not turn evidence about final value or status into evidence about cleanup, ownership or nontermination.
+
+This argument is about equality. For a refinement claim, separately justify how the required relation and its direction carry across the projection; equality's projection argument is not a general refinement rule.
 
 This explains existing exact-statement, precision and reuse obligations (COMP-OP-001/011; TARGET-CHECK-001/006/008; TARGET-REUSE-003). It does not add a runtime observer or impose every possible observation on every profile. Observations that an owning contract makes mandatory cannot be projected away just to approve a transformation.
 
 ### End-to-end preservation: match the intermediate contract
 
-Observation projections form a preorder before quotienting mutually projectable observations; different encodings can carry the same information. Taking that quotient gives a partial order for the stated domains and allowed projections, not automatically a lattice with available meets or joins. A final-value observation must explicitly handle non-value outcomes or restrict its domain. The [consumer-relative research account](../../../research/recovery/consumer-relative-abstractions-and-plans.md#2-order-observation-interfaces-by-established-projections) develops these alternatives without allowing a required observation to be discarded.
+Different encodings can carry the same information: each may be obtainable from the other by an allowed observation projection. Before treating those mutually projectable observations as equivalent, the projection relationship is a preorder. Group them into equivalence classes, and the relationship between the classes is a partial order for the stated domains and allowed projections.
+
+That does not automatically provide a lattice. In particular, the ordering need not provide a most informative common projection or a least informative common strengthening for every pair of observations: the corresponding meets and joins need not be available.
+
+An observation of final values must say how it handles outcomes with no final value, or restrict its domain. The consumer-relative research account develops these alternatives; none allows a required observation to be discarded.
 
 For `EX-PHASE-COMPOSITION`, suppose one checked stage relates source S to intermediate M and another relates M to target T. Define their *sequential composition* explicitly:
 
@@ -185,7 +193,11 @@ For `EX-PHASE-COMPOSITION`, suppose one checked stage relates source S to interm
 (s,t) belongs to RSM ; RMT iff there exists m with RSM(s,m) and RMT(m,t).
 ```
 
-An end-to-end claim using relation RST needs `(RSM ; RMT) subset_of RST` for the applicable subjects and contexts. Both reports must concern the same intermediate semantic subject, or an independently established transport between the different subjects. Their contexts, residual premises, trust, observation mappings and refinement directions must fit the composition. Individually valid reports for M and a different M' cannot simply be chained. Nor can status-only preservation at one stage supply a later claim preserving C.
+Follow the two stages S to M and M to T. For the applicable subjects and contexts, every source/target pair connected by those two stage relations must also satisfy the claimed end-to-end relation RST. This is what (RSM ; RMT) subset_of RST means.
+
+The two reports must refer to the same intermediate semantic subject. If they refer to different subjects, an independently established transport between them is needed. Their contexts, remaining premises, trust, observation mappings and refinement directions must also fit together.
+
+Two individually valid reports about M and a different M' cannot simply be chained. Nor can a stage that preserves only final status supply the missing preservation of cleanup C required by a later claim.
 
 As a positive abstract control, same-domain equality relations compose by transitivity when all those inputs agree. For different source/target observation domains, the exact mapping or relation composition must instead be justified. A phase that only establishes candidate validity supplies no missing preservation relation. These are explanatory mathematics and proposed review criteria for the eventual end-to-end compiler account, not a selected proof calculus, a new certificate type or a claim that the current compiler has implemented it.
 

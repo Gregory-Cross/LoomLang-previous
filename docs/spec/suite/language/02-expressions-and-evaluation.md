@@ -24,7 +24,11 @@ To apply `add`, we need its argument values. One is the result of `mul{x, 2}`; t
 As subordinate restatements of LANG-FOUND-001 and LANG-FOUND-002, product values retain ordered semantic component structure, and a function has an exact source ValueSpace and codomain with an explicit source application convention. Multiple source arguments and one product argument are not interchangeable merely because they flatten to the same physical fields. A semantic projection identifies a component path, not a byte offset. Reassociation requires its explicit semantic transport; equal flattened size does not establish identity.
 <!-- /rule:LANG-EVAL-001 -->
 
-**Explanation.** In mathematical notation, the argument to an uncurried integer addition is an ordered pair in `I64 × I64`. That does not assert that every two-parameter source declaration is a one-parameter tuple declaration. The source convention determines how the arguments are related to the morphism's source.
+Explanation. Mathematical input: uncurried integer addition takes its two integers together as one ordered pair in I64 × I64.
+
+Source parameters: that mathematical description does not say that every declaration with two source parameters is a declaration with one tuple-valued parameter.
+
+Their connection: the declared source application convention determines how the supplied arguments correspond to the morphism's input.
 
 **Worked example.** At `x = 3`, the multiplication needs `(3, 2)` and yields `6`; the addition then needs `(6, 1)` and yields `7`. The pair `(6, 1)` is structured semantic input. Flattening it for a backend cannot turn the second component into the first or recover a missing source convention.
 

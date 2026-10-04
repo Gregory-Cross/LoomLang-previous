@@ -43,7 +43,9 @@ Consider the proposed use `M.p(False)`. The following field sketches explain sel
 
 For a conditional body `g(x)=M.p(x)`, replace the literal argument row with the exact checked relationship under `x=False`; its caller still establishes or validly transfers that premise. `p(True)` violates the domain. A use attempt with neither permission nor a completed negative determination is unestablished; a completed check of the universal Bool-input claim can refute it. These are different requested statements, not outcomes chosen by whether the argument is symbolic. Realization and exact-use authorization retain COMP-OP-005 and COMP-OP-006 as separate owners.
 
-**The closure question remains unresolved.** For the selected F01–F05 local-algebra/generic handoff, which early producer supplies each claim G-01/LA-10 require, what does its independent validator check, and which exact requirements does it transport for later fulfillment? The retained contracts state the obligations but do not supply that complete producer/validator allocation. An early required claim with no producer cannot be deferred by relabeling it a later audit. Conversely, building later audit input cannot assume that audit already succeeded. This table identifies the missing contract; it does not supply it.
+Which early checking responsibilities are still unassigned? For the selected F01–F05 local-algebra/generic handoff, three questions remain: Which early component supplies each claim required by G-01 and LA-10? What does its independent validator check? Which exact requirements does it carry forward for later fulfillment?
+
+The retained contracts state the obligations, but do not completely assign these producer and validator responsibilities. A required early claim cannot be postponed merely by calling it a later audit when no early producer supplies it. In the other direction, preparing the input for a later audit cannot assume that audit has already succeeded. The table points out this missing contract; it does not fill it in.
 
 The [selected-F05 allocation decision](../../../adr/002-selected-f05-erasure-allocation.md) compares three options: a reusable conditional realization contract plus retained exact-use requirements and later fulfillment, moving more checking earlier, or deliberately moving the erasure boundary. All remain unselected. The first is a leading candidate, not proof that G-01 is satisfied. Its worked claim table names the still-missing producer and independent validator for each early claim; a negative with an unfulfilled residual premise cannot publish a stronger successor. One semantic subject may carry separately checked claims without being redescribed in a series of new “validated” objects.
 
@@ -53,7 +55,13 @@ Owners: `algebra` LA-05/LA-08/LA-09/LA-10; `generic` G-01/G-02/G-04; COMP-OP-005
 
 ## 2. Declaration requirements are not construction facts
 
-A protocol can describe invocation multiplicity, environment consumption, result lifetime and escape requirements. A particular construction supplies facts about captures, their semantic paths, correlated roots and lifetimes. An occurrence then asks whether its actual candidate constructions satisfy the interface at that use. UsageLinearity separately checks that the program actually honors those requirements.
+Requirements. A callable protocol can describe invocation multiplicity, environment consumption, result lifetime and escape requirements. These are requirements, not facts already proved about every construction or use.
+
+Construction facts. A particular construction supplies facts about captures, their semantic paths, correlated roots and lifetimes.
+
+Compatibility at this occurrence. The question is whether this occurrence's actual candidate constructions satisfy the interface at this use.
+
+Actual fulfillment. UsageLinearity separately checks whether the program really honors those requirements.
 
 ```text
 declaration / protocol requirements
@@ -69,7 +77,9 @@ This is a dependency picture, not a new inference calculus. A signature such as 
 
 For `make_adder(2)` and `make_adder(5)`, sharing the body helper does not justify copying one construction's capture contract to the other. Conversely, different physical callable classes are not automatically incompatible: the retained contract defines compatibility as a relation between facts and requirements, not a guessed ranking of `Static`, `NoCaptures` and `Captured`.
 
-Suppose a call can select either of two closures: one supports repeated invocation, while the other's interface consumes its environment on invocation. A call-site interface cannot claim repeatability merely by inspecting the first. Under the admitted closed-candidate contract, requirements are combined using its specified *meet*. That formal operation does not mean selecting the easiest candidate or inventing a generic capability ordering. Both contributions remain; the contract determines the compatible interface or incompatibility.
+Suppose a call may select either of two closures. One permits repeated invocation; the other's interface consumes its environment when invoked. Looking only at the first closure cannot establish that this call-site interface is repeatable.
+
+The admitted closed-candidate contract specifies how to combine the two sets of requirements. It calls that operation a meet. Use the meaning given by that contract: it is not permission to choose the easier candidate or to invent a general ranking of capabilities. Both candidates' contributions remain. The contract determines the compatible interface, or determines that they are incompatible.
 
 Argument facts can also be correlated with candidates. `EX-INDIRECT-CORRELATION` assumes hypothetical already-admitted interfaces `f0` requiring argument `0` and `f1` requiring argument `1`:
 
@@ -124,7 +134,9 @@ Let `R` be the actual set of possibilities for the property being advertised, an
 | May / upper bound | `R ⊆ S`; absence from `S` excludes membership in `R` under this guarantee | Presence in `S` proves that the event occurs |
 | Must / lower bound | `S ⊆ R`; membership in `S` establishes membership in `R` under this guarantee | Absence from `S` proves impossibility |
 
-For a genuine *must occur* analysis, `R` must itself be the set of facts guaranteed over the specified executions. A lower bound on a set of **possible** events only establishes possibility; it does not establish occurrence in every execution. Likewise, a claim about a prefix that terminates in failure is not automatically a claim about a successfully returning path.
+For a “must occur” analysis, R must be the set of facts guaranteed over the specified executions. A reported lower bound S then contains only facts in that guaranteed set.
+
+If R instead contains possible events, a lower bound on R establishes only that its events are possible. It does not establish that they occur in every execution. Likewise, a fact about a prefix ending in failure does not automatically apply to a path that returns successfully.
 
 For a sound may-failure summary, excluding `overflow` can prove absence of that failure within the statement's exact scope; including `overflow` does not prove any particular invocation fails. If a valid must-fact summary establishes an occurrence on every execution in its scoped class, that is stronger than inclusion in a may-set. Empty execution classes and path feasibility need their contract's interpretation, not an informal vacuous conclusion.
 

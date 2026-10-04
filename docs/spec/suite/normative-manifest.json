@@ -10,8 +10,8 @@
     },
     {
       "path": "language/01-values-bindings-and-functions.md",
-      "sha256": "347b479b7dfb8776e2c01489b07b949dad9819c39f7b7f027241f5df93bb9cb2",
-      "bytes": 9957
+      "sha256": "4fa803309d4b3c53605bf42ca8fa500deeb76a5eae00b303fa254d34dff5fcfc",
+      "bytes": 10093
     },
     {
       "path": "language/07-operations-definedness-and-failure.md",
@@ -20,8 +20,8 @@
     },
     {
       "path": "compiler/01-binding-and-semantic-identities.md",
-      "sha256": "fceffe2a426ef49cf18a1b56bff355e05fdc634198b7a0d2104a369801717fa1",
-      "bytes": 5936
+      "sha256": "cbee79f087b623962c0375adf0a264f216d36371deda5cf52c837fa9c0970281",
+      "bytes": 6035
     },
     {
       "path": "compiler/07-establishing-operation-authority.md",
@@ -40,23 +40,23 @@
     },
     {
       "path": "language/02-expressions-and-evaluation.md",
-      "sha256": "ee47ece13a462d5af79ea306998ab10f5a103d8aec5eb626cef3722d0a123b71",
-      "bytes": 12800
+      "sha256": "abdcaaafcadd76dd8869908c449f4594512c41ec8fac07dff9ed6cbd7cdc58d2",
+      "bytes": 12909
     },
     {
       "path": "compiler/02-preserving-evaluation.md",
-      "sha256": "2628074d20e1413109419d7e7ef2d47e1293c574cb55ecbc875f0abda7fdb614",
-      "bytes": 23114
+      "sha256": "ab9e12a8e84b524ce261fdc93a5ad02cb594f06bb17ae9cc6ed5b3c07c4f53b5",
+      "bytes": 23726
     },
     {
       "path": "language/03-functions-scope-and-callables.md",
-      "sha256": "552e9320e3974efc15f003930b2f80a9d56d27bfd8afde6fcb8b535b700dabee",
-      "bytes": 24038
+      "sha256": "11e559de2b086b215e2ff954c101f9d5edd7555745e52913cccffcbea3422187",
+      "bytes": 24085
     },
     {
       "path": "compiler/03-establishing-callable-authority.md",
-      "sha256": "d06f28a9232204048d4a961e6ff410a1e84cd98f7dd78a6d9ae2e0bac1e034f4",
-      "bytes": 25138
+      "sha256": "e42d590221041a239052f28a32a3a1fd7398fab23bca5cb7ed04e1d8ad87e068",
+      "bytes": 25623
     },
     {
       "path": "language/05-effects-failure-and-continuations.md",
@@ -319,5 +319,5 @@
     }
   ],
   "module_index_authority": "Organizational prototype only; no applicability, adoption unit or complete authority closure inferred",
-  "assembly_revision": "suite-draft13-recovery-navigation-2026-10-04.1"
+  "assembly_revision": "suite-draft13-recovery-editorial-2026-10-04.1"
 }

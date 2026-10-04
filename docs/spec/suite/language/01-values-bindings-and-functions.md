@@ -66,7 +66,9 @@ Complete interpretation, model certification and executable realization retain s
 
 **Explanation.**
 
-For the later Boolean example, a theory declares Sort `B` and operation symbol `p`. An interpretation chooses Bool for `B` and a particular partial graph for `p`. A second theory's Sort also interpreted by Bool remains a different Sort. This distinction is why the operations chapter names both the declaration and the selected model when discussing a call.
+In the later Boolean example, a theory declares a Sort named B and an operation symbol named p. An interpretation assigns Bool as the meaning of B. It also chooses a particular partial graph for p: which inputs p is defined on, and the result for each of those inputs.
+
+A Sort declared by a second theory remains a different declaration even if its interpretation also uses Bool. That is why the operations chapter identifies both the declaration and the selected model when discussing a call.
 
 The full theory/model language is developed later. This introduction supplies only the vocabulary required to read the example; it does not enable every theory form in the finite reference selection.
 
