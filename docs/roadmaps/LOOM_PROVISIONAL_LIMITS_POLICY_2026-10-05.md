@@ -77,3 +77,87 @@ parent linkage:
 Execution/provenance checks and the separately authorized local documentary
 checkpoint are bound in
 `C:\Users\grego\.codex\reviews\2026-10-05-CODEX-A-PROVISIONAL-LIMITS-RECORD`.
+
+## V4 retirement addendum: inherited size limits (18:10 UTC)
+
+SOURCE: the owner's subsequent answer selects **option (a)** for the size
+limits exposed by removing V4. At the dependent Slice 4 retirement steps,
+preserve today's program-size class using **named V5 limits**, labelled
+**inherited placeholders, not derived**. This includes the number of
+definitions, call-graph edges and nesting depth. They remain until
+**M-LR-CAPACITY** decides them. V4's internal bookkeeping limits retire with
+V4; this is not a blanket transfer of every V4 accounting limit into V5.
+
+The concrete example is the existing **16,384-definition** limit. The V4
+guard checks `module.definitions.len() > limits.identity_definitions`, while
+the V5 P default permits 1,048,576 owners. Removing the former must not silently
+make the latter the admitted program-size policy. The same preservation applies
+to the relevant edge and nesting limits, with their actual counted populations,
+units, comparisons and entrance coverage carried into the retirement account.
+No new numerical value is selected here.
+
+The bound triage's fourteen capacity rows are the retirement inventory:
+`CMP-D-01`, `X1-16`, `X1-37`, `X1-38b`, `X1-39b`, `X1-41`, `X1-43`,
+`X1-45`, `X1-46`, `X1-47`, `X1-48`, `X1-49`, `X1-50` and
+`EA-OLD-AGGREGATE`. At each dependent retirement, distinguish the named
+program-size placeholder from bookkeeping belonging only to the removed V4
+representation or comparison. Preserve V5's own accounting and safe refusal;
+in particular, `X1-39b` still needs evidence that deep generated products are
+handled iteratively or refused without overflowing the stack. This documentary
+decision supplies neither that evidence nor implementation of the placeholders.
+
+### Other retirement planning carried forward
+
+The triage separately identifies three potential admission widenings:
+M20 (`CMP-A-08`), the mediated Closed singleton (`CMP-A-07`), and its
+traversal counterpart (`CMP-A-03`). Its common guard-family design remains a
+proposal for Codex C's revision and the required implementation review. This
+record does not select its exact predicates or admit those classes. The 36
+successor-obligation rows still require their built replacements and controls
+before dependent retirement; the eight dominated rows still need their proof
+notes. Triage classification alone closes none of them.
+
+The existing **N-a** decision is a separate, already selected consequence:
+when the bootstrap is absent, retain the provider's flow protocol without
+inventing an inference check. Thus calls V4 could not infer can become
+admissible once **S4-FLOW′** checks the successor relationship. Carry this
+explicitly for `X1-08`, `X1-09`, `X1-51`, `CMP-A-01` and `CMP-A-06`, including
+the local-ID/semantic-byte distinction. It is not a general waiver of protocol
+validation. If that class is relied on, C10 needs its actual observation;
+the triage's proposed controls are **NOT RUN**. The selected basis is
+[D-C4-S3-4-prime, N-a](LOOM_C4_SLICE3_ENTRY_DECISIONS_2026-10-04.md).
+
+The program-size choice changes neither the Foundation profile's pending
+freeze nor the original large-route recipes, historical failures or
+post-Foundation M-LR-CAPACITY timing. It creates a Slice 4 implementation
+obligation; no compiler code, current limit or cutoff changes in this record.
+
+### Addendum basis and owner provenance
+
+SOURCE: Claude B's `TRIAGE.md` and `HANDOFF.md` in
+`C:\Users\grego\.codex\reviews\2026-10-05-CLAUDE-B-ADMISSION-DELTA-TRIAGE`,
+bound by OUTPUT_BINDINGS SHA-256
+`887f09209cbcb469da29ef749a806dab4369d401b9249f1d386ef466166e2601`.
+The subject is Codex D's
+`2026-10-05-CODEX-D-V4-REMOVAL-ADMISSION-DELTA`, whose OUTPUT_BINDINGS hash is
+`23c1f2d97a372cecb9efc6dc315c5b9a1f8869b6704311c92d4678a8836d5ea5`.
+Its source anchors refer to the frozen Slice 3 subject-02, not a moving tree.
+The triage is paper analysis; the owner's selection does not promote its
+inferences or unexecuted controls into native evidence.
+
+Relay: `_relay/outbox/codex-a/0095-record-size-limit-placeholders.md`.
+In the same original human session identified above, Codex A verified:
+
+- Question: line **25512**, event `50f8e28c-f1c6-46bf-8d21-7bed10da10f1`,
+  `2026-10-05T18:09:29.962Z`; raw-line SHA-256
+  `f66f776f80ee45c3aa00ecc970d8f7edc3827cdf599cb6ab10347cce8a766f3a`.
+  Option (a) keeps today's named size limits as inherited placeholders until
+  the parked capacity work; option (b) would allow V5's larger limits now.
+- Answer: **“yes”** to (a), line **25515**, event
+  `74e2737d-0a1a-4e3c-8211-4a6874889fa9`, `2026-10-05T18:10:13.969Z`;
+  raw-line SHA-256
+  `7ae602dfa8329051e5a11a800b3e704691d653dc753b78dd0cd2526623959d93`.
+  The answer's parent is the question event; hashes omit line terminators.
+
+The additive edit, provenance and local checkpoint checks are bound in
+`C:\Users\grego\.codex\reviews\2026-10-05-CODEX-A-SIZE-LIMIT-PLACEHOLDERS`.
