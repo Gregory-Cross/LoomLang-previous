@@ -4,18 +4,24 @@ Descriptive planning view, not a replacement roadmap or permission to implement.
 
 ## Comparison view
 
-The September 12 Draft10 continuation adds consumer-specific constructions,
-not transitions in the implemented compiler. The
-[current recovery account](../../research/recovery/recovery-to-target-design.md)
-distinguishes fixed-claim evidence transformation, answer transport, execution
-refinement and auxiliary indexes. A checked finite quotient, ordered context
-summary, exact separator or filtered reduction can supply a particular useful
-result; none supplies universal equivalence or a mandatory graph representation.
+The September 12 Draft10 continuation adds constructions for particular
+consumers. These are not transitions in the implemented compiler.
+
+The [current recovery account](../../research/recovery/recovery-to-target-design.md)
+separates four relationships: changing evidence while keeping its claim fixed,
+transporting an answer, refining execution, and using auxiliary indexes.
+
+A checked finite quotient, ordered context summary, exact separator or filtered
+reduction can supply a particular useful result. None supplies universal
+equivalence or makes a graph representation mandatory.
+
 The Lean substitution experiment and evidence-portfolio proposal reuse the
-existing interpretation, authorization and lifetime boundaries. Historical
-T01–T07 observations and generic/native convergence below retain their subjects.
-No research experiment is added to the Foundation/W2 path, and no CM/EA/V5
-completion follows from the new mathematical examples.
+existing interpretation, authorization and lifetime boundaries. The historical
+T01–T07 observations and the generic/native convergence below continue to refer
+to their original subjects.
+
+No research experiment is added to the Foundation/W2 path. The new mathematical
+examples do not establish CM/EA/V5 completion.
 
 The selected Draft9 continuation is informative target/research integration.
 The [Lean/MM crosswalk](../../research/recovery/lean-import-and-memory-contracts.md#next-experiment)
@@ -24,20 +30,28 @@ selection and dependency-closed correspondence extend the model lessons; the
 first authentic Lean experiment remains separately selected W4 work. Rich
 retention is not a new Foundation or W2-PREVIEW prerequisite.
 
-RC-461/500 converges with `TARGET-GEN-003–004` and G-01–G-05's exact substitutions,
-private recursive reservations and atomic publication. RC-501 converges with
-`TARGET-LIR-004–006`'s validated shared native lowering and distinct JIT/AOT
-contracts. These are existing target answers to historical failure modes, not
-current implementation completion. The legacy parser/backend bodies remain
-recovery leads; name fallbacks, phantom-invariant shortcuts and allocation-chosen
-duplication are superseded mechanisms, not compatibility adapters.
+The existing generic targets `TARGET-GEN-003–004` and G-01–G-05 provide answers
+to the historical RC-461/500 failure modes: exact substitutions, private
+recursive reservations and atomic publication.
+
+For RC-501, the existing target answer is `TARGET-LIR-004–006`: validated shared
+native lowering, with distinct JIT/AOT contracts. These target answers do not
+establish completion in the current implementation.
+
+The legacy parser/backend bodies remain places to investigate during recovery.
+Name fallbacks, phantom-invariant shortcuts and allocation-chosen duplication
+are superseded mechanisms; they are not compatibility adapters.
 
 Sequence/quotient relations, one-hole contexts, checked evidence simplification,
 minimax merge heights and uniqueness/region experiments have named future
-consumers and discriminators. They add no gate edges. Archive/session/runtime
-memory planes clarify T06 without replacing the sole graph proposal. The
-original T01–T07 observations still describe their recorded baseline, not the
-compiler being checked concurrently with this documentation.
+consumers and named discriminating cases. They add no gate dependencies.
+
+The distinction among archive, session and runtime memory clarifies T06. It does
+not replace the sole graph proposal.
+
+The original T01–T07 observations still describe the baseline recorded for them.
+They do not describe the compiler being checked at the same time as this
+documentation.
 
 CORE10 clarifies the accepted working CORE9-R1 increment and connects its
 examples to proposed consumer-relative abstractions and checked plans.
@@ -61,7 +75,7 @@ experiment is a research priority, not an added W2-PREVIEW prerequisite.
 |---|---|---|---|---|
 | T01 | B04–B06: canonical derivation and fixture sealing exist → retain or establish the target's complete checked signature/use boundaries | Preservation and validation | Existing mechanisms may be retained, but exact-source repair evidence needs its own applicability assessment | High for inspected entry declarations; completeness unassessed. `TARGET-PIPE-006` |
 | T02 | B03/B07: V4 production and UsageLinearity stop → complete semantic audit chain before downstream execution | Authority migration and implementation | Versioned atomic producer/consumer cutover; private V5 evidence is not a production authorization adapter | High for current stop; implementation/release date unknown. `TARGET-PIPE-007`–`009`, existing private V5 authority |
-| T03 | B03/B08: public backend consumers exist but canonical lowering stops before them; named bypass/regression routes are test-only → declared Foundation source verticals through every mandatory boundary | Integration and evidence acquisition | Test harness cannot serve as an adapter around missing authority; old backend PASS labels need exact applicability | High distinction, no runtime evidence gathered. `TARGET-CONF-004`, roadmap §7 |
+| T03 | B03/B08: public backend consumers exist, but canonical lowering stops before reaching them. Named bypass/regression routes are for tests only. → Establish the declared Foundation source-to-execution paths through every mandatory boundary. | Integration and evidence acquisition | A test harness cannot provide a route around missing authority. Old backend PASS labels still need exact applicability to be established. | High confidence in this distinction; no runtime evidence gathered. `TARGET-CONF-004`, roadmap §7 |
 | T04 | Local-algebra code coverage not assessed here → selected formation, complete certification, realization and call-domain behavior | Semantic extension and implementation | Potential identity/schema migration; additive source declarations do not establish artifact compatibility | Target obligations clear; implementation gap size unknown. `TARGET-ALG-001`–`004`, LA-01–LA-14 |
 | T05 | Generic/source type coverage not assessed → Public Language rank-1 generics, finite AVSs and source verticals, including selected partial-domain positive/negative cases | Language generalization and integration | Specialization/erasure/callable assumptions may require versioning or replacement; not safely classified as purely additive | Required profile scope clear, implementation estimate unknown. roadmap §7; `TARGET-PIPE-004`/`005` |
 | T06 | Existing MasterGraph contracts plus unadopted MG/SSG/PSG proposal → a separately reviewed architecture decision, if selected | Optional architecture exploration; possible representation migration | Persisted wire identity, authority lifetimes and consumer contracts can make reversal expensive; no selected replacement yet | Proposal only; storage/export/cache impact needs investigation. architecture draft; existing schema/storage authority |
@@ -97,11 +111,17 @@ The broader proposal describes a mathematical corpus, a pinned session environme
 
 The minimum decision now is therefore to preserve the existing distinction between mathematical identity and scoped authorization. It is not to choose a database, a universal environment hash or a new graph implementation. The expensive reversal point is the first persisted encoding or public API whose users assume those categories are interchangeable.
 
-A narrow checked adapter might transport old records if it can establish the new identities, completeness and lifetime conditions. Otherwise a versioned format or replacement may be required. That cost is **unknown pending the selected encoding contract**, rather than declared additive. Source syntax, mathematical meaning, persisted identity and evidence applicability require separate compatibility judgments.
+A narrow checked adapter might carry old records forward if it can establish the new identities, completeness and lifetime conditions. Otherwise, a versioned format or a replacement may be required.
+
+The cost is **unknown pending the selected encoding contract**; it is not being classified as additive.
+
+Assess compatibility separately for source syntax, mathematical meaning, persisted identity and evidence applicability.
 
 ## Typed open decisions and their blocked transitions
 
-These are descriptive pointers into the existing [decision registry](../../architecture-decisions.toml), not another decision database. The registry's exact governing clause/source bindings and the linked ADR own the detailed alternatives. Empty rule `open_semantic_dependencies` means none is declared for that rule's interpretation; it does not establish implementation readiness.
+The entries below point to the existing [decision registry](../../architecture-decisions.toml); they do not create another decision database. For the detailed alternatives, use the registry's exact governing clause/source bindings and the linked ADR.
+
+If a rule's `open_semantic_dependencies` is empty, no open semantic dependency is declared for interpreting that rule. This does not establish that its implementation is ready.
 
 | Decision | Kind / exact unsettled matter | Blocks | Does not block or change |
 |---|---|---|---|
@@ -115,7 +135,13 @@ A validation gap asks whether a method meets its guarantee and can block its adm
 
 ## Open semantic decision: application evaluation order
 
-This documentary question is associated with T07 and the existing Functions/Effects lessons, not a new gate or adopted decision. Its detailed alternatives and reconsideration premise are maintained in [ADR 004](../../adr/004-application-evaluation-order.md). `TARGET-SEM-008` and `kernel_base` SEM-EVALUATION-ORDER-001 require arguments before consumers, strict let/composition behavior, selected control flow and preservation of required observable order. They do not settle a universal runtime order among sibling arguments, an effectful callee expression and its arguments, arbitrary capture-producing expressions, or every early/later stage of partial application. Ordered parameter positions, product association and capture mappings are not execution schedules. Named vector fold/VectorMap and loop-backedge contracts retain their local ordering (`TARGET-STDLIB-003/004`, `TARGET-FN-007`).
+This question concerns T07 and the existing Functions/Effects lessons. It adds no gate and records no adopted decision. [ADR 004](../../adr/004-application-evaluation-order.md) maintains the detailed alternatives and the premise for reconsidering the question.
+
+**Existing requirements.** `TARGET-SEM-008` and `kernel_base` SEM-EVALUATION-ORDER-001 require arguments before consumers, strict let/composition behavior, selected control flow and preservation of required observable order.
+
+**What remains unsettled.** These requirements do not settle a universal runtime order among sibling arguments, between an effectful callee expression and its arguments, among arbitrary capture-producing expressions, or across every early/later stage of partial application.
+
+**Structure and local order.** Ordered parameter positions, product association and capture mappings do not specify execution schedules. The named vector fold/VectorMap and loop-backedge contracts retain their local ordering (`TARGET-STDLIB-003/004`, `TARGET-FN-007`).
 
 For abstract `make_callable()(argument_a(), argument_b())`, distinguish obtaining the callable, evaluating each argument and invoking the resulting body. The callable must exist for its invocation, but that dependency alone does not settle its order relative to argument work. Curry/uncurry support does not specify every staging schedule. Source-form contracts must be checked for each admitted case before proposing a broader rule.
 
@@ -135,15 +161,33 @@ Until then, the new chapters avoid a general sibling-order claim. “Unresolved�
 
 These are bounded follow-on contract questions discussed by the existing callable, Effects and module chapters, associated with T05/T07. The three linked ADRs organize their decisions; this explanatory view creates neither another gate nor permission to implement an unresolved mechanism.
 
-- **Selected early erasure.** For the selected F01–F05 path, identify the producer and independent validator for every claim required before erasure, and the exact requirements carried into later joint-use and ownership audits. G-01's applicable early authority is not deferred merely because that allocation remains unspecified. The callable compiler chapter now follows exact F05 `M.p`, realization on `{False}`, actual-domain proof or checked transfer, retained use bindings, then later fulfillment. That table is not the missing implementation contract.
+- **Selected early erasure.** For the selected F01–F05 path, identify who produces and who independently validates every claim required before erasure. Also identify the exact requirements carried into later joint-use and ownership audits.
+
+  G-01's applicable early authority is still required. Leaving these responsibilities unspecified does not defer it.
+
+  The callable compiler chapter follows the exact F05 `M.p`, its realization on `{False}`, actual-domain proof or checked transfer, retained use bindings, and later fulfillment. That table does not supply the missing implementation contract.
 - **Separate checked-I64 extension.** Admitting a mathematical interpretation and realization bridge for checked-I64 operations is different work unless another exact governing contract selects it. It is not a prerequisite introduced for the selected F01–F05 handoff. Checked addition remains a contrast between operational failure and mathematical domain validity, not a generic code-to-table bridge.
 - **Outcome-sensitive permissions.** A selected callable contract must settle its transfer point and what permission survives each normal or failure edge before a retry argument can rely on it. Recoverable status and physical cleanup do not select an environment-consumption policy. The retained vector-fold and promotion contracts provide particular examples, not a universal transfer point.
-- **Exported dependencies.** The new Modules pair separates fixed `M.p`, private validation dependencies, public vocabulary, client model eligibility and usable call conditions. Its private-to-public projection needs a concrete producer/validator and context-transport contract, including importer checks and invalidation. An explicit parameter `q` still requires separate admission. No module serialization format or MG/SSG/PSG implementation is selected here.
+- **Exported dependencies.** The new Modules pair treats fixed `M.p`, private validation dependencies, public vocabulary, client model eligibility and usable call conditions separately.
+
+  For its private-to-public projection, a concrete contract is still needed: who produces the result, who validates it, and how its context is transported. The contract includes importer checks and invalidation.
+
+  An explicit parameter `q` still needs separate admission. This account selects no module serialization format or MG/SSG/PSG implementation.
 - **Reentrant callbacks.** Under a hypothetical admitted contract requiring exclusive environment access while a call is active, two sequential calls can be allowed while a callback into that still-active environment is not. One thread does not remove the overlap. This is a conditional question for the Effects/FFI chapter: `TARGET-RT-005` requires relevant reentrancy constraints to be declared, but does not choose this source-language policy, callback schedule or acceptance rule.
 
-Context transport has a small mathematical counterexample worth carrying into the later Generics/theories treatment. **Given** `B = {False, True}` and an empty carrier `E`, the context `[x:B, z:B, y:E]` has no assignments. Thus the semantic assertion `x = z` holds for every assignment in that context, vacuously. Removing the unused binder `y:E` produces `[x:B, z:B]`, where `x=False, z=True` refutes the assertion. **Derived:** deleting a binder unused by the displayed conclusion can strengthen the claim by enlarging its assignment domain. This is a semantic illustration, not a constructed proof, a new admitted empty-carrier fixture, or permission to execute an impossible context.
+Context transport has a small mathematical counterexample for the later Generics/theories treatment.
 
-The existing requirement that every substitution image denote, including an unused image, prevents treating that missing argument as irrelevant (`kernel_addendum` K-03; `generic` G-01; LANG-OP-002). Erasing runtime proof data after a justified instantiation is not the same operation as deleting a binder and claiming the judgment under a different context. The future interface chapter should state its exact context-transport conditions; this example supplies no new export mechanism.
+**Given** `B = {False, True}` and an empty carrier `E`, the context `[x:B, z:B, y:E]` has no assignments: there is no value for `y`. The semantic assertion `x = z` therefore holds for every assignment in that context because there are none.
+
+Now remove `y:E`, which the displayed conclusion does not use. The remaining context is `[x:B, z:B]`. It admits the assignment `x=False, z=True`, which refutes `x = z`.
+
+**Derived:** deleting a binder unused by the displayed conclusion can strengthen the source claim by requiring it to hold over a larger set of assignments.
+
+This is a semantic illustration, not a constructed proof, a new admitted empty-carrier fixture, or permission to execute an impossible context.
+
+Every substitution image is still required to denote, even an unused image (`kernel_addendum` K-03; `generic` G-01; LANG-OP-002). That requirement prevents treating the missing argument as irrelevant.
+
+Erasing runtime proof data after a justified instantiation is different from deleting a binder and asserting the judgment under the resulting context. The future interface chapter should state the exact conditions for transporting context. This example supplies no new export mechanism.
 
 ## Deferred fold example: recovery of progress
 

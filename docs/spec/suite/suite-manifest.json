@@ -108,8 +108,8 @@
     },
     {
       "path": "transition-map.md",
-      "sha256": "6388efd55e3b79317d6562246ea9300f2cfd39e4acedd27dff8466638dab876b",
-      "bytes": 26818
+      "sha256": "b43d0eba06cef9158e540f5b847333fad24430f9ba540f587d470918e1a70e7d",
+      "bytes": 27607
     },
     {
       "path": "language/05-effects-failure-and-continuations.md",
@@ -190,7 +190,7 @@
   "identities": {
     "NormativeSpecificationIdentity": "670fa937416edcb4d25d14e41cfc1d7769b39cade22650b0828844156c75c176",
     "ImplementationBaselineIdentity": "eff6b51f88d590ed1e10382e020774372095bc670cc15cc2e17241cfb4f4f966",
-    "TransitionAccountIdentity": "1f4b49d20d295eafb5d5f918bfb8a1cac8de07a71ab63c9e6fdd3e97837b8636",
+    "TransitionAccountIdentity": "344ad78accf303d66fac6813aa96c7ac2d9870580d0a8f802a7501c24b153306",
     "ReviewPackageIdentity": "SHA256 of these manifest bytes; recorded externally to avoid self-reference"
   },
   "identity_payloads": {
@@ -304,8 +304,8 @@
     "transition_account": {
       "component": {
         "path": "transition-map.md",
-        "sha256": "6388efd55e3b79317d6562246ea9300f2cfd39e4acedd27dff8466638dab876b",
-        "bytes": 26818
+        "sha256": "b43d0eba06cef9158e540f5b847333fad24430f9ba540f587d470918e1a70e7d",
+        "bytes": 27607
       },
       "inputs": {
         "roadmap": {
@@ -990,7 +990,7 @@
   },
   "scope_note": "Repository-relative reading export; source-input records are fingerprints, not bundled source verification.",
   "prior_review_identity": "ceaf7f0369a29c11e610ed674805e4e0998263d4bb968f669738ac225da77ff0",
-  "assembly_revision": "suite-draft13-recovery-editorial3-2026-10-04.1",
+  "assembly_revision": "suite-draft13-recovery-editorial4-2026-10-05.1",
   "prior_review_identity_status": "REVIEW_ACCEPTED_WORKING_DOCUMENTARY_PREDECESSOR_BOUND_TO_EXACT_ARCHIVE; predecessor bytes not bundled in portable suite",
   "prior_review_identity_note": "The prior identity is the suite manifest in exact archive SHA-256 a13d4d423a405f5bf4a8800307d82ee49633ec0e9e9a7765f5d669af54ab6f6b. Review accepted EI18 only as its bounded regression increment and Draft13 only as informative documentary integration. Acceptance does not transfer to this follow-through, adoption, compiler conformance or historical-baseline transfer.",
   "research_inputs_authority": "Recovery inputs and companions, including Draft13, are informative documentary bindings, not normative sources, implementation authorization or acceptance evidence. The live roadmap is scheduling context; the versioned roadmap retains its exact separate binding."
