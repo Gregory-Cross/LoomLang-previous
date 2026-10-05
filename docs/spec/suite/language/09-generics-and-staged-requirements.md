@@ -12,7 +12,11 @@ A generic definition names parameter roles and the relationships its body assume
 
 For example, a proposed minimum schema can fix an element ValueSpace and ordering model at instantiation while receiving a different sequence at each invocation. Fixing integer order does not fix the sequence's length, values, nonemptiness, or sortedness. A runtime fact about one invocation therefore does not automatically create a new semantic specialization.
 
-The retained target distinguishes ValueSpace parameters, theory Sorts, theory parameters, universes, constructor parameters, and evidence/model parameters. Similar spellings do not make these interchangeable. Its rank-1 generic profile is broader than the selected finite-algebra presentation: F01–F05 admits theory Sort declarations and their restricted signatures, while generic ValueSpace substitution has its separately owned handoff. The finite envelope's exclusion of theory parameters is not a claim that every future generic parameter is forbidden.
+**Parameter roles.** The retained target distinguishes ValueSpace parameters, theory Sorts, theory parameters, universes, constructor parameters, and evidence/model parameters. Similar names do not make these roles interchangeable.
+
+**Different scopes.** The target’s rank-1 generic profile is broader than the selected finite-algebra presentation. F01–F05 admits theory Sort declarations and their restricted signatures. Generic ValueSpace substitution follows its separately owned handoff.
+
+**Limit of the exclusion.** The finite envelope excludes theory parameters. That exclusion does not mean that every future generic parameter is forbidden.
 
 <!-- rule:LANG-OP-005 -->
 <a id="LANG-OP-005"></a>

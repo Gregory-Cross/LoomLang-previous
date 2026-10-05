@@ -64,10 +64,16 @@ H(x++y++z). This establishes regrouping of the summary calculation, not
 reordering of sequence elements. Extending the operation to arbitrary invented
 tuples requires its own well-formedness and law argument.
 
-This construction is a list homomorphism: it sends concatenation to a summary
-operation. The result query must also factor through the summary. Sortedness
-does; unrestricted minimum does not, as the preceding pair demonstrates.
-Finding a familiar operator name is not enough to establish both properties.
+**Combination.** Summarizing a concatenation gives the same result as combining
+the two summaries. This is the list-homomorphism property.
+
+**Answering the query.** The requested answer must also be recoverable from the
+summary alone. This is what it means for the query to factor through the
+summary. Sortedness can be recovered this way. Minimum for an arbitrary nonempty
+sequence cannot: the preceding pair has equal summaries but different minima.
+
+A familiar operator name is not enough to establish both the combination law and
+the ability to recover the requested answer.
 
 ## 3. Refine the representation when a consumer exposes a lost distinction
 
@@ -188,14 +194,22 @@ explains when such proposed results could be consumed.
 
 ## 7. Pick the boundary certificate that answers the question
 
-A guarded finite-control block extends the compositional pattern without
-pretending every program is finite-state. For a declared finite state set Q and
-summary monoid M, store `S: Q -> Q x M`. To compose A before B, select A's row
-for the entering state, use its exiting state to select B's row, and combine the
-two M summaries in order. A small grammar can compare this table with explicit
-expansion before using it at larger depth. A branch on an unbounded accumulator
-is outside the table unless a checked guard, finite abstraction or exact fallback
-covers it.
+A guarded finite-control block can use the same compositional pattern. This does
+not assume that every program has finitely many states.
+
+**Table contents.** Declare a finite state set Q and a summary monoid M:
+summaries with an associative combination and an identity. For each entering
+state in Q, store the exiting state and the M summary. This is the table
+`S: Q -> Q x M`.
+
+**Composition.** To run block A before block B, first read A’s row for the
+entering state. Use the exiting state from that row to choose B’s row. Combine
+their M summaries in that order.
+
+**Scope.** For a small grammar, the table can be compared with an explicit
+expansion before being used at greater depth. A branch depending on an unbounded
+accumulator lies outside this table unless a checked guard, a finite abstraction
+or an exact fallback covers it.
 
 Different boundary certificates preserve different observations. A Schur/Kron
 certificate preserves selected quadratic response and needs loads, constants

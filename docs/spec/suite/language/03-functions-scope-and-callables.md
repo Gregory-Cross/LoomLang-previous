@@ -80,9 +80,9 @@ g(x) = p(x)
 g's admitted precondition: x = False
 ```
 
-Checking the body. Assume an arbitrary symbolic x satisfies the declared precondition, x = False. That premise establishes that this use of p(x) is within its exact domain. A completed check can establish the whole body contract under that premise without knowing a runtime value of x. This is a complete check of the conditional claim, not an unfinished check of the different claim that every Bool permits p(x).
+**Checking the body.** Assume an arbitrary symbolic `x` satisfies the declared precondition, `x = False`. That premise establishes that this use of `p(x)` is within its exact domain. A completed check can establish the whole body contract under that premise without knowing a runtime value of `x`. This is a complete check of the conditional claim, not an unfinished check of the different claim that every Bool permits `p(x)`.
 
-Can the premise be met? Establishing the conditional contract does not also show that any calling context can satisfy its precondition. If the premise is impossible, there may be no authorized instance, while the conditional judgment remains valid. This observation neither bans such declarations in general nor adds a required satisfiability check.
+**Can the premise be met?** Establishing the conditional contract does not also show that any calling context can satisfy its precondition. If the premise is impossible, there may be no authorized instance, while the conditional judgment remains valid. This observation neither bans such declarations in general nor adds a required satisfiability check.
 
 **Checking a call.** For `g(e)`, the calling context establishes `e = False` for the exact argument and scope, or checks an admitted transfer through its own contract. An arbitrary Bool with no such justification cannot pass this relying boundary. Checking the body does not discharge every future caller's obligations.
 

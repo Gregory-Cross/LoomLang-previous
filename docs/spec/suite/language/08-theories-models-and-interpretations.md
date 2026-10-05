@@ -53,9 +53,13 @@ The useful positive result is now specific: under the selected evidence policy, 
 
 A nonempty associative reduction needs the Semigroup structure. An empty-capable reduction also needs a unit. This difference gives inclusion and reduct a practical purpose.
 
-The bounded inclusion runs from the parent Semigroup presentation into the child Monoid presentation, preserving the parent declarations and their signatures, domains, and laws. The model reduct runs in the other direction: from a certified Monoid interpretation to its parent view. BoolAndMonoid projects to conjunction with its Semigroup obligations; the extra unit is absent from the projected parent interface.
+**Presentation direction.** The bounded inclusion goes from the parent Semigroup presentation to the child Monoid presentation. It preserves the parent’s declarations, signatures, domains and laws.
 
-Under the retained bounded contract, requesting this reduct explicitly triggers projection and fresh parent certification. Ordinary child certification does not eagerly publish every reduct. The resulting view is neither a synthetic named parent declaration nor an automatically registered implicit candidate. Equal projected content does not erase its inclusion path or provenance. These details are governed by [local algebra, LA-07](../../../compiler/LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md).
+**Model direction.** A reduct takes a certified child interpretation and keeps the parent’s part. This goes from Monoid to Semigroup. For BoolAndMonoid, the resulting parent view supplies conjunction with the Semigroup obligations. Its interface omits the extra unit.
+
+**When the view is requested.** Under the retained bounded contract, an explicit request for this reduct triggers projection and fresh certification under the parent contract. Certifying the child does not eagerly publish every parent view.
+
+**What the view retains.** It keeps its inclusion path and provenance even when its projected content equals another view’s content. It is neither a synthetic named parent declaration nor an automatically registered implicit candidate. [Local algebra, LA-07](../../../compiler/LOCAL_STATIC_ALGEBRA_AND_THEORY_INTERPRETATION_SPEC.md) governs these details.
 
 Explicit structure and recognition are both useful ways to reach a consumer. A user can select the conjunction model directly. In a proposed recognizer interface, a tool could inspect the exact operation table, propose its correspondence to conjunction, and submit that relationship for the consumer's required checks. It would discover usable structure without making a recognizer's success flag authoritative. A proposed constructor could instead assemble an operation from justified components and establish the resulting correspondence. Recognition finds a relationship; construction produces a candidate with a relationship to establish. Neither has to precede the other universally.
 

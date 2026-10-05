@@ -34,7 +34,11 @@ Every effective required member must have exactly one mapping. Only after comple
 
 **Explanation.** Formation starts from exact owned declarations. `Semigroup.Element` is not interchangeable with another theory's `Element`, even when both interpret to Bool. The carrier bridge identifies semantic `False` and `True`, establishes complete coverage, and connects table entries with those exact elements. A representation with two machine states establishes neither that correspondence nor the theory Sort's identity.
 
-For BoolAndSemigroup, formation checks all four binary input tuples and their results. For BoolAndMonoid, it also checks the nullary unit interpretation `True`, along with every inherited mapping. An empty argument context has one empty valuation; the unit is not silently reinterpreted as a unary function. A duplicate mapping, missing operation, or foreign reference fails formation before a checker relies on table completeness.
+**BoolAndSemigroup.** Formation checks all four pairs of Boolean inputs and their results.
+
+**BoolAndMonoid.** Formation also checks that the zero-argument unit is interpreted as `True`, together with every inherited mapping. With no arguments, there is exactly one assignment to check: the empty assignment. The unit must not silently become a one-argument function.
+
+**Formation errors.** A duplicate mapping, missing operation or foreign reference fails formation before the checker relies on the table being complete.
 
 <!-- rule:COMP-OP-003 -->
 <a id="COMP-OP-003"></a>

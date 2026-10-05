@@ -32,7 +32,11 @@ In `EX-MODULE-FALSE-PROJECTION`, well-formed private F05 inputs are shared, but 
 
 TARGET-CHECK-001/002/003 binds a statement, complete relevant inputs, result, evidence and transitive trust/assumptions to its checking contract. A hash or an opaque blob labeled “validated” is not enough. The producer cannot pick an incomplete dependency universe to make its projection true; its own claimed answer cannot be the independent validator's oracle. A direct validator remains possible under its exact contract without inventing a redundant certificate object.
 
-Conversely, TARGET-REUSE-003 allows a consumer to declare the exact validated projection it uses. Reuse still checks source-to-projection binding, exact applicable content, complete dependencies, current trust and expected precision. That is not an unconditional requirement to reprove all private implementation details on every ordinary call. A signature consumer and an optimizer inspecting the body have different dependency needs; signature equality does not authorize body-sensitive reuse.
+**Consumer’s view.** `TARGET-REUSE-003` allows a consumer to declare the exact validated projection it uses.
+
+**Checks before reuse.** Reuse still checks the binding between the source and that projection, the exact applicable content, complete dependencies, current trust and expected precision.
+
+**Scope of those checks.** This does not unconditionally require proving every private implementation detail again for every ordinary call. A consumer using a signature and an optimizer inspecting the body depend on different information. If an answer depends on the body, equal signatures alone do not authorize reusing it.
 
 For a future module interface, the owning contract must identify what is sealed, which private material the validator can inspect, what the importer independently checks, and which public facts an ordinary caller may use. No proof-data hiding convention can silently remove required assumptions or merge evidence identity with the selected operation's meaning (`generic` G-01/G-02/G-04).
 
@@ -52,7 +56,17 @@ Erasing static proof does not authorize erasing a discriminator needed to enact 
 
 ## 5. The missing contract is bounded
 
-Retained rules already require fixed identities, explicit visibility, policy-bound semantic selection, complete justification and exact use. What remains unresolved for this prospective interface is their concrete producer/validator allocation: public predicate/claim vocabulary; private-to-public correspondence and assumption closure; admitted validation view and importer checks; exact eligibility non-leakage mechanism; and versioning/invalidation behavior for separate compilation. General operation/model parameters require their own source contract.
+**Existing obligations.** Retained rules already require fixed identities, explicit visibility, semantic selection under its policy, complete justification and exact use.
+
+**Open responsibilities.** For this prospective interface, the concrete producer/validator allocation remains unresolved: which components supply the required information and which validate it. That allocation covers five areas:
+
+- Public vocabulary for predicates and claims.
+- Private-to-public correspondence, with all required assumptions accounted for.
+- The view admitted for validation and the checks performed by the importer.
+- The exact mechanism that prevents eligibility from extending beyond its permitted scope.
+- Versioning and invalidation behavior for separate compilation.
+
+General operation/model parameters still require their own source contract.
 
 These decisions are not resolved by the explanatory traces, a wire format, a cache hit or a broader MG/SSG/PSG design. The [selected F05 early-erasure allocation](03-establishing-callable-authority.md) is another explicitly bounded handoff question; an I64 model bridge is not its prerequisite. The [transition account](../transition-map.md) keeps these open decisions without creating a new gate or granting implementation permission. Compiler source, current production stopping point and the implementation baseline are unchanged.
 

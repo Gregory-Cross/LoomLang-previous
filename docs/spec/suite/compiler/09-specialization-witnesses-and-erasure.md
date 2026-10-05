@@ -45,9 +45,21 @@ Success derives its force from the checker contract. An arbitrary `True` value i
 
 Consider a generic dispatcher with a statically selected `O`, dynamic nonempty `xs`, an explicit property check, and a general minimum scan. If checking establishes sortedness, the first-element method is applicable. Otherwise the scan is usable only because its own contract handles arbitrary nonempty input. A required sortedness interface has no such escape merely because checking declined.
 
-With only `O` fixed, the check remains residual runtime work. If an admitted static argument establishes the successful outcome of this exact check, its dispatch choice can disappear. For an exact decider, property truth determines the positive answer whenever the check completes with a decision. Establishing that the runtime check reaches that outcome additionally requires its applicable termination and operational-success conditions. For the sufficient all-equal recognizer, property truth does not even determine acceptance: sorted `[1,2,3]` still declines. Replacing the whole dispatcher by an applicable specialized method instead requires a separate correspondence argument, not a claim that the old recognizer accepted.
+With only `O` fixed, the check still has work to do at runtime. Removing part of the dispatcher needs a more specific justification.
 
-Removing an impossible negative-decision branch while preserving the check's other contracted outcomes is different from removing the check and proceeding directly. Under the stipulated pure total checking contract with no required observations, elimination can be justified; no additional failure mode is invented for that miniature. A different admitted checking interface can require separate treatment of interruption or execution failure. If the explicit check records a required event `Checked`, knowing its Boolean result still leaves that event to perform. In this stipulated example, the transformed program can emit the corresponding `Checked` event and proceed into the independently established branch only if its exact event/state relationship and every remaining failure, effect, resource and usage obligation are preserved. Knowing property truth alone establishes neither a sufficient recognizer's accepting branch nor this residual-event correspondence.
+**Known check outcome.** If an admitted static argument establishes that this exact check succeeds, the dispatch choice can disappear.
+
+**Exact decider.** When an exact decider completes with a decision, a true property determines its positive answer. To establish that the runtime check actually reaches that answer, also establish the applicable termination and operational-success conditions.
+
+**Sufficient recognizer.** A true property need not make this recognizer accept. The all-equal recognizer still declines the sorted sequence `[1,2,3]`. Replacing the whole dispatcher with an applicable specialized method therefore needs a separate correspondence argument; it cannot be justified by saying that the old recognizer accepted.
+
+**Branch removal.** Removing an impossible negative-decision branch must leave the check’s other contracted outcomes intact. This alone does not justify skipping the check and proceeding directly.
+
+**Check removal.** Under this example’s pure, total checking contract, with no required observations, eliminating the check can be justified. The example adds no further failure mode. A different admitted checking interface may need separate treatment of interruption or execution failure.
+
+**Required event.** If the check must record `Checked`, knowing its Boolean result does not remove that event. In this example, a transformed program may emit the corresponding `Checked` event and enter the independently established branch only if it preserves the exact event/state relationship and every remaining failure, effect, resource and usage obligation.
+
+Knowing that the property is true establishes neither the sufficient recognizer’s acceptance nor the correspondence required for that event-preserving replacement.
 
 This example stipulates the check-before-consumer sequence. It does not choose the broader ordering of effectful callee construction and sibling arguments. Nor does it infer a performance benefit: a full adjacent-order check and a minimum scan each use `n-1` comparisons under the language chapter's simple comparison model. The dispatch illustrates usable conditional authority, not measured acceleration.
 

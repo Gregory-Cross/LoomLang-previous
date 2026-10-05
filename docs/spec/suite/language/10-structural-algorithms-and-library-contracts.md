@@ -75,19 +75,28 @@ evaluation, failure, resource and usage correspondence.
 
 ### A context can update a fold result
 
-The September 12 Draft10 continuation gives the same supported description a
-second use. For a finite tree `Leaf(A) | Branch(Tree A,Tree A)`, differentiate
-the one-layer `A+X²` with respect to recursive X. Its two frame forms retain
-either a right sibling around a left hole or a left sibling around a right hole.
-A stack of these frames reconstructs a selected subtree occurrence. This differs
-from differentiating with respect to A to focus an element.
+The September 12 Draft10 continuation gives the same supported description
+another use: describing the context around a selected subtree.
 
-Let h be a pure fold whose branch algebra is `a:B×B→B`. Each frame acts on
-the focus summary: a left hole applies `b↦a(b,h(right))`, a right hole applies
-`b↦a(h(left),b)`. Induction on the actual ordered stack establishes
-`h(plug(context,t))=act_h(context,h(t))`. Thus exact cached sibling summaries
-can avoid re-folding unchanged siblings after a replacement. No associative or
-commutative law is needed; the context preserves parenthesization and order.
+**One missing child.** For the finite tree `Leaf(A) | Branch(Tree A,Tree A)`,
+the one-layer description is `A+X²`. Here A describes the leaf elements and X
+marks a recursive child position. Differentiating with respect to X describes a
+layer with one recursive child missing. There are two frame forms: a left hole
+with its right sibling retained, or a right hole with its left sibling retained.
+A stack of these frames records how to put the selected subtree occurrence back
+into its surrounding tree. Differentiating with respect to A would instead focus
+an element.
+
+**Updating the summary.** Let h be a pure fold, and let `a:B×B→B` combine the
+two child summaries at a branch. If b is the summary at the hole, a left-hole
+frame produces `a(b,h(right))`; a right-hole frame produces `a(h(left),b)`.
+
+Apply the frames in their actual stack order. Induction gives
+`h(plug(context,t))=act_h(context,h(t))`: folding the tree after placing t in
+the hole gives the same result as applying the context’s frames to the summary
+`h(t)`. Exact cached sibling summaries can therefore avoid folding unchanged
+siblings again after a replacement. This needs no associativity or commutativity
+law, because the context keeps the original parenthesization and order.
 
 For `a(x,y)=2x+3y`, an inner left hole with sibling summary 4 gives `2b+12`;
 an outer right hole with sibling summary 5 gives `10+3b`. Inside-out composition
@@ -303,16 +312,26 @@ concatenating `[a,b]` with `[c,d]` yields `[a,c]`; combining with ⋆ yields `[a
 This law does not authorize speculative execution of failing or effectful later
 chunks. The checked-overflow control above still applies.
 
-Fold fusion gives a properly typed positive construction. On finite lists over A,
-take `fold_a : List A → B`, base `b0`, step `a : A×B→B`, and similarly `fold_c`
-into C with base `c0`, step `c : A×C→C`. A map `h:B→C` satisfying `h(b0)=c0`
-and `h(a(x,b))=c(x,h(b))` gives `h(fold_a(xs))=fold_c(xs)` by induction.
-For example, let B be mathematical integers with sum, h double its argument,
-and c add twice each element: both sides give 6 on `[1,2]`. Keeping c as ordinary
-sum instead breaks the step equation and gives 6 versus 3. Two operations named
-`cata` do not establish that bridge. Executable fusion additionally preserves the
-required evaluation, failure, resource and usage behavior, as the
-[compiler companion](../compiler/10-checked-transformation-and-consumption.md) explains.
+Fold fusion connects two folds by an explicit map between their results.
+
+**The folds.** For finite lists over A, `fold_a : List A → B` has base `b0` and
+step `a : A×B→B`. The second fold, `fold_c : List A → C`, has base `c0` and step
+`c : A×C→C`.
+
+**The bridge.** Let `h:B→C`. Establish `h(b0)=c0` for the bases and
+`h(a(x,b))=c(x,h(b))` for each step. Induction then gives
+`h(fold_a(xs))=fold_c(xs)`: folding with a and then applying h gives the same
+result as folding with c.
+
+**Example.** Let the first fold sum mathematical integers, let h double its
+argument, and let c add twice each element. Both sides give 6 on `[1,2]`. If c
+instead performs ordinary summation, the step equation fails and the two sides
+give 6 and 3. Naming both operations `cata` does not establish the bridge.
+
+Executable fusion must also preserve the required evaluation, failure, resource
+and usage behavior, as the
+[compiler companion](../compiler/10-checked-transformation-and-consumption.md)
+explains.
 
 The [cooperation account](../../../research/loomlab/06_information_cooperation_and_exact_tsp.md)
 extends this lesson to bounds, feasible candidates and checked repairs. Those

@@ -4,7 +4,11 @@ The Loom Compiler and Execution Contract. Companion to [Effects, failure, and co
 
 ## 1. Start with a path, not a failure-name set
 
-For the event-then-overflow example, a summary containing `IntegerOverflow` does not say whether event A occurs before that failure, whether the body was entered, or which ownership transfer committed. TARGET-PIPE-008 makes finite ordered operational equations/graphs authoritative; aggregate may-failure sets are derived query views. The compiler therefore retains the relationships needed by the exact operational and usage contracts, rather than asking a failure name to carry all of them.
+**What the summary tells us.** In the event-then-overflow example, a summary containing `IntegerOverflow` names a reported failure possibility. It does not say whether A occurs before that failure, whether the body was entered or which ownership transfer committed.
+
+**What carries those relationships.** Under `TARGET-PIPE-008`, the authoritative account is given by finite, ordered operational equations or graphs. Aggregate may-failure sets are query views derived from that account.
+
+**What the compiler retains.** The compiler keeps the relationships required by the exact operational and usage contracts. A failure name alone does not supply them.
 
 The chapter's four reading questions can guide inspection without becoming a new record schema:
 

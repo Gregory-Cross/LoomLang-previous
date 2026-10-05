@@ -34,7 +34,11 @@ match:
 
 `Unit` is the nullary `Empty` alternative's semantic payload. It does not add an implicit source-level argument: the source form is `Empty`, not `Empty(unit)`. `Full` does take its declared I64 source argument. Constructor identity includes its owner, stable ordinal, ordered field ValueSpaces, source name/provenance, exact result application and semantic injection path. Another declaration's constructor spelled `Full` is not this constructor. The concrete spelling resolves before categorical elaboration (`TARGET-AVS-001/002`; `kernel_base` SEM-COPRODUCT-001; LANG-FOUND-004).
 
-For this binary example, the alternatives elaborate through `Unit + I64`, while retaining the named declaration and constructor identities. The selected association identifies the exact injection paths. Larger nonrecursive declarations use the target's explicit canonical binary association, initially right association unless a versioned declaration contract says otherwise. A flattened memory representation does not change that association (`TARGET-AVS-003`; `TARGET-SEM-007`).
+**This example.** The two alternatives elaborate through `Unit + I64`. The named declaration and constructor identities remain.
+
+**Larger declarations.** The target specifies a canonical grouping into binary sums for larger nonrecursive declarations. Initially, that grouping is right-associated unless a versioned declaration contract says otherwise. For three alternatives with payload spaces `A`, `B` and `C`, right association means `A + (B + C)`.
+
+**Why grouping matters.** The selected grouping determines the exact injection paths. Flattening the memory representation does not change it (`TARGET-AVS-003`; `TARGET-SEM-007`).
 
 ## 2. Match the active constructor
 
@@ -83,7 +87,13 @@ avs Parcel = EmptyParcel | Packed(ticket: Ticket, count: I64)
 
 In a borrowing match, `Packed(_, count)` may omit a name for the ticket without transferring or discharging its obligation: the projected values are dominated borrows and the parent Parcel remains responsible. A pattern controls which names the arm receives; omission does not consume the field.
 
-Now consider a proposed consuming match whose `Packed(_, count)` arm merely returns `count`. Assume the declaration, constructed scrutinee, exhaustiveness and consuming elimination request are otherwise well formed. Do **not** assume the arm body has passed the usage check; that is the point under examination. At the selected arm's infallible entry commit, the parent obligation dies and the complete set of active child obligations becomes live. The wildcard neither removes the Ticket obligation from that transfer nor supplies an authorized consumer for it. Without some separately admitted authorized use or discharge, the arm must fail usage validation. Binding `ticket` and sending it to a stipulated authorized consuming operation illustrates what the wildcard case lacked; it does not choose a general discard policy.
+**Setup.** Consider a proposed consuming match whose `Packed(_, count)` arm merely returns `count`. Assume the declaration, constructed scrutinee, exhaustiveness and request for consuming elimination are otherwise well formed. Whether the arm body passes its usage check is still the question.
+
+**At arm entry.** The selected arm has an infallible entry commit. At that point, the parent obligation ends and the complete set of active child obligations becomes live, including the unnamed `Ticket` obligation.
+
+**What the wildcard does.** The wildcard omits a binding for the ticket. It neither removes the `Ticket` obligation from the transfer nor supplies an authorized consumer.
+
+**Why validation fails.** Without a separately admitted authorized use or discharge of that obligation, the arm must fail usage validation. Binding `ticket` and passing it to a stipulated authorized consuming operation illustrates the missing use. This example does not select a general discard policy.
 
 Failure before the consuming commit leaves the parent live. After commit, the parent is dead and every active child obligation—not merely the named fields—is live. Borrowing performs no such transfer. Nested borrows retain their ultimate lifetime-owning root, and partial destructive extraction or consumption through a shared reference still requires separately specified authority (`TARGET-AVS-006`).
 

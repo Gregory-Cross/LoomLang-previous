@@ -171,7 +171,7 @@ decide which claim has been established; physical sharing alone decides none.
 
 The source-to-candidate statement includes what its consumer observes. Consider `EX-OBSERVATION-SCOPE`, using the admitted cleanup example: source trace `A, C, failure F`, candidate trace `A, failure F`. A projection that retains only the final status returns F for both. The stronger contract also observes required cleanup C, so it distinguishes them. Status agreement neither establishes authorized discharge nor licenses reuse as complete preservation evidence.
 
-A weaker observation keeps a specified part of a stronger one. Write this as Oweak = pi(Ostrong), where pi is the exact declared projection. If two strong observations are equal, their weak projections are equal too. The reverse does not follow: in the cleanup example, the same final status does not show that both executions performed cleanup C.
+A weaker observation keeps a specified part of a stronger one. Write this as `Oweak = pi(Ostrong)`, where `pi` is the exact declared projection. If two strong observations are equal, their weak projections are equal too. The reverse does not follow: in the cleanup example, the same final status does not show that both executions performed cleanup C.
 
 Evidence for the stronger statement can support the projected weaker statement only while its subject, assumptions, trust, policy and applicability remain established. Keeping the same program hash does not turn evidence about final value or status into evidence about cleanup, ownership or nontermination.
 
@@ -193,7 +193,7 @@ For `EX-PHASE-COMPOSITION`, suppose one checked stage relates source S to interm
 (s,t) belongs to RSM ; RMT iff there exists m with RSM(s,m) and RMT(m,t).
 ```
 
-Follow the two stages S to M and M to T. For the applicable subjects and contexts, every source/target pair connected by those two stage relations must also satisfy the claimed end-to-end relation RST. This is what (RSM ; RMT) subset_of RST means.
+Follow the two stages S to M and M to T. For the applicable subjects and contexts, every source/target pair connected by those two stage relations must also satisfy the claimed end-to-end relation RST. This is what `(RSM ; RMT) subset_of RST` means.
 
 The two reports must refer to the same intermediate semantic subject. If they refer to different subjects, an independently established transport between them is needed. Their contexts, remaining premises, trust, observation mappings and refinement directions must also fit together.
 

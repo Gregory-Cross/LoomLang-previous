@@ -188,25 +188,45 @@ sufficient acquisition routes; refining one field is not progress to completion
 if another required field still blocks the argument. Exact cheapest-plan claims
 remain relative to a justified closed candidate/cost model.
 
-Composition follows the receiving relation. Simultaneously valid scalar lower
-bounds on one problem combine by maximum. Bounds under finitely many covering
-alternative cases combine by minimum across cases, with each case's conditions
-retained; overlap is allowed, omitted cases are not. Independent statements that
-each restriction preserves some optimum cannot simply be intersected. A sequence
-of preservation proofs against the current restricted problem is one sufficient
-method. The [worked cooperation account](../../../research/loomlab/06_information_cooperation_and_exact_tsp.md)
-derives these distinctions and shared-rank normalization, keeping them outside
-the ordinary compiler's observation-preservation contract.
+Use the combination required by the receiving relation.
 
-Stronger conditions permit reuse of the **same proposition**; they do not rename
-its subject. For nonempty finite minimization domains F'⊆F with unchanged costs,
-a pointwise property on F, a lower bound on OPT(F), and infeasibility of F have
-their corresponding restriction consequences (infeasibility uses the empty-set
-case). An incumbent needs membership in F'; its upper bound needs a surviving
-witness or another proof. A theorem about some or all members of Argmin(F) does
-not automatically become a theorem about Argmin(F'). The new branch can have a
-higher optimum and different optimizers. Canonical answers and optimum-preserving
-restrictions also need their own transport argument.
+**Bounds on the same problem.** When several scalar lower bounds are valid at
+the same time for one problem, combine them by taking the maximum.
+
+**Bounds for alternative cases.** When finitely many alternative cases together
+cover the problem, combine their lower bounds by taking the minimum across
+cases. Retain each case’s conditions. Cases may overlap, but no case in the
+declared cover may be omitted.
+
+**Restrictions.** Knowing separately that each restriction preserves some
+optimum does not show that their intersection preserves an optimum. One
+sufficient method is to apply the restrictions in sequence and prove
+preservation against the currently restricted problem at each step.
+
+The [worked cooperation account](../../../research/loomlab/06_information_cooperation_and_exact_tsp.md)
+derives these distinctions and shared-rank normalization. They remain outside
+the ordinary compiler’s observation-preservation contract.
+
+Stronger conditions can let us reuse the **same proposition**. They do not
+change which subject that proposition is about.
+
+**Restricting the candidates.** Let `F` and `F'` be nonempty finite sets of
+feasible candidates, with `F'` contained in `F`, and keep their costs unchanged.
+A property true of every member of `F` remains true of every member of `F'`. A
+lower bound on the minimum cost over `F` remains a lower bound on the minimum
+cost over `F'`. The related infeasibility argument uses the empty case: if `F`
+has no feasible member, neither does `F'`.
+
+**Keeping a candidate and its upper bound.** An incumbent, meaning an already
+available feasible candidate, remains feasible only if it belongs to `F'`. Its
+upper-bound claim needs a surviving witness or another proof.
+
+**Claims about minimizers.** Write `Argmin(F)` for the candidates attaining the
+minimum over `F`. A theorem about some or all of those candidates does not
+automatically apply to `Argmin(F')`. The restricted problem can have a higher
+minimum and different minimizing candidates. A designated canonical answer, and
+a restriction claimed to preserve the optimum, each need their own argument
+relating the old and new problems.
 
 Stateful acquisition must compose compatible subjects as well as individually
 valid facts. A lower bound derived at one potential vector and a sensitivity
@@ -255,13 +275,20 @@ interpretation, method and assumptions meet that consumer's policy. A policy
 excluding c cannot be widened because e2 is convenient, and a proof about another
 model is ineligible despite an equal printed conclusion.
 
-Retained bytes, retrieval delay, checking work and resilience to unavailable
-sources need not have one best representative. Compare a declared objective or
-retain selected nondominated alternatives; shared preparation prevents blindly
-adding per-proof costs. Keep evidence and its support immutable, while recording
-current availability and the request separately. Ordinary finite derivation DAGs
-need grounded support: `p because q; q because p` supplies none. A separately
-checked cyclic proof system with a progress condition would be a different method.
+**Choosing evidence.** Retained bytes, retrieval delay, checking work and
+resilience to unavailable sources may favor different choices. Compare choices
+against a declared objective, or retain selected nondominated alternatives:
+choices for which no other alternative is at least as good on every compared
+measure and better on one. Shared preparation means that per-proof costs cannot
+simply be added.
+
+**Recording changes.** Keep evidence and its support immutable. Record current
+availability and the current request separately.
+
+**Grounded support.** Ordinary finite directed graphs of derivations with no
+cycles need a grounded justification. Saying `p because q` and `q because p`
+supplies none. A separately checked cyclic proof system with a progress
+condition would be a different method.
 
 RC-503 offers a related but distinct operation: replacing evidence for the same
 fixed claim. A candidate is independently rechecked, or an admitted transform

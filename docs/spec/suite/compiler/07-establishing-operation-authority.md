@@ -63,7 +63,14 @@ The governing rule [COMP-OP-003](08-establishing-model-authority.md#COMP-OP-003)
 
 **Explanation.**
 
-For our operation the two generated questions are `D_p(x) ⇒ Defined(p(x))` and its reverse. The F05 reference method has two Boolean valuations for each question: two obligations, four rows. At `False`, both sides hold. At `True`, neither side holds. Thus both implications hold for the declared domain.
+**The two questions.** For this operation, the generated checks are:
+
+1. `D_p(x) ⇒ Defined(p(x))`: every input admitted by the declared domain has a mathematical result.
+2. `Defined(p(x)) ⇒ D_p(x)`: every input with a mathematical result is admitted by the declared domain.
+
+**The four rows.** The F05 reference method checks each implication with `x=False` and with `x=True`. Two implications, each checked at two Boolean values, give four rows.
+
+**Why both pass.** At `False`, the domain condition and definedness both hold. At `True`, neither holds. Neither implication has a case where its starting condition holds but its required conclusion fails. Both implications therefore hold for the declared domain.
 
 Substituting the empty domain makes the reverse implication fail at `False`; substituting all Bool makes the forward implication fail at `True`. The [language table](../language/08-theories-models-and-interpretations.md#LANG-OP-003) shows why omitting either check changes the operation being admitted.
 
@@ -162,7 +169,13 @@ The governing rule [COMP-OP-011](10-checked-transformation-and-consumption.md#CO
 
 **Explanation.**
 
-Example cluster `EX-OPTIMIZATION-DISPOSITION` holds an exact valid, target-signed, callable-materialized, effect-audited and usage-audited semantic input fixed. Disabled search can retain it. An interrupted search can also retain it only if that exact valid input is still available. A transformed candidate with fresh audits but no required correspondence cannot obtain `Transformed` authority.
+**Fixed input.** `EX-OPTIMIZATION-DISPOSITION` starts from the same exact valid semantic input throughout. That input is target-signed, callable-materialized, effect-audited and usage-audited.
+
+**Search disabled.** The optimizer can retain that input.
+
+**Search interrupted.** The optimizer can retain the input only if that exact valid input is still available.
+
+**Candidate transformed.** Fresh audits alone do not establish `Transformed` authority. The required source-to-candidate correspondence must also be established.
 
 These are target behaviors. Describing the O0 route does not move today's production stop or imply that a sophisticated optimizer is needed for the first executable preview.
 

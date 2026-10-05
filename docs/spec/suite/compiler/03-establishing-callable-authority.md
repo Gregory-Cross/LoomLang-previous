@@ -43,7 +43,7 @@ Consider the proposed use `M.p(False)`. The following field sketches explain sel
 
 For a conditional body `g(x)=M.p(x)`, replace the literal argument row with the exact checked relationship under `x=False`; its caller still establishes or validly transfers that premise. `p(True)` violates the domain. A use attempt with neither permission nor a completed negative determination is unestablished; a completed check of the universal Bool-input claim can refute it. These are different requested statements, not outcomes chosen by whether the argument is symbolic. Realization and exact-use authorization retain COMP-OP-005 and COMP-OP-006 as separate owners.
 
-Which early checking responsibilities are still unassigned? For the selected F01–F05 local-algebra/generic handoff, three questions remain: Which early component supplies each claim required by G-01 and LA-10? What does its independent validator check? Which exact requirements does it carry forward for later fulfillment?
+**Which early checking responsibilities are still unassigned?** For the selected F01–F05 local-algebra/generic handoff, three questions remain: Which early component supplies each claim required by G-01 and LA-10? What does its independent validator check? Which exact requirements does it carry forward for later fulfillment?
 
 The retained contracts state the obligations, but do not completely assign these producer and validator responsibilities. A required early claim cannot be postponed merely by calling it a later audit when no early producer supplies it. In the other direction, preparing the input for a later audit cannot assume that audit has already succeeded. The table points out this missing contract; it does not fill it in.
 
@@ -55,13 +55,13 @@ Owners: `algebra` LA-05/LA-08/LA-09/LA-10; `generic` G-01/G-02/G-04; COMP-OP-005
 
 ## 2. Declaration requirements are not construction facts
 
-Requirements. A callable protocol can describe invocation multiplicity, environment consumption, result lifetime and escape requirements. These are requirements, not facts already proved about every construction or use.
+**Requirements.** A callable protocol can describe invocation multiplicity, environment consumption, result lifetime and escape requirements. These are requirements, not facts already proved about every construction or use.
 
-Construction facts. A particular construction supplies facts about captures, their semantic paths, correlated roots and lifetimes.
+**Construction facts.** A particular construction supplies facts about captures, their semantic paths, correlated roots and lifetimes.
 
-Compatibility at this occurrence. The question is whether this occurrence's actual candidate constructions satisfy the interface at this use.
+**Compatibility at this occurrence.** The question is whether this occurrence's actual candidate constructions satisfy the interface at this use.
 
-Actual fulfillment. UsageLinearity separately checks whether the program really honors those requirements.
+**Actual fulfillment.** UsageLinearity separately checks whether the program really honors those requirements.
 
 ```text
 declaration / protocol requirements
@@ -79,7 +79,7 @@ For `make_adder(2)` and `make_adder(5)`, sharing the body helper does not justif
 
 Suppose a call may select either of two closures. One permits repeated invocation; the other's interface consumes its environment when invoked. Looking only at the first closure cannot establish that this call-site interface is repeatable.
 
-The admitted closed-candidate contract specifies how to combine the two sets of requirements. It calls that operation a meet. Use the meaning given by that contract: it is not permission to choose the easier candidate or to invent a general ranking of capabilities. Both candidates' contributions remain. The contract determines the compatible interface, or determines that they are incompatible.
+The admitted closed-candidate contract specifies how to combine the two sets of requirements. It calls that operation a *meet*. Use the meaning given by that contract: it is not permission to choose the easier candidate or to invent a general ranking of capabilities. Both candidates' contributions remain. The contract determines the compatible interface, or determines that they are incompatible.
 
 Argument facts can also be correlated with candidates. `EX-INDIRECT-CORRELATION` assumes hypothetical already-admitted interfaces `f0` requiring argument `0` and `f1` requiring argument `1`:
 
@@ -134,9 +134,9 @@ Let `R` be the actual set of possibilities for the property being advertised, an
 | May / upper bound | `R ⊆ S`; absence from `S` excludes membership in `R` under this guarantee | Presence in `S` proves that the event occurs |
 | Must / lower bound | `S ⊆ R`; membership in `S` establishes membership in `R` under this guarantee | Absence from `S` proves impossibility |
 
-For a “must occur” analysis, R must be the set of facts guaranteed over the specified executions. A reported lower bound S then contains only facts in that guaranteed set.
+For a “*must occur*” analysis, `R` must be the set of facts guaranteed over the specified executions. A reported lower bound `S` then contains only facts in that guaranteed set.
 
-If R instead contains possible events, a lower bound on R establishes only that its events are possible. It does not establish that they occur in every execution. Likewise, a fact about a prefix ending in failure does not automatically apply to a path that returns successfully.
+If `R` instead contains **possible** events, a lower bound on `R` establishes only that its events are possible. It does not establish that they occur in every execution. Likewise, a fact about a prefix ending in failure does not automatically apply to a path that returns successfully.
 
 For a sound may-failure summary, excluding `overflow` can prove absence of that failure within the statement's exact scope; including `overflow` does not prove any particular invocation fails. If a valid must-fact summary establishes an occurrence on every execution in its scoped class, that is stronger than inclusion in a may-set. Empty execution classes and path feasibility need their contract's interpretation, not an informal vacuous conclusion.
 

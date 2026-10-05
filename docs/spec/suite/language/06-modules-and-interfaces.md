@@ -58,7 +58,13 @@ For fixed F05, consider these two prospective interfaces. Both keep the implemen
 | Accepts every Bool, without changing g or adding a wrapper | Refuted: True is public-admissible but outside this fixed private operation's domain |
 | Requires x=False; defined result=False | Refuted: the admitted input False has private mathematical result True |
 
-The input obligation runs from **public condition to private domain**; the mathematical output obligation runs from **private defined result to public result relation**. These calculations address mathematical projection, not termination or an implemented general hiding mechanism. F05's graph directly refutes the proposed `result=False` relation. An operational counterexample to the separate assertion “if execution returns normally, its result is False” additionally needs the admitted realization and outcome contract to establish the normal return used by that argument; mathematical definedness alone is not an execution trace.
+**Input check.** Satisfying the public condition must establish membership in the private operation’s domain.
+
+**Mathematical output check.** The private operation’s defined result must satisfy the public result relation.
+
+These are checks of mathematical projection. They establish neither termination nor an implemented general mechanism for hiding private details. In F05, the graph itself refutes the proposed mathematical relation `result=False`.
+
+**Execution is a separate claim.** To refute “if execution returns normally, its result is False” using an actual normal-return case, the argument also needs the admitted realization and outcome contract to establish that normal return. Mathematical definedness alone does not supply an execution trace.
 
 A false projection differs from a correct-but-unusable predicate in interface B, and from a correct usable interface whose actual caller has not met `x=False`. An actual True argument is a known violation; an unfinished justification alone is not. Wider underlying machine behavior does not change fixed mathematical g: exposing it requires a separately declared and justified operation or wrapper.
 
@@ -85,7 +91,15 @@ If an interface includes the pre-entry path, it must account for that path's sti
 
 A public condition about S at F must hold after the invocation's required cleanup; the body's earlier S=False fact is insufficient. A normal-result implication such as `result=True` is only a successful-outcome assertion. It specifies neither return existence nor termination, recoverable failures, traces or resource outcomes. Separating mathematical definedness from failure does not make those operational contracts optional.
 
-`EX-OPAQUE-CONTINUATION` turns that distinction into a prospective interface acceptance probe. Suppose a pre-entry overflow and the reached post-entry overflow both expose only status F. The caller has no other discriminator, usable state test, permission-bearing result or preserved continuation distinction. On the first path, R and its linear obligation remain; on the second, R has been discharged with no replacement. The handler promises to settle any remaining obligation and return normally. Always retrying or closing R fails on the discharged path, while always ignoring R and returning fails on the still-owned path. Diverging or terminating the process would not meet the promised return. A compiler's private knowledge that both possibilities exist does not supply the handler with a usable runtime distinction.
+**Proposed interface check.** `EX-OPAQUE-CONTINUATION` asks whether this proposed interface can support its promised continuation.
+
+**What the caller receives.** A pre-entry overflow and the reached post-entry overflow both expose only status F. The caller has no other way to distinguish them: no usable state test, result carrying permission or preserved distinction between continuations.
+
+**The two states.** On the pre-entry path, R and its linear obligation remain. On the post-entry path, R has been discharged and no replacement exists.
+
+**The handler’s promise.** It must settle any remaining obligation and return normally. Always retrying or closing R fails on the discharged path. Always ignoring R and returning fails on the still-owned path. Continuing forever or terminating the process does not meet the promised return.
+
+Knowing both possibilities exist does not give the handler a usable way to distinguish them at runtime. The compiler’s private knowledge alone cannot supply that distinction.
 
 Several designs remain possible: normalize both paths to one public ownership state before F; expose an admitted outcome-associated value or permission; preserve distinct continuations or hidden control information under a checked ABI contract; or reject the proposed recovery capability. The example chooses none of them and does not imply a universal status or `Result` encoding. The [public-outcome research decision](../../../adr/003-public-outcome-information.md) records the architectural question; its existence does not adopt a semantic change or authorize implementation.
 

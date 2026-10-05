@@ -212,7 +212,15 @@ Constant-`True` code can agree with our partial operation on `False` without aut
 
 Full-domain coverage is a logical guarantee. It does not mandate enumerating arbitrary carriers. The applicable evidence policy determines how that guarantee may be established.
 
-Consider informative cluster `EX-DOMAIN-HOIST`. Assume the exact F05 model, full realization and all other executable prerequisites. In an abstract conditional, the `x = False` branch has validly established the domain fact before evaluating `p(x)`; the other branch returns a separately valid value without calling `p`. Evaluating `p(x)` before that branch would also call it when `x = True`. The constant-True implementation does not make that newly introduced call authorized. A movement under an independently established dominating fact that `x = False` is not rejected for this particular missing-domain reason, but still needs every other transformation and operational obligation. This sketch introduces neither new source punctuation nor a runtime domain-test fallback.
+**Setup.** `EX-DOMAIN-HOIST` assumes the exact F05 model, full realization and all other executable prerequisites.
+
+**Original computation.** In an abstract conditional, the `x = False` branch validly establishes the domain fact before evaluating `p(x)`. The other branch returns a separately valid value without calling `p`.
+
+**Proposed movement.** Moving `p(x)` ahead of the branch choice would also call it when `x = True`. That new call is unauthorized, even if the implementation returns `True` for either input.
+
+**When this particular objection does not apply.** Suppose `x = False` has been independently established and is in force on every path reaching the proposed new location. That is the dominating fact needed here. The movement is then not rejected for this missing-domain reason, but it still needs every other transformation and operational obligation.
+
+This explanatory sketch adds neither source punctuation nor a runtime domain-test fallback.
 
 <details><summary>Provenance</summary>
 

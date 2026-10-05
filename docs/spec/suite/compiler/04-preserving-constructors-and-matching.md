@@ -51,7 +51,11 @@ For a proposed consuming `Packed(_, count)` arm, assume the predecessor artifact
 
 For the original Full(3) program, the contract-derived normal result is 4. For the Empty control with a failing Full arm body, the result remains 0 because the inactive arm does not run. For `Full(add_checked(MAX, 1))`, strict payload evaluation reports checked overflow before completed Full construction, so neither `Case` arm runs: the failure is not Empty and the match is not its handler (`TARGET-SEM-008/009`).
 
-A proposed transformation must preserve the applicable distinction among completing construction, selecting an injection and fulfilling the selected arm's usage obligations. The full observation-projection, evidence-reuse and phase-composition explanation is owned by [Preserving an expression through compilation, §4](02-preserving-evaluation.md). The AVS-local consequence is that value/status agreement cannot silently stand in for required constructor-selection, cleanup or ownership correspondence, while a declared weaker projection gains no stronger claim.
+**Distinct questions.** Did construction complete? Which semantic injection was selected? Were the selected arm’s usage obligations fulfilled? A proposed transformation must preserve the applicable distinctions among these questions.
+
+**Limit of value/status agreement.** Matching the value or status alone does not establish the required correspondence for constructor selection, cleanup or ownership. Checking a declared weaker projection does not establish a stronger claim.
+
+The full account of observation projections, evidence reuse and phase composition remains in [Preserving an expression through compilation, §4](02-preserving-evaluation.md).
 
 Required ownership, representation, LIR, cleanup and backend gates remain after these semantic checks. Transactional publication cannot expose a partly established successor (`TARGET-SEM-010`; COMP-OP-010). The suite's [implementation baseline](../implementation-baseline.md) remains unchanged: production lowering still stops at `UsageLinearityAuditUnavailable`, and these examples supply neither current source-to-native conformance nor a bypass around that stop. The retained target/profile map and [profiles register](../profiles.json) continue to own profile applicability; this chapter expands none of them. Opaque public-outcome projection and broader application order remain separate open decisions in the [transition account](../transition-map.md).
 

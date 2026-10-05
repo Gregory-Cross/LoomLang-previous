@@ -120,7 +120,11 @@ A normal-result implication, such as “if this call succeeds, its result is Tru
 
 For `EX-NONRETURNING-PREFIX`, stipulate a separately admitted execution that records A and then continues forever, under its exact nonreturning contract. It has no normal or recoverable failure return; the caller's following continuation is not reached. A timeout is not the premise and would establish neither this divergence nor a language failure. No failure cleanup is inferred merely from the absence of a result.
 
-Divergence does not itself discharge a resource. Finite transitions and recurrence invariants must remain safe, and any eventual-consumption requirement needs its separately applicable liveness authority (TARGET-EFFECT-004; TARGET-PIPE-008; TARGET-LIR-006). A fuller account belongs with recursion. The four reading questions still apply: origin is the stipulated nonreturning body; prefix starts with A; there is no returned continuation state; no reached caller continuation can use an invented result.
+**Resource obligation.** Continuing forever does not, by itself, discharge a resource.
+
+**Safety and eventual consumption.** Finite transitions must remain safe, as must the invariants maintained as execution repeats. Any requirement that a resource eventually be consumed needs its separately applicable liveness authority: justification for that eventual consumption, beyond safety while execution continues (`TARGET-EFFECT-004`; `TARGET-PIPE-008`; `TARGET-LIR-006`). Recursion needs a fuller treatment of these questions.
+
+**The four questions.** The origin is the stipulated nonreturning body, and the prefix starts with A. There is no returned continuation state, and no reached caller continuation can use an invented result.
 
 The continuation is the connecting thread
 

@@ -182,12 +182,17 @@ bytes is not discharging a nested owned resource. A failed partial construction
 releases only obligations actually acquired; it publishes no incomplete value
 and cannot restore an already transferred owner by assertion.
 
-An illustrative relation `ρ(semantic state, physical state)` can organize such
-obligations. Existence of one matching implementation path is insufficient:
-the advertised execution guarantee covers every implementation behavior admitted
-by its policy, with the required observations, failure, divergence, lifetime and
-cleanup relation. Progress or eventual discharge requires its own premises.
-No single existential successful-step diagram proves all those properties.
+**Relating states.** The illustrative relation
+`ρ(semantic state, physical state)` records which semantic and physical states
+correspond. It can organize these obligations.
+
+**Covering behavior.** Finding one matching implementation path is not enough.
+The advertised execution guarantee covers every implementation behavior its
+policy permits, with the required relationship for observations, failure,
+divergence, lifetime and cleanup.
+
+Progress or eventual discharge also needs its own premises. A diagram showing
+that one successful matching step exists does not prove all of these properties.
 
 The September 12 Draft10 reassessment makes the quantifier failure concrete:
 if the source only returns 0 but the implementation can return either 0 or 1,
