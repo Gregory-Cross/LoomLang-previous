@@ -1,5 +1,15 @@
 # Loom implementation roadmap — current working plan
 
+**October 5 cutover evidence:** the [dated owner amendment](LOOM_CUTOVER_EVIDENCE_AMENDMENTS_2026-10-05.md#effective-obligations)
+now governs C10 matrix M19/M20, C9's linked guarantee-variation controls and the
+Closed portion of formal UL Q1/E02/ULA 982. V5-independent multiplicity assurance
+and behavior/source separation evidence remain OPEN before I3-E. The genuine
+Closed-multiple positive and C9 pair become due at first lawful enablement under
+the amendment's conditions; C9 returns before I3-E if its separation fails or a
+qualifying producer is already enabled. Earlier timing statements below and in
+the immutable matrix are superseded only at those named scopes. No evidence is
+marked complete and no production switch is authorized.
+
 **October 3 make_adder disposition:** the [reviewed integration](../audits/LOOM_MAKE_ADDER_CAPACITY_INTEGRATION_2026-10-03.md) closes the selected capacity/regression and borrowed-EA execution hold before I3-E. Earlier statements below that keep that specific hold open describe predecessor subjects. Production admission, C7/AR-1/FND-18 and the other gate requirements remain separate.
 
 Updated 2026-10-01 (America/Chicago) for `Loom-release-repair`. Exact implementation subjects and
