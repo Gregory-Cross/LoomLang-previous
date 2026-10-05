@@ -1799,6 +1799,15 @@ fn scan(
             .ok_or_else(arithmetic)
     })?;
     let [imports, units] = acquired.extents.source_context.unwrap_or([0, 0]);
+    // C4 Slice 3: the census-checked maximum occurrence depth (test-only V4 scan).
+    let scan_max_depth = u64_from(
+        acquired
+            .b12
+            .as_ref()
+            .ok_or(Error::ExtentMismatch)?
+            .scalars
+            .source_operands()[2],
+    )?;
     let source = SourceInput {
         mode: match acquired.mode {
             #[cfg(test)]
@@ -1818,6 +1827,7 @@ fn scan(
         noncurrent_occurrence_paths: noncurrent_paths,
         occurrence_weighted_capture_paths: weighted_captures,
         projection_seed_nodes: u64_from(acquired.extents.projection_seed_nodes)?,
+        scan_max_depth,
         transport: TransportInput {
             selected: acquired.extents.transport.selected,
             source_authority: acquired.extents.transport.source_authority,
@@ -2051,6 +2061,17 @@ fn scan_source(
             .ok_or_else(arithmetic)
     })?;
     let [imports, units] = acquired.extents.source_context.unwrap_or([0, 0]);
+    // C4 Slice 3: the census-checked maximum occurrence depth, an L2 operand
+    // read at L3 for the evaluator's scanner window. Charged before the read.
+    operation(observer, 2)?;
+    let scan_max_depth = u64_from(
+        acquired
+            .b12
+            .as_ref()
+            .ok_or(Error::ExtentMismatch)?
+            .scalars
+            .source_operands()[2],
+    )?;
     let source = SourceInput {
         mode: match acquired.mode {
             #[cfg(test)]
@@ -2070,6 +2091,7 @@ fn scan_source(
         noncurrent_occurrence_paths: noncurrent_paths,
         occurrence_weighted_capture_paths: weighted_captures,
         projection_seed_nodes: u64_from(acquired.extents.projection_seed_nodes)?,
+        scan_max_depth,
         transport: TransportInput {
             selected: acquired.extents.transport.selected,
             source_authority: acquired.extents.transport.source_authority,

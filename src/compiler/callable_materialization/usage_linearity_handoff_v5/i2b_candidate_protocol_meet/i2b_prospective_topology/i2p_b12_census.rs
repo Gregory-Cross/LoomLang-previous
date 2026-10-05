@@ -2,6 +2,7 @@
 //! No A product or V4 candidate rule supplies these populations.
 
 use super::*;
+use crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_source_scan::ScanTotals;
 use crate::compiler::source_entry_transport::{
     self, TransportError, TransportSeedSink, TransportSeedV1, TransportWork,
 };
@@ -668,6 +669,55 @@ impl Census {
         #[cfg(test)]
         observer.operation_boundary("c4 local release", true);
         Ok(retained)
+    }
+
+    /// C4 Slice 3: `finish`, plus the checked scan totals. Before the current
+    /// counts become a bit mask, W_cc sums the candidate-masked counts
+    /// (Operation d). The six checked walk scalars and W_cc then move into one
+    /// owned `ScanTotals` (Operation 7), which never enters the Retained census.
+    pub(super) fn finish_with_totals(
+        mut self,
+        weights: CheckedWeights,
+        observer: &AuthorityObservationV1,
+    ) -> Result<(Retained, ScanTotals), Error> {
+        operation(observer, 3)?; // two extent checks and one owning move
+        if weights.origin_catalogue.len() != self.retained.ord.len()
+            || weights.max_origin_list.len() != self.retained.ord.len()
+        {
+            return Err(Error::ExtentMismatch);
+        }
+        self.retained.weights = Some(weights);
+        operation(observer, self.retained.current.len())?;
+        let mut current_closure_work = 0usize;
+        for current in &self.retained.current {
+            current_closure_work = add(current_closure_work, *current)?;
+        }
+        operation(observer, self.retained.current.len())?;
+        for current in &mut self.retained.current {
+            *current = usize::from(*current != 0);
+        }
+        let Self {
+            retained,
+            local,
+            helpers,
+            scalars,
+        } = self;
+        operation(observer, 7)?; // six walk scalars and W_cc
+        let totals = ScanTotals {
+            occurrences: scalars.occurrences,
+            path_elements: scalars.path_elements,
+            maximum_depth: scalars.maximum_depth,
+            direct_calls: scalars.direct_calls,
+            iterations: scalars.iterations,
+            current_closures: scalars.current_closures,
+            current_closure_work,
+        };
+        #[cfg(test)]
+        observer.operation_boundary("c4 local release", false);
+        drop((local, helpers, scalars));
+        #[cfg(test)]
+        observer.operation_boundary("c4 local release", true);
+        Ok((retained, totals))
     }
 }
 

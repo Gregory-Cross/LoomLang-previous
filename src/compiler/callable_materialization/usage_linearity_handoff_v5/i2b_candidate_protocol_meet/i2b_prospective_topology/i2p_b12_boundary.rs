@@ -463,6 +463,62 @@ fn weights_for_use(
     Ok(())
 }
 
+/// C4 Slice 3: no two records of one A product share (owner, path). A product
+/// of fewer than two records is trivially unique: no fold, index, sort,
+/// comparison or debit. Otherwise, each before its effect: Operation len for
+/// the longest-path fold; Operation len for the u32 index and its prepaid
+/// disposal; the reviewed sort bound with w = 1 + ceil(m / 4) key words; and
+/// Operation (len - 1) * w for the adjacent comparisons.
+fn unique_coordinates<'a>(
+    len: usize,
+    key: impl Fn(usize) -> (DefId, &'a [u16]),
+    observer: &AuthorityObservationV1,
+    mode: &'static str,
+) -> Result<(), I2paErrorV1> {
+    if len < 2 {
+        return Ok(());
+    }
+    operation(observer, len)?;
+    let longest = (0..len).map(|index| key(index).1.len()).max().unwrap_or(0);
+    let width = observer
+        .add(1, longest.div_ceil(4))
+        .map_err(|e| observed(observer, e))?;
+    operation(observer, len)?;
+    let mut index = (0..len)
+        .map(|position| u32::try_from(position).map_err(|_| I2paErrorV1::CanonicalLengthOverflow))
+        .collect::<Result<Vec<u32>, _>>()?;
+    #[cfg(test)]
+    crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_source_scan::hooks::tap(
+        crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_source_scan::hooks::Event::Index {
+            entries: index.len(),
+        },
+    );
+    let sort = super::dimension_acquisition::complete::boundary_index_sort_work_bound(len, width)
+        .ok_or(I2paErrorV1::CanonicalLengthOverflow)?;
+    operation(observer, sort)?;
+    super::dimension_acquisition::complete::boundary_sort_index_by_key(&mut index, |position| {
+        key(*position as usize)
+    });
+    let compare = (len - 1)
+        .checked_mul(width)
+        .ok_or(I2paErrorV1::CanonicalLengthOverflow)?;
+    operation(observer, compare)?;
+    for pair in index.windows(2) {
+        let (left, right) = (key(pair[0] as usize), key(pair[1] as usize));
+        if left == right {
+            return Err(count_error(Some(left.0), mode));
+        }
+    }
+    // K2: the index's disposal was prepaid with its Operation len; its release
+    // spends and refunds nothing.
+    #[cfg(test)]
+    observer.operation_boundary("c4 uniqueness index release", false);
+    drop(index);
+    #[cfg(test)]
+    observer.operation_boundary("c4 uniqueness index release", true);
+    Ok(())
+}
+
 /// Consuming the retained source census keeps it out of B/C/reverse F/D.
 /// A is the sole origin producer at this call site; raw-F validation is separate.
 pub(super) fn check(
@@ -568,6 +624,27 @@ pub(super) fn check(
             return Err(count_error(Some(DefId::new(owner)), "ordinary completion"));
         }
     }
+    // C4 Slice 3, D-C4-6(b'): counts, membership and completion leave only
+    // repeated coordinates. Check each product with one charged borrowed index
+    // at a time; it is dropped before the next product and before containment.
+    unique_coordinates(
+        traversal.invocations.len(),
+        |index| {
+            let record = &traversal.invocations[index];
+            (record.owner_definition, &*record.structural_occurrence)
+        },
+        observer,
+        "traversal uniqueness",
+    )?;
+    unique_coordinates(
+        ordinary.invocations.len(),
+        |index| {
+            let record = &ordinary.invocations[index];
+            (record.owner_definition, &*record.structural_occurrence)
+        },
+        observer,
+        "ordinary uniqueness",
+    )?;
     // Complete the independent occurrence census before any origin-universe
     // comparison. Both A products remain borrowed, and no view is allocated.
     for record in traversal.invocations.iter() {

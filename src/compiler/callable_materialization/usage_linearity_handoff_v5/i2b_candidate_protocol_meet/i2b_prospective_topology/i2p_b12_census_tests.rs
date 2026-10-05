@@ -827,3 +827,109 @@ fn c4_b12_zero_definition_kind_present_keeps_reverse_headers() {
     assert_eq!(peak, reverse);
     p1_control(&acquired);
 }
+
+// C4 Slice 3 (C4-S3-PATCH-01), NOT RUN at delivery: L4 moves the six checked
+// walk scalars and W_cc out of the census at finish. Operand sources: R-W2's
+// PAPER_OPERANDS "W2" (35, 140, 7, 0, 0, 0; no CurrentClosure) and the RC
+// fixture's hand count (helper: 5 occurrences, path elements 6, depth 2, one
+// CurrentClosure; owner: one Fix naming the helper, so W_cc = 1). The debit
+// order is the R1 account's: Operation 3, d for the W_cc sum, d for the mask,
+// then 7 for the move.
+fn c4s3_finish_subjects() -> Vec<(MonoCatModule, [usize; 7], Vec<usize>, Vec<u64>)> {
+    let (rw2, _) = occurrence_origin_fixture(0);
+    let (rc, _, helper) =
+        crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::recursive_current_origin_fixture();
+    assert_eq!(helper, DefId::new(0));
+    vec![
+        (rw2, [35, 140, 7, 0, 0, 0, 0], vec![0, 0], vec![0, 2]),
+        (rc, [6, 6, 2, 0, 0, 1, 1], vec![1, 0], vec![1, 1]),
+    ]
+}
+
+fn c4s3_totals(values: [usize; 7]) -> ScanTotals {
+    ScanTotals {
+        occurrences: values[0],
+        path_elements: values[1],
+        maximum_depth: values[2],
+        direct_calls: values[3],
+        iterations: values[4],
+        current_closures: values[5],
+        current_closure_work: values[6],
+    }
+}
+
+#[test]
+fn c4s3_finish_with_totals_moves_checked_scalars_and_w_cc_before_masking() {
+    for (module, values, bits, weights) in c4s3_finish_subjects() {
+        let mode = raw_mode(&module);
+        let acquired = selected(&module, &mode, None);
+        let out = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
+            Ok(())
+        })
+        .unwrap();
+        let (observer, trace) = observed(None);
+        let (retained, totals) = out
+            .finish_with_totals(
+                CheckedWeights {
+                    origin_catalogue: weights.clone(),
+                    max_origin_list: weights.clone(),
+                },
+                &observer,
+            )
+            .unwrap();
+        assert_eq!(totals, c4s3_totals(values));
+        assert_eq!(retained.current, bits);
+        let d = module.definitions.len();
+        let operation = AuthorityWorkV1::Operation;
+        assert_eq!(
+            trace.borrow().accepted,
+            vec![
+                (operation, 3),
+                (operation, d),
+                (operation, d),
+                (operation, 7)
+            ]
+        );
+    }
+}
+
+#[test]
+fn c4s3_x17_finish_w_cc_sum_and_move_exact_and_one_short() {
+    for (module, _, _, weights) in c4s3_finish_subjects() {
+        let d = module.definitions.len();
+        let operation = AuthorityWorkV1::Operation;
+        // The W_cc sum debit (cumulative 3 + d) and the move (3 + 2d + 7).
+        for (exact, accepted) in [(3 + d, 1usize), (3 + 2 * d + 7, 3)] {
+            for short in [false, true] {
+                let mode = raw_mode(&module);
+                let acquired = selected(&module, &mode, None);
+                let out = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
+                    Ok(())
+                })
+                .unwrap();
+                let limit = if short { exact - 1 } else { exact };
+                let (observer, trace) = observed(Some((operation, limit)));
+                let result = out.finish_with_totals(
+                    CheckedWeights {
+                        origin_catalogue: weights.clone(),
+                        max_origin_list: weights.clone(),
+                    },
+                    &observer,
+                );
+                let trace = trace.borrow();
+                if short {
+                    assert!(result.is_err(), "one short refuses before its effect");
+                    assert_eq!(trace.accepted.len(), accepted);
+                    assert_eq!(trace.attempted.len(), accepted + 1);
+                } else if accepted == 3 {
+                    assert!(result.is_ok());
+                    assert_eq!(trace.accepted.len(), 4);
+                } else {
+                    // The sum passes exactly; the next debit is the first over.
+                    assert!(result.is_err());
+                    assert_eq!(trace.accepted.len(), accepted + 1);
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,13 @@
 # Loom implementation roadmap — current working plan
 
+**October 5 C4 Slice 3 integration:** the [reviewed implementation](../audits/LOOM_C4_SLICE3_INTEGRATION_2026-10-05.md)
+is integrated at its bounded private scope after C source and B accounting
+clearance. Final R2 evidence is 44/45; the original explicit-bound AO refusal
+remains NONPASS with B/C UNREACHED. The audit carries the corrected Curry
+work-prefix formula and the conditions for reopening that refusal disposition.
+Earlier Slice 3 paper/held wording below is historical. Slice 4/C12 retirement,
+HS-CAP acceptance and production cutover remain separate.
+
 **October 5 cutover evidence:** the [dated owner amendment](LOOM_CUTOVER_EVIDENCE_AMENDMENTS_2026-10-05.md#effective-obligations)
 now governs C10 matrix M19/M20, C9's linked guarantee-variation controls and the
 Closed portion of formal UL Q1/E02/ULA 982. V5-independent multiplicity assurance

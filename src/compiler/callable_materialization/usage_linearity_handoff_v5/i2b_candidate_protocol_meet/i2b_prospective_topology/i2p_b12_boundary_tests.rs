@@ -600,6 +600,16 @@ fn boundary_census(
         (traversal.invocations.len(), steps, origins, operations),
         (3, 11, 4, 161)
     );
+    // C4 Slice 3: after completion and before containment, the traversal
+    // product's uniqueness index (len 3; longest path m = 4, so w = 2): fold 3,
+    // index 3, the reviewed sort bound, then (len - 1) * w comparisons. The
+    // empty ordinary product pays nothing. No byte read is added.
+    let longest = shape.iter().map(|(path, _)| path.len()).max().unwrap_or(0);
+    let words = 1 + longest.div_ceil(4);
+    let uniqueness = 3 + 3 + c4s3_sort_bound(3, words) + (3 - 1) * words;
+    assert_eq!((longest, words, uniqueness), (4, 2, 442));
+    let operations = operations + uniqueness;
+    assert_eq!(operations, 603);
     // Two ordering precharges and one equality precharge at the equal
     // construction width, then the complete equal-length owner comparison.
     let canonical = origins * (PROBES * width + width + helper_width);
@@ -885,4 +895,221 @@ fn c4_boundary_lowered_weights_reject_at_distinct_checked_relations() {
         &AuthorityObservationV1::disabled(),
     )
     .unwrap();
+}
+
+// C4 Slice 3 (C4-S3-PATCH-01), NOT RUN at delivery: the post-A uniqueness
+// index of D-C4-6(b'). Debits come from ACCOUNT_R1 section 4, re-derived here
+// rather than taken from the producer: fold len, index len, the reviewed sort
+// bound len * (bits(len - 1) + 1) * (16 * w + 16) with w = 1 + ceil(m / 4),
+// then (len - 1) * w adjacent comparisons. A product of fewer than two records
+// pays nothing.
+
+fn c4s3_sort_bound(len: usize, words: usize) -> usize {
+    let levels = if len <= 1 {
+        1
+    } else {
+        (usize::BITS - (len - 1).leading_zeros()) as usize + 1
+    };
+    len * levels * (16 * words.max(1) + 16)
+}
+
+#[derive(Default)]
+struct C4s3Ledger {
+    operations: Vec<usize>,
+    denied: Option<usize>,
+    after_refusal: usize,
+}
+
+/// Records Operation debits in order; `deny` refuses the debit at that index.
+fn c4s3_ledger(deny: Option<usize>) -> (AuthorityObservationV1, Rc<RefCell<C4s3Ledger>>) {
+    use crate::compiler::callable_materialization::usage_linearity_handoff_v5::authority_observation::AuthorityObservationFailureV1;
+    let trace = Rc::new(RefCell::new(C4s3Ledger::default()));
+    let sink = trace.clone();
+    let attempts = trace.clone();
+    let observer = AuthorityObservationV1::new(move |work, amount| {
+        let mut t = sink.borrow_mut();
+        if work == AuthorityWorkV1::Operation {
+            if deny == Some(t.operations.len()) {
+                t.denied = Some(amount);
+                return Err(AuthorityObservationFailureV1::Limit {
+                    resource: "C4-S3 uniqueness control",
+                    limit: amount.saturating_sub(1),
+                });
+            }
+            t.operations.push(amount);
+        }
+        Ok(())
+    })
+    .with_charge_attempt(move |_, _, failed| {
+        if failed {
+            attempts.borrow_mut().after_refusal += 1;
+        }
+    });
+    (observer, trace)
+}
+
+#[test]
+fn c4s3_u0_uniqueness_skips_short_products_and_prices_the_rest() {
+    let owner = DefId::new(0);
+    let other = DefId::new(1);
+    let paths: [Vec<u16>; 3] = [vec![0, 0, 0], vec![0, 1, 0, 0], vec![0, 1, 1, 0, 2]];
+    // U0-1 and U0-4: empty and singleton products allocate and charge nothing.
+    for len in [0usize, 1] {
+        let (observer, trace) = c4s3_ledger(None);
+        assert_eq!(
+            unique_coordinates(
+                len,
+                |index| (owner, paths[index].as_slice()),
+                &observer,
+                "ordinary uniqueness"
+            ),
+            Ok(())
+        );
+        assert!(trace.borrow().operations.is_empty());
+    }
+    // Three distinct coordinates; m = 5, so w = 1 + ceil(5 / 4) = 3.
+    assert_eq!(c4s3_sort_bound(3, 3), 3 * 3 * 64);
+    let (observer, trace) = c4s3_ledger(None);
+    assert_eq!(
+        unique_coordinates(
+            3,
+            |index| (owner, paths[index].as_slice()),
+            &observer,
+            "ordinary uniqueness"
+        ),
+        Ok(())
+    );
+    assert_eq!(trace.borrow().operations, vec![3, 3, 576, 6]);
+    // The same path under two owners is two coordinates.
+    let owners = [owner, other];
+    let (observer, _) = c4s3_ledger(None);
+    assert_eq!(
+        unique_coordinates(
+            2,
+            |index| (owners[index], paths[0].as_slice()),
+            &observer,
+            "traversal uniqueness"
+        ),
+        Ok(())
+    );
+    // U0-5: a repeated (owner, path) after a valid prefix refuses after every
+    // debit, naming the owner and the product. Here m = 4, so w = 2.
+    let repeated = [0usize, 1, 0];
+    let (observer, trace) = c4s3_ledger(None);
+    assert_eq!(
+        unique_coordinates(
+            3,
+            |index| (other, paths[repeated[index]].as_slice()),
+            &observer,
+            "ordinary uniqueness"
+        ),
+        Err(I2paErrorV1::B12CountMismatch {
+            owner: Some(other),
+            mode: "ordinary uniqueness",
+        })
+    );
+    assert_eq!(
+        trace.borrow().operations,
+        vec![3, 3, c4s3_sort_bound(3, 2), 4]
+    );
+    // The two-record duplicate.
+    let (observer, trace) = c4s3_ledger(None);
+    assert_eq!(
+        unique_coordinates(
+            2,
+            |_| (owner, paths[1].as_slice()),
+            &observer,
+            "traversal uniqueness"
+        ),
+        Err(I2paErrorV1::B12CountMismatch {
+            owner: Some(owner),
+            mode: "traversal uniqueness",
+        })
+    );
+    assert_eq!(trace.borrow().operations, vec![2, 2, 192, 2]);
+}
+
+#[test]
+fn c4s3_x16_uniqueness_debits_exact_and_one_short() {
+    let owner = DefId::new(0);
+    let paths: [Vec<u16>; 3] = [vec![2], vec![0, 1], vec![1]];
+    // m = 2: w = 2. Fold 3, index 3, sort 432, comparisons 4.
+    let expected = [3, 3, c4s3_sort_bound(3, 2), 4];
+    assert_eq!(expected, [3, 3, 432, 4]);
+    let (observer, trace) = c4s3_ledger(None);
+    assert_eq!(
+        unique_coordinates(
+            3,
+            |index| (owner, paths[index].as_slice()),
+            &observer,
+            "traversal uniqueness"
+        ),
+        Ok(())
+    );
+    assert_eq!(trace.borrow().operations, expected.to_vec());
+    for index in 0..expected.len() {
+        let (observer, trace) = c4s3_ledger(Some(index));
+        let result = unique_coordinates(
+            3,
+            |position| (owner, paths[position].as_slice()),
+            &observer,
+            "traversal uniqueness",
+        );
+        assert!(
+            matches!(result, Err(I2paErrorV1::ResourceLimitExceeded { .. })),
+            "{index}: {result:?}"
+        );
+        let t = trace.borrow();
+        assert_eq!(t.denied, Some(expected[index]));
+        assert_eq!(t.operations, expected[..index].to_vec());
+        assert_eq!(t.after_refusal, 0);
+    }
+}
+
+#[test]
+fn c4s3_t2_repeated_coordinate_refuses_after_completion_before_containment() {
+    let (module, owner) = fixtures::occurrence_origin_fixture(0);
+    let authority = shadow(&module);
+    let (traversal, ordinary) = products(&module, &authority);
+    assert_eq!(traversal.invocations.len(), 3);
+    assert!(ordinary.invocations.is_empty());
+    // Untampered: completion (2d = 4) is followed at once by traversal
+    // uniqueness with m = 4 (w = 2): fold 3, index 3, sort, comparisons 4.
+    let (observer, trace) = c4s3_ledger(None);
+    check(
+        retained(&module, &[0, 2], &[0, 2]),
+        &module,
+        &authority,
+        &traversal,
+        &ordinary,
+        &observer,
+    )
+    .unwrap();
+    let window = [4, 3, 3, c4s3_sort_bound(3, 2), 4];
+    assert!(
+        trace
+            .borrow()
+            .operations
+            .windows(window.len())
+            .any(|run| run == &window[..]),
+        "uniqueness debits follow completion"
+    );
+    // One record repeats another's (owner, path) while the counts still
+    // match: counts, membership and completion pass; uniqueness refuses.
+    let mut changed = traversal.clone();
+    changed.invocations[1] = changed.invocations[0].clone();
+    assert_eq!(
+        check(
+            retained(&module, &[0, 2], &[0, 2]),
+            &module,
+            &authority,
+            &changed,
+            &ordinary,
+            &AuthorityObservationV1::disabled()
+        ),
+        Err(I2paErrorV1::B12CountMismatch {
+            owner: Some(owner),
+            mode: "traversal uniqueness",
+        })
+    );
 }

@@ -834,6 +834,100 @@ fn bound_iterate_source() -> (MonoCatModule, Vec<(DefId, u32)>, DeclaredClaim) {
     )
 }
 
+#[test]
+fn c4s3_r1_id_native_product_dump() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let requests = corpus();
+            assert_eq!(requests.len(), 10);
+            let names: std::collections::BTreeSet<_> =
+                requests.iter().map(|request| request.case).collect();
+            assert_eq!(names.len(), 10);
+            for request in requests {
+                println!(
+                    "C4S3_ID_INPUT case={} entry_v1={} invocation_v2={} claims={:?}",
+                    request.case, request.entry_v1, request.invocation_v2, request.claims,
+                );
+                super::paired_dimension_acquisition::complete::c4_id_products(
+                    request.case,
+                    &request.module,
+                    &request.ordinals,
+                    request.entry_v1,
+                    request.invocation_v2,
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn c4s3_r2_explicit_bound_source_population_and_named_refusal() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let request = corpus()
+                .into_iter()
+                .find(|r| r.case == "explicit_bound_iterate")
+                .unwrap();
+            assert!(!request.entry_v1);
+            assert!(request.invocation_v2);
+            assert!(matches!(&request.claims, ClaimRequest::Declared(claims) if claims.len() == 1));
+            println!(
+                "C4S3_ID_INPUT case={} entry_v1={} invocation_v2={} claims={:?}",
+                request.case, request.entry_v1, request.invocation_v2, request.claims
+            );
+            super::paired_dimension_acquisition::complete::c4_r2_explicit_bound_sheet(
+                &request.module,
+                &request.ordinals,
+                request.entry_v1,
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+// Each exact test retains one corpus member's first failure independently.
+// These native sheets do not install or waive its EA operational claims.
+macro_rules! c4s3_id_sheets {
+    ($($test:ident => $case:literal),+ $(,)?) => {$(
+        #[test]
+        fn $test() {
+            std::thread::Builder::new()
+                .stack_size(64 * 1024 * 1024)
+                .spawn(|| {
+                    let request = corpus().into_iter().find(|r| r.case == $case).unwrap();
+                    println!(
+                        "C4S3_ID_INPUT case={} entry_v1={} invocation_v2={} claims={:?}",
+                        request.case, request.entry_v1, request.invocation_v2, request.claims,
+                    );
+                    super::paired_dimension_acquisition::complete::c4_id_sheet(
+                        request.case, &request.module, &request.ordinals, request.entry_v1,
+                    );
+                })
+                .unwrap()
+                .join()
+                .unwrap();
+        }
+    )+};
+}
+
+c4s3_id_sheets! {
+    c4s3_r1_id_sheet_empty => "empty",
+    c4s3_r1_id_sheet_checked_cycle => "checked_cycle",
+    c4s3_r1_id_sheet_checked_cycle_with_caller => "checked_cycle_with_caller",
+    c4s3_r1_id_sheet_recursive_option => "recursive_option",
+    c4s3_r1_id_sheet_recursive_vector => "recursive_vector",
+    c4s3_r1_id_sheet_wrapping_option => "wrapping_option",
+    c4s3_r1_id_sheet_wrapping_vector => "wrapping_vector",
+    c4s3_r1_id_sheet_iterate_no_capture => "iterate_no_capture",
+    c4s3_r1_id_sheet_checked_division => "checked_division",
+    c4s3_r1_id_sheet_explicit_bound_iterate => "explicit_bound_iterate",
+}
+
 fn corpus() -> Vec<PairedInput> {
     let mut cases = vec![PairedInput::new(
         "empty",

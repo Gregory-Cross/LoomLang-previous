@@ -484,20 +484,40 @@ fn observe_i1(case: TextCase, route: &str, module: &MonoCatModule) -> bool {
         "fixture"
     });
     receipt["entry_mode"] = json!("Baseline (same as T1 wrapper)");
-    let result = source_authority(module)
+    let staged = source_authority(module)
         .map_err(|error| ("I1.SourceOwnerAuthoritySetV1", error))
         .and_then(|sources| staged_i1(module, &sources, &observer));
+    // Slice 3 retires the V4-fed I-4b gate on the native source entrance.
+    // Keep the old decomposition as a separately labelled observation; only
+    // the actual source-fed result determines native continuation below.
+    receipt["staged_v4_i1"] = match &staged {
+        Ok(shadow) => json!({"actual":"I1_Derived",
+            "I1_readiness":format!("{:?}",shadow.readiness)}),
+        Err((stage, error)) => json!({"actual":"Rejected",
+            "first_error_stage":stage,"error_variant":format!("{error:?}")}),
+    };
+    let (native_counts, native_observer) = counted_observer();
+    let result = source_authority(module)
+        .map_err(|error| ("I1.SourceOwnerAuthoritySetV1", error))
+        .and_then(|sources| {
+            derive_shadow_observed(module, &sources, &native_observer)
+                .map_err(|error| ("I1.source_fed", error))
+        });
+    match (&staged, &result) {
+        (Ok(old), Ok(real)) => {
+            assert_eq!(old.root, real.root);
+            assert_eq!(old.relations, real.relations);
+            assert_eq!(old.recursive_current, real.recursive_current);
+        }
+        (Err((_, old)), Err((_, real))) => assert_eq!(old, real),
+        (Err((_, I1Error::MissingRecursiveCurrentOrigin)), Ok(_)) => {
+            receipt["retired_staged_gate"] =
+                json!("I-4b; native source result independently executed");
+        }
+        _ => panic!("unselected staged/native I1 divergence: {staged:?} / {result:?}"),
+    }
     let admitted = match result {
         Ok(shadow) => {
-            let real = derive_shadow_observed(
-                module,
-                &source_authority(module).unwrap(),
-                &AuthorityObservationV1::disabled(),
-            )
-            .unwrap();
-            assert_eq!(shadow.root, real.root);
-            assert_eq!(shadow.relations, real.relations);
-            assert_eq!(shadow.recursive_current, real.recursive_current);
             receipt["actual"] = json!("I1_Derived");
             receipt["first_error_stage"] = Value::Null;
             receipt["inventory"] = topology_inventory(module, Some(&shadow));
@@ -506,14 +526,6 @@ fn observe_i1(case: TextCase, route: &str, module: &MonoCatModule) -> bool {
             true
         }
         Err((stage, error)) => {
-            // Confirm that the real entry has the same actual first I1 error.
-            if let Ok(sources) = source_authority(module) {
-                assert_eq!(
-                    derive_shadow_observed(module, &sources, &AuthorityObservationV1::disabled())
-                        .unwrap_err(),
-                    error
-                );
-            }
             receipt["actual"] = json!("Rejected");
             receipt["first_error_stage"] = json!(stage);
             receipt["error_variant"] = json!(format!("{error:?}"));
@@ -539,8 +551,12 @@ fn observe_i1(case: TextCase, route: &str, module: &MonoCatModule) -> bool {
         "record_reservation"
     ]);
     receipt["counting_observer_totals"] = json!(*counts.borrow());
+    receipt["counting_observer_route"] = json!("staged_v4_i1");
+    receipt["native_counting_observer_totals"] = json!(*native_counts.borrow());
     receipt["observer_failed"] = json!(format!("{:?}", observer.failure()));
+    receipt["native_observer_failed"] = json!(format!("{:?}", native_observer.failure()));
     assert!(observer.failure().is_none());
+    assert!(native_observer.failure().is_none());
     assert_eq!(
         module.callable_topology.as_ref().unwrap().canonical_bytes(),
         before

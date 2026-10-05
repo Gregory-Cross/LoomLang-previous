@@ -51,11 +51,29 @@ pub(super) enum I2bSubjectError {
         limit: usize,
     },
     Identity(I1Error),
+    /// C4 Slice 3: B's helper scan refused a guard or its W_cc reconciliation.
+    SourceScanMismatch {
+        check: super::c4_source_scan::ScanCheck,
+        field: super::c4_source_scan::ScanField,
+    },
 }
 
 impl From<I1Error> for I2bSubjectError {
     fn from(value: I1Error) -> Self {
         Self::Identity(value)
+    }
+}
+
+impl From<super::c4_source_scan::ScanFailure> for I2bSubjectError {
+    fn from(failure: super::c4_source_scan::ScanFailure) -> Self {
+        use super::c4_source_scan::ScanFailure;
+        match failure {
+            ScanFailure::Observed(error) => Self::Identity(error),
+            ScanFailure::Limit { resource, limit } => {
+                Self::ResourceLimitExceeded { resource, limit }
+            }
+            ScanFailure::Mismatch { check, field } => Self::SourceScanMismatch { check, field },
+        }
     }
 }
 
@@ -977,6 +995,29 @@ fn derive_requirements_selected_observed(
     mode: EntryDerivationModeV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Vec<CandidateSubjectRequirementV1>, I2bSubjectError> {
+    derive_requirements_totals_observed(
+        module,
+        shadow,
+        session,
+        budget,
+        order,
+        mode,
+        None,
+        authority_observer,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_requirements_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    session: &mut I1Session,
+    budget: &mut I2bSubjectBudget,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Vec<CandidateSubjectRequirementV1>, I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     // One check per derivation, shared only across searches of this immutable
     // population. Independent reverse derivation establishes its own view.
@@ -1113,53 +1154,72 @@ fn derive_requirements_selected_observed(
         )?);
     }
 
-    let topology = module
-        .callable_topology
-        .as_ref()
-        .ok_or(I2bSubjectError::MissingTopology)?;
-    let mut current_constructions = topology
-        .constructions()
-        .values()
-        .filter(|construction| construction.kind == CallableConstructionKind::CurrentClosure)
-        .collect::<Vec<_>>();
+    // C4 Slice 3 B: CurrentClosure references come from one source scan of
+    // each recursive-authority helper; the V4 gate and constructions retire.
+    // At each helper's entry, in this order: E2, the produced copy; the owner,
+    // borrowed; E3, the usage lookup; definition_protocol(h), Operation 4;
+    // then h's scan. With checked totals the emitted count reconciles with
+    // W_cc after the helper loop.
+    let mut scan =
+        super::c4_source_scan::SourceScan::new(module, authority_observer, totals, order)?;
+    let mut helpers = shadow.recursive_current.iter().collect::<Vec<_>>();
     if order == TraversalOrder::Reverse {
-        current_constructions.reverse();
+        helpers.reverse();
     }
-    for construction in current_constructions {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+    for recursive in helpers {
+        let helper = recursive.helper;
         let produced = shadow
             .owners
-            .get(&construction.helper_definition)
+            .get(&helper)
             .ok_or(I2bSubjectError::MissingSubjectRequirement)?;
+        // Test builds mark each helper-entry request (E2's Read and Write, E3,
+        // the protocol Operation 4) so a control can bound exactly it.
+        #[cfg(test)]
+        authority_observer.operation_boundary("c4 helper copy", false);
         let produced = authority_observer
             .clone_source_canonical(produced, produced.canonical_bytes().len())?;
+        #[cfg(test)]
+        authority_observer.operation_boundary("c4 helper copy", true);
         let owner = shadow
             .owners
-            .get(&construction.owner_definition)
+            .get(&helper)
             .ok_or(I2bSubjectError::MissingSubjectRequirement)?;
-        let usage = usage_for_definition_observed(
-            shadow,
-            construction.helper_definition,
+        #[cfg(test)]
+        authority_observer.operation_boundary("c4 helper usage", false);
+        let usage = usage_for_definition_observed(shadow, helper, authority_observer)?;
+        #[cfg(test)]
+        authority_observer.operation_boundary("c4 helper usage", true);
+        super::c4_source_scan::named_charge(
             authority_observer,
+            "c4 helper protocol",
+            AuthorityWorkV1::Operation,
+            4,
         )?;
-        let recursive = shadow
-            .recursive_current
-            .iter()
-            .find(|authority| authority.helper == construction.helper_definition)
-            .ok_or(I2bSubjectError::MissingRecursiveAuthority)?;
-        for path in construction_occurrences_observed(topology, &construction, authority_observer)?
-        {
+        let protocol =
+            crate::compiler::callable_materialization::definition_protocol(module, helper)
+                .map_err(|_| I2bSubjectError::MissingProtocolReference)?;
+        scan.owner(helper, |visit| -> Result<(), I2bSubjectError> {
+            if !matches!(visit.value, MonoCatNode::CatCurrentClosure) {
+                return Ok(());
+            }
             authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            #[cfg(test)]
+            super::c4_source_scan::hooks::tap(super::c4_source_scan::hooks::Event::Reference {
+                helper,
+                path: visit.path.to_vec(),
+            });
             let mut reference_payload = Vec::new();
             write_bytes_observed(
                 &mut reference_payload,
                 owner.canonical_bytes(),
                 authority_observer,
             )?;
-            write_path_observed(&mut reference_payload, &path, authority_observer)?;
+            write_path_observed(&mut reference_payload, visit.path, authority_observer)?;
             authority_observation::emit_canonical_bytes(
                 &mut reference_payload,
-                &[construction_kind_tag(construction.kind)],
+                &[construction_kind_tag(
+                    CallableConstructionKind::CurrentClosure,
+                )],
                 authority_observer,
             )?;
             write_bytes_observed(
@@ -1176,7 +1236,7 @@ fn derive_requirements_selected_observed(
                 let mut inherited_relation = None;
                 for relation in shadow.relations.constructions.iter() {
                     authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-                    if relation.helper == construction.helper_definition
+                    if relation.helper == helper
                         && authority_observer.compare_bytes(
                             relation.construction.canonical_bytes(),
                             inherited.canonical_bytes(),
@@ -1188,7 +1248,7 @@ fn derive_requirements_selected_observed(
                 }
                 let inherited_relation =
                     inherited_relation.ok_or(I2bSubjectError::MissingConstructionRelation)?;
-                if inherited_relation.protocol_ref.local != construction.protocol {
+                if inherited_relation.protocol_ref.local != protocol {
                     return Err(I2bSubjectError::MissingProtocolReference);
                 }
                 let inherited_capture =
@@ -1221,8 +1281,11 @@ fn derive_requirements_selected_observed(
                     authority_observer,
                 )?);
             }
-        }
+            Ok(())
+        })?;
     }
+    scan.reconcile_helpers()?;
+    drop(scan);
 
     authority_observer.charge(AuthorityWorkV1::Ordering, requirements.len())?;
 
@@ -1801,6 +1864,7 @@ fn derive_with_order_observed(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn derive_with_order_selected_observed(
     module: &MonoCatModule,
     shadow: &ShadowCallableUsageAuthorityV1,
@@ -1809,6 +1873,31 @@ fn derive_with_order_selected_observed(
     limits: I2bSubjectLimits,
     order: TraversalOrder,
     mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
+    derive_with_order_totals_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        limits,
+        order,
+        mode,
+        None,
+        authority_observer,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_with_order_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    limits: I2bSubjectLimits,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
@@ -1825,13 +1914,14 @@ fn derive_with_order_selected_observed(
     #[cfg(test)]
     budget.neutral_attach(authority_observer);
     let result: Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> = (|| {
-        let requirements = derive_requirements_selected_observed(
+        let requirements = derive_requirements_totals_observed(
             module,
             shadow,
             &mut session,
             &mut budget,
             order,
             mode,
+            totals,
             authority_observer,
         )?;
         let initializer_requirements = match mode {
@@ -1937,8 +2027,23 @@ pub(super) fn derive_subject_requirements_selected_observed(
     mode: EntryDerivationModeV1,
     observer: &AuthorityObservationV1,
 ) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
+    derive_subject_requirements_totals_observed(
+        module, shadow, traversal, ordinary, mode, None, observer,
+    )
+}
+
+/// The P route's forward B; `totals` are the authenticated ones.
+pub(super) fn derive_subject_requirements_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    mode: EntryDerivationModeV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    observer: &AuthorityObservationV1,
+) -> Result<PrivateSubjectRequirementDerivationV1, I2bSubjectError> {
     observer.charge(AuthorityWorkV1::Operation, 1)?;
-    derive_with_order_selected_observed(
+    derive_with_order_totals_observed(
         module,
         shadow,
         traversal,
@@ -1946,6 +2051,7 @@ pub(super) fn derive_subject_requirements_selected_observed(
         I2bSubjectLimits::default(),
         TraversalOrder::Forward,
         mode,
+        totals,
         observer,
     )
 }
@@ -1996,11 +2102,35 @@ pub(super) fn independently_reconstruct_subject_requirements_selected_observed(
     mode: EntryDerivationModeV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bSubjectError> {
+    independently_reconstruct_subject_requirements_totals_observed(
+        module,
+        shadow,
+        traversal,
+        ordinary,
+        stored,
+        mode,
+        None,
+        authority_observer,
+    )
+}
+
+/// The P route's reverse B; `totals` are the authenticated ones.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn independently_reconstruct_subject_requirements_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    traversal: &PrivateCandidateOriginReplayV1,
+    ordinary: &PrivateOrdinaryOriginReplayV1,
+    stored: &PrivateSubjectRequirementDerivationV1,
+    mode: EntryDerivationModeV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bSubjectError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     if stored.root.mode() != mode {
         return Err(I1Error::EntryDerivationModeMismatch.into());
     }
-    let reconstructed = derive_with_order_selected_observed(
+    let reconstructed = derive_with_order_totals_observed(
         module,
         shadow,
         traversal,
@@ -2008,6 +2138,7 @@ pub(super) fn independently_reconstruct_subject_requirements_selected_observed(
         I2bSubjectLimits::default(),
         TraversalOrder::Reverse,
         mode,
+        totals,
         authority_observer,
     )?;
     authority_observer.precharge_structural_equality(

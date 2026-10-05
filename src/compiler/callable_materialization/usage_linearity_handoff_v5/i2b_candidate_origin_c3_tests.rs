@@ -132,7 +132,7 @@ fn c3_native_ordinary_missing_v4_call_cannot_disable_source_site() {
     );
     assert_eq!(
         derive_native_ordinary_origin_replay_for_test(&module, &shadow),
-        Err(I2bOriginError::MissingOrdinaryCallSite),
+        Ok(before),
     );
 }
 

@@ -64,6 +64,10 @@ pub struct SourceInput {
     /// Independently checked maximum expanded new projection seed, including
     /// scalar and product/sum scaffold nodes (not just callable leaves).
     pub projection_seed_nodes: u64,
+    /// C4 Slice 3: the census-checked maximum occurrence depth. The source
+    /// scanner's live window is Delta = scan_max_depth + 2 logical records:
+    /// max_depth + 1 stack entries and one path buffer.
+    pub scan_max_depth: u64,
     pub transport: TransportInput,
 }
 
@@ -471,6 +475,7 @@ fn oracle_json_with_profile(
             "\"user_parameters\":{},\"topology_constructions\":{},",
             "\"topology_capture_paths\":{},\"noncurrent_occurrence_paths\":{},",
             "\"occurrence_weighted_capture_paths\":{},\"projection_seed_nodes\":{},",
+            "\"scan_max_depth\":{},",
             "\"transport\":{{\"selected\":{},\"definitions\":{},\"graph_nodes\":{},\"occurrences\":{},",
             "\"origins\":{},\"census_lets\":{},\"census_lambdas\":{},\"census_lambda_layers\":{},",
             "\"child_edges\":{},\"roots\":{},\"stages\":{},\"parameters\":{},",
@@ -491,6 +496,7 @@ fn oracle_json_with_profile(
         input.source.noncurrent_occurrence_paths,
         input.source.occurrence_weighted_capture_paths,
         input.source.projection_seed_nodes,
+        input.source.scan_max_depth,
         input.source.transport.selected,
         input.source.transport.definitions,
         input.source.transport.graph_nodes,
@@ -915,6 +921,12 @@ pub fn selected_evaluation_work_bound(
 ) -> Result<u64, InputError> {
     // C2 prefix/dense H, unchanged K, four workspace insertions and scalar plumbing.
     let baseline = checked_add_bound(evaluation_work_bound(input)?, 256, "C2/N1 evaluation work")?;
+    // C4 Slice 3's constant-size capped terms, one unit per capped call (cp,
+    // add, max) or stage construction: Delta 3 (two cp, one add); I1 1; A raw
+    // workspace 1 in each of four orders 4; B 1; the BB index stage 7 (four
+    // cp, one max, one add: six capped calls, plus its stage construction);
+    // its frozen fold iteration 7; ScanTotals 2 (one cp, one add).
+    let baseline = checked_add_bound(baseline, 25, "C4 Slice 3 evaluation work")?;
     match profile {
         DerivationProfile::Baseline => Ok(baseline),
         DerivationProfile::EntryV1 => {
@@ -1182,6 +1194,7 @@ fn transport_workspace(x: TransportInput) -> (Cap, Cap) {
     (checker, retained)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_a_order(
     definitions: &[DefinitionInput],
     mode: AMode,
@@ -1190,6 +1203,7 @@ fn evaluate_a_order(
     catalogue_union: u64,
     projection_seed_nodes: u64,
     transport: (Cap, Cap),
+    scan_window: Cap,
     detail: EvaluationDetail,
 ) -> Result<AOrderEvaluation, InputError> {
     let mut history_rows = Vec::new();
@@ -1319,11 +1333,14 @@ fn evaluate_a_order(
                 peak.max(times(2, n).add(cp(6)).mul(tree).add(times(4, seed)))
             })
     };
+    // C4 Slice 3: the source scanner's window coexists with the per-owner path
+    // map and replay state; the removed global map is not booked as relief.
     let raw_workspace_old = times(4, total_nodes)
         .add(definition_count)
         .add(cp(2))
         .add(per_definition_max)
-        .add(projection_workspace);
+        .add(projection_workspace)
+        .add(scan_window);
     let (checker, checked_maps) = transport;
     // The checker dies before raw replay, but its returned maps coexist with
     // all raw workspace, including when every replay body is inactive.
@@ -1351,6 +1368,7 @@ fn evaluate_a_order(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_a_family(
     definitions: &[DefinitionInput],
     mode: AMode,
@@ -1358,6 +1376,7 @@ fn evaluate_a_family(
     catalogue_union: u64,
     projection_seed_nodes: u64,
     transport: (Cap, Cap),
+    scan_window: Cap,
     detail: EvaluationDetail,
 ) -> Result<AFamilyEvaluation, InputError> {
     let forward = evaluate_a_order(
@@ -1368,6 +1387,7 @@ fn evaluate_a_family(
         catalogue_union,
         projection_seed_nodes,
         transport,
+        scan_window,
         detail,
     )?;
     let reverse = evaluate_a_order(
@@ -1378,6 +1398,7 @@ fn evaluate_a_family(
         catalogue_union,
         projection_seed_nodes,
         transport,
+        scan_window,
         detail,
     )?;
     let reverse_tail = cp(reverse.native.returned).add(times(2, cp(invocations)));
@@ -1575,6 +1596,9 @@ fn evaluate_selected_with_detail(
     let total_nodes = input.definitions.iter().fold(cp(0), |total, definition| {
         total.add(cp(definition.structural_occurrences))
     });
+    // C4 Slice 3: the source scanner's live window in every I1, A and B stage
+    // and validator where a scan runs (D-C4-S3-8(a)).
+    let scan_window = cp(input.source.scan_max_depth).add(cp(2));
 
     // Source-owner authority.
     let source_returned = cp(1).add(definition_count);
@@ -1633,7 +1657,10 @@ fn evaluate_selected_with_detail(
     ])
     .add(times(2, entry_owners))
     .max(entry_workspace);
-    let shadow_peak = cp(1).add(shadow_returned).add(shadow_workspace);
+    let shadow_peak = cp(1)
+        .add(shadow_returned)
+        .add(shadow_workspace)
+        .add(scan_window);
     let shadow_stage = stage(shadow_returned, shadow_peak);
     let shadow_validator = stage(
         cp(0),
@@ -1655,6 +1682,7 @@ fn evaluate_selected_with_detail(
             0
         },
         transport,
+        scan_window,
         detail,
     )?;
     let a_ordinary = evaluate_a_family(
@@ -1668,6 +1696,7 @@ fn evaluate_selected_with_detail(
             0
         },
         transport,
+        scan_window,
         detail,
     )?;
 
@@ -1707,7 +1736,11 @@ fn evaluate_selected_with_detail(
         .add(b_ordinary_origins)
         .add(b_traversal_projections)
         .add(entry_owners);
-    let b_peak = b_returned.add(entry_owners).add(cp(3)).max(entry_workspace);
+    let b_peak = b_returned
+        .add(entry_owners)
+        .add(cp(3))
+        .add(scan_window)
+        .max(entry_workspace);
     let b_stage = stage(b_returned, b_peak);
     let b_validator = stage(cp(0), b_peak);
 
@@ -1903,12 +1936,21 @@ fn evaluate_selected_with_detail(
         c_peak.max(c_returned.add(any_use.mul(cp(8).add(times(6, b_requirements_total)))));
     let c_validator = stage(cp(0), c_validator_peak);
 
-    // Frozen source construction and independent validation.
+    // Frozen source construction and independent validation. C4 Slice 3: BB's
+    // post-A uniqueness index holds at most U = max(T_u, O_u) entries plus its
+    // header and length, one product at a time, released before B.
+    let boundary_index = stage(
+        cp(0),
+        cp(input.a.traversal_invocations)
+            .max(cp(input.a.ordinary_invocations))
+            .add(cp(2)),
+    );
     let frozen_components = [
         source_stage,
         shadow_stage,
         a_traversal.forward.wrapped,
         a_ordinary.forward.wrapped,
+        boundary_index,
         b_stage,
         c_stage,
     ];
@@ -2235,12 +2277,15 @@ fn evaluate_selected_with_detail(
     // Separate generic resident censuses and complete six-term outer maximum.
     let original_resident = input.original_v4.map(v4_resident).unwrap_or_else(|| cp(0));
     let fresh_resident = v4_resident(input.fresh_v4);
+    // C4 Slice 3: +1 for ScanTotals, resident from L4 until reverse F
+    // authentication returns (conservatively held across every top term).
     let resident_base = cp(input.source.source_records)
         .add(original_resident)
         .add(fresh_resident)
         .add(cp(16))
         .add(cp(input.fixture_ordinals))
-        .add(b12_retained(input.source.transport));
+        .add(b12_retained(input.source.transport))
+        .add(cp(1));
     let top_terms = [
         cp(frozen_stage.peak),
         cp(frozen_stage.returned).add(cp(frozen_validator.peak)),
@@ -2428,6 +2473,7 @@ mod tests {
                 noncurrent_occurrence_paths: 2,
                 occurrence_weighted_capture_paths: 0,
                 projection_seed_nodes: 0,
+                scan_max_depth: 0,
                 transport: TransportInput::default(),
             },
             definitions,
@@ -2693,13 +2739,15 @@ mod tests {
                 reconstruction(h, h, 1).unwrap().value()
             );
         }
+        // C4 Slice 3: the scanner window, scan_max_depth 0 + 2 (from `input`),
+        // is live in every raw replay workspace.
         assert_eq!(
             evaluate_selected(&input, DerivationProfile::Baseline)
                 .unwrap()
                 .a_ordinary
                 .forward
                 .raw_workspace,
-            476
+            476 + 2
         );
     }
 
@@ -2796,10 +2844,12 @@ mod tests {
             ),
         ];
         // No histories/projections are active. Independently enumerate the
-        // unchanged raw population: 4*(3+n) + 2 + 2 + (5*n+13).
+        // unchanged raw population: 4*(3+n) + 2 + 2 + (5*n+13), plus the C4
+        // Slice 3 scanner window scan_max_depth 0 + 2 (from `input`).
         for n in [7, 700] {
             let definitions = [definition(1, 3, false), definition(2, n, false)];
-            let old_raw = 4 * (3 + n) + 2 + 2 + 5 * n + 13;
+            let window = 2;
+            let old_raw = 4 * (3 + n) + 2 + 2 + 5 * n + 13 + window;
             for (transport, h, k) in cases {
                 assert_eq!(transport_workspace(transport), (cp(h), cp(k)));
                 for profile in [DerivationProfile::Baseline, DerivationProfile::EntryV1] {

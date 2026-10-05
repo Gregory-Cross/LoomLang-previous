@@ -144,6 +144,21 @@ def b12_retained_bound(source: Mapping[str, Any]) -> int:
     return arrays + seeds
 
 
+def c4_slice3_scan_window(source: Mapping[str, Any]) -> int | None:
+    """C4 Slice 3 records carry scan_max_depth; historical records lack it.
+
+    The source scanner's live window is max_depth + 2 logical records. Its
+    presence also selects the post-A uniqueness index stage and the ScanTotals
+    resident record; absence keeps the historical equations unchanged.
+    """
+    if "scan_max_depth" not in source:
+        return None
+    depth = source["scan_max_depth"]
+    if type(depth) is not int or not 0 <= depth < 2**64:
+        raise ValueError("C4 Slice 3 scan_max_depth must be a u64")
+    return depth + 2
+
+
 def evaluate_a(
     values: Values,
     definitions: Sequence[Mapping[str, Any]],
@@ -154,6 +169,7 @@ def evaluate_a(
     projection_seed_nodes: int = 0,
     transport_checker: int = 0,
     transport_retained: int = 0,
+    scan_window: int = 0,
 ) -> dict[str, Any]:
     ordered = list(reversed(definitions)) if reverse else list(definitions)
     order_name = "reverse" if reverse else "forward"
@@ -228,7 +244,9 @@ def evaluate_a(
         + 4 * projection_seed_nodes
         for d in definitions if d[active_key] and projection_seed_nodes
     ), default=0)
-    old_raw_workspace = 4 * total_nodes + len(definitions) + 2 + current_max + projection_workspace
+    old_raw_workspace = (
+        4 * total_nodes + len(definitions) + 2 + current_max + projection_workspace + scan_window
+    )
     # Checker temporaries precede replay; its returned maps coexist with raw
     # replay and drop before finalization. Neither depends on mode activity.
     raw_workspace = max(transport_checker, transport_retained + old_raw_workspace)
@@ -367,7 +385,9 @@ def evaluate_input(
         + 10,
         sigma + 10,
     ) + 2 * entry_owners, entry_workspace)
-    shadow_peak = 1 + shadow_returned + shadow_workspace
+    slice3_window = c4_slice3_scan_window(source)
+    scan_window = slice3_window or 0
+    shadow_peak = 1 + shadow_returned + shadow_workspace + scan_window
     shadow_stage = Stage(shadow_returned, shadow_peak)
     shadow_validator = Stage(
         0,
@@ -384,6 +404,7 @@ def evaluate_input(
         source.get("projection_seed_nodes", 0) if entry else 0,
         transport_checker,
         transport_retained,
+        scan_window,
     )
     a_traversal_reverse = evaluate_a(
         values,
@@ -395,6 +416,7 @@ def evaluate_input(
         source.get("projection_seed_nodes", 0) if entry else 0,
         transport_checker,
         transport_retained,
+        scan_window,
     )
     a_ordinary_forward = evaluate_a(
         values,
@@ -406,6 +428,7 @@ def evaluate_input(
         source.get("projection_seed_nodes", 0) if entry else 0,
         transport_checker,
         transport_retained,
+        scan_window,
     )
     a_ordinary_reverse = evaluate_a(
         values,
@@ -417,6 +440,7 @@ def evaluate_input(
         source.get("projection_seed_nodes", 0) if entry else 0,
         transport_checker,
         transport_retained,
+        scan_window,
     )
 
     traversal_tail = a_traversal_reverse["native"].returned + 2 * a_input["traversal_invocations"]
@@ -451,7 +475,7 @@ def evaluate_input(
     b_m_u = a_ordinary_forward["j"]
     b_p_t = b_m_t
     b_returned = 1 + requirement_records + b_m_t + b_m_u + b_p_t + entry_owners
-    b_peak = max(b_returned + entry_owners + 3, entry_workspace)
+    b_peak = max(b_returned + entry_owners + 3 + scan_window, entry_workspace)
     b_stage = Stage(b_returned, b_peak)
     b_validator = Stage(0, b_peak)
 
@@ -528,9 +552,16 @@ def evaluate_input(
         shadow_stage,
         a_traversal_forward["wrapped"],
         a_ordinary_forward["wrapped"],
-        b_stage,
-        c_stage,
     ]
+    if slice3_window is not None:
+        # C4 Slice 3: one post-A uniqueness index at a time, released before B.
+        frozen_components.append(
+            Stage(
+                0,
+                max(a_input["traversal_invocations"], a_input["ordinary_invocations"]) + 2,
+            )
+        )
+    frozen_components += [b_stage, c_stage]
     frozen_returned = 1 + sum(component.returned for component in frozen_components)
     prefix_returned = 0
     frozen_inner_peak = 0
@@ -782,6 +813,8 @@ def evaluate_input(
         + 16
         + data["fixture_ordinals"]
         + b12_retained_bound(source)
+        # C4 Slice 3: the ScanTotals record, resident until reverse F returns.
+        + (1 if slice3_window is not None else 0)
     )
     top_terms = {
         "top.U_F": frozen_stage.peak,

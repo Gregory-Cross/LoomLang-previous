@@ -71,13 +71,17 @@ fn run(positive: bool, retained: bool, early: bool, short: bool) {
     let original_resident = if retained { 2 } else { 0 };
     let r0 = source_records + fresh_resident + original_resident + 16 + d;
     // The independently expanded six complete interval terms, not evaluator output.
+    // C4 Slice 3: every root has depth 0, so the scan window 0+2 enters the
+    // shadow, A and B peaks; only the frozen peak and validator terms move.
     let terms = if positive {
-        [57, 79, 198, 110, 239, 73]
+        [59, 81, 198, 110, 239, 73]
     } else {
-        [23, 29, 96, 50, 123, 37]
+        [23, 31, 96, 50, 123, 37]
     };
     let m4 = if positive { 5 * d + 1 } else { 0 };
-    let r_pre = r0 + m4 + terms.into_iter().max().unwrap();
+    // C4 Slice 3: ScanTotals, resident from L4 until reverse F authentication.
+    let totals = 1;
+    let r_pre = r0 + m4 + totals + terms.into_iter().max().unwrap();
     let q = if positive {
         r0 + (6 * d + 1).max(5 * d + 1).max(11 * d + 2)
     } else {
@@ -86,10 +90,10 @@ fn run(positive: bool, retained: bool, early: bool, short: bool) {
     assert_eq!(
         (q, r_pre),
         match (positive, retained) {
-            (false, false) => (19, 142),
-            (false, true) => (21, 144),
-            (true, false) => (70, 296),
-            (true, true) => (72, 298),
+            (false, false) => (19, 143),
+            (false, true) => (21, 145),
+            (true, false) => (70, 297),
+            (true, true) => (72, 299),
         }
     );
     let expected = if early { q } else { r_pre };

@@ -1,11 +1,28 @@
 //! Selected private baseline acquisition and reservation (EI32/EI33).
 //! This does not publish a production V5 caller or add a constructor limit.
 use super::*;
+use crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_source_scan::ScanTotals;
 
 #[path = "i2p_reservation_catalogue.rs"]
 mod catalogue;
 #[path = "i2p_reservation_interval.rs"]
 mod reservation_interval;
+
+/// C4 Slice 3: BB's post-A uniqueness index reuses the reviewed allocation-free
+/// heapsort and its precharge bound; these only forward to them.
+pub(in super::super) fn boundary_index_sort_work_bound(
+    len: usize,
+    key_words: usize,
+) -> Option<usize> {
+    reservation_interval::index_sort_work_bound(len, key_words)
+}
+
+pub(in super::super) fn boundary_sort_index_by_key<T, K: Ord>(
+    items: &mut [T],
+    key: impl Fn(&T) -> K,
+) {
+    reservation_interval::sort_index_by_key(items, key)
+}
 
 /// Historical formula control only; no prepare route calls this estimator.
 #[cfg(test)]
@@ -313,6 +330,30 @@ pub(in super::super) enum Mutation {
         expected: usize,
         limit: usize,
     },
+    /// C4 Slice 3 R1: one real meter window around the `occurrence`-th
+    /// (0-based) entry to the named operation boundary. At the entry the
+    /// resource's limit becomes its spent value + `limit`; at the exit the
+    /// window's spending must equal `expected` and the previous limit returns.
+    /// Debits are unchanged; only the selected window is bounded.
+    C4BoundaryLimit {
+        name: &'static str,
+        occurrence: usize,
+        resource: C4WindowResource,
+        expected: usize,
+        limit: usize,
+    },
+    /// C4 Slice 3 R1 (K2, S3-B1): log every operation boundary with a meter
+    /// snapshot.
+    C4BoundaryLog,
+}
+
+/// The meter coordinate a `C4BoundaryLimit` window bounds.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum C4WindowResource {
+    ReconstructionWork,
+    SourceCanonicalBytes,
+    CanonicalOutputBytes,
 }
 
 #[cfg(test)]
@@ -331,6 +372,11 @@ pub(in super::super) struct Trace {
     pub(in super::super) releases: [Option<I2paReadinessCountersV1>; 10],
     pub(in super::super) comparison: [Option<I2paReadinessCountersV1>; 2],
     pub(in super::super) comparison_after_failure_attempts: usize,
+    /// C4BoundaryLimit: the bounded coordinate's spent value at the window's
+    /// entry, and whether the window's exit was reached.
+    pub(in super::super) window: Option<(usize, bool)>,
+    /// C4BoundaryLog: every operation boundary, its side and the meter snapshot.
+    pub(in super::super) boundary_log: Vec<(&'static str, bool, I2paReadinessCountersV1)>,
 }
 
 #[cfg(test)]
@@ -395,6 +441,9 @@ pub(in super::super) struct CheckedReservation<'a> {
     profile: &'a SelectedProfile,
     value: usize,
     census: Option<super::b12::Retained>,
+    /// C4 Slice 3: the checked scan totals, the +1 resident record from L4
+    /// until reverse F authentication returns. Never part of `census`.
+    totals: Option<ScanTotals>,
     #[cfg(test)]
     trace: &'a Rc<RefCell<Trace>>,
 }
@@ -625,16 +674,16 @@ pub(in super::super) fn acquire_from_early<'a>(
                 h.dimension(7, &[1]);
             }
         }
-        let census = acquired
+        let finished = acquired
             .b12
             .take()
             .ok_or(Error::ExtentMismatch)?
-            .finish(weights, observer);
+            .finish_with_totals(weights, observer);
         #[cfg(test)]
         if let Some(h) = observer.neutral_handle() {
-            h.dimension(8, &[u64::from(census.is_ok())]);
+            h.dimension(8, &[u64::from(finished.is_ok())]);
         }
-        let census = census?;
+        let (census, totals) = finished?;
         #[cfg(test)]
         let census = {
             let mut census = census;
@@ -649,13 +698,13 @@ pub(in super::super) fn acquire_from_early<'a>(
             }
             census
         };
-        Ok((value, census))
+        Ok((value, census, totals))
     })();
     #[cfg(test)]
     if let Some(h) = observer.neutral_handle() {
         h.dimension(9, &[u64::from(result.is_ok())]);
     }
-    let (value, census) = result.map_err(|e| error(e, policy.scratch_bytes))?;
+    let (value, census, totals) = result.map_err(|e| error(e, policy.scratch_bytes))?;
     Ok(CheckedReservation {
         module,
         _original: original,
@@ -663,6 +712,7 @@ pub(in super::super) fn acquire_from_early<'a>(
         profile: &policy.profile,
         value,
         census: Some(census),
+        totals: Some(totals),
         #[cfg(test)]
         trace: &options.trace,
     })
@@ -715,13 +765,22 @@ impl<'source> CheckedReservation<'source> {
         let census = self.census.take().ok_or(I2paErrorV1::AcquisitionCandidate(
             FailureKind::ExtentMismatch,
         ))?;
-        let inputs = derive_frozen_source_inputs_with_census_observed(
+        // Owned here until reverse authentication returns; dropped on refusal too.
+        let totals = self.totals.take().ok_or(I2paErrorV1::AcquisitionCandidate(
+            FailureKind::ExtentMismatch,
+        ))?;
+        // K2 (test builds): the totals' release is marked on every exit, a
+        // refusal's early return included; it spends and refunds nothing.
+        #[cfg(test)]
+        let totals_release = ReleaseMark(observer, "c4 scan totals release");
+        let inputs = derive_frozen_source_inputs_with_totals_observed(
             self.mode(),
             self.profile.meet_rule(),
             self.module,
             self.source_mode,
             observer,
             Some(census),
+            Some(&totals),
         )?;
         #[cfg(test)]
         let inputs = {
@@ -733,15 +792,18 @@ impl<'source> CheckedReservation<'source> {
         };
         #[cfg(test)]
         observer.operation_boundary("P F authentication", false);
-        independently_validate_frozen_source_inputs_compatibility_selected_observed(
+        independently_validate_frozen_source_inputs_with_totals_observed(
             self.mode(),
             self.profile.meet_rule(),
             self.module,
             &inputs,
+            Some(&totals),
             observer,
         )?;
+        drop(totals);
         #[cfg(test)]
         {
+            drop(totals_release);
             observer.operation_boundary("P F authentication", true);
             self.trace.borrow_mut().frozen_inputs_validated = true;
         }
@@ -902,6 +964,20 @@ mod c3_raw_weighting_tests;
 #[path = "i2p_c4_reservation_tests.rs"]
 mod c4_reservation_tests;
 
+/// K2 (C4 Slice 3 R1, test builds): marks one release boundary when dropped,
+/// on every exit of its scope, a refusal's early return included. It spends
+/// and refunds nothing.
+#[cfg(test)]
+struct ReleaseMark<'a>(&'a AuthorityObservationV1, &'static str);
+
+#[cfg(test)]
+impl Drop for ReleaseMark<'_> {
+    fn drop(&mut self) {
+        self.0.operation_boundary(self.1, false);
+        self.0.operation_boundary(self.1, true);
+    }
+}
+
 /// CB-WRITE-05: replace exactly one copied checked weight, only while it still
 /// holds the independently expected source value. No count, containment,
 /// seed or reservation operand changes, so the post-A boundary must refuse.
@@ -930,3 +1006,43 @@ fn tamper_retained_weight(
 #[cfg(test)]
 #[path = "i2p_c4_owning_tests.rs"]
 mod c4_owning_tests;
+
+#[cfg(test)]
+#[path = "i2p_c4_slice3_tests.rs"]
+mod c4_slice3_tests;
+
+// C4 Slice 3 R1: shared raw fixtures and the two-build dumps. The same three
+// lines mount the same file in the integrated Slice 2 tree for the before run.
+#[cfg(test)]
+#[path = "i2p_c4_slice3_tests/two_build.rs"]
+mod c4_slice3_two_build;
+
+#[cfg(test)]
+pub(in super::super) fn c4_id_products(
+    name: &str,
+    module: &crate::pcg::module::MonoCatModule,
+    ordinals: &[(crate::pcg::ids::DefId, u32)],
+    entry_v1: bool,
+    invocation_v2: bool,
+) {
+    c4_slice3_two_build::dump_id_products(name, module, ordinals, entry_v1, invocation_v2);
+}
+
+#[cfg(test)]
+pub(in super::super) fn c4_id_sheet(
+    name: &str,
+    module: &crate::pcg::module::MonoCatModule,
+    ordinals: &[(crate::pcg::ids::DefId, u32)],
+    entry_v1: bool,
+) {
+    c4_slice3_tests::r1::id_sheet(name, module, ordinals, entry_v1);
+}
+
+#[cfg(test)]
+pub(in super::super) fn c4_r2_explicit_bound_sheet(
+    module: &crate::pcg::module::MonoCatModule,
+    ordinals: &[(crate::pcg::ids::DefId, u32)],
+    entry_v1: bool,
+) {
+    c4_slice3_tests::r1::explicit_bound_r2_sheet(module, ordinals, entry_v1);
+}

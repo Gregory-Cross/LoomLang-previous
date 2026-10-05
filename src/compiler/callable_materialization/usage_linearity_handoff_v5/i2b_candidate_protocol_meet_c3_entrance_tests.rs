@@ -183,7 +183,7 @@ fn c3_s3e_e2_forward_ordinary_exact_v4_deletion_refuses() {
                 &sealed.shadow,
                 &AuthorityObservationV1::disabled()
             ),
-            Err(I2bOriginError::MissingOrdinaryCallSite),
+            Err(I2bOriginError::V4ProjectionMismatch),
         );
     }
 }
@@ -257,7 +257,7 @@ fn c3_s3e_e5_reverse_ordinary_exact_v4_deletion_refuses() {
                 &sealed.ordinary,
                 &AuthorityObservationV1::disabled(),
             ),
-            Err(I2bOriginError::MissingOrdinaryCallSite)
+            Err(I2bOriginError::V4ProjectionMismatch)
         );
     }
 }

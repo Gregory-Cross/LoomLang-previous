@@ -476,6 +476,7 @@ stable_identity_type!(
     b"LOOM\0CALLABLE_I2B_C_ROOT\0V1"
 );
 
+mod c4_source_scan;
 mod i2b_candidate_origin;
 mod i2b_candidate_protocol_meet;
 mod i2b_subject_requirement;
@@ -825,6 +826,15 @@ enum I1Error {
     DuplicateRecursiveCurrentOrigin,
     #[error("independent I1 reconstruction disagreed with stored authority")]
     ReconstructionMismatch,
+    #[error("C4 source scan {check:?} refusal at {field:?}")]
+    SourceScanMismatch {
+        check: c4_source_scan::ScanCheck,
+        field: c4_source_scan::ScanField,
+    },
+    #[error("source construction site has an invalid static target or protocol")]
+    InvalidSourceConstructionSite,
+    #[error("source construction capture list is invalid")]
+    InvalidSourceCapture,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1320,6 +1330,56 @@ fn derive_owner_identities_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>, I1Error> {
+    derive_owner_identities_fed_observed(
+        module,
+        ConstructionFeed::V4(topology),
+        sources,
+        session,
+        order,
+        authority_observer,
+    )
+}
+
+/// Where I1's construction occurrences come from. Production I1 uses the C4
+/// Slice 3 source scan; the V4 index feed remains only for the existing
+/// staged CC1 observation entrance, which reads a published topology.
+#[derive(Clone, Copy)]
+enum ConstructionFeed<'t> {
+    V4(&'t CallableTopology),
+    Source(Option<&'t c4_source_scan::ScanTotals>),
+}
+
+/// C4 Slice 3 pass 1: owner origins from one full source scan, not from V4
+/// constructions. The scan visits each (owner, path) once, so a repeated
+/// construction coordinate is a producer defect and refuses at its fresh
+/// insert (D-C4-S3-10(a)). Records are sorted and deduplicated before
+/// minting, so the visiting order cannot change identity bytes.
+fn derive_owner_identities_scanned_observed(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    session: &mut I1Session,
+    order: TraversalOrder,
+    totals: Option<&c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>, I1Error> {
+    derive_owner_identities_fed_observed(
+        module,
+        ConstructionFeed::Source(totals),
+        sources,
+        session,
+        order,
+        authority_observer,
+    )
+}
+
+fn derive_owner_identities_fed_observed(
+    module: &MonoCatModule,
+    feed: ConstructionFeed<'_>,
+    sources: &SourceOwnerAuthoritySetV1,
+    session: &mut I1Session,
+    order: TraversalOrder,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut owners = BTreeMap::new();
     for definition in ordered(module.definitions.keys().collect(), order) {
@@ -1361,32 +1421,70 @@ fn derive_owner_identities_observed(
     }
     let mut origins = BTreeMap::<DefId, Vec<(DefId, Box<[u16]>, CallableConstructionKind)>>::new();
     let mut coordinates = BTreeMap::<(DefId, Box<[u16]>, u8), DefId>::new();
-    for construction in ordered(topology.constructions().values().cloned().collect(), order) {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        if matches!(
-            construction.kind,
-            CallableConstructionKind::CurrentClosure
-                | CallableConstructionKind::StaticDefinitionReference
-        ) {
-            continue;
-        }
-        for path in construction_occurrences_observed(topology, &construction, authority_observer)?
-        {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            let coordinate = (
-                construction.owner_definition,
-                path.clone(),
-                construction_kind_tag(construction.kind),
-            );
-            if let Some(previous) = coordinates.insert(coordinate, construction.helper_definition) {
-                if previous != construction.helper_definition {
-                    return Err(I1Error::DuplicateConstructionCoordinate);
+    match feed {
+        ConstructionFeed::V4(topology) => {
+            for construction in ordered(topology.constructions().values().cloned().collect(), order)
+            {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                if matches!(
+                    construction.kind,
+                    CallableConstructionKind::CurrentClosure
+                        | CallableConstructionKind::StaticDefinitionReference
+                ) {
+                    continue;
+                }
+                for path in
+                    construction_occurrences_observed(topology, &construction, authority_observer)?
+                {
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                    let coordinate = (
+                        construction.owner_definition,
+                        path.clone(),
+                        construction_kind_tag(construction.kind),
+                    );
+                    if let Some(previous) =
+                        coordinates.insert(coordinate, construction.helper_definition)
+                    {
+                        if previous != construction.helper_definition {
+                            return Err(I1Error::DuplicateConstructionCoordinate);
+                        }
+                    }
+                    origins
+                        .entry(construction.helper_definition)
+                        .or_default()
+                        .push((construction.owner_definition, path, construction.kind));
                 }
             }
-            origins
-                .entry(construction.helper_definition)
-                .or_default()
-                .push((construction.owner_definition, path, construction.kind));
+        }
+        ConstructionFeed::Source(totals) => {
+            let mut scan =
+                c4_source_scan::SourceScan::new(module, authority_observer, totals, order)?;
+            for definition in ordered(module.definitions.keys().collect(), order) {
+                scan.owner(definition, |visit| -> Result<(), I1Error> {
+                    let (helper, kind) = match visit.value {
+                        MonoCatNode::CatCurry { func, .. } => {
+                            (*func, CallableConstructionKind::Curry)
+                        }
+                        MonoCatNode::CatFix { func } => (*func, CallableConstructionKind::Fix),
+                        MonoCatNode::CatUncurry { func } => {
+                            (*func, CallableConstructionKind::Uncurry)
+                        }
+                        _ => return Ok(()),
+                    };
+                    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                    let path: Box<[u16]> = visit.path.into();
+                    let coordinate = (visit.owner, path.clone(), construction_kind_tag(kind));
+                    if coordinates.insert(coordinate, helper).is_some() {
+                        return Err(I1Error::DuplicateConstructionCoordinate);
+                    }
+                    origins
+                        .entry(helper)
+                        .or_default()
+                        .push((visit.owner, path, kind));
+                    Ok(())
+                })?;
+            }
+            scan.reconcile_full()?;
         }
     }
     let mut unresolved = module
@@ -1616,6 +1714,145 @@ fn derive_protocol_relations_selected_observed(
     mode: EntryDerivationModeV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<ProtocolRelationsV1, I1Error> {
+    derive_protocol_relations_fed_observed(
+        module,
+        ConstructionFeed::V4(topology),
+        semantics,
+        owners,
+        session,
+        order,
+        mode,
+        authority_observer,
+    )
+}
+
+/// C4 Slice 3 pass 2: relations from one full source scan. At each noncurrent
+/// construction occurrence the site rule gives helper, kind and protocol
+/// (Operation 40). The semantic table entry is borrowed, not copied per
+/// construction (E1 removed); the per-path protocol reference keeps its own
+/// copy and debit. Declaration uniqueness below refuses any repeated path.
+#[allow(clippy::too_many_arguments)]
+fn derive_protocol_relations_scanned_observed(
+    module: &MonoCatModule,
+    semantics: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    totals: Option<&c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<ProtocolRelationsV1, I1Error> {
+    derive_protocol_relations_fed_observed(
+        module,
+        ConstructionFeed::Source(totals),
+        semantics,
+        owners,
+        session,
+        order,
+        mode,
+        authority_observer,
+    )
+}
+
+/// The unchanged per-path relation minting, shared by both feeds.
+#[allow(clippy::too_many_arguments)]
+fn push_construction_relation_observed(
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    authority_observer: &AuthorityObservationV1,
+    owner: DefId,
+    node: MonoCatId,
+    path: Box<[u16]>,
+    kind: CallableConstructionKind,
+    helper: DefId,
+    protocol: CallableEntrySignatureId,
+    semantic: &CallableSemanticProtocolIdentity,
+    references: &mut Vec<TopologyBoundCallableProtocolRefV5>,
+    constructions: &mut Vec<ConstructionRelationV1>,
+) -> Result<(), I1Error> {
+    authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+    let mut construction_payload = Vec::new();
+    write_bytes_observed(
+        &mut construction_payload,
+        owners[&owner].canonical_bytes(),
+        authority_observer,
+    )?;
+    write_path_observed(&mut construction_payload, &path, authority_observer)?;
+    authority_observation::emit_canonical_bytes(
+        &mut construction_payload,
+        &[construction_kind_tag(kind)],
+        authority_observer,
+    )?;
+    write_bytes_observed(
+        &mut construction_payload,
+        owners[&helper].canonical_bytes(),
+        authority_observer,
+    )?;
+    let construction_identity =
+        StableCallableConstructionIdentityV5::mint(session, construction_payload)?;
+    let producer =
+        producer_identity_observed(session, rule_for_construction(kind), authority_observer)?;
+    let mut declaration_payload = Vec::new();
+    authority_observation::emit_canonical_bytes(
+        &mut declaration_payload,
+        &[2],
+        authority_observer,
+    )?;
+    write_bytes_observed(
+        &mut declaration_payload,
+        owners[&owner].canonical_bytes(),
+        authority_observer,
+    )?;
+    write_bytes_observed(
+        &mut declaration_payload,
+        construction_identity.canonical_bytes(),
+        authority_observer,
+    )?;
+    write_bytes_observed(
+        &mut declaration_payload,
+        producer.canonical_bytes(),
+        authority_observer,
+    )?;
+    let declaration =
+        StableCallableProtocolDeclarationIdentity::mint(session, declaration_payload)?;
+    session.charge(ResourceKind::ProtocolDeclaration, 1)?;
+    session.charge(ResourceKind::ProtocolReference, 1)?;
+    let protocol_ref = TopologyBoundCallableProtocolRefV5 {
+        local: protocol,
+        declaration,
+        semantic: authority_observer
+            .clone_retained_canonical(semantic, semantic.canonical_bytes().len())?,
+    };
+    let protocol_ref_clone_bytes = authority_observer.add(
+        protocol_ref.declaration.canonical_bytes().len(),
+        protocol_ref.semantic.canonical_bytes().len(),
+    )?;
+    references.push(
+        authority_observer.clone_retained_canonical(&protocol_ref, protocol_ref_clone_bytes)?,
+    );
+    constructions.push(ConstructionRelationV1 {
+        construction: construction_identity,
+        owner,
+        helper,
+        node,
+        path,
+        kind,
+        protocol_ref,
+    });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn derive_protocol_relations_fed_observed(
+    module: &MonoCatModule,
+    feed: ConstructionFeed<'_>,
+    semantics: &SemanticIdentityTableV1,
+    owners: &BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    session: &mut I1Session,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<ProtocolRelationsV1, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     let mut references = Vec::new();
     let mut constructions = Vec::new();
@@ -1661,92 +1898,76 @@ fn derive_protocol_relations_selected_observed(
             semantic,
         });
     }
-    for construction in ordered(topology.constructions().values().cloned().collect(), order) {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        if construction.kind == CallableConstructionKind::CurrentClosure {
-            continue;
+    match feed {
+        ConstructionFeed::V4(topology) => {
+            for construction in ordered(topology.constructions().values().cloned().collect(), order)
+            {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                if construction.kind == CallableConstructionKind::CurrentClosure {
+                    continue;
+                }
+                let semantic = semantics
+                    .protocols
+                    .get(&construction.protocol)
+                    .ok_or(I1Error::MissingSemanticProtocol(construction.protocol))?;
+                let semantic = authority_observer
+                    .clone_retained_canonical(semantic, semantic.canonical_bytes().len())?;
+                for path in
+                    construction_occurrences_observed(topology, &construction, authority_observer)?
+                {
+                    push_construction_relation_observed(
+                        owners,
+                        session,
+                        authority_observer,
+                        construction.owner_definition,
+                        construction.value_node,
+                        path,
+                        construction.kind,
+                        construction.helper_definition,
+                        construction.protocol,
+                        &semantic,
+                        &mut references,
+                        &mut constructions,
+                    )?;
+                }
+            }
         }
-        let semantic = semantics
-            .protocols
-            .get(&construction.protocol)
-            .ok_or(I1Error::MissingSemanticProtocol(construction.protocol))?;
-        let semantic = authority_observer
-            .clone_retained_canonical(semantic, semantic.canonical_bytes().len())?;
-        for path in construction_occurrences_observed(topology, &construction, authority_observer)?
-        {
-            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-            let mut construction_payload = Vec::new();
-            write_bytes_observed(
-                &mut construction_payload,
-                owners[&construction.owner_definition].canonical_bytes(),
-                authority_observer,
-            )?;
-            write_path_observed(&mut construction_payload, &path, authority_observer)?;
-            authority_observation::emit_canonical_bytes(
-                &mut construction_payload,
-                &[construction_kind_tag(construction.kind)],
-                authority_observer,
-            )?;
-            write_bytes_observed(
-                &mut construction_payload,
-                owners[&construction.helper_definition].canonical_bytes(),
-                authority_observer,
-            )?;
-            let construction_identity =
-                StableCallableConstructionIdentityV5::mint(session, construction_payload)?;
-            let producer = producer_identity_observed(
-                session,
-                rule_for_construction(construction.kind),
-                authority_observer,
-            )?;
-            let mut declaration_payload = Vec::new();
-            authority_observation::emit_canonical_bytes(
-                &mut declaration_payload,
-                &[2],
-                authority_observer,
-            )?;
-            write_bytes_observed(
-                &mut declaration_payload,
-                owners[&construction.owner_definition].canonical_bytes(),
-                authority_observer,
-            )?;
-            write_bytes_observed(
-                &mut declaration_payload,
-                construction_identity.canonical_bytes(),
-                authority_observer,
-            )?;
-            write_bytes_observed(
-                &mut declaration_payload,
-                producer.canonical_bytes(),
-                authority_observer,
-            )?;
-            let declaration =
-                StableCallableProtocolDeclarationIdentity::mint(session, declaration_payload)?;
-            session.charge(ResourceKind::ProtocolDeclaration, 1)?;
-            session.charge(ResourceKind::ProtocolReference, 1)?;
-            let protocol_ref = TopologyBoundCallableProtocolRefV5 {
-                local: construction.protocol,
-                declaration,
-                semantic: authority_observer
-                    .clone_retained_canonical(&semantic, semantic.canonical_bytes().len())?,
-            };
-            let protocol_ref_clone_bytes = authority_observer.add(
-                protocol_ref.declaration.canonical_bytes().len(),
-                protocol_ref.semantic.canonical_bytes().len(),
-            )?;
-            references.push(
-                authority_observer
-                    .clone_retained_canonical(&protocol_ref, protocol_ref_clone_bytes)?,
-            );
-            constructions.push(ConstructionRelationV1 {
-                construction: construction_identity,
-                owner: construction.owner_definition,
-                helper: construction.helper_definition,
-                node: construction.value_node,
-                path,
-                kind: construction.kind,
-                protocol_ref,
-            });
+        ConstructionFeed::Source(totals) => {
+            let mut scan =
+                c4_source_scan::SourceScan::new(module, authority_observer, totals, order)?;
+            for definition in ordered(module.definitions.keys().collect(), order) {
+                scan.owner(definition, |visit| -> Result<(), I1Error> {
+                    let Some(site) = c4_source_scan::noncurrent_site(
+                        module,
+                        visit.owner,
+                        visit.node,
+                        visit.value,
+                        authority_observer,
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    let semantic = semantics
+                        .protocols
+                        .get(&site.protocol)
+                        .ok_or(I1Error::MissingSemanticProtocol(site.protocol))?;
+                    push_construction_relation_observed(
+                        owners,
+                        session,
+                        authority_observer,
+                        visit.owner,
+                        visit.node,
+                        visit.path.into(),
+                        site.kind,
+                        site.helper,
+                        site.protocol,
+                        semantic,
+                        &mut references,
+                        &mut constructions,
+                    )
+                })?;
+            }
+            scan.reconcile_full()?;
         }
     }
     authority_observer.charge(AuthorityWorkV1::Ordering, references.len())?;
@@ -2253,6 +2474,55 @@ fn derive_capture_and_recursive_authority_observed(
         .callable_topology
         .as_ref()
         .ok_or(I1Error::MissingConstructionOccurrence)?;
+    derive_capture_and_recursive_authority_fed_observed(
+        module,
+        ConstructionFeed::V4(topology),
+        relations,
+        session,
+        authority_observer,
+    )
+}
+
+/// C4 Slice 3: capture contracts and recursive authority from source. Each
+/// Curry relation's binder list comes from the source capture rule, once per
+/// relation. The vacuous V4 ByValue gate retires (ByValue is encoded by
+/// construction), and the V4 CurrentClosure-helper check retires in favour of
+/// B's W_cc reconciliation. No topology is read.
+fn derive_capture_and_recursive_authority_scanned_observed(
+    module: &MonoCatModule,
+    relations: &ProtocolRelationsV1,
+    session: &mut I1Session,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<
+    (
+        Box<[CallableConstructionCaptureContractV1]>,
+        Box<[RecursiveCurrentAuthorityV1]>,
+    ),
+    I1Error,
+> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    derive_capture_and_recursive_authority_fed_observed(
+        module,
+        ConstructionFeed::Source(None),
+        relations,
+        session,
+        authority_observer,
+    )
+}
+
+fn derive_capture_and_recursive_authority_fed_observed(
+    module: &MonoCatModule,
+    feed: ConstructionFeed<'_>,
+    relations: &ProtocolRelationsV1,
+    session: &mut I1Session,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<
+    (
+        Box<[CallableConstructionCaptureContractV1]>,
+        Box<[RecursiveCurrentAuthorityV1]>,
+    ),
+    I1Error,
+> {
     let mut contracts = Vec::new();
     let mut recursive_origins = BTreeMap::<
         DefId,
@@ -2263,10 +2533,25 @@ fn derive_capture_and_recursive_authority_observed(
     >::new();
     for relation in &relations.constructions {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        let construction_id = topology
-            .construction_at(relation.owner, relation.node)
-            .ok_or(I1Error::MissingConstructionOccurrence)?;
-        let construction = &topology.constructions()[construction_id];
+        let captures: Vec<LogicalCapturePath> = match feed {
+            ConstructionFeed::V4(topology) => {
+                let construction_id = topology
+                    .construction_at(relation.owner, relation.node)
+                    .ok_or(I1Error::MissingConstructionOccurrence)?;
+                topology.constructions()[construction_id]
+                    .ordered_logical_captures
+                    .to_vec()
+            }
+            ConstructionFeed::Source(_) if relation.kind == CallableConstructionKind::Curry => {
+                c4_source_scan::source_captures(
+                    module,
+                    relation.owner,
+                    relation.node,
+                    authority_observer,
+                )?
+            }
+            ConstructionFeed::Source(_) => Vec::new(),
+        };
         let recursive_curry = relation.kind == CallableConstructionKind::Curry
             && module
                 .recursive_callable_sites
@@ -2278,7 +2563,7 @@ fn derive_capture_and_recursive_authority_observed(
             CallableConstructionKind::Curry if recursive_curry => {
                 SemanticCaptureLifetimeV1::CapturedEnvironment
             }
-            CallableConstructionKind::Curry if construction.ordered_logical_captures.is_empty() => {
+            CallableConstructionKind::Curry if captures.is_empty() => {
                 SemanticCaptureLifetimeV1::NoCaptures
             }
             CallableConstructionKind::Curry => SemanticCaptureLifetimeV1::CapturedEnvironment,
@@ -2288,10 +2573,10 @@ fn derive_capture_and_recursive_authority_observed(
             }
             CallableConstructionKind::CurrentClosure => continue,
         };
-        if construction
-            .ordered_logical_captures
-            .iter()
-            .any(|capture| capture.mode != CaptureModeRequirement::ByValue)
+        if matches!(feed, ConstructionFeed::V4(_))
+            && captures
+                .iter()
+                .any(|capture| capture.mode != CaptureModeRequirement::ByValue)
         {
             return Err(I1Error::UnsupportedCaptureMode);
         }
@@ -2311,12 +2596,8 @@ fn derive_capture_and_recursive_authority_observed(
             &[lifetime.tag()],
             authority_observer,
         )?;
-        write_len_observed(
-            &mut payload,
-            construction.ordered_logical_captures.len(),
-            authority_observer,
-        )?;
-        for (ordinal, capture) in construction.ordered_logical_captures.iter().enumerate() {
+        write_len_observed(&mut payload, captures.len(), authority_observer)?;
+        for (ordinal, capture) in captures.iter().enumerate() {
             authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
             session.charge(ResourceKind::CaptureRecord, 1)?;
             authority_observation::emit_canonical_bytes(
@@ -2357,18 +2638,18 @@ fn derive_capture_and_recursive_authority_observed(
         }
         write_bytes_observed(&mut payload, producer.canonical_bytes(), authority_observer)?;
         let identity = StableConstructionCaptureContractIdentityV1::mint(session, payload)?;
+        let ordered_capture_modes = captures
+            .iter()
+            .map(|_| CaptureModeRequirement::ByValue)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         contracts.push(CallableConstructionCaptureContractV1 {
             construction: authority_observer.clone_retained_canonical(
                 &relation.construction,
                 relation.construction.canonical_bytes().len(),
             )?,
-            ordered_logical_capture_paths: construction.ordered_logical_captures.clone(),
-            ordered_capture_modes: construction
-                .ordered_logical_captures
-                .iter()
-                .map(|_| CaptureModeRequirement::ByValue)
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
+            ordered_logical_capture_paths: captures.into_boxed_slice(),
+            ordered_capture_modes,
             lifetime,
             producer,
             identity,
@@ -2445,16 +2726,18 @@ fn derive_capture_and_recursive_authority_observed(
             .canonical_bytes()
             .cmp(right.identity.canonical_bytes())
     });
-    let recursive_helpers = recursive
-        .iter()
-        .map(|authority| authority.helper)
-        .collect::<BTreeSet<_>>();
-    for construction in topology.constructions().values() {
-        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
-        if construction.kind == CallableConstructionKind::CurrentClosure
-            && !recursive_helpers.contains(&construction.helper_definition)
-        {
-            return Err(I1Error::MissingRecursiveCurrentOrigin);
+    if let ConstructionFeed::V4(topology) = feed {
+        let recursive_helpers = recursive
+            .iter()
+            .map(|authority| authority.helper)
+            .collect::<BTreeSet<_>>();
+        for construction in topology.constructions().values() {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            if construction.kind == CallableConstructionKind::CurrentClosure
+                && !recursive_helpers.contains(&construction.helper_definition)
+            {
+                return Err(I1Error::MissingRecursiveCurrentOrigin);
+            }
         }
     }
     Ok((contracts.into_boxed_slice(), recursive.into_boxed_slice()))
@@ -2735,21 +3018,41 @@ fn derive_shadow_with_order_selected_observed(
     mode: EntryDerivationModeV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
+    derive_shadow_with_order_totals_observed(
+        module,
+        sources,
+        limits,
+        order,
+        mode,
+        None,
+        authority_observer,
+    )
+}
+
+/// C4 Slice 3 I1: the shadow from source alone, with no V4 topology gate.
+/// `totals` is Some only on the authenticated P route; there both full scans
+/// reconcile with the checked walk scalars. Other entrances keep the census
+/// thresholds as inner guards and reconcile nothing.
+fn derive_shadow_with_order_totals_observed(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    limits: I1Limits,
+    order: TraversalOrder,
+    mode: EntryDerivationModeV1,
+    totals: Option<&c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let topology = module
-        .callable_topology
-        .as_ref()
-        .ok_or(I1Error::MissingConstructionOccurrence)?;
     let mut session = I1Session::observed(limits, authority_observer);
     let result = (|| {
         let semantic =
             derive_semantic_identities_observed(module, &mut session, order, authority_observer)?;
-        let owners = derive_owner_identities_observed(
+        let owners = derive_owner_identities_scanned_observed(
             module,
-            topology,
             sources,
             &mut session,
             order,
+            totals,
             authority_observer,
         )?;
         let declarations = match mode {
@@ -2763,14 +3066,14 @@ fn derive_shadow_with_order_selected_observed(
                 authority_observer,
             )?),
         };
-        let relations = derive_protocol_relations_selected_observed(
+        let relations = derive_protocol_relations_scanned_observed(
             module,
-            topology,
             &semantic,
             &owners,
             &mut session,
             order,
             mode,
+            totals,
             authority_observer,
         )?;
         let definition_usage = derive_definition_usage_selected_observed(
@@ -2793,7 +3096,7 @@ fn derive_shadow_with_order_selected_observed(
             })
             .transpose()?;
         let (capture_contracts, recursive_current) =
-            derive_capture_and_recursive_authority_observed(
+            derive_capture_and_recursive_authority_scanned_observed(
                 module,
                 &relations,
                 &mut session,
@@ -2843,12 +3146,24 @@ fn derive_shadow_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
+    derive_shadow_totals_observed(module, sources, None, authority_observer)
+}
+
+/// The P route's Baseline forward I1; `totals` are the authenticated ones.
+fn derive_shadow_totals_observed(
+    module: &MonoCatModule,
+    sources: &SourceOwnerAuthoritySetV1,
+    totals: Option<&c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<ShadowCallableUsageAuthorityV1, I1Error> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    derive_shadow_with_order_observed(
+    derive_shadow_with_order_totals_observed(
         module,
         sources,
         I1Limits::default(),
         TraversalOrder::Forward,
+        EntryDerivationModeV1::Baseline,
+        totals,
         authority_observer,
     )
 }

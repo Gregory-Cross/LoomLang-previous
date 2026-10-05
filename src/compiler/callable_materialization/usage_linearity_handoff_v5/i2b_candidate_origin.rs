@@ -178,11 +178,29 @@ pub(super) enum I2bOriginError {
         limit: usize,
     },
     Identity(I1Error),
+    /// C4 Slice 3: A's source scan refused a guard or its reconciliation.
+    SourceScanMismatch {
+        check: super::c4_source_scan::ScanCheck,
+        field: super::c4_source_scan::ScanField,
+    },
 }
 
 impl From<I1Error> for I2bOriginError {
     fn from(value: I1Error) -> Self {
         Self::Identity(value)
+    }
+}
+
+impl From<super::c4_source_scan::ScanFailure> for I2bOriginError {
+    fn from(failure: super::c4_source_scan::ScanFailure) -> Self {
+        use super::c4_source_scan::ScanFailure;
+        match failure {
+            ScanFailure::Observed(error) => Self::Identity(error),
+            ScanFailure::Limit { resource, limit } => {
+                Self::ResourceLimitExceeded { resource, limit }
+            }
+            ScanFailure::Mismatch { check, field } => Self::SourceScanMismatch { check, field },
+        }
     }
 }
 
@@ -1190,6 +1208,119 @@ fn construction_origins_observed(
     )))
 }
 
+/// C4 Slice 3 A-1: construction facts from the source site rule, not from V4.
+/// Operation 1 per replay visit stays. At a construction node the site rule
+/// costs Operation 40. A noncurrent site then finds its I1 relation by the
+/// existing linear search, now precharged at |rel| * (5 + ceil(|p| / 4)). A
+/// CurrentClosure is a site only in an owner with recursive authority; that
+/// search is precharged at |recursive_current| + 1. Any other node is not a
+/// site, and the node match refuses it exactly as when V4 held no site there.
+/// The produced-definition and origin clones are the existing unmetered ones.
+#[allow(clippy::too_many_arguments)]
+fn source_construction_origins_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    owner: DefId,
+    node: MonoCatId,
+    path: &[u16],
+    session: &mut I1Session,
+    budget: &mut I2bOriginBudget,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<
+    Option<(
+        CallableEntrySignatureId,
+        DefId,
+        BTreeSet<CallableCandidateOriginV1>,
+    )>,
+    I2bOriginError,
+> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let value = module
+        .graph
+        .nodes
+        .get(node)
+        .ok_or(I2bOriginError::MissingOccurrenceState)?;
+    let (protocol, helper, stable_origins) = if matches!(value, MonoCatNode::CatCurrentClosure) {
+        super::c4_source_scan::named_charge(
+            authority_observer,
+            "c4 current site",
+            AuthorityWorkV1::Operation,
+            40,
+        )?;
+        let search = authority_observer.add(shadow.recursive_current.len(), 1)?;
+        super::c4_source_scan::named_charge(
+            authority_observer,
+            "c4 recursive search",
+            AuthorityWorkV1::Operation,
+            search,
+        )?;
+        let Some(authority) = shadow
+            .recursive_current
+            .iter()
+            .find(|authority| authority.helper == owner)
+        else {
+            return Ok(None);
+        };
+        let protocol =
+            crate::compiler::callable_materialization::definition_protocol(module, owner)
+                .map_err(|_| I2bOriginError::MissingRecursiveCurrentOrigin)?;
+        (protocol, owner, authority.origins.to_vec())
+    } else {
+        let Some(site) =
+            super::c4_source_scan::noncurrent_site(module, owner, node, value, authority_observer)?
+        else {
+            return Ok(None);
+        };
+        let per_relation = authority_observer.add(5, path.len().div_ceil(4))?;
+        let search = shadow
+            .relations
+            .constructions
+            .len()
+            .checked_mul(per_relation)
+            .ok_or(I2bOriginError::ResourceCounterOverflow(
+                "origin construction relation search",
+            ))?;
+        super::c4_source_scan::named_charge(
+            authority_observer,
+            "c4 relation search",
+            AuthorityWorkV1::Operation,
+            search,
+        )?;
+        let relation = shadow
+            .relations
+            .constructions
+            .iter()
+            .find(|relation| {
+                relation.owner == owner
+                    && relation.node == node
+                    && relation.path.as_ref() == path
+                    && relation.helper == site.helper
+                    && relation.kind == site.kind
+            })
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        (
+            relation.protocol_ref.local,
+            site.helper,
+            vec![relation.construction.clone()],
+        )
+    };
+    let produced = shadow
+        .owners
+        .get(&helper)
+        .ok_or(I2bOriginError::MissingConstructionOrigin)?
+        .clone();
+    let mut origins = BTreeSet::new();
+    for stable in stable_origins {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        let origin =
+            CallableCandidateOriginV1::construction(stable, produced.clone(), session, budget)?;
+        if !origins.insert(origin) {
+            return Err(I2bOriginError::DuplicateCandidateOrigin);
+        }
+    }
+    Ok(Some((protocol, helper, origins)))
+}
+
 fn validate_occurrence_index(
     topology: &CallableTopology,
     occurrences: &BTreeMap<(DefId, MonoCatId), Vec<Box<[u16]>>>,
@@ -1266,7 +1397,6 @@ fn capture_environment_output(
 
 fn replay_raw_origins(
     module: &MonoCatModule,
-    topology: &CallableTopology,
     shadow: &ShadowCallableUsageAuthorityV1,
     session: &mut I1Session,
     budget: &mut I2bOriginBudget,
@@ -1275,25 +1405,30 @@ fn replay_raw_origins(
 ) -> Result<RawOriginReplays, I2bOriginError> {
     replay_raw_origins_observed(
         module,
-        topology,
         shadow,
         session,
         budget,
         order,
         include_ordinary,
+        None,
         &AuthorityObservationV1::disabled(),
     )
 }
 
+/// C4 Slice 3: A replays from source. Each owner's path map comes from one
+/// source scan per call, with the existing per-path charges, for every owner
+/// before its activity test. CM's unmetered occurrence scan and the V4 index
+/// comparison (A-2) are gone. With checked totals the scan reconciles after
+/// the owner loop. V4 is read only by A-3b, the None route with a bootstrap.
+#[allow(clippy::too_many_arguments)]
 fn replay_raw_origins_observed(
     module: &MonoCatModule,
-    topology: &CallableTopology,
     shadow: &ShadowCallableUsageAuthorityV1,
     session: &mut I1Session,
     budget: &mut I2bOriginBudget,
     order: TraversalOrder,
     include_ordinary: bool,
-
+    totals: Option<&super::c4_source_scan::ScanTotals>,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<RawOriginReplays, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
@@ -1344,37 +1479,28 @@ fn replay_raw_origins_observed(
     )?;
     #[cfg(not(test))]
     let source_transports = native()?;
-    let native = || {
-        #[cfg(test)]
-        let result =
-            neutral_front_window::cm_child(neutral_front_window::Site::PathsCaller, || {
-                collect_occurrence_paths(module)
-            });
-        #[cfg(not(test))]
-        let result = collect_occurrence_paths(module);
-        result.map_err(|_| I2bOriginError::PredecessorReplayFailure)
-    };
-    #[cfg(test)]
-    let occurrence_paths = neutral_front_window::mapped_error(
-        neutral_front_window::Site::OriginPathsCall,
-        neutral_front_window::Site::OriginPathsReturn,
-        native,
-    )?;
-    #[cfg(not(test))]
-    let occurrence_paths = native()?;
-    validate_occurrence_index_observed(topology, &occurrence_paths, authority_observer)?;
+    let mut scan =
+        super::c4_source_scan::SourceScan::new(module, authority_observer, totals, order)?;
     let mut invocations = BTreeMap::<(DefId, Vec<u16>), RawOriginInvocation>::new();
     let mut ordinary = BTreeMap::<(DefId, Vec<u16>), RawOrdinaryOriginInvocation>::new();
 
     for definition in ordered(module.definitions.keys().collect(), order) {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let data = &module.definitions[definition];
-        let node_by_path = owner_nodes_by_path_observed(
-            &occurrence_paths,
-            definition,
-            budget,
-            authority_observer,
-        )?;
+        let mut node_by_path = BTreeMap::<Vec<u16>, MonoCatId>::new();
+        scan.owner(definition, |visit| -> Result<(), I2bOriginError> {
+            // The existing per-path charges, including inactive owners.
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            budget.coordinate()?;
+            budget.path_ordinals(visit.path.len())?;
+            if node_by_path
+                .insert(visit.path.to_vec(), visit.node)
+                .is_some()
+            {
+                return Err(I2bOriginError::MissingOccurrenceState);
+            }
+            Ok(())
+        })?;
         let has_traversal = node_by_path.values().any(|node| {
             matches!(
                 module.graph.nodes[*node],
@@ -1462,16 +1588,17 @@ fn replay_raw_origins_observed(
                 }};
             }
 
-            let output = if let Some((protocol, helper, origins)) = construction_origins_observed(
-                topology,
-                shadow,
-                definition,
-                node,
-                &path,
-                session,
-                budget,
-                authority_observer,
-            )? {
+            let output = if let Some((protocol, helper, origins)) =
+                source_construction_origins_observed(
+                    module,
+                    shadow,
+                    definition,
+                    node,
+                    &path,
+                    session,
+                    budget,
+                    authority_observer,
+                )? {
                 Some(OriginFlowTree::closed(protocol, helper, origins)?)
             } else if let Some(residual) =
                 transport_map_get_observed(&source_transports.uses, &node, authority_observer)?
@@ -1741,45 +1868,66 @@ fn replay_raw_origins_observed(
                                 MonoCatNode::CatCurrentClosure
                             )
                         {
-                            let call = topology
-                                .call_at(definition, node)
-                                .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
-                            let call = topology
-                                .call_sites()
-                                .get(call)
-                                .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
-                            if let CallableEdge::Indirect { protocol, .. } = &call.edge {
-                                let Some(closure_output) = states
-                                    .get(&closure_path)
-                                    .and_then(|state| state.output.as_ref())
-                                else {
-                                    continue;
-                                };
-                                let OriginFlowTree::Callable {
-                                    protocol: actual_protocol,
-                                    knowledge,
-                                } = closure_output
-                                else {
-                                    return Err(I2bOriginError::CandidateFlowShapeMismatch);
-                                };
-                                if actual_protocol != protocol {
-                                    return Err(
-                                        I2bOriginError::OrdinaryCandidateFlowProtocolMismatch,
-                                    );
-                                }
-                                ordinary.insert(
-                                    (definition, path.clone()),
-                                    RawOrdinaryOriginInvocation {
-                                        owner_definition: definition,
-                                        structural_occurrence: path.clone().into_boxed_slice(),
-                                        callable_protocol: *protocol,
-                                        candidates: knowledge.clone(),
-                                    },
-                                );
-                                budget.path_ordinals(path.len())?;
-                            } else {
-                                return Err(I2bOriginError::UnexpectedOrdinaryCallEdge);
+                            // A-3a: the first declared protocol, read natively.
+                            let declared = declared_ordinary_protocol_observed(
+                                module,
+                                &source_transports,
+                                definition,
+                                node,
+                                *closure,
+                                authority_observer,
+                            )?;
+                            // A-3b (N-a): with no declared protocol and a bootstrap,
+                            // the existing V4 call and edge lookups, in their place.
+                            let expected = match declared {
+                                Some(protocol) => Some(protocol),
+                                None => match module.callable_topology.as_ref() {
+                                    Some(topology) => {
+                                        let call = topology
+                                            .call_at(definition, node)
+                                            .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
+                                        let call = topology
+                                            .call_sites()
+                                            .get(call)
+                                            .ok_or(I2bOriginError::MissingOrdinaryCallSite)?;
+                                        let CallableEdge::Indirect { protocol, .. } = &call.edge
+                                        else {
+                                            return Err(I2bOriginError::UnexpectedOrdinaryCallEdge);
+                                        };
+                                        Some(*protocol)
+                                    }
+                                    None => None,
+                                },
+                            };
+                            let Some(closure_output) = states
+                                .get(&closure_path)
+                                .and_then(|state| state.output.as_ref())
+                            else {
+                                continue;
+                            };
+                            let OriginFlowTree::Callable {
+                                protocol: actual_protocol,
+                                knowledge,
+                            } = closure_output
+                            else {
+                                return Err(I2bOriginError::CandidateFlowShapeMismatch);
+                            };
+                            // With no declared protocol and no bootstrap, the
+                            // flow's protocol is recorded and nothing is compared.
+                            let protocol = expected.unwrap_or(*actual_protocol);
+                            if *actual_protocol != protocol {
+                                return Err(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch);
                             }
+                            ordinary.insert(
+                                (definition, path.clone()),
+                                RawOrdinaryOriginInvocation {
+                                    owner_definition: definition,
+                                    structural_occurrence: path.clone().into_boxed_slice(),
+                                    callable_protocol: protocol,
+                                    candidates: knowledge.clone(),
+                                },
+                            );
+                            budget.path_ordinals(path.len())?;
                         }
                         if let Some(residual) = transport_map_get_observed(
                             &source_transports.results,
@@ -1906,10 +2054,78 @@ fn replay_raw_origins_observed(
             }
         }
     }
+    // Six-field reconciliation after every owner was scanned (checked runs only).
+    scan.reconcile_full()?;
+    drop(scan);
     Ok(RawOriginReplays {
         traversals: invocations.into_values().collect(),
         ordinary: ordinary.into_values().collect(),
     })
+}
+
+/// C4 Slice 3 A-3a: the first declared protocol of an ordinary use, in V4's
+/// precedence without its inference: the transport call's helper, else a
+/// construction at the closure, else the closure's node signature. Base
+/// Operation 16; the transport probe at its existing lookup rate; then
+/// Operation 4 for the helper's protocol, the site rule's 40 for a
+/// construction at the closure, or 4 for the node signature. None means all
+/// three are absent: the None route.
+fn declared_ordinary_protocol_observed(
+    module: &MonoCatModule,
+    transports: &crate::compiler::source_entry_transport::CheckedSourceTransports,
+    owner: DefId,
+    eval: MonoCatId,
+    closure: MonoCatId,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Option<CallableEntrySignatureId>, I2bOriginError> {
+    super::c4_source_scan::named_charge(
+        authority_observer,
+        "c4 protocol base",
+        AuthorityWorkV1::Operation,
+        16,
+    )?;
+    // The transport probe's one debit is the existing lookup rate; test builds
+    // mark the call so a control can bound exactly that request.
+    #[cfg(test)]
+    authority_observer.operation_boundary("c4 protocol probe", false);
+    let probed = transport_map_get_observed(&transports.calls, &eval, authority_observer)?;
+    #[cfg(test)]
+    authority_observer.operation_boundary("c4 protocol probe", true);
+    if let Some(helper) = probed {
+        super::c4_source_scan::named_charge(
+            authority_observer,
+            "c4 protocol hit",
+            AuthorityWorkV1::Operation,
+            4,
+        )?;
+        return crate::compiler::callable_materialization::definition_protocol(module, *helper)
+            .map(Some)
+            .map_err(|_| I2bOriginError::PredecessorReplayFailure);
+    }
+    let value = module
+        .graph
+        .nodes
+        .get(closure)
+        .ok_or(I2bOriginError::MissingOccurrenceState)?;
+    // A construction at the closure: the site rule's one debit, marked here
+    // as A-3a's construction boundary.
+    #[cfg(test)]
+    authority_observer.operation_boundary("c4 protocol construction", false);
+    let site =
+        super::c4_source_scan::noncurrent_site(module, owner, closure, value, authority_observer)?;
+    #[cfg(test)]
+    authority_observer.operation_boundary("c4 protocol construction", true);
+    if let Some(site) = site {
+        return Ok(Some(site.protocol));
+    }
+    super::c4_source_scan::named_charge(
+        authority_observer,
+        "c4 protocol node",
+        AuthorityWorkV1::Operation,
+        4,
+    )?;
+    crate::compiler::callable_materialization::protocol_for_node(module, owner, closure)
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
 }
 
 fn finalize_invocation(
@@ -2840,11 +3056,26 @@ fn derive_native_origin_replay_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_native_origin_replay_with_totals_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        None,
+        authority_observer,
+    )
+}
+
+/// C4 Slice 3: the native traversal replay reads no V4; its gate retires.
+fn derive_native_origin_replay_with_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let topology = module
-        .callable_topology
-        .as_ref()
-        .ok_or(I2bOriginError::MissingTopology)?;
     let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
     #[cfg(test)]
@@ -2852,12 +3083,12 @@ fn derive_native_origin_replay_with_order_observed(
     let result: Result<PrivateCandidateOriginReplayV1, I2bOriginError> = (|| {
         let raw = replay_raw_origins_observed(
             module,
-            topology,
             shadow,
             &mut identity_session,
             &mut budget,
             order,
             false,
+            totals,
             authority_observer,
         )?;
         let mut invocations = raw
@@ -2917,16 +3148,35 @@ fn derive_origin_replay_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_origin_replay_with_totals_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        None,
+        authority_observer,
+    )
+}
+
+fn derive_origin_replay_with_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     // Seal the complete V5-safe replay before consulting V4 candidate
     // knowledge.  V4 is a terminal regression oracle only: neither its
     // candidate ordinals nor its canonical definition bytes can participate
     // in occurrence, origin-set, invocation, or replay-root identity.
-    let replay = derive_native_origin_replay_with_order_observed(
+    let replay = derive_native_origin_replay_with_totals_observed(
         module,
         shadow,
         limits,
         order,
+        totals,
         authority_observer,
     )?;
     let topology = module
@@ -2935,6 +3185,39 @@ fn derive_origin_replay_with_order_observed(
         .ok_or(I2bOriginError::MissingTopology)?;
     compare_v4_projection_observed(topology, shadow, &replay.invocations, authority_observer)?;
     Ok(replay)
+}
+
+// Test-only access to the existing native producers, preserving the explicit
+// direction and checked source census. No terminal V4 consultation is enabled.
+#[cfg(test)]
+pub(super) fn c4_r2_native_origin_pair_for_test(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    order: TraversalOrder,
+    totals: &super::c4_source_scan::ScanTotals,
+) -> (
+    Result<PrivateCandidateOriginReplayV1, I2bOriginError>,
+    Result<PrivateOrdinaryOriginReplayV1, I2bOriginError>,
+) {
+    let off = AuthorityObservationV1::disabled();
+    (
+        derive_native_origin_replay_with_totals_observed(
+            module,
+            shadow,
+            I2bOriginLimits::default(),
+            order,
+            Some(totals),
+            &off,
+        ),
+        derive_native_ordinary_origin_replay_with_totals_observed(
+            module,
+            shadow,
+            I2bOriginLimits::default(),
+            order,
+            Some(totals),
+            &off,
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -2990,12 +3273,23 @@ pub(super) fn derive_origin_replay_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
+    derive_origin_replay_totals_observed(module, shadow, None, authority_observer)
+}
+
+/// The P route's forward traversal replay; `totals` are the authenticated ones.
+pub(super) fn derive_origin_replay_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateCandidateOriginReplayV1, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    derive_origin_replay_with_order_observed(
+    derive_origin_replay_with_totals_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Forward,
+        totals,
         authority_observer,
     )
 }
@@ -3043,12 +3337,30 @@ pub(super) fn independently_reconstruct_origin_replay_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bOriginError> {
+    independently_reconstruct_origin_replay_totals_observed(
+        module,
+        shadow,
+        stored,
+        None,
+        authority_observer,
+    )
+}
+
+/// The P route's reverse traversal replay; `totals` are the authenticated ones.
+pub(super) fn independently_reconstruct_origin_replay_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateCandidateOriginReplayV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_origin_replay_with_order_observed(
+    let reconstructed = derive_origin_replay_with_totals_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Reverse,
+        totals,
         authority_observer,
     )?;
     authority_observer.precharge_structural_equality(
@@ -3164,11 +3476,27 @@ fn derive_native_ordinary_origin_replay_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_native_ordinary_origin_replay_with_totals_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        None,
+        authority_observer,
+    )
+}
+
+/// C4 Slice 3: the native ordinary replay reads V4 only for A-3b; its gate
+/// retires.
+fn derive_native_ordinary_origin_replay_with_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let topology = module
-        .callable_topology
-        .as_ref()
-        .ok_or(I2bOriginError::MissingTopology)?;
     let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
     #[cfg(test)]
@@ -3176,12 +3504,12 @@ fn derive_native_ordinary_origin_replay_with_order_observed(
     let result: Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> = (|| {
         let raw = replay_raw_origins_observed(
             module,
-            topology,
             shadow,
             &mut identity_session,
             &mut budget,
             order,
             true,
+            totals,
             authority_observer,
         )?;
         let mut invocations = raw
@@ -3241,15 +3569,34 @@ fn derive_ordinary_origin_replay_with_order_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
-    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    // Seal the complete ordinary V5 replay before consulting legacy V4.
-    // Candidate declarations remain plural provenance evidence and cannot be
-    // promoted to the singular use-site declaration by this adapter.
-    let replay = derive_native_ordinary_origin_replay_with_order_observed(
+    derive_ordinary_origin_replay_with_totals_observed(
         module,
         shadow,
         limits,
         order,
+        None,
+        authority_observer,
+    )
+}
+
+fn derive_ordinary_origin_replay_with_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    limits: I2bOriginLimits,
+    order: TraversalOrder,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    // Seal the complete ordinary V5 replay before consulting legacy V4.
+    // Candidate declarations remain plural provenance evidence and cannot be
+    // promoted to the singular use-site declaration by this adapter.
+    let replay = derive_native_ordinary_origin_replay_with_totals_observed(
+        module,
+        shadow,
+        limits,
+        order,
+        totals,
         authority_observer,
     )?;
     let topology = module
@@ -3278,12 +3625,23 @@ pub(super) fn derive_ordinary_origin_replay_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    derive_ordinary_origin_replay_totals_observed(module, shadow, None, authority_observer)
+}
+
+/// The P route's forward ordinary replay; `totals` are the authenticated ones.
+pub(super) fn derive_ordinary_origin_replay_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    derive_ordinary_origin_replay_with_order_observed(
+    derive_ordinary_origin_replay_with_totals_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Forward,
+        totals,
         authority_observer,
     )
 }
@@ -3360,12 +3718,30 @@ pub(super) fn independently_reconstruct_ordinary_origin_replay_observed(
 
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2bOriginError> {
+    independently_reconstruct_ordinary_origin_replay_totals_observed(
+        module,
+        shadow,
+        stored,
+        None,
+        authority_observer,
+    )
+}
+
+/// The P route's reverse ordinary replay; `totals` are the authenticated ones.
+pub(super) fn independently_reconstruct_ordinary_origin_replay_totals_observed(
+    module: &MonoCatModule,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    stored: &PrivateOrdinaryOriginReplayV1,
+    totals: Option<&super::c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    let reconstructed = derive_ordinary_origin_replay_with_order_observed(
+    let reconstructed = derive_ordinary_origin_replay_with_totals_observed(
         module,
         shadow,
         I2bOriginLimits::default(),
         TraversalOrder::Reverse,
+        totals,
         authority_observer,
     )?;
     authority_observer.precharge_structural_equality(

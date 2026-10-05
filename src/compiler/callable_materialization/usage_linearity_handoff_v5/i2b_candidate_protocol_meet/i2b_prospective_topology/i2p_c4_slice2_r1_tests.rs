@@ -582,8 +582,13 @@ fn c4_slice2_compact_evaluator_work_and_bytes_exact_one_short() {
             + 16 * 3
             + (64 + 3) * 2
             + 64 * 4
-            + 256;
-        assert_eq!((prefix, base), (126, 8162));
+            + 256
+            // C4 Slice 3: one step per capped call or stage construction added
+            // to the evaluator (scanner window 3, I1 1, four A raw workspaces
+            // 4, B 1, the uniqueness index stage 7 = six capped calls plus its
+            // stage construction, its frozen fold 7, ScanTotals 2).
+            + 25;
+        assert_eq!((prefix, base), (126, 8187));
         for mode in [
             EntryDerivationModeV1::Baseline,
             EntryDerivationModeV1::EntryV1,

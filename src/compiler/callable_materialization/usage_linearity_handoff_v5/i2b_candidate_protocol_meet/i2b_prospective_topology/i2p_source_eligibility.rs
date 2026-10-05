@@ -655,9 +655,11 @@ fn inspect_preparation_selected(
                         && trace.prospective_derived
                 );
                 if case.name == "textual_source_scalar" {
-                    // Resident source/root/origin census 15 + fresh V4 9 + fixed 16,
-                    // plus the independently counted max stage 59 + 134, is 233.
-                    assert_eq!(trace.authorizer_operand, Some(233));
+                    // Resident source/root/origin census 15 + fresh V4 9 + fixed 16
+                    // + one ScanTotals. This literal root has depth 0 (Delta=2):
+                    // A's peak 27->29 and predecessor peak 28->30 remain below
+                    // the dominant D windows. The max stage stays 59+134=193.
+                    assert_eq!(trace.authorizer_operand, Some(234));
                 }
             }
             assert!(

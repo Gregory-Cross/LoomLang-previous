@@ -5993,6 +5993,29 @@ fn derive_frozen_source_inputs_with_census_observed(
     authority_observer: &AuthorityObservationV1,
     census: Option<dimension_acquisition::b12::Retained>,
 ) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
+    derive_frozen_source_inputs_with_totals_observed(
+        entry_mode,
+        rule,
+        module,
+        mode,
+        authority_observer,
+        census,
+        None,
+    )
+}
+
+/// C4 Slice 3: the producer route. On the authenticated route the checked
+/// scan totals reach I1's two full scans, A's two forward calls and B's helper
+/// scans; every other entrance passes None and reconciles nothing.
+fn derive_frozen_source_inputs_with_totals_observed(
+    entry_mode: EntryDerivationModeV1,
+    rule: InvocationCompatibilityRule,
+    module: &MonoCatModule,
+    mode: &PrivateI2paSourceModeV1,
+    authority_observer: &AuthorityObservationV1,
+    census: Option<dimension_acquisition::b12::Retained>,
+    totals: Option<&c4_source_scan::ScanTotals>,
+) -> Result<Box<FrozenI2paSourceInputsV1>, I2paErrorV1> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let sources = Box::new(source_authorities_observed(
@@ -6004,14 +6027,15 @@ fn derive_frozen_source_inputs_with_census_observed(
     let shadow = Box::new(
         match entry_mode {
             EntryDerivationModeV1::Baseline => {
-                derive_shadow_observed(module, &sources, authority_observer)
+                derive_shadow_totals_observed(module, &sources, totals, authority_observer)
             }
-            EntryDerivationModeV1::EntryV1 => derive_shadow_with_order_selected_observed(
+            EntryDerivationModeV1::EntryV1 => derive_shadow_with_order_totals_observed(
                 module,
                 &sources,
                 I1Limits::default(),
                 TraversalOrder::Forward,
                 entry_mode,
+                totals,
                 authority_observer,
             ),
         }
@@ -6021,18 +6045,22 @@ fn derive_frozen_source_inputs_with_census_observed(
     let traversal = Box::new(neutral_mapped_edge!(
         0x5211,
         0x6211,
-        i2b_candidate_origin::derive_origin_replay_observed(module, &shadow, authority_observer)
-            .map_err(|_| {
-                observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure)
-            })
+        i2b_candidate_origin::derive_origin_replay_totals_observed(
+            module,
+            &shadow,
+            totals,
+            authority_observer,
+        )
+        .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
     )?);
     authority_observer.charge(AuthorityWorkV1::RecordReservation, 1)?;
     let ordinary = Box::new(neutral_mapped_edge!(
         0x5212,
         0x6212,
-        i2b_candidate_origin::derive_ordinary_origin_replay_observed(
+        i2b_candidate_origin::derive_ordinary_origin_replay_totals_observed(
             module,
             &shadow,
+            totals,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
@@ -6055,12 +6083,13 @@ fn derive_frozen_source_inputs_with_census_observed(
     let subjects = Box::new(neutral_mapped_edge!(
         0x5213,
         0x6213,
-        i2b_subject_requirement::derive_subject_requirements_selected_observed(
+        i2b_subject_requirement::derive_subject_requirements_totals_observed(
             module,
             &shadow,
             &traversal,
             &ordinary,
             entry_mode,
+            totals,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
@@ -6139,6 +6168,26 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
     inputs: &FrozenI2paSourceInputsV1,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<(), I2paErrorV1> {
+    independently_validate_frozen_source_inputs_with_totals_observed(
+        entry_mode,
+        rule,
+        module,
+        inputs,
+        None,
+        authority_observer,
+    )
+}
+
+/// C4 Slice 3: reverse F authentication. The authenticated totals reach I1's
+/// two reverse scans, A's two reverse calls and B's reverse helper scans.
+fn independently_validate_frozen_source_inputs_with_totals_observed(
+    entry_mode: EntryDerivationModeV1,
+    rule: InvocationCompatibilityRule,
+    module: &MonoCatModule,
+    inputs: &FrozenI2paSourceInputsV1,
+    totals: Option<&c4_source_scan::ScanTotals>,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2paErrorV1> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
     if inputs.shadow.root.mode() != entry_mode {
         return Err(I1Error::EntryDerivationModeMismatch.into());
@@ -6146,12 +6195,13 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
     // Complete independent shadow/root validation before the A/B/C replays.
     // All reconstruction and copy charges remain; only owner overlap changes.
     {
-        let reconstructed = derive_shadow_with_order_selected_observed(
+        let reconstructed = derive_shadow_with_order_totals_observed(
             module,
             &inputs.sources,
             I1Limits::default(),
             TraversalOrder::Reverse,
             entry_mode,
+            totals,
             authority_observer,
         )
         .map_err(|error| observed_i2pa_error(authority_observer, error.into()))?;
@@ -6224,10 +6274,11 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
     neutral_mapped_edge!(
         0x5215,
         0x6215,
-        i2b_candidate_origin::independently_reconstruct_origin_replay_observed(
+        i2b_candidate_origin::independently_reconstruct_origin_replay_totals_observed(
             module,
             &inputs.shadow,
             &inputs.traversal,
+            totals,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
@@ -6235,10 +6286,11 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
     neutral_mapped_edge!(
         0x5216,
         0x6216,
-        i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay_observed(
+        i2b_candidate_origin::independently_reconstruct_ordinary_origin_replay_totals_observed(
             module,
             &inputs.shadow,
             &inputs.ordinary,
+            totals,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
@@ -6246,13 +6298,14 @@ fn independently_validate_frozen_source_inputs_compatibility_selected_observed(
     neutral_mapped_edge!(
         0x5217,
         0x6217,
-        i2b_subject_requirement::independently_reconstruct_subject_requirements_selected_observed(
+        i2b_subject_requirement::independently_reconstruct_subject_requirements_totals_observed(
             module,
             &inputs.shadow,
             &inputs.traversal,
             &inputs.ordinary,
             &inputs.subjects,
             entry_mode,
+            totals,
             authority_observer,
         )
         .map_err(|_| observed_i2pa_error(authority_observer, I2paErrorV1::FrozenSourceFailure))
@@ -6805,6 +6858,96 @@ impl PrivateI2paConstructionSessionV1 {
                         } else {
                             authority_observer
                         };
+                    // C4 Slice 3 R1: one bounded real meter window at a named
+                    // boundary (the C4ComparisonLimit pattern, any occurrence
+                    // and coordinate). Debits are unchanged.
+                    #[cfg(test)]
+                    let authority_observer =
+                        if let dimension_acquisition::complete::Mutation::C4BoundaryLimit {
+                            name,
+                            occurrence,
+                            resource,
+                            expected,
+                            limit,
+                        } = options.mutation
+                        {
+                            use dimension_acquisition::complete::C4WindowResource as W;
+                            assert!(neutral.is_none() && diagnostic.is_none());
+                            let meter = Rc::clone(&shared_meter);
+                            let trace = Rc::clone(&options.trace);
+                            let mut entries = 0usize;
+                            let mut open: Option<(usize, usize)> = None;
+                            authority_observer.with_operation_boundary(move |label, after| {
+                                if label != name {
+                                    return;
+                                }
+                                let mut m = meter.borrow_mut();
+                                let spent = match resource {
+                                    W::ReconstructionWork => m.counters.reconstruction_work,
+                                    W::SourceCanonicalBytes => m.counters.source_canonical_bytes,
+                                    W::CanonicalOutputBytes => m.counters.canonical_output_bytes,
+                                };
+                                if !after {
+                                    let entry = entries;
+                                    entries += 1;
+                                    if entry != occurrence {
+                                        return;
+                                    }
+                                    let bounded = spent.checked_add(limit).unwrap();
+                                    let previous = match resource {
+                                        W::ReconstructionWork => std::mem::replace(
+                                            &mut m.limits.reconstruction_work,
+                                            bounded,
+                                        ),
+                                        W::SourceCanonicalBytes => std::mem::replace(
+                                            &mut m.limits.source_canonical_bytes,
+                                            bounded,
+                                        ),
+                                        W::CanonicalOutputBytes => std::mem::replace(
+                                            &mut m.limits.canonical_output_bytes,
+                                            bounded,
+                                        ),
+                                    };
+                                    open = Some((spent, previous));
+                                    trace.borrow_mut().window = Some((spent, false));
+                                } else if let Some((start, previous)) = open.take() {
+                                    assert_eq!(spent - start, expected, "window {name}");
+                                    match resource {
+                                        W::ReconstructionWork => {
+                                            m.limits.reconstruction_work = previous;
+                                        }
+                                        W::SourceCanonicalBytes => {
+                                            m.limits.source_canonical_bytes = previous;
+                                        }
+                                        W::CanonicalOutputBytes => {
+                                            m.limits.canonical_output_bytes = previous;
+                                        }
+                                    }
+                                    trace.borrow_mut().window = Some((start, true));
+                                }
+                            })
+                        } else {
+                            authority_observer
+                        };
+                    // C4 Slice 3 R1 (K2, S3-B1): every operation boundary with
+                    // its meter snapshot. It observes and changes nothing.
+                    #[cfg(test)]
+                    let authority_observer = if options.mutation
+                        == dimension_acquisition::complete::Mutation::C4BoundaryLog
+                    {
+                        assert!(neutral.is_none() && diagnostic.is_none());
+                        let meter = Rc::clone(&shared_meter);
+                        let trace = Rc::clone(&options.trace);
+                        authority_observer.with_operation_boundary(move |name, after| {
+                            let snapshot = meter.borrow().snapshot();
+                            trace
+                                .borrow_mut()
+                                .boundary_log
+                                .push((name, after, snapshot));
+                        })
+                    } else {
+                        authority_observer
+                    };
                     macro_rules! frozen_try {
                         ($expression:expr) => {
                             match $expression {
