@@ -1,5 +1,53 @@
 # Loom implementation roadmap — current working plan
 
+**Status as of 2026-10-06:** this headnote indexes the owner-recorded current
+roles and recent commits. It adopts nothing, completes no gate and authorizes no
+production switch. Earlier writer and lane assignments identified below are
+historical. Dated decisions, audits and gate obligations below keep their stated
+scopes and their own supersession rules; for example, the October 5 cutover
+evidence amendment and the October 3 large-route timing amendment remain
+operative at their named scopes.
+
+- **Roles.** Under the owner's arrangement of 2026-10-05 at about 18:20, Claude B
+  is the repository writer: it applies, builds, tests and commits locally. The
+  standing requirements continue: one active repository writer, one native build
+  at a time, and independent review of outside patches before the writer applies
+  them. Do not assume every preserved or committed copy of AGENTS.md carries the
+  current role text; the owner's record and the goal set below identify the
+  roles. Statements below that make Codex A the sole writer record the earlier
+  arrangement.
+- **Goals.** The owner-approved
+  [medium-term goal set](LOOM_MEDIUM_TERM_GOAL_SET_2026-10-06.md) adopts three
+  goals and the measurement-first start of G2. It changes no limit, design,
+  phase, acceptance or cutover, and the critical path keeps its order.
+- **Recent critical-path commits** (read-only `git log`, `201c758` through `477ea21`):
+  - `c3464af` adds the test-only S4-PROBE-01 C4 Slice 4 probe (R4). All added
+    code is `cfg(test)`; no production behaviour changes.
+  - `bc21fef` adds the C9 first slice (R2): the production C1-C4/P1 separation
+    with test-only seams and controls. **D3, U1's local half and K1c stay OPEN**;
+    complete A and OperationalPolicy stay UNBOUND.
+  - `0338794` ignores the four F-1 iterate tests with the owner's F-1 reason
+    (option c); two-parameter tail loops are decided at the Foundation syntax pin.
+  - `477ea21` records the goal set above.
+- **Test-only demo commits.** `201c758`, `f7f94a2` and `bc62ae5` add a private
+  `cfg(test)` live demo runner, a Sierpinski-carpet image mode and
+  optimizer-challenge fixtures. They run on the test-only native route, which
+  bypasses production EffectAudit and UsageLinearity; they are not Foundation or
+  W1-NATIVE acceptance, or production-conformance closure, evidence and add no
+  production surface.
+- **Dated records not linked elsewhere on this page:**
+  [Foundation preview decisions](LOOM_FOUNDATION_PREVIEW_DECISIONS_2026-10-03.md),
+  [Foundation test-profile directions](LOOM_FOUNDATION_TEST_PROFILE_DIRECTIONS_2026-10-03.md),
+  [UL applicability decisions](LOOM_UL_APPLICABILITY_DECISIONS_2026-10-03.md),
+  [UL design decisions](LOOM_UL_DESIGN_DECISIONS_2026-10-04.md),
+  [C4 Slice 3 entry decisions](LOOM_C4_SLICE3_ENTRY_DECISIONS_2026-10-04.md),
+  [C4 Slice 4 entry selections](LOOM_C4_SLICE4_ENTRY_SELECTIONS_2026-10-05.md),
+  [provisional numerical limits policy](LOOM_PROVISIONAL_LIMITS_POLICY_2026-10-05.md),
+  [HS-CAP next scope](LOOM_HS_CAP_NEXT_SCOPE_2026-10-05.md). The
+  [October 3 timing amendment](LOOM_LARGE_ROUTE_FOUNDATION_TIMING_AMENDMENT_2026-10-03.md)
+  and the [October 5 cutover evidence amendment](LOOM_CUTOVER_EVIDENCE_AMENDMENTS_2026-10-05.md)
+  are linked in the headnotes below.
+
 **October 5 C4 Slice 3 integration:** the [reviewed implementation](../audits/LOOM_C4_SLICE3_INTEGRATION_2026-10-05.md)
 is integrated at its bounded private scope after C source and B accounting
 clearance. Final R2 evidence is 44/45; the original explicit-bound AO refusal
@@ -112,6 +160,10 @@ capacity fit or a product gate. Missing physical horizons and make_adder remain 
 | EI84 S4 accepted; EI80 forward_call capacity hold closed | [Bounded acceptance](../audits/LOOM_EI84_SOURCE_BINDING_V4.md) binds inventory a0f11012f33684531e7b3b06e12a3249ace566659aab3d2abfde89622e704cdc. Genuine forward_call has 85 records per side, 24 endpoints, fifteen equal channels and zero gaps. Preserve 216 passes, one ignored and one upstream nonpass | [Native make_adder diagnosis](../audits/LOOM_MAKE_ADDER_PREPARE_DIAGNOSTIC_2026-10-01.md) identifies a canonical-byte refusal at D's V4-correspondence root mint: 134,109,764 already charged, 1,172,429 requested, cap 134,217,728. Carry the complete remaining cost into the capacity/B12 account; the original assertion remains a nonpass | No fresh whole-EI80 acceptance, unrestricted I3-D/capacity completion, UL bypass or I3-E. EI53, both large routes and the borrowed-record execution gap remain separate |
 | B12 production independence - N1/C2/C3 locally checkpointed at bounded scopes | [C2 generated-form completeness](../audits/LOOM_C2_GENERATED_FORM_COMPLETENESS_2026-10-01.md) passes 118 targeted native tests. The separate source census closes the coordinated generated-Let/application deletion gap, checks nested layers and source closure classification, and enters exact-source evidence without changing behavior-fed identities. The genuine forward_call comparison still agrees on all fifteen channels. Predecessor N1 evidence and its admission brackets remain historical; C2 prices additional seal, root-map and classification work | [C3 source census and weighting](../audits/LOOM_C3_WEIGHTING_AND_SOURCE_CENSUS_2026-10-01.md) has184/184 initial targeted passes and bounded C/Claude B review clearance. Conformance follow-up adds94/95 owning regressions; the lone D tamper nonpass also reproduces on the F-PRE predecessor. Paper-control omissions remain explicit, and both real large routes still refuse. All V4 checks remain. W3 is unestablished and the IR1 saturated experiment proves no insufficiency or fit. C3 is locally checkpointed at4967f47. Next is Claude B's bounded C4 design, independently reviewed by Codex B, for the remaining source-independence/retirement obligations. Keep the C2 evidence-scope omissions and R5 resource profile explicit; raw transported FM-S-1 remains distinct from textual mixed-call and C8 conformance evidence | No global reservation-sufficiency proof, completed C2 conformance/capacity, B12 independence, current-ledger saving or cutover. Both real large routes, make_adder and EI53 remain open. A owns source/build integration |
 | Bounded verification portfolio | The [accepted accounting correction](../audits/LOOM_EI58_C_V2_SOURCE_REVIEW_ACCEPTANCE.md) uses its documented task-specific targeted profile. Native results are supplied execution evidence; the reviewer independently checked the archive/source/deltas/command bindings and reran seven Python controls in normal/-O/-OO modes | Retain corrected-source receipts and P readiness; historical EI58 full matrices do not verify later postimages. No further review cycle is required by the closed findings | Omitted full suites remain omitted. Legacy manifest exit 1, HEAD-whitespace exit 2 and failed opt0 stack probe remain nonpasses. No new Kani/Verus, physical-performance or large-route completion claim |
+
+**2026-10-06 pointer:** the role statement in the next paragraph is the September 29
+arrangement. Since 2026-10-05 at about 18:20 Claude B is the repository writer; see
+"Status as of 2026-10-06" at the top of this page.
 
 The September 29 Codex/Claude split keeps Codex as the active repository writer.
 Claude also consolidates the readiness decision packet and I3-E checklist as
@@ -430,6 +482,9 @@ remain owner selections; there is no outstanding choice between 3b and 4a now.
 
 **Agent roles and first assignments (redefined October 1).**
 - Codex A stays the only repository writer and native-build owner.
+- [2026-10-06 pointer: this line and the Codex A row below ("sole writer") record the
+  October 1 roles. Claude B has been the repository writer since 2026-10-05 at about 18:20;
+  see "Status as of 2026-10-06" at the top. The one-writer and one-native-build rule is unchanged.]
 - Each review uses an independent local reviewer; authors do not approve their
   own work.
 - No review ZIPs and no web reviews (AGENTS.md).
