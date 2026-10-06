@@ -2,8 +2,9 @@
 //!
 //! TEST-ONLY. `backend_regression` is compiled only under `cfg(test)`. This
 //! module adds no binary, feature, flag, environment switch in a production
-//! build or public API. Its single test is `#[ignore]` and does nothing unless
-//! `LOOM_DEMO_SOURCE` names a source file. The test route bypasses production
+//! build or public API. Its two tests are `#[ignore]` and do nothing unless
+//! `LOOM_DEMO_SOURCE` names a source file (image mode also needs
+//! `LOOM_DEMO_IMAGE`). The test route bypasses production
 //! EffectAudit and the unavailable UsageLinearity audit. The ordinary
 //! production pipeline is observed separately and is never joined to it.
 
@@ -595,6 +596,218 @@ fn run(request: &DemoRequest) {
         );
         println!("  matches the hand-worked expectation: {expected}");
     }
+}
+
+/// Image mode: one compilation on the same test-only route, then the
+/// one-parameter entry is invoked natively for every pixel `p = x + width * y`
+/// and the results are written as a binary PGM. The interpreter re-checks the
+/// sample pixels named in `LOOM_DEMO_ARGS` (default `0`), and each sample must
+/// agree with the native pixel.
+struct ImageRequest {
+    width: i64,
+    height: i64,
+    out: std::path::PathBuf,
+    samples: Vec<i64>,
+}
+
+fn image_from_environment() -> Option<(DemoRequest, ImageRequest)> {
+    let size = variable("LOOM_DEMO_IMAGE")?;
+    let (width, height) = size
+        .split_once('x')
+        .unwrap_or_else(|| panic!("LOOM_DEMO_IMAGE must be WIDTHxHEIGHT, not {size:?}"));
+    let (width, height) = (parse_i64(width), parse_i64(height));
+    assert!(
+        (1..=4096).contains(&width) && (1..=4096).contains(&height),
+        "LOOM_DEMO_IMAGE dimensions must be between 1 and 4096"
+    );
+    let out = variable("LOOM_DEMO_IMAGE_OUT")
+        .expect("LOOM_DEMO_IMAGE_OUT must name the .pgm file to write")
+        .into();
+    let mut request =
+        request_from_environment().expect("image mode needs LOOM_DEMO_SOURCE as well");
+    assert_eq!(
+        request.shape,
+        CallShape::Direct,
+        "image mode needs LOOM_DEMO_CALL=direct and a one-parameter entry"
+    );
+    let samples = if request.args.is_empty() {
+        vec![0]
+    } else {
+        std::mem::take(&mut request.args)
+    };
+    for p in &samples {
+        assert!(
+            (0..width * height).contains(p),
+            "sample pixel {p} lies outside the {width}x{height} image"
+        );
+    }
+    Some((
+        request,
+        ImageRequest {
+            width,
+            height,
+            out,
+            samples,
+        },
+    ))
+}
+
+fn run_image(request: &DemoRequest, image: &ImageRequest) {
+    println!("{DISCLOSURE}");
+    println!();
+    println!(
+        "Source {} ({} bytes):\n{}",
+        request.source_path,
+        request.text.len(),
+        request.text.trim_end()
+    );
+    observe_production(request);
+    println!();
+    println!(
+        "[TEST-ONLY ROUTE, IMAGE MODE] entry {:?}, {}x{} pixels, p = x + {} * y; native computes every pixel, the interpreter re-checks {} sample(s)",
+        request.entry,
+        image.width,
+        image.height,
+        image.width,
+        image.samples.len(),
+    );
+    let program = acquire(request, "BackendRegressionTestOnlyImage");
+    let lowered = BackendRegressionPipeline::new(&session())
+        .lower_to_lir(program)
+        .unwrap_or_else(|error| {
+            panic!(
+                "test-only lowering stopped at {:?}: {error:?}",
+                error.stage()
+            )
+        });
+    let candidates: Vec<_> = lowered
+        .lir()
+        .functions
+        .iter()
+        .filter(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+                && function.name == request.entry
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        candidates.len(),
+        1,
+        "exactly one LIR entry must correspond to {}",
+        request.entry
+    );
+    let function = candidates[0];
+
+    let mut direct_entry = None;
+    let mut sampled = Vec::new();
+    for p in &image.samples {
+        let sample = DemoRequest {
+            source_path: request.source_path.clone(),
+            text: request.text.clone(),
+            shape: CallShape::Direct,
+            entry: request.entry.clone(),
+            args: vec![*p],
+            expect: None,
+            acquisition: request.acquisition,
+        };
+        let (outcome, entry) = interpret(lowered.lir(), &sample, function);
+        direct_entry = entry;
+        sampled.push((*p, outcome));
+    }
+    let native_entry = direct_entry.expect("the interpreter must discover the closure entry");
+
+    let legalized = lowered
+        .validate_lir()
+        .unwrap_or_else(|error| panic!("LIR ownership validation: {error:?}"))
+        .legalize()
+        .unwrap_or_else(|error| panic!("storage legalization: {error:?}"));
+    let result_types: Vec<_> = legalized.backend_legal_lir().functions[native_entry]
+        .physical_abi
+        .host_results
+        .components
+        .iter()
+        .map(|component| component.ty)
+        .collect();
+    assert!(
+        result_types.len() == 1 && result_types[0] == LirType::I64,
+        "image mode needs an entry returning exactly one i64"
+    );
+    let compilation = legalized
+        .compile_jit()
+        .unwrap_or_else(|error| panic!("native compilation: {error:?}"));
+    let artifact = compilation.jit_artifact();
+
+    let mut pixels = Vec::with_capacity((image.width * image.height) as usize);
+    let mut histogram = BTreeMap::<i64, usize>::new();
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let p = x + image.width * y;
+            let arguments = vec![NativeScalar::I64(p)];
+            let mut output = vec![NativeScalar::I64(SENTINEL)];
+            match artifact
+                .invoke_into(native_entry, &arguments, &mut output)
+                .unwrap_or_else(|error| panic!("native invocation at p={p}: {error:?}"))
+            {
+                ExecutionOutcome::Returned(_) => {}
+                ExecutionOutcome::Trapped(code) => {
+                    panic!("pixel p={p} trapped with {code:?}; stop the demo")
+                }
+            }
+            let value = match &output[0] {
+                NativeScalar::I64(value) => *value,
+                other => panic!("pixel p={p} returned {other:?}, not an i64"),
+            };
+            assert!(
+                (0..=255).contains(&value),
+                "pixel p={p} returned {value}, outside 0..=255"
+            );
+            *histogram.entry(value).or_default() += 1;
+            pixels.push(value as u8);
+        }
+    }
+    for (p, interpreted) in &sampled {
+        let native = Outcome::Returned(vec![pixels[*p as usize].to_string()]);
+        println!(
+            "  sample p={p} (x={}, y={}): interpreter {interpreted}, native {native}",
+            p % image.width,
+            p / image.width
+        );
+        assert_eq!(
+            interpreted, &native,
+            "the interpreter and native code disagree at p={p}; do not present this image"
+        );
+    }
+    print_state(
+        "after every pixel; the host holds no closure handle",
+        &artifact.runtime_state(),
+    );
+    let mut file = format!("P5\n{} {}\n255\n", image.width, image.height).into_bytes();
+    file.extend_from_slice(&pixels);
+    std::fs::write(&image.out, &file)
+        .unwrap_or_else(|error| panic!("cannot write {:?}: {error}", image.out));
+    println!(
+        "  wrote {} ({} pixels); value histogram {:?}",
+        image.out.display(),
+        pixels.len(),
+        histogram
+    );
+}
+
+#[test]
+#[ignore = "owner live demo image mode on the private test-only backend route; set LOOM_DEMO_SOURCE, LOOM_DEMO_CALL=direct, LOOM_DEMO_ENTRY, LOOM_DEMO_IMAGE and LOOM_DEMO_IMAGE_OUT, then run explicitly"]
+fn demo_test_only_route_image_from_environment() {
+    let Some((request, image)) = image_from_environment() else {
+        println!("LOOM_DEMO_IMAGE is not set; the image demo did nothing.");
+        return;
+    };
+    std::thread::Builder::new()
+        .name("loom_demo_image".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || run_image(&request, &image))
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]

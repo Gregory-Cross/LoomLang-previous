@@ -1,0 +1,3 @@
+fn{main, {}, {carpet{244}, carpet{59048}}}
+fn{shrink, {p}, add{div{mod{p, 243}, 3}, mul{243, div{p, 729}}}}
+fn{carpet, {p}, if{eq{p, 0}, 255, if{eq{mod{p, 3}, 1}, if{eq{mod{div{p, 243}, 3}, 1}, 0, carpet{shrink{p}}}, carpet{shrink{p}}}}}
