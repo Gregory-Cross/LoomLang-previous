@@ -896,6 +896,16 @@ fn build_topology_with_analysis_budgets(
                                     .get(node)
                                     .map(|helper| Box::new([*helper]) as Box<[DefId]>)
                             });
+                        #[cfg(test)]
+                        s4_probe::v4_indirect_edge(*owner, *node, *closure, protocol, || {
+                            (
+                                source_transports.calls.get(node).copied(),
+                                construction_by_site
+                                    .get(&(*owner, *closure))
+                                    .map(|site| constructions[*site].helper_definition),
+                                protocol_for_node(module, *owner, *closure).ok().flatten(),
+                            )
+                        });
                         Some(CallableEdge::Indirect {
                             protocol,
                             closed_candidates,
@@ -1691,6 +1701,12 @@ impl CandidateFlowTree {
                 fields: usize,
             },
         }
+        #[cfg(test)]
+        s4_probe::frame_seam!(CandidateMaterializer, Frame, Frame;
+            Visit { object => object: crate::pcg::ids::SemanticObjectId, depth => depth: usize },
+            FinishProduct { object => object: crate::pcg::ids::SemanticObjectId, fields => fields: usize },
+            FinishSum { object => object: crate::pcg::ids::SemanticObjectId, fields => fields: usize },
+        );
 
         let mut pending = vec![Frame::Visit { object, depth: 0 }];
         let mut active = BTreeSet::new();
@@ -1849,6 +1865,12 @@ impl CandidateFlowTree {
             FinishProduct(usize),
             FinishSum(usize),
         }
+        #[cfg(test)]
+        s4_probe::frame_seam!(OpenCallableLeaves, Frame, Frame<'_>;
+            Visit { 0 => tree: &CandidateFlowTree },
+            FinishProduct { 0 => fields: usize },
+            FinishSum { 0 => fields: usize },
+        );
         let mut pending = vec![Frame::Visit(self)];
         let mut results = Vec::new();
         while let Some(frame) = pending.pop() {
@@ -1919,6 +1941,11 @@ impl CandidateFlowTree {
             Visit(&'a CandidateFlowTree),
             FinishProduct(usize),
         }
+        #[cfg(test)]
+        s4_probe::frame_seam!(OpenFlattenedProductSuffix, Frame, Frame<'_>;
+            Visit { 0 => tree: &CandidateFlowTree },
+            FinishProduct { 0 => fields: usize },
+        );
         let mut pending = vec![Frame::Visit(self)];
         let mut results = Vec::new();
         let mut leaf_index = 0usize;
@@ -3147,6 +3174,11 @@ impl SemanticFlowTree {
                 fields: usize,
             },
         }
+        #[cfg(test)]
+        s4_probe::frame_seam!(SemanticMaterializer, Frame, Frame;
+            Visit { object => object: crate::pcg::ids::SemanticObjectId, depth => depth: usize },
+            Finish { object => object: crate::pcg::ids::SemanticObjectId, fields => fields: usize },
+        );
         let mut pending = vec![Frame::Visit { object, depth: 0 }];
         let mut active = BTreeSet::new();
         let mut results = Vec::new();
@@ -5609,6 +5641,604 @@ fn fingerprint(bytes: &[u8]) -> CallableTopologyFingerprint {
         }
     }
     CallableTopologyFingerprint(lanes)
+}
+
+/// S4-PROBE-01, test builds only. One bounded, thread-local collector, off by
+/// default, for existing local-frame layouts and inventories (an M-1 subset)
+/// and current ordinary-route observations (an E4-5 baseline). Its state
+/// exists only while a session is on. A seam copies values its route has
+/// already computed, or computes them lazily only while a session is on; it
+/// never charges, fails or changes a result. Every capacity overflow is
+/// counted, never silently dropped.
+#[cfg(test)]
+mod s4_probe {
+    use crate::pcg::ids::{CallableEntrySignatureId, DefId, MonoCatId};
+    use std::cell::{Cell, RefCell};
+
+    pub(super) const PATH_CAPACITY: usize = 16;
+    pub(super) const OWNER_CAPACITY: usize = 4;
+    pub(super) const TEXT_CAPACITY: usize = 160;
+    pub(super) const RUN_CAPACITY: usize = 32;
+    pub(super) const USE_CAPACITY: usize = 128;
+    pub(super) const EDGE_CAPACITY: usize = 64;
+
+    /// Measures a selected local frame at its declaration and binds its
+    /// variant and field inventory to that declaration. The generated match
+    /// is exhaustive with one typed binding per field, so a new or removed
+    /// variant or field, or a changed field type, fails to compile; the
+    /// recorded inventory comes from the same tokens. The match never runs.
+    macro_rules! frame_seam {
+        ($site:ident, $frame:ident, $frame_ty:ty;
+         $( $variant:ident { $( $field:tt => $bind:ident : $ty:ty ),+ } ),+ $(,)?) => {
+            s4_probe::frame_layout(
+                s4_probe::FrameSite::$site,
+                || &[ $( $( (stringify!($variant), stringify!($field), stringify!($ty)) ),+ ),+ ],
+                |frame: $frame_ty| match frame {
+                    $( $frame::$variant { $( $field: $bind ),+ } => { $( let _: $ty = $bind; )+ } )+
+                },
+            )
+        };
+    }
+    pub(super) use frame_seam;
+
+    /// The local frames S4-PROBE-01 selects, read at their declarations.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum FrameSite {
+        /// `CandidateFlowTree::from_object_open_with_work_limit`.
+        CandidateMaterializer,
+        /// `SemanticFlowTree::from_object_with_budget`.
+        SemanticMaterializer,
+        /// `CandidateFlowTree::open_callable_leaves`.
+        OpenCallableLeaves,
+        /// `CandidateFlowTree::open_flattened_product_suffix`.
+        OpenFlattenedProductSuffix,
+    }
+
+    impl FrameSite {
+        pub(super) const ALL: [FrameSite; 4] = [
+            FrameSite::CandidateMaterializer,
+            FrameSite::SemanticMaterializer,
+            FrameSite::OpenCallableLeaves,
+            FrameSite::OpenFlattenedProductSuffix,
+        ];
+
+        pub(super) fn slot(self) -> usize {
+            match self {
+                FrameSite::CandidateMaterializer => 0,
+                FrameSite::SemanticMaterializer => 1,
+                FrameSite::OpenCallableLeaves => 2,
+                FrameSite::OpenFlattenedProductSuffix => 3,
+            }
+        }
+    }
+
+    /// (variant, field, field type) rows, from the declaration's own tokens.
+    pub(super) type Inventory = &'static [(&'static str, &'static str, &'static str)];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct FrameLayout {
+        pub(super) identity: &'static str,
+        pub(super) size: usize,
+        pub(super) align: usize,
+        /// `size_of::<Vec<Frame>>()`, the header of the frame worklist.
+        pub(super) worklist_header: usize,
+        pub(super) inventory: Inventory,
+    }
+
+    /// One precedence step: skipped because an earlier step decided, begun
+    /// without returning (its fallible work refused), or evaluated as absent
+    /// or present.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Step<T> {
+        NotReached,
+        Attempted,
+        Absent,
+        Present(T),
+    }
+
+    impl<T> Step<T> {
+        fn of(value: Option<T>) -> Self {
+            match value {
+                Some(value) => Step::Present(value),
+                None => Step::Absent,
+            }
+        }
+    }
+
+    /// The last fallible stage an ordinary use began, in route order.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum UseStage {
+        /// The use is entered; A-3a is not yet called.
+        Entered,
+        /// A-3a's base charge.
+        Base,
+        /// The transport lookup.
+        TransportProbe,
+        /// The hit charge and the transport helper's protocol.
+        TransportProtocol,
+        /// The closure node read.
+        ClosureValue,
+        /// The construction site rule at the closure.
+        Construction,
+        /// The node charge and the node signature read.
+        NodeProtocol,
+        /// A-3b: the V4 call and edge lookups.
+        Bootstrap,
+        /// The closure's flow output, its shape and its protocol check.
+        Flow,
+        /// The invocation insert and the path-ordinal debit.
+        Record,
+        /// Recorded and charged.
+        Done,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Knowledge {
+        NoFlowYet,
+        /// The closed owner count, the first owners in order, and whether
+        /// more owners exist than were copied.
+        Closed {
+            owners: usize,
+            first: [Option<DefId>; OWNER_CAPACITY],
+            truncated: bool,
+        },
+        Open,
+    }
+
+    impl Knowledge {
+        pub(super) fn closed(owners: impl ExactSizeIterator<Item = DefId>) -> Self {
+            let count = owners.len();
+            let mut first = [None; OWNER_CAPACITY];
+            for (slot, owner) in first.iter_mut().zip(owners) {
+                *slot = Some(owner);
+            }
+            Knowledge::Closed {
+                owners: count,
+                first,
+                truncated: count > OWNER_CAPACITY,
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum UseOutcome {
+        /// Entered and not finished: its run refused inside this use, at
+        /// the use's last begun stage.
+        Entered,
+        /// The closure had no output yet; the worklist continues.
+        NoClosureOutput,
+        /// Recorded and its path-ordinal debit charged.
+        Recorded {
+            protocol: CallableEntrySignatureId,
+            knowledge: Knowledge,
+        },
+    }
+
+    /// One reached ordinary use in the native replay, by owner, structural
+    /// path and closure occurrence.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct OrdinaryUse {
+        pub(super) run: Option<usize>,
+        pub(super) owner: DefId,
+        pub(super) eval: MonoCatId,
+        pub(super) closure: MonoCatId,
+        pub(super) path: [u16; PATH_CAPACITY],
+        pub(super) path_len: usize,
+        /// A-3a is transport first: the transport call's helper,
+        pub(super) transport: Step<DefId>,
+        /// then a construction at the closure (its helper and protocol),
+        pub(super) construction: Step<(DefId, CallableEntrySignatureId)>,
+        /// then the closure's node signature.
+        pub(super) node_signature: Step<CallableEntrySignatureId>,
+        /// The declared protocol once returned; `None` until then.
+        pub(super) declared: Option<Option<CallableEntrySignatureId>>,
+        /// A-3b: with no declared protocol, the V4 bootstrap edge protocol.
+        pub(super) bootstrap: Step<CallableEntrySignatureId>,
+        pub(super) stage: UseStage,
+        pub(super) outcome: UseOutcome,
+    }
+
+    /// Debug text of a refusal, cut only at a character boundary and marked.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Text {
+        bytes: [u8; TEXT_CAPACITY],
+        len: usize,
+        pub(super) truncated: bool,
+    }
+
+    impl Text {
+        fn new() -> Self {
+            Text {
+                bytes: [0; TEXT_CAPACITY],
+                len: 0,
+                truncated: false,
+            }
+        }
+
+        pub(super) fn as_str(&self) -> &str {
+            std::str::from_utf8(&self.bytes[..self.len]).unwrap_or("<invalid UTF-8>")
+        }
+    }
+
+    impl std::fmt::Write for Text {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            for character in text.chars() {
+                let width = character.len_utf8();
+                if self.truncated || self.len + width > TEXT_CAPACITY {
+                    self.truncated = true;
+                    break;
+                }
+                character.encode_utf8(&mut self.bytes[self.len..self.len + width]);
+                self.len += width;
+            }
+            Ok(())
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum RunResult {
+        Entered,
+        Completed { invocations: usize },
+        Refused(Text),
+    }
+
+    /// One native ordinary replay, entered at its single entry function.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct OrdinaryRun {
+        pub(super) reverse: bool,
+        pub(super) totals: bool,
+        /// Whether the entry's first debit (Operation 1) was admitted.
+        pub(super) entry_charged: bool,
+        pub(super) result: RunResult,
+    }
+
+    /// One V4 indirect edge as CM's builder found it: the inputs of its
+    /// transport-first protocol rule and its construction-first target rule.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct V4Edge {
+        pub(super) owner: DefId,
+        pub(super) eval: MonoCatId,
+        pub(super) closure: MonoCatId,
+        pub(super) protocol: CallableEntrySignatureId,
+        pub(super) transport: Option<DefId>,
+        pub(super) construction: Option<DefId>,
+        pub(super) node_signature: Option<CallableEntrySignatureId>,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(super) struct Overflow {
+        pub(super) runs: usize,
+        pub(super) uses: usize,
+        pub(super) edges: usize,
+        pub(super) paths: usize,
+        /// A step seam ran with no open use or run.
+        pub(super) orphan_steps: usize,
+        /// A seam found the state already borrowed.
+        pub(super) busy: usize,
+    }
+
+    #[derive(Clone, Debug)]
+    pub(super) struct Snapshot {
+        pub(super) enabled: bool,
+        pub(super) frames: [Option<FrameLayout>; 4],
+        pub(super) runs: [Option<OrdinaryRun>; RUN_CAPACITY],
+        pub(super) uses: [Option<OrdinaryUse>; USE_CAPACITY],
+        pub(super) edges: [Option<V4Edge>; EDGE_CAPACITY],
+        pub(super) overflow: Overflow,
+    }
+
+    struct State {
+        snapshot: Snapshot,
+        current_run: Option<usize>,
+        current_use: Option<usize>,
+    }
+
+    impl State {
+        fn empty() -> Self {
+            State {
+                snapshot: Snapshot {
+                    enabled: false,
+                    frames: [None; 4],
+                    runs: [None; RUN_CAPACITY],
+                    uses: [None; USE_CAPACITY],
+                    edges: [None; EDGE_CAPACITY],
+                    overflow: Overflow::default(),
+                },
+                current_run: None,
+                current_use: None,
+            }
+        }
+    }
+
+    thread_local! {
+        /// `None` while off: a seam reached by any other test on any thread
+        /// finds an empty slot and builds no state on its stack.
+        static STATE: RefCell<Option<Box<State>>> = const { RefCell::new(None) };
+        static BUSY: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Collects on this thread until dropped, starting empty.
+    pub(super) struct Session(());
+
+    /// The state's one allocation, made here and never in a seam.
+    pub(super) fn enable() -> Session {
+        let mut fresh = Box::new(State::empty());
+        fresh.snapshot.enabled = true;
+        STATE.with(|state| *state.borrow_mut() = Some(fresh));
+        BUSY.with(|busy| busy.set(0));
+        Session(())
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            STATE.with(|state| *state.borrow_mut() = None);
+            BUSY.with(|busy| busy.set(0));
+        }
+    }
+
+    pub(super) fn snapshot() -> Snapshot {
+        let mut snapshot = STATE.with(|state| {
+            let state = state.borrow();
+            match state.as_deref() {
+                Some(state) => state.snapshot.clone(),
+                None => State::empty().snapshot,
+            }
+        });
+        snapshot.overflow.busy = BUSY.with(Cell::get);
+        snapshot
+    }
+
+    fn with(update: impl FnOnce(&mut State)) {
+        let _ = STATE.try_with(|state| match state.try_borrow_mut() {
+            Ok(mut state) => {
+                if let Some(state) = state.as_deref_mut() {
+                    update(state);
+                }
+            }
+            Err(_) => BUSY.with(|busy| busy.set(busy.get().saturating_add(1))),
+        });
+    }
+
+    fn push<T: Copy, const N: usize>(slots: &mut [Option<T>; N], value: T) -> Option<usize> {
+        let index = slots.iter().position(Option::is_none)?;
+        slots[index] = Some(value);
+        Some(index)
+    }
+
+    fn current(state: &mut State, update: impl FnOnce(&mut OrdinaryUse)) {
+        let entry = match state.current_use {
+            Some(index) => state.snapshot.uses[index].as_mut(),
+            None => None,
+        };
+        match entry {
+            Some(entry) => update(entry),
+            None => state.snapshot.overflow.orphan_steps += 1,
+        }
+    }
+
+    /// The first reach of a selected local frame records its layout and its
+    /// declaration-bound inventory (see `frame_seam!`).
+    pub(super) fn frame_layout<T>(
+        site: FrameSite,
+        inventory: impl FnOnce() -> Inventory,
+        _typed: impl FnOnce(T),
+    ) {
+        with(|state| {
+            let slot = &mut state.snapshot.frames[site.slot()];
+            if slot.is_none() {
+                *slot = Some(FrameLayout {
+                    identity: std::any::type_name::<T>(),
+                    size: std::mem::size_of::<T>(),
+                    align: std::mem::align_of::<T>(),
+                    worklist_header: std::mem::size_of::<Vec<T>>(),
+                    inventory: inventory(),
+                });
+            }
+        });
+    }
+
+    /// The native ordinary replay's entry, before its first debit.
+    pub(super) fn ordinary_run_enter(reverse: bool, totals: bool) {
+        with(|state| {
+            state.current_use = None;
+            let run = OrdinaryRun {
+                reverse,
+                totals,
+                entry_charged: false,
+                result: RunResult::Entered,
+            };
+            state.current_run = push(&mut state.snapshot.runs, run);
+            if state.current_run.is_none() {
+                state.snapshot.overflow.runs += 1;
+            }
+        });
+    }
+
+    /// The entry's first debit was admitted.
+    pub(super) fn ordinary_run_entry_charged() {
+        with(|state| {
+            let run = match state.current_run {
+                Some(index) => state.snapshot.runs[index].as_mut(),
+                None => None,
+            };
+            match run {
+                Some(run) => run.entry_charged = true,
+                None => state.snapshot.overflow.orphan_steps += 1,
+            }
+        });
+    }
+
+    /// The native ordinary replay's result, completed or refused.
+    pub(super) fn ordinary_run_exit<T, E: std::fmt::Debug>(
+        result: &Result<T, E>,
+        invocations: impl FnOnce(&T) -> usize,
+    ) {
+        with(|state| {
+            state.current_use = None;
+            let Some(index) = state.current_run.take() else {
+                state.snapshot.overflow.orphan_steps += 1;
+                return;
+            };
+            let outcome = match result {
+                Ok(value) => RunResult::Completed {
+                    invocations: invocations(value),
+                },
+                Err(error) => {
+                    let mut text = Text::new();
+                    let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{error:?}"));
+                    RunResult::Refused(text)
+                }
+            };
+            if let Some(run) = state.snapshot.runs[index].as_mut() {
+                run.result = outcome;
+            }
+        });
+    }
+
+    /// An ordinary use reached in the native replay.
+    pub(super) fn ordinary_use_enter(
+        owner: DefId,
+        path: &[u16],
+        eval: MonoCatId,
+        closure: MonoCatId,
+    ) {
+        with(|state| {
+            if path.len() > PATH_CAPACITY {
+                state.snapshot.overflow.paths += 1;
+            }
+            let mut copied = [0; PATH_CAPACITY];
+            for (slot, ordinal) in copied.iter_mut().zip(path) {
+                *slot = *ordinal;
+            }
+            let entry = OrdinaryUse {
+                run: state.current_run,
+                owner,
+                eval,
+                closure,
+                path: copied,
+                path_len: path.len(),
+                transport: Step::NotReached,
+                construction: Step::NotReached,
+                node_signature: Step::NotReached,
+                declared: None,
+                bootstrap: Step::NotReached,
+                stage: UseStage::Entered,
+                outcome: UseOutcome::Entered,
+            };
+            state.current_use = push(&mut state.snapshot.uses, entry);
+            if state.current_use.is_none() {
+                state.snapshot.overflow.uses += 1;
+            }
+        });
+    }
+
+    /// The current use begins a fallible stage. A begun precedence step is
+    /// `Attempted` until its result returns, so a refusal there is never
+    /// reported as a step skipped by precedence.
+    pub(super) fn attempt(stage: UseStage) {
+        with(|state| {
+            current(state, |entry| {
+                entry.stage = stage;
+                match stage {
+                    UseStage::TransportProbe => entry.transport = Step::Attempted,
+                    UseStage::Construction => entry.construction = Step::Attempted,
+                    UseStage::NodeProtocol => entry.node_signature = Step::Attempted,
+                    _ => {}
+                }
+            })
+        });
+    }
+
+    pub(super) fn declared_transport(helper: Option<DefId>) {
+        with(|state| current(state, |entry| entry.transport = Step::of(helper)));
+    }
+
+    pub(super) fn declared_construction(site: Option<(DefId, CallableEntrySignatureId)>) {
+        with(|state| current(state, |entry| entry.construction = Step::of(site)));
+    }
+
+    /// A begun node step returns the declared protocol.
+    pub(super) fn declared_returned(declared: Option<CallableEntrySignatureId>) {
+        with(|state| {
+            current(state, |entry| {
+                entry.declared = Some(declared);
+                if entry.node_signature == Step::Attempted {
+                    entry.node_signature = Step::of(declared);
+                }
+            })
+        });
+    }
+
+    pub(super) fn ordinary_expected(
+        declared: bool,
+        bootstrap: bool,
+        expected: Option<CallableEntrySignatureId>,
+    ) {
+        with(|state| {
+            current(state, |entry| {
+                entry.bootstrap = match (declared, bootstrap) {
+                    (true, _) => Step::NotReached,
+                    (false, false) => Step::Absent,
+                    (false, true) => Step::of(expected),
+                }
+            })
+        });
+    }
+
+    pub(super) fn ordinary_no_closure_output() {
+        with(|state| {
+            current(state, |entry| entry.outcome = UseOutcome::NoClosureOutput);
+            state.current_use = None;
+        });
+    }
+
+    /// After the insert and its path-ordinal debit; the knowledge summary is
+    /// built only while a session is on.
+    pub(super) fn ordinary_recorded(
+        protocol: CallableEntrySignatureId,
+        knowledge: impl FnOnce() -> Knowledge,
+    ) {
+        with(|state| {
+            current(state, |entry| {
+                entry.stage = UseStage::Done;
+                entry.outcome = UseOutcome::Recorded {
+                    protocol,
+                    knowledge: knowledge(),
+                }
+            });
+            state.current_use = None;
+        });
+    }
+
+    /// One V4 indirect edge; its rule inputs are read only while a session
+    /// is on.
+    pub(super) fn v4_indirect_edge(
+        owner: DefId,
+        eval: MonoCatId,
+        closure: MonoCatId,
+        protocol: CallableEntrySignatureId,
+        inputs: impl FnOnce() -> (
+            Option<DefId>,
+            Option<DefId>,
+            Option<CallableEntrySignatureId>,
+        ),
+    ) {
+        with(|state| {
+            let (transport, construction, node_signature) = inputs();
+            let edge = V4Edge {
+                owner,
+                eval,
+                closure,
+                protocol,
+                transport,
+                construction,
+                node_signature,
+            };
+            if push(&mut state.snapshot.edges, edge).is_none() {
+                state.snapshot.overflow.edges += 1;
+            }
+        });
+    }
 }
 
 #[cfg(test)]

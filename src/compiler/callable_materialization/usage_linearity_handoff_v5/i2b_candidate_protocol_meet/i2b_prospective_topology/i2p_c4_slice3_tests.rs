@@ -34,6 +34,10 @@ use h5::i2b_subject_requirement::{self as subject, I2bSubjectError};
 #[path = "i2p_c4_slice3_tests/r1.rs"]
 pub(super) mod r1;
 
+// S4-PROBE-01: existing layout readings and current ordinary-route observations.
+#[path = "i2p_c4_slice4_probe_tests.rs"]
+mod s4_probe_tests;
+
 /// Resets this thread's hook state when a control ends, even on panic.
 struct HookGuard;
 

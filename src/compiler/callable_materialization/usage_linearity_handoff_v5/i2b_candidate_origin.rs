@@ -18,6 +18,8 @@ pub(super) fn neutral_error_info(
 ) -> Option<neutral_diagnostic::ea_context::ErrorInfo> {
     neutral_budget::error_info(error)
 }
+#[cfg(test)]
+use crate::compiler::callable_materialization::s4_probe;
 use crate::pcg::primitive::PrimitiveId;
 use std::collections::VecDeque;
 
@@ -1868,6 +1870,8 @@ fn replay_raw_origins_observed(
                                 MonoCatNode::CatCurrentClosure
                             )
                         {
+                            #[cfg(test)]
+                            s4_probe::ordinary_use_enter(definition, &path, node, *closure);
                             // A-3a: the first declared protocol, read natively.
                             let declared = declared_ordinary_protocol_observed(
                                 module,
@@ -1877,6 +1881,10 @@ fn replay_raw_origins_observed(
                                 *closure,
                                 authority_observer,
                             )?;
+                            #[cfg(test)]
+                            s4_probe::declared_returned(declared);
+                            #[cfg(test)]
+                            s4_probe::attempt(s4_probe::UseStage::Bootstrap);
                             // A-3b (N-a): with no declared protocol and a bootstrap,
                             // the existing V4 call and edge lookups, in their place.
                             let expected = match declared {
@@ -1899,10 +1907,20 @@ fn replay_raw_origins_observed(
                                     None => None,
                                 },
                             };
+                            #[cfg(test)]
+                            s4_probe::ordinary_expected(
+                                declared.is_some(),
+                                module.callable_topology.is_some(),
+                                expected,
+                            );
+                            #[cfg(test)]
+                            s4_probe::attempt(s4_probe::UseStage::Flow);
                             let Some(closure_output) = states
                                 .get(&closure_path)
                                 .and_then(|state| state.output.as_ref())
                             else {
+                                #[cfg(test)]
+                                s4_probe::ordinary_no_closure_output();
                                 continue;
                             };
                             let OriginFlowTree::Callable {
@@ -1918,6 +1936,8 @@ fn replay_raw_origins_observed(
                             if *actual_protocol != protocol {
                                 return Err(I2bOriginError::OrdinaryCandidateFlowProtocolMismatch);
                             }
+                            #[cfg(test)]
+                            s4_probe::attempt(s4_probe::UseStage::Record);
                             ordinary.insert(
                                 (definition, path.clone()),
                                 RawOrdinaryOriginInvocation {
@@ -1928,6 +1948,8 @@ fn replay_raw_origins_observed(
                                 },
                             );
                             budget.path_ordinals(path.len())?;
+                            #[cfg(test)]
+                            s4_probe::ordinary_recorded(protocol, || s4_knowledge(knowledge));
                         }
                         if let Some(residual) = transport_map_get_observed(
                             &source_transports.results,
@@ -2078,6 +2100,8 @@ fn declared_ordinary_protocol_observed(
     closure: MonoCatId,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<Option<CallableEntrySignatureId>, I2bOriginError> {
+    #[cfg(test)]
+    s4_probe::attempt(s4_probe::UseStage::Base);
     super::c4_source_scan::named_charge(
         authority_observer,
         "c4 protocol base",
@@ -2087,11 +2111,17 @@ fn declared_ordinary_protocol_observed(
     // The transport probe's one debit is the existing lookup rate; test builds
     // mark the call so a control can bound exactly that request.
     #[cfg(test)]
+    s4_probe::attempt(s4_probe::UseStage::TransportProbe);
+    #[cfg(test)]
     authority_observer.operation_boundary("c4 protocol probe", false);
     let probed = transport_map_get_observed(&transports.calls, &eval, authority_observer)?;
     #[cfg(test)]
     authority_observer.operation_boundary("c4 protocol probe", true);
+    #[cfg(test)]
+    s4_probe::declared_transport(probed.copied());
     if let Some(helper) = probed {
+        #[cfg(test)]
+        s4_probe::attempt(s4_probe::UseStage::TransportProtocol);
         super::c4_source_scan::named_charge(
             authority_observer,
             "c4 protocol hit",
@@ -2102,6 +2132,8 @@ fn declared_ordinary_protocol_observed(
             .map(Some)
             .map_err(|_| I2bOriginError::PredecessorReplayFailure);
     }
+    #[cfg(test)]
+    s4_probe::attempt(s4_probe::UseStage::ClosureValue);
     let value = module
         .graph
         .nodes
@@ -2110,14 +2142,20 @@ fn declared_ordinary_protocol_observed(
     // A construction at the closure: the site rule's one debit, marked here
     // as A-3a's construction boundary.
     #[cfg(test)]
+    s4_probe::attempt(s4_probe::UseStage::Construction);
+    #[cfg(test)]
     authority_observer.operation_boundary("c4 protocol construction", false);
     let site =
         super::c4_source_scan::noncurrent_site(module, owner, closure, value, authority_observer)?;
     #[cfg(test)]
     authority_observer.operation_boundary("c4 protocol construction", true);
+    #[cfg(test)]
+    s4_probe::declared_construction(site.map(|site| (site.helper, site.protocol)));
     if let Some(site) = site {
         return Ok(Some(site.protocol));
     }
+    #[cfg(test)]
+    s4_probe::attempt(s4_probe::UseStage::NodeProtocol);
     super::c4_source_scan::named_charge(
         authority_observer,
         "c4 protocol node",
@@ -2126,6 +2164,16 @@ fn declared_ordinary_protocol_observed(
     )?;
     crate::compiler::callable_materialization::protocol_for_node(module, owner, closure)
         .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+}
+
+/// S4-PROBE-01: a copy-only summary of the candidate knowledge at a use.
+#[cfg(test)]
+fn s4_knowledge(knowledge: &OriginKnowledgeState) -> s4_probe::Knowledge {
+    match knowledge {
+        OriginKnowledgeState::NoFlowYet => s4_probe::Knowledge::NoFlowYet,
+        OriginKnowledgeState::Closed(owners) => s4_probe::Knowledge::closed(owners.keys().copied()),
+        OriginKnowledgeState::Open => s4_probe::Knowledge::Open,
+    }
 }
 
 fn finalize_invocation(
@@ -3496,7 +3544,11 @@ fn derive_native_ordinary_origin_replay_with_totals_observed(
     totals: Option<&super::c4_source_scan::ScanTotals>,
     authority_observer: &AuthorityObservationV1,
 ) -> Result<PrivateOrdinaryOriginReplayV1, I2bOriginError> {
+    #[cfg(test)]
+    s4_probe::ordinary_run_enter(matches!(order, TraversalOrder::Reverse), totals.is_some());
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    #[cfg(test)]
+    s4_probe::ordinary_run_entry_charged();
     let mut identity_session = I1Session::observed(I1Limits::default(), authority_observer);
     let mut budget = I2bOriginBudget::new(limits);
     #[cfg(test)]
@@ -3543,6 +3595,8 @@ fn derive_native_ordinary_origin_replay_with_totals_observed(
     })();
     #[cfg(test)]
     budget.neutral_return(Some(&mut identity_session), &result, 212);
+    #[cfg(test)]
+    s4_probe::ordinary_run_exit(&result, |replay| replay.invocations.len());
     result
 }
 
