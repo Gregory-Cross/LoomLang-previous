@@ -1,0 +1,1 @@
+fn{hoisted, {x}, let{q, div{1, x}, if{eq{x, 0}, 17, q}}}

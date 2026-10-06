@@ -1,0 +1,1 @@
+fn{right, {x}, add{x, add{1, sub{0, 1}}}}
