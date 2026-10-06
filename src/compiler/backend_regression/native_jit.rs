@@ -2451,6 +2451,7 @@ fn jit_countdown_matches_interpreter_loop() {
 }
 
 #[test]
+#[ignore = "F-1: fixture uses the pre-EI80 single-pair self-call; two-parameter tail loops are not built yet; revisit at the Foundation syntax pin (owner decision 2026-10-05)"]
 fn jit_factorial_matches_interpreter_loop() {
     let (artifact, entry) = differential("iterate_factorial", &[vec![5, 1]], &[120]);
     let audit = artifact.audit(entry).unwrap();
@@ -2462,6 +2463,7 @@ fn jit_factorial_matches_interpreter_loop() {
 }
 
 #[test]
+#[ignore = "F-1: fixture uses the pre-EI80 single-pair self-call; two-parameter tail loops are not built yet; revisit at the Foundation syntax pin (owner decision 2026-10-05)"]
 fn jit_gcd_matches_interpreter_with_guarded_remainder() {
     let (artifact, entry) = differential("iterate_gcd", &[vec![48, 18]], &[6]);
     let audit = artifact.audit(entry).unwrap();

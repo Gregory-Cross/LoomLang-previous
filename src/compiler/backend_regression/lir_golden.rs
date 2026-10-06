@@ -615,11 +615,13 @@ fn test_iterate_countdown() {
 }
 
 #[test]
+#[ignore = "F-1: fixture uses the pre-EI80 single-pair self-call; two-parameter tail loops are not built yet; revisit at the Foundation syntax pin (owner decision 2026-10-05)"]
 fn test_iterate_factorial() {
     assert_lir_golden("iterate_factorial");
 }
 
 #[test]
+#[ignore = "F-1: fixture uses the pre-EI80 single-pair self-call; two-parameter tail loops are not built yet; revisit at the Foundation syntax pin (owner decision 2026-10-05)"]
 fn test_iterate_gcd() {
     assert_lir_golden("iterate_gcd");
 }
