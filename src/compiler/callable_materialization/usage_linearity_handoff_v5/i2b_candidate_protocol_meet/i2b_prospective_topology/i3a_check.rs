@@ -1,5 +1,6 @@
 //! Independent V3 expectations: fresh core view, Tarjan membership, independent
-//! buckets and a bitmap ready queue. Only byte primitives/fallible sort are shared.
+//! buckets and a bitmap ready queue. Byte primitives, the fallible sorts and the
+//! bind, make_graph and finish_partition services are shared with the builder.
 use super::*;
 use legacy::same;
 use records::{Identity, Product, v3};
@@ -76,14 +77,61 @@ struct Expected {
     record: Identity,
 }
 
-pub(super) fn verify(
-    s: &Scope,
-    v: &view::View<'_>,
-    b: &view::Bound,
-    p: &graph::Partition,
-    behavior: &[u8],
-    actual: &Product,
-) -> Result<()> {
+/// A fresh core-side projection, not yet bound. Its only production source is
+/// `project`; `view::equal` reads it before `finish`.
+pub(super) struct Projected<'a>(view::View<'a>);
+
+/// Checker-owned inputs: a fresh bind, graph and Tarjan partition over one
+/// projection. Private fields; field order is the release order.
+pub(super) struct Inputs<'a> {
+    partition: graph::Partition,
+    // Held only to keep today's live span and release order.
+    _graph: graph::Graph,
+    bound: view::Bound,
+    view: view::View<'a>,
+}
+
+pub(super) fn project<'a>(s: &Scope, c: view::CoreBehavior<'a>) -> Result<Projected<'a>> {
+    view::View::independent(s, c).map(Projected)
+}
+
+impl<'a> Projected<'a> {
+    pub(super) fn view(&self) -> &view::View<'a> {
+        &self.0
+    }
+    pub(super) fn finish(self, s: &Scope) -> Result<Inputs<'a>> {
+        let projected = self.0;
+        let bound = view::bind(s, &projected)?;
+        let checked_graph = graph::make_graph(s, projected.owners.len(), &bound.pairs)?;
+        let partition = graph::components_i(s, &checked_graph)?;
+        Ok(Inputs {
+            partition,
+            _graph: checked_graph,
+            bound,
+            view: projected,
+        })
+    }
+    /// Model controls only; the bind, graph and partition still come from
+    /// `finish`.
+    #[cfg(test)]
+    pub(super) fn from_model(v: view::View<'a>) -> Self {
+        Self(v)
+    }
+}
+
+impl<'a> Inputs<'a> {
+    pub(super) fn view(&self) -> &view::View<'a> {
+        &self.view
+    }
+    pub(super) fn bound(&self) -> &view::Bound {
+        &self.bound
+    }
+    pub(super) fn partition(&self) -> &graph::Partition {
+        &self.partition
+    }
+}
+
+fn expected_profile(s: &Scope) -> Result<Identity> {
     let mut schema = Owned::new(s);
     schema.framed(b"loom.effect-audit.operational-summary-schema.v1")?;
     schema.u16(1)?;
@@ -94,7 +142,13 @@ pub(super) fn verify(
         out.u8(1)
     })?;
     drop(schema);
-    check_identity(s, &profile, &actual.profile)?;
+    Ok(profile)
+}
+
+/// Expected local slices and records. No builder product and no aggregate
+/// behavior identity is in scope.
+fn expected_locals(s: &Scope, inputs: &Inputs<'_>, profile: &Identity) -> Result<Owned<Expected>> {
+    let (v, b, p) = (&inputs.view, &inputs.bound, &inputs.partition);
     // Independent ownership tables are built from independently resolved core
     // fields. No builder group, component number or rank is an expected input.
     let mut groups: Owned<[Owned<usize>; 5]> = Owned::with_capacity(s, p.members.len())?;
@@ -213,6 +267,19 @@ pub(super) fn verify(
     record_sort(s, &mut expected, |a, b| {
         s.compare(&a.record.bytes, &b.record.bytes)
     })?;
+    Ok(expected)
+}
+
+pub(super) fn verify(
+    s: &Scope,
+    inputs: &Inputs<'_>,
+    behavior: &[u8],
+    actual: &Product,
+) -> Result<()> {
+    let profile = expected_profile(s)?;
+    check_identity(s, &profile, &actual.profile)?;
+    let expected = expected_locals(s, inputs, &profile)?;
+    let (v, b, p) = (&inputs.view, &inputs.bound, &inputs.partition);
     same(
         s,
         &expected.len(),

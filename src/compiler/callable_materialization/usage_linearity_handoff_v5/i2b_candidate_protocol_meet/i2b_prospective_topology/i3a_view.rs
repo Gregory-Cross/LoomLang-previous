@@ -42,6 +42,18 @@ pub(super) struct View<'a> {
     pub open: Owned<Open<'a>>,
     pub iterations: Owned<Iteration<'a>>,
 }
+/// The core-side behavior projection's only inputs: the shadow owner map and
+/// the five behavior arrays. Plain borrows; no allocation, charge or closure.
+/// Built at the I3-A boundary from the candidate's own core.
+#[derive(Clone, Copy)]
+pub(super) struct CoreBehavior<'a> {
+    pub owners: &'a std::collections::BTreeMap<DefId, StableCallableOwnerDefinitionIdentityV5>,
+    pub occurrences: &'a [LanguageCallOccurrenceV5],
+    pub direct: &'a [ConcreteDirectCallEdgeV5],
+    pub candidates: &'a [ConcreteCandidateCallEdgeV5],
+    pub open: &'a [OpenCallableDependencyV5],
+    pub iterations: &'a [CallableIterationV5],
+}
 fn unique<T>(scope: &Scope, items: &mut [T], bytes: impl Fn(&T) -> &[u8]) -> Result<()> {
     sort(items, |a, b| scope.compare(bytes(a), bytes(b)))?;
     for pair in items.windows(2) {
@@ -210,27 +222,25 @@ impl<'a> View<'a> {
         v.finish(scope)?;
         Ok(v)
     }
-    pub fn independent(
-        scope: &Scope,
-        core: &'a PrivateCallableTopologyV5AssemblyCore,
-    ) -> Result<Self> {
+    pub fn independent(scope: &Scope, c: CoreBehavior<'a>) -> Result<Self> {
         cardinality(
             scope,
-            core.predecessor.shadow.owners.len(),
-            core.occurrences.len(),
-            core.direct_edges.len(),
-            core.candidate_edges.len(),
-            core.open_dependencies.len(),
-            core.iterations.len(),
+            c.owners.len(),
+            c.occurrences.len(),
+            c.direct.len(),
+            c.candidates.len(),
+            c.open.len(),
+            c.iterations.len(),
         )?;
         let mut v = Self::empty(scope);
-        // This enumeration reads only the core. Reverse input order also keeps
-        // the independent ordering path exercised for already sorted sources.
-        for (_, owner) in core.predecessor.shadow.owners.iter().rev() {
+        // This enumeration reads only the core's six behavior containers.
+        // Reverse input order also keeps the independent ordering path
+        // exercised for already sorted sources.
+        for (_, owner) in c.owners.iter().rev() {
             scope.charge(VISIT, 1)?;
             v.owners.push(owner.canonical_bytes())?;
         }
-        for o in core.occurrences.iter().rev() {
+        for o in c.occurrences.iter().rev() {
             scope.charge(VISIT, 1)?;
             v.occurrences.push(Occurrence {
                 owner: o.source_owner.canonical_bytes(),
@@ -240,7 +250,7 @@ impl<'a> View<'a> {
                 id: o.identity.canonical_bytes(),
             })?;
         }
-        for r in core.direct_edges.iter().rev() {
+        for r in c.direct.iter().rev() {
             scope.charge(VISIT, 1)?;
             v.direct.push(Relation {
                 owner: r.source_owner.canonical_bytes(),
@@ -250,7 +260,7 @@ impl<'a> View<'a> {
                 id: r.identity.canonical_bytes(),
             })?;
         }
-        for r in core.candidate_edges.iter().rev() {
+        for r in c.candidates.iter().rev() {
             scope.charge(VISIT, 1)?;
             v.candidates.push(Relation {
                 owner: r.source_owner.canonical_bytes(),
@@ -260,7 +270,7 @@ impl<'a> View<'a> {
                 id: r.identity.canonical_bytes(),
             })?;
         }
-        for r in core.open_dependencies.iter().rev() {
+        for r in c.open.iter().rev() {
             scope.charge(VISIT, 1)?;
             v.open.push(Open {
                 owner: r.source_owner.canonical_bytes(),
@@ -270,7 +280,7 @@ impl<'a> View<'a> {
                 id: r.identity.canonical_bytes(),
             })?;
         }
-        for r in core.iterations.iter().rev() {
+        for r in c.iterations.iter().rev() {
             scope.charge(VISIT, 1)?;
             v.iterations.push(Iteration {
                 owner: r.owner.canonical_bytes(),

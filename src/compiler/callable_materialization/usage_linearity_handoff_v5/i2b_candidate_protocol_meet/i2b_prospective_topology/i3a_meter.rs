@@ -11,6 +11,104 @@ pub(super) mod neutral_native;
 #[cfg(test)]
 use neutral_native::{Site, context};
 
+/// C9 K5c (R2-3), test builds only: a bounded, ordered observer of this
+/// thread's reservation attempts, releases and Owned buffer growth and drop.
+/// Its storage is separate from every metered type and is allocated before
+/// the measured interval. Recording charges nothing, changes no result and
+/// returns unit; a full recorder sets `overflow`, a failed trace premise.
+#[cfg(test)]
+pub(super) mod trace {
+    use super::{Accounting, Error, Lane};
+    use std::cell::RefCell;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(in super::super) enum Event {
+        /// One `Scope::atomic` attempt: its operands, the meter around it and
+        /// the unchanged refusal, logged before that refusal returns.
+        Reserve {
+            meter: usize,
+            lane: Lane,
+            amounts: [u64; 7],
+            live: u64,
+            before: Accounting,
+            after: Accounting,
+            error: Option<Error>,
+        },
+        Release {
+            meter: usize,
+            bytes: u64,
+            before: Accounting,
+            after: Accounting,
+        },
+        /// An Owned buffer replaced by a larger one; addresses are diagnostic.
+        Grow {
+            old: usize,
+            new: usize,
+            old_bytes: u64,
+            bytes: u64,
+        },
+        /// An Owned buffer at its drop, before its release.
+        Drop { buffer: usize, bytes: u64 },
+        /// A test-side marker.
+        Mark(&'static str),
+    }
+
+    struct Recorder {
+        events: Vec<Event>,
+        capacity: usize,
+        overflow: bool,
+    }
+
+    thread_local! {
+        static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) };
+    }
+
+    /// Records on this thread until dropped.
+    pub(in super::super) struct Session(());
+
+    pub(in super::super) fn start(capacity: usize) -> Session {
+        let recorder = Recorder {
+            events: Vec::with_capacity(capacity),
+            capacity,
+            overflow: false,
+        };
+        RECORDER.with(|slot| *slot.borrow_mut() = Some(recorder));
+        Session(())
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            RECORDER.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+
+    /// The events so far and whether any was lost.
+    pub(in super::super) fn take() -> (Vec<Event>, bool) {
+        RECORDER.with(|slot| match slot.borrow_mut().as_mut() {
+            Some(recorder) => (std::mem::take(&mut recorder.events), recorder.overflow),
+            None => (Vec::new(), false),
+        })
+    }
+
+    pub(in super::super) fn mark(label: &'static str) {
+        record(Event::Mark(label));
+    }
+
+    pub(super) fn record(event: Event) {
+        let _ = RECORDER.try_with(|slot| {
+            if let Ok(mut slot) = slot.try_borrow_mut() {
+                if let Some(recorder) = slot.as_mut() {
+                    if recorder.events.len() < recorder.capacity {
+                        recorder.events.push(event);
+                    } else {
+                        recorder.overflow = true;
+                    }
+                }
+            }
+        });
+    }
+}
+
 pub(super) const READ: usize = 0;
 pub(super) const WRITE: usize = 1;
 pub(super) const COMPARE: usize = 2;
@@ -345,9 +443,20 @@ impl Scope {
         #[cfg(test)]
         {
             let mut meter = self.meter.borrow_mut();
-            neutral_native::child(Site::ScopeReserve, Site::AtomicReserve, || {
+            let before = meter.accounting;
+            let result = neutral_native::child(Site::ScopeReserve, Site::AtomicReserve, || {
                 Self::reserve(&mut meter, self.lane, amounts, acquire_live)
-            })
+            });
+            trace::record(trace::Event::Reserve {
+                meter: self.meter.as_ptr() as usize,
+                lane: self.lane,
+                amounts,
+                live: acquire_live,
+                before,
+                after: meter.accounting,
+                error: result.as_ref().err().copied(),
+            });
+            result
         }
         #[cfg(not(test))]
         {
@@ -606,6 +715,12 @@ impl Scope {
                 None,
                 None,
             );
+            trace::record(trace::Event::Release {
+                meter: self.meter.as_ptr() as usize,
+                bytes,
+                before,
+                after: meter.accounting,
+            });
         }
         #[cfg(not(test))]
         {
@@ -714,6 +829,12 @@ impl<T> Owned<T> {
             let mut replacement = Vec::with_capacity(capacity);
             replacement.append(&mut self.values);
             let old = std::mem::replace(&mut self.values, replacement);
+            trace::record(trace::Event::Grow {
+                old: old.as_ptr() as usize,
+                new: self.values.as_ptr() as usize,
+                old_bytes: self.bytes,
+                bytes,
+            });
             drop(old);
             self.scope.release(self.bytes);
             self.bytes = bytes;
@@ -932,6 +1053,11 @@ impl<T> DerefMut for Owned<T> {
 }
 impl<T> Drop for Owned<T> {
     fn drop(&mut self) {
+        #[cfg(test)]
+        trace::record(trace::Event::Drop {
+            buffer: self.values.as_ptr() as usize,
+            bytes: self.bytes,
+        });
         self.scope.release(self.bytes);
     }
 }

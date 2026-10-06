@@ -238,6 +238,21 @@ pub(super) fn build_with_checkpoint(
     stage: &mut Stage,
     mut local_ready: impl FnMut() -> Result<()>,
 ) -> Result<Product> {
+    let (profile, records) = build_local(scope, v, b, p, &mut local_ready)?;
+    *stage = Stage::Aggregate;
+    build_aggregate(scope, v, b, p, behavior_identity, profile, records)
+    // `local_ready` and its owned captures drop here, after the aggregate.
+}
+
+/// Local slices and records from the behavior view, binding, partition and the
+/// fixed profile only. No whole-B identity, X, P, S4 or candidate is in scope.
+fn build_local(
+    scope: &Scope,
+    v: &View<'_>,
+    b: &Bound,
+    p: &Partition,
+    local_ready: &mut impl FnMut() -> Result<()>,
+) -> Result<(Identity, Owned<Local>)> {
     let profile = profile(scope)?;
     let k = p.members.len();
     let mut groups: Owned<[Owned<usize>; 5]> = Owned::with_capacity(scope, k)?;
@@ -347,7 +362,22 @@ pub(super) fn build_with_checkpoint(
         local_ready()?;
     }
     drop(groups);
-    *stage = Stage::Aggregate;
+    Ok((profile, records))
+}
+
+/// The aggregate may read the whole-B identity (I3A:399-400). Parameter order
+/// profile, records keeps the release order on an aggregate error: records
+/// are released before profile.
+fn build_aggregate(
+    scope: &Scope,
+    v: &View<'_>,
+    b: &Bound,
+    p: &Partition,
+    behavior_identity: &[u8],
+    profile: Identity,
+    mut records: Owned<Local>,
+) -> Result<Product> {
+    let k = p.members.len();
     record_sort(scope, &mut records, |a, b| {
         scope.compare(&a.record.bytes, &b.record.bytes)
     })?;

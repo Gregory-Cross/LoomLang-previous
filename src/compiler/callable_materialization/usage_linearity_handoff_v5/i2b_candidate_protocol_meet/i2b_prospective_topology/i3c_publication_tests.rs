@@ -1080,12 +1080,7 @@ fn i3c_ea4c_inline_readiness_initialization_exact_and_one_short() {
                 } else {
                     scope.clone()
                 };
-                let view = View {
-                    scope: &s,
-                    a: &b.predecessor,
-                    projection: &b.projection,
-                    completed: &b.completed,
-                };
+                let view = View::new(&s, &b.predecessor, &b.projection, &b.completed);
                 let mut budget = Budget::new(CBudgets::default()).unwrap();
                 let before = scope.snapshot();
                 let result = readiness(&s, &view, 0, &mut budget);
@@ -1229,5 +1224,545 @@ fn i3d_paired_entry_probe_records_route_outcomes_and_preserves_v5_owner() {
             "I3D_PROBE paired_cases=3 rejected_v4_routes={} operational_comparison=NOT_RUN",
             rejections.len()
         );
+    });
+}
+
+// C9 first slice K4-U1 (R0 CONTROLS K4, R1-8, R2-5; C9-IMPL-5, D59-F2), K1c
+// and K5a-S finalized receipts (C9-IMPL-7, D59-N2). The decoder follows
+// publication_rules.rs's installed raw domain, u16 version, u64 lengths and
+// exact termination; it never reads a ProgramView, FreshProgramView or
+// publication View. Every expected value is fixed from the intended retained
+// owners before finalization starts.
+use super::super::super::super::super::super::super::super::super::tests::c9_forward_call_order_pair;
+
+fn c9_take<'b>(bytes: &'b [u8], cursor: &mut usize) -> &'b [u8] {
+    let (start, len) = take_frame(bytes, cursor);
+    &bytes[start..start + len]
+}
+fn c9_header(bytes: &[u8], domain: &[u8]) -> usize {
+    assert!(bytes.starts_with(domain), "raw domain");
+    let at = domain.len();
+    assert_eq!(
+        u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()),
+        1,
+        "version"
+    );
+    at + 2
+}
+fn c9_frames(bytes: &[u8], cursor: &mut usize, count: usize) -> Vec<Vec<u8>> {
+    (0..count)
+        .map(|_| c9_take(bytes, cursor).to_vec())
+        .collect()
+}
+/// Program: three authorities, components, bindings, then the evidence frame.
+fn c9_program(bytes: &[u8]) -> [Vec<Vec<u8>>; 4] {
+    let mut cursor = c9_header(bytes, PROGRAM);
+    let authorities = c9_frames(bytes, &mut cursor, 3);
+    let count = take_u64(bytes, &mut cursor);
+    let components = c9_frames(bytes, &mut cursor, count);
+    let count = take_u64(bytes, &mut cursor);
+    let bindings = c9_frames(bytes, &mut cursor, count);
+    let evidence = c9_frames(bytes, &mut cursor, 1);
+    assert_eq!(cursor, bytes.len(), "program exact termination");
+    [authorities, components, bindings, evidence]
+}
+/// Manifest: eight authorities, six counted sections and four proof counts.
+fn c9_manifest(bytes: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<Vec<u8>>>, Vec<usize>) {
+    let mut cursor = c9_header(bytes, MANIFEST);
+    let authorities = c9_frames(bytes, &mut cursor, 8);
+    let mut sections = Vec::new();
+    for _ in 0..6 {
+        let count = take_u64(bytes, &mut cursor);
+        sections.push(c9_frames(bytes, &mut cursor, count));
+    }
+    let proofs = (0..4).map(|_| take_u64(bytes, &mut cursor)).collect();
+    assert_eq!(cursor, bytes.len(), "manifest exact termination");
+    (authorities, sections, proofs)
+}
+fn c9_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn c9_frame(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    out.extend_from_slice(bytes);
+}
+/// Two-way population closure: equal as multisets, in any emitted order.
+fn c9_population(mut actual: Vec<Vec<u8>>, mut expected: Vec<Vec<u8>>) -> bool {
+    actual.sort();
+    expected.sort();
+    actual == expected
+}
+/// The intended I3-A Prepared, reached through the retained owner.
+fn c9_intended(b: &super::Session) -> &Prepared {
+    &b.predecessor
+        .predecessor
+        .predecessor
+        .predecessor
+        .preparation
+        .inputs
+        .predecessor
+}
+
+/// Every expected publication value, from the intended retained owners.
+struct C9Expected {
+    s4: Vec<u8>,
+    program_authorities: [Vec<u8>; 3],
+    manifest_authorities: [Vec<u8>; 8],
+    maximal_unknown: Vec<Vec<u8>>,
+    components: Vec<Vec<u8>>,
+    behaviors: Vec<Vec<u8>>,
+    bindings: Vec<Vec<u8>>,
+}
+fn c9_expected(b: &super::Session) -> C9Expected {
+    let intended = &c9_intended(b).source_binding;
+    assert_eq!(intended.domain, records::SOURCE, "S4 domain");
+    assert_eq!(
+        intended.digest,
+        stable_digest(records::SOURCE, &intended.bytes),
+        "S4 digest"
+    );
+    let s4 = intended.bytes.to_vec();
+    let a = &b.predecessor;
+    let endpoint = &a.predecessor;
+    let profile = endpoint.overlay.profile.to_vec();
+    let schema = b.completed.schema.to_vec();
+    let bounds = endpoint
+        .predecessor
+        .predecessor
+        .preparation
+        .bounds
+        .bytes
+        .to_vec();
+    let components: Vec<Vec<u8>> = b
+        .completed
+        .components
+        .iter()
+        .map(|component| component.identity.to_vec())
+        .collect();
+    let behaviors: Vec<Vec<u8>> = b
+        .completed
+        .definitions
+        .iter()
+        .map(|definition| definition.behavior_identity.to_vec())
+        .collect();
+    // Binding grammar: raw BINDING, u16 1, framed definition and component,
+    // u32 entry ordinal, framed behavior (publication_rules.rs:168-182).
+    let bindings = b
+        .completed
+        .definitions
+        .iter()
+        .map(|definition| {
+            let vertex = b
+                .projection
+                .vertex(usize::try_from(definition.source_vertex).unwrap());
+            let mut bytes = BINDING.to_vec();
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            c9_frame(&mut bytes, &vertex.definition.unwrap()[..]);
+            c9_frame(
+                &mut bytes,
+                &b.completed.components[definition.entry.component as usize].identity,
+            );
+            bytes.extend_from_slice(&definition.entry.ordinal.to_le_bytes());
+            c9_frame(&mut bytes, &definition.behavior_identity);
+            bytes
+        })
+        .collect();
+    C9Expected {
+        program_authorities: [s4.clone(), profile.clone(), schema.clone()],
+        manifest_authorities: [
+            s4.clone(),
+            profile,
+            endpoint.identity.bytes.to_vec(),
+            bounds,
+            a.core.registry.bytes.to_vec(),
+            schema,
+            a.core.inventory.bytes.to_vec(),
+            a.identity.domain.to_vec(),
+        ],
+        maximal_unknown: a
+            .core
+            .maximal_unknown
+            .iter()
+            .map(|record| record.bytes.to_vec())
+            .collect(),
+        s4,
+        components,
+        behaviors,
+        bindings,
+    }
+}
+/// The complete independent U1 oracle. It returns every mismatch it finds,
+/// so a calibration can require exactly the ones it caused.
+fn c9_u1_oracle(e: &C9Expected, finalized: &Finalized) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let program = finalized.program_identity();
+    let manifest = finalized.evidence_manifest();
+    if finalized.core.program.digest != stable_digest(PROGRAM, program) {
+        wrong.push("program digest".to_string());
+    }
+    if finalized.core.evidence.digest != stable_digest(MANIFEST, manifest) {
+        wrong.push("manifest digest".to_string());
+    }
+    let [authorities, components, bindings, evidence] = c9_program(program);
+    for (i, frame) in authorities.iter().enumerate() {
+        if *frame != e.program_authorities[i] {
+            wrong.push(format!("program authority {i}"));
+        }
+    }
+    if !c9_population(components, e.components.clone()) {
+        wrong.push("program components".to_string());
+    }
+    for binding in &bindings {
+        assert_eq!(
+            c9_header(binding, BINDING),
+            BINDING.len() + 2,
+            "binding header"
+        );
+        binding_fields(binding);
+    }
+    if !c9_population(bindings, e.bindings.clone()) {
+        wrong.push("program bindings".to_string());
+    }
+    if evidence[0] != manifest {
+        wrong.push("program evidence".to_string());
+    }
+    let (authorities, sections, proofs) = c9_manifest(manifest);
+    for (i, frame) in authorities.iter().enumerate() {
+        if *frame != e.manifest_authorities[i] {
+            wrong.push(format!("manifest authority {i}"));
+        }
+    }
+    // Dispositions, final records and unused declarations are empty on this
+    // no-claim route; maximal unknown, components and behaviors in index order.
+    let expected_sections = [
+        Vec::new(),
+        Vec::new(),
+        e.maximal_unknown.clone(),
+        Vec::new(),
+        e.components.clone(),
+        e.behaviors.clone(),
+    ];
+    for (i, section) in sections.iter().enumerate() {
+        if *section != expected_sections[i] {
+            wrong.push(format!("manifest section {i}"));
+        }
+    }
+    if proofs != [0, 0, 0, 0] {
+        wrong.push("manifest proof counts".to_string());
+    }
+    wrong
+}
+/// K5a-S receipt for a reached subject: the intended Prepared's accounting and
+/// every identity, then the finalized S4, program and manifest.
+fn c9_receipt_prepared(label: &str, b: &super::Session) {
+    let p = c9_intended(b);
+    println!(
+        "C9_K5A_PREPARED subject={label} accounting={:?}",
+        p.accounting
+    );
+    let mut items = vec![
+        ("profile".to_string(), &p.operational.profile),
+        ("authority".to_string(), &p.operational.authority),
+        ("source_binding".to_string(), &p.source_binding),
+        ("envelope".to_string(), &p.envelope),
+    ];
+    for (i, record) in p.operational.records.iter().enumerate() {
+        items.push((format!("slice{i}"), &record.slice));
+        items.push((format!("record{i}"), &record.record));
+    }
+    for (name, identity) in items {
+        println!(
+            "C9_K5A_PREPARED subject={label} {name} domain={} digest={:?} hex={}",
+            c9_hex(identity.domain),
+            identity.digest,
+            c9_hex(&identity.bytes)
+        );
+    }
+}
+fn c9_receipt_finalized(label: &str, e: &C9Expected, finalized: &Finalized) {
+    println!(
+        "C9_K5A_FINALIZED subject={label} s4={} program={} manifest={}",
+        c9_hex(&e.s4),
+        c9_hex(finalized.program_identity()),
+        c9_hex(finalized.evidence_manifest())
+    );
+}
+/// One reached subject: expectations fixed, Prepared receipt, finalization,
+/// the complete oracle, the Finalized receipt and custody.
+fn c9_publish_and_check(label: &str, candidate: PrivateCallableMaterializedV5CandidateV1) {
+    let custody = Custody::take(&candidate);
+    let b = completed(candidate);
+    let expected = c9_expected(&b);
+    c9_receipt_prepared(label, &b);
+    let finalized = b
+        .finalize()
+        .unwrap_or_else(|failure| panic!("NOT_REACHED {label}: {:?}", failure.error));
+    let wrong = c9_u1_oracle(&expected, &finalized);
+    assert!(wrong.is_empty(), "{label}: U1 oracle {wrong:?}");
+    c9_receipt_finalized(label, &expected, &finalized);
+    custody.check(&recover(finalized.into_behavior().into_finalization()));
+}
+
+/// U1 publication half on the finite owning routes, with the K5a-S receipts.
+#[test]
+fn c9_k4_u1_complete_oracle_and_k5a_finalized_receipts() {
+    stack512(|| {
+        for (case, candidate) in [
+            fixture(
+                MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new()),
+                vec![],
+            ),
+            textual("textual_source_scalar"),
+            textual("forward_call"),
+            nontrivial_chain(),
+            selected_traversal(true, false),
+            selected_traversal(false, false),
+            selected_traversal(true, true),
+            traversal_with_wrapping_callbacks(false),
+            checked_cycle_with_caller(true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c9_publish_and_check(&format!("case{case}"), candidate);
+        }
+    });
+}
+
+/// K5a-S for the K1a fixture subjects that the route list above does not
+/// hold (C9-IMPL-7). A subject that does not reach Finalized is NOT_REACHED
+/// and needs the writer's S10 disposition.
+#[test]
+fn c9_k5a_finalized_receipts_for_k1a_fixture_subjects() {
+    stack512(|| {
+        use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::curry_fixture;
+        let (module, ordinals) =
+            super::super::super::super::super::super::super::super::super::super::super::tests::acyclic_direct_chain_fixture(2);
+        c9_publish_and_check("chain2", fixture(module, ordinals));
+        for captures in [1, 2] {
+            let (module, owner) = curry_fixture(false, captures);
+            c9_publish_and_check(
+                &format!("curry{captures}"),
+                fixture(module, vec![(owner, 1)]),
+            );
+        }
+    });
+}
+
+/// K1c as an A-unbound declaration-order candidate (D62-F1, narrowed). Only
+/// complete B equality is bound before outputs; the independently specified A
+/// and OperationalPolicy are NOT bound, so the U1 local half stays OPEN and the
+/// local comparison is an observation, not an invariance claim. Changed-X
+/// sensitivity of S4, PREPARATION, TRANSACTION, program and manifest is
+/// asserted only when X actually changed; otherwise none is claimed.
+#[test]
+fn c9_k1c_declaration_order_candidate_a_unbound() {
+    stack512(|| {
+        let [(_, declared), (_, reversed)] = c9_forward_call_order_pair();
+        let (bd, br) = (&declared.behavior_witness, &reversed.behavior_witness);
+        let populations = |w: &CallableBehaviorTopologyWitnessV1| {
+            [
+                w.owners.len(),
+                w.occurrences.len(),
+                w.direct_relations.len(),
+                w.candidate_relations.len(),
+                w.open_dependencies.len(),
+                w.iterations.len(),
+            ]
+        };
+        assert!(
+            behavior_witness_equal(bd, br) && bd.identity == br.identity,
+            "PREMISE_FAILED: complete B differs under declaration order: {:?} vs {:?}",
+            populations(bd),
+            populations(br)
+        );
+        let x_changed = declared.exact_witness.identity != reversed.exact_witness.identity;
+        let one = completed(declared);
+        let two = completed(reversed);
+        let locals = |b: &super::Session| {
+            let p = c9_intended(b);
+            let mut bytes = vec![
+                p.operational.profile.bytes.to_vec(),
+                p.operational.authority.bytes.to_vec(),
+            ];
+            for record in p.operational.records.iter() {
+                bytes.push(record.slice.bytes.to_vec());
+                bytes.push(record.record.bytes.to_vec());
+            }
+            bytes
+        };
+        // Observation only: with A unbound, equality is not an invariance claim.
+        let locals_equal = locals(&one) == locals(&two);
+        let sensitive = |b: &super::Session| {
+            let p = c9_intended(b);
+            [
+                p.source_binding.bytes.to_vec(),
+                b.predecessor
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .preparation
+                    .envelope
+                    .bytes
+                    .to_vec(),
+                b.predecessor.identity.bytes.to_vec(),
+            ]
+        };
+        let (s1, s2) = (sensitive(&one), sensitive(&two));
+        if x_changed {
+            for (i, name) in ["S4", "PREPARATION", "TRANSACTION"].iter().enumerate() {
+                assert_ne!(s1[i], s2[i], "{name} changes with X");
+            }
+        }
+        let (e1, e2) = (c9_expected(&one), c9_expected(&two));
+        let one = one
+            .finalize()
+            .unwrap_or_else(|failure| panic!("NOT_REACHED declared: {:?}", failure.error));
+        let two = two
+            .finalize()
+            .unwrap_or_else(|failure| panic!("NOT_REACHED reversed: {:?}", failure.error));
+        assert!(c9_u1_oracle(&e1, &one).is_empty());
+        assert!(c9_u1_oracle(&e2, &two).is_empty());
+        if x_changed {
+            assert_ne!(one.program_identity(), two.program_identity(), "program");
+            assert_ne!(one.evidence_manifest(), two.evidence_manifest(), "manifest");
+        }
+        println!(
+            "C9_K1C x_changed={x_changed} locals_equal={locals_equal} a_premise=UNBOUND u1_local_half=OPEN{}",
+            if x_changed {
+                ""
+            } else {
+                " changed_x_sensitivity=NOT_CLAIMED"
+            }
+        );
+    });
+}
+
+/// Narrower than the U1 local half (D59-F1): curry fixtures with one and two
+/// captures have equal complete B but different capture counts, so the
+/// independently specified A differs and the local half is PREMISE_FAILED for
+/// this pair. What it does show: with B fixed, the local slices, records and
+/// aggregate stay equal while S4, PREPARATION, TRANSACTION, manifest and
+/// program all change.
+#[test]
+fn c9_u1_capture_sensitivity_with_complete_b_fixed() {
+    stack512(|| {
+        use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::curry_fixture;
+        let captures = |module: &MonoCatModule| -> usize {
+            module
+                .graph
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| match node {
+                    MonoCatNode::CatCurry { captures: list, .. } => Some(list.len()),
+                    _ => None,
+                })
+                .sum()
+        };
+        let (one, owner) = curry_fixture(false, 1);
+        let (two, owner_two) = curry_fixture(false, 2);
+        assert_eq!(
+            (captures(&one), captures(&two)),
+            (1, 2),
+            "the local-half A premise fails for this pair"
+        );
+        let one = fixture(one, vec![(owner, 1)]);
+        let two = fixture(two, vec![(owner_two, 1)]);
+        assert!(
+            behavior_witness_equal(&one.behavior_witness, &two.behavior_witness),
+            "PREMISE_FAILED: complete B"
+        );
+        assert_eq!(
+            one.behavior_witness.identity, two.behavior_witness.identity,
+            "PREMISE_FAILED: complete B identity"
+        );
+        let [one, two] = [one, two].map(completed);
+        let view = |b: &super::Session| {
+            let p = c9_intended(b);
+            let mut locals = vec![p.operational.authority.bytes.to_vec()];
+            for record in p.operational.records.iter() {
+                locals.push(record.slice.bytes.to_vec());
+                locals.push(record.record.bytes.to_vec());
+            }
+            let preparation = b
+                .predecessor
+                .predecessor
+                .predecessor
+                .predecessor
+                .preparation
+                .envelope
+                .bytes
+                .to_vec();
+            (
+                locals,
+                p.source_binding.bytes.to_vec(),
+                preparation,
+                b.predecessor.identity.bytes.to_vec(),
+            )
+        };
+        let (l1, s1, p1, t1) = view(&one);
+        let (l2, s2, p2, t2) = view(&two);
+        assert_eq!(l1, l2, "local slices, records and aggregate");
+        assert_ne!(s1, s2, "S4");
+        assert_ne!(p1, p2, "PREPARATION");
+        assert_ne!(t1, t2, "TRANSACTION");
+        let one = one
+            .finalize()
+            .unwrap_or_else(|failure| panic!("NOT_REACHED one: {:?}", failure.error));
+        let two = two
+            .finalize()
+            .unwrap_or_else(|failure| panic!("NOT_REACHED two: {:?}", failure.error));
+        assert_ne!(one.evidence_manifest(), two.evidence_manifest(), "manifest");
+        assert_ne!(one.program_identity(), two.program_identity(), "program");
+    });
+}
+
+/// K4-U2 (R2-5; C9-IMPL-3): coordinated foreign S4. The intended and foreign
+/// sessions are both kept alive; the intended expectations, including its S4,
+/// are fixed before either View exists, and the complete S4 inequality is
+/// shown first (equal bytes would be NONDISCRIMINATING). The whole
+/// finalize_checked path then runs with both Views taking only the foreign
+/// session's S4 at the private seam. Its own checks agree with each other; the
+/// independent oracle must report exactly the two frame-0 mismatches.
+#[test]
+fn c9_k4_u2_coordinated_foreign_source_binding_is_caught_by_the_oracle() {
+    stack512(|| {
+        let intended = completed(textual("textual_source_scalar"));
+        let foreign = completed(textual("forward_call"));
+        let expected = c9_expected(&intended);
+        let foreign_s4 = &c9_intended(&foreign).source_binding;
+        assert_eq!(foreign_s4.domain, records::SOURCE, "foreign S4 domain");
+        assert_eq!(
+            foreign_s4.digest,
+            stable_digest(records::SOURCE, &foreign_s4.bytes),
+            "foreign S4 digest"
+        );
+        assert_ne!(
+            &*foreign_s4.bytes,
+            expected.s4.as_slice(),
+            "NONDISCRIMINATING: equal S4 bytes"
+        );
+        let foreign_bytes = foreign_s4.bytes.to_vec();
+        let finalized = intended
+            .finalize_core(
+                CBudgets::default(),
+                |_| Ok(()),
+                |_| Ok(()),
+                Some(&foreign.predecessor),
+            )
+            .unwrap_or_else(|failure| panic!("NOT_REACHED: {:?}", failure.error));
+        let [authorities, ..] = c9_program(finalized.program_identity());
+        let (manifest, _, _) = c9_manifest(finalized.evidence_manifest());
+        assert_eq!(authorities[0], foreign_bytes, "emitted program frame 0");
+        assert_eq!(manifest[0], foreign_bytes, "emitted manifest frame 0");
+        assert_eq!(
+            c9_u1_oracle(&expected, &finalized),
+            vec![
+                "program authority 0".to_string(),
+                "manifest authority 0".to_string()
+            ],
+            "the oracle catches exactly the coordinated substitution"
+        );
+        drop(foreign);
     });
 }

@@ -283,6 +283,19 @@ pub(super) fn typed_positive_for_i3a(name: &str) -> SemanticallyTypedMonoCatProg
     typed_source(case, path.to_str().unwrap()).expect("selected typed positive")
 }
 
+/// C9 K1c: the same typed-source boundary for a scratch file whose exact bytes
+/// the caller binds before and after. Not a corpus case; no name exception.
+pub(super) fn typed_source_for_c9(path: &std::path::Path) -> SemanticallyTypedMonoCatProgram {
+    let case = SourceCase {
+        name: "c9_k1c_source_order",
+        path: "<C9 K1c scratch>",
+        text: "",
+        sha256: "",
+    };
+    typed_source(&case, path.to_str().unwrap())
+        .unwrap_or_else(|_| panic!("NOT_REACHED: C9 K1c typed source {}", path.display()))
+}
+
 fn assert_source_context(module: &MonoCatModule) {
     assert!(module.has_source_declaration_authority());
     // Structural equality, not digest-only comparison or a formatted payload.

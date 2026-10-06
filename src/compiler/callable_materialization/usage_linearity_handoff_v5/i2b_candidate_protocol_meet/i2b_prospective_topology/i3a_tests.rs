@@ -884,3 +884,502 @@ fn i3a_real_16384_whole_route_admission_observation() {
         }
     });
 }
+
+// C9 first slice K1a and K5a-S (R0 CONTROLS, R1-5). The same fixture is
+// prepared twice; each run's identities, domains, digests and accounting are
+// equal and printed as the pre/post receipt. A run that is not Prepared is
+// NOT_REACHED, not a C9 result.
+fn c9_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+fn c9_identities(p: &Prepared) -> Vec<(String, Vec<u8>, Vec<u8>, String)> {
+    let item = |name: String, identity: &records::Identity| {
+        (
+            name,
+            identity.domain.to_vec(),
+            identity.bytes.to_vec(),
+            format!("{:?}", identity.digest),
+        )
+    };
+    let mut items = vec![
+        item("profile".into(), &p.operational.profile),
+        item("authority".into(), &p.operational.authority),
+        item("source_binding".into(), &p.source_binding),
+        item("envelope".into(), &p.envelope),
+    ];
+    for (i, record) in p.operational.records.iter().enumerate() {
+        items.push(item(format!("slice{i}"), &record.slice));
+        items.push(item(format!("record{i}"), &record.record));
+    }
+    items
+}
+
+#[test]
+fn c9_k1a_repeat_preparation_and_k5a_prepared_receipts() {
+    stack512(|| {
+        use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::curry_fixture;
+        let subjects: [(&str, fn() -> PrivateCallableMaterializedV5CandidateV1); 4] = [
+            ("textual_source_scalar", || textual("textual_source_scalar")),
+            ("chain2", || {
+                let (module, ordinals) = acyclic_direct_chain_fixture(2);
+                fixture(module, ordinals)
+            }),
+            ("curry1", || {
+                let (module, owner) = curry_fixture(false, 1);
+                fixture(module, vec![(owner, 1)])
+            }),
+            ("curry2", || {
+                let (module, owner) = curry_fixture(false, 2);
+                fixture(module, vec![(owner, 1)])
+            }),
+        ];
+        for (label, make) in subjects {
+            let run = || {
+                prepare_private_i3a_v3(make(), Limits::default())
+                    .unwrap_or_else(|f| panic!("NOT_REACHED {label}: {:?} {:?}", f.stage, f.error))
+            };
+            let first = run();
+            let second = run();
+            let identities = c9_identities(&first);
+            assert_eq!(
+                identities,
+                c9_identities(&second),
+                "{label}: K1a identities"
+            );
+            assert_eq!(
+                first.accounting, second.accounting,
+                "{label}: K1a accounting"
+            );
+            for (name, domain, bytes, digest) in &identities {
+                println!(
+                    "C9_K5A_PREPARED subject={label} {name} domain={} len={} digest={digest} hex={}",
+                    c9_hex(domain),
+                    bytes.len(),
+                    c9_hex(bytes)
+                );
+            }
+            println!(
+                "C9_K5A_PREPARED subject={label} accounting={:?}",
+                first.accounting
+            );
+        }
+    });
+}
+
+/// C9 K2b-e (STOP_DISPOSITION STOP-4): named I64 Function definitions on the
+/// large_source recipe (no V4 before P). A definition calls its static callees
+/// in order: none returns its argument, one is an ApplyStatic, two are an
+/// ApplyStatic composed after another. Prepare/pipeline fixture controls only,
+/// never admission, lifetime or useful-producer evidence.
+fn c9_k2_source(defs: &[(&str, u32, &[usize])]) -> (MonoCatModule, Vec<(DefId, u32)>) {
+    use crate::pcg::callable_signature::{
+        CallableEntrySignature, OwnershipConvention, SemanticMorphismSignature, SemanticObject,
+    };
+    use crate::pcg::module::{DefinitionKind, MonoCatDefinition};
+    let mut graph = MonoCatGraph::new();
+    let mut roots = Vec::with_capacity(defs.len());
+    for (_, _, callees) in defs {
+        let mut calls = Vec::new();
+        for &callee in callees.iter() {
+            let argument = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            let call = graph.add_node(
+                MonoCatNode::CatApplyStatic {
+                    callee: DefId::new(callee),
+                    args: argument,
+                },
+                SourceAnchor::Synthetic,
+            );
+            graph.set_application_argument_count(call, 1);
+            calls.push(call);
+        }
+        roots.push(match calls.as_slice() {
+            [] => graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic),
+            [call] => *call,
+            [first, second] => graph.add_node(
+                MonoCatNode::CatCompose {
+                    outer: *second,
+                    inner: *first,
+                },
+                SourceAnchor::Synthetic,
+            ),
+            _ => panic!("at most two calls"),
+        });
+    }
+    let mut module = MonoCatModule::new(graph);
+    let mut ordinals = Vec::with_capacity(defs.len());
+    for ((name, ordinal, _), root) in defs.iter().zip(roots) {
+        let definition = module.definitions.push(MonoCatDefinition {
+            name: format!("c9.k2.{name}"),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root,
+            signature: None,
+            provenance: SourceAnchor::Synthetic,
+        });
+        ordinals.push((definition, *ordinal));
+    }
+    let object = module.callable_signatures.objects.push(SemanticObject::I64);
+    let protocol = module.callable_signatures.declare(CallableEntrySignature {
+        domain: object,
+        codomain: object,
+        parameter_ownership: OwnershipConvention::Borrowed,
+        result_ownership: OwnershipConvention::Borrowed,
+        effects: module.callable_signatures.pure_effects,
+    });
+    for (definition, _) in &ordinals {
+        module.callable_signatures.by_definition[*definition] = Some(protocol);
+        module.callable_signatures.outputs_by_definition[*definition] = Some(object);
+    }
+    for node in module.graph.nodes.keys() {
+        module.node_semantic_signatures[node] = Some(SemanticMorphismSignature {
+            source: object,
+            target: object,
+        });
+    }
+    (module, ordinals)
+}
+// Definition order f, g, h, k (DefIds 0-3, ordinals 2-5); z, when present, is
+// DefId 4 with ordinal 1, chosen so its owner key sorts first (checked).
+const C9_F: usize = 0;
+const C9_G: usize = 1;
+const C9_H: usize = 2;
+const C9_K: usize = 3;
+const C9_Z: usize = 4;
+/// The K2 base graph f->g, g->f, h->k, with `extra` callees appended.
+fn c9_k2_candidate(extra: &[(usize, usize)], z: bool) -> PrivateCallableMaterializedV5CandidateV1 {
+    let mut callees: Vec<Vec<usize>> = vec![vec![C9_G], vec![C9_F], vec![C9_K], vec![]];
+    for &(caller, callee) in extra {
+        callees[caller].push(callee);
+    }
+    let names = ["f", "g", "h", "k"];
+    let mut defs: Vec<(&str, u32, &[usize])> = (0..4)
+        .map(|i| (names[i], i as u32 + 2, callees[i].as_slice()))
+        .collect();
+    if z {
+        defs.push(("z", 1, &[]));
+    }
+    let (module, ordinals) = c9_k2_source(&defs);
+    fixture(module, ordinals)
+}
+/// Owner key bytes by definition, from the candidate's own core.
+fn c9_owner_keys(
+    c: &PrivateCallableMaterializedV5CandidateV1,
+) -> std::collections::BTreeMap<DefId, Vec<u8>> {
+    c.callable_source
+        .core
+        .predecessor
+        .shadow
+        .owners
+        .iter()
+        .map(|(definition, owner)| (*definition, owner.canonical_bytes().to_vec()))
+        .collect()
+}
+/// Local record bytes by complete owner key, through the member index.
+fn c9_locals(p: &Prepared) -> std::collections::BTreeMap<Vec<u8>, Vec<u8>> {
+    let owners: Vec<Vec<u8>> = p
+        .candidate
+        .behavior_witness
+        .owners
+        .iter()
+        .map(|owner| owner.canonical_bytes().to_vec())
+        .collect();
+    p.operational
+        .owner_members
+        .iter()
+        .map(|&(owner, rank, _)| {
+            (
+                owners[owner].clone(),
+                p.operational.records[rank].record.bytes.to_vec(),
+            )
+        })
+        .collect()
+}
+fn c9_prepare(c: PrivateCallableMaterializedV5CandidateV1, label: &str) -> Prepared {
+    prepare_private_i3a_v3(c, Limits::default())
+        .unwrap_or_else(|f| panic!("NOT_REACHED {label}: {:?} {:?}", f.stage, f.error))
+}
+/// Owner keys of f, g, h and k (and z where both have it) are equal across
+/// the pair; a mismatch is a failed premise, never a normalized identity.
+fn c9_same_keys(
+    a: &PrivateCallableMaterializedV5CandidateV1,
+    b: &PrivateCallableMaterializedV5CandidateV1,
+) -> std::collections::BTreeMap<DefId, Vec<u8>> {
+    let (a, b) = (c9_owner_keys(a), c9_owner_keys(b));
+    for (definition, key) in &a {
+        if let Some(other) = b.get(definition) {
+            assert_eq!(key, other, "PREMISE_FAILED: owner key of {definition:?}");
+        }
+    }
+    b
+}
+
+/// K2b: an isolated z whose owner key sorts first keeps the f/g, h and k
+/// local records byte-identical, bidirectionally by owner key.
+#[test]
+fn c9_k2b_isolated_first_owner_keeps_local_records() {
+    stack512(|| {
+        let p0 = c9_k2_candidate(&[], false);
+        let p1 = c9_k2_candidate(&[], true);
+        let keys = c9_same_keys(&p0, &p1);
+        let z = &keys[&DefId::new(C9_Z)];
+        assert!(
+            keys.values().all(|key| key == z || z < key),
+            "PREMISE_FAILED: z sorts first among owner keys"
+        );
+        assert_eq!(
+            p1.behavior_witness.owners[0].canonical_bytes(),
+            z.as_slice(),
+            "PREMISE_FAILED: z first in the retained projection"
+        );
+        let (p0, p1) = (c9_prepare(p0, "K2b P0"), c9_prepare(p1, "K2b P1"));
+        let (l0, l1) = (c9_locals(&p0), c9_locals(&p1));
+        let mut only_p1: Vec<_> = l1.keys().filter(|key| !l0.contains_key(*key)).collect();
+        only_p1.sort();
+        assert_eq!(only_p1, vec![z], "only z is new");
+        for (key, record) in &l0 {
+            assert_eq!(l1.get(key), Some(record), "local record kept");
+        }
+        assert_ne!(
+            &*p0.operational.authority.bytes,
+            &*p1.operational.authority.bytes
+        );
+        assert_ne!(&*p0.source_binding.bytes, &*p1.source_binding.bytes);
+        assert_ne!(&*p0.envelope.bytes, &*p1.envelope.bytes);
+    });
+}
+
+/// K2c (crucible 48): a second distinct internal f->g occurrence changes
+/// only the f/g local record; h and k stay byte-identical.
+#[test]
+fn c9_k2c_internal_occurrence_changes_only_its_record() {
+    stack512(|| {
+        let p0 = c9_k2_candidate(&[], false);
+        let pc = c9_k2_candidate(&[(C9_F, C9_G)], false);
+        let keys = c9_same_keys(&p0, &pc);
+        assert_eq!(
+            (
+                p0.behavior_witness.occurrences.len(),
+                pc.behavior_witness.occurrences.len()
+            ),
+            (3, 4),
+            "PREMISE_FAILED: one added distinct occurrence"
+        );
+        let (p0, pc) = (c9_prepare(p0, "K2c P0"), c9_prepare(pc, "K2c changed"));
+        let (l0, lc) = (c9_locals(&p0), c9_locals(&pc));
+        assert_ne!(l0[&keys[&DefId::new(C9_F)]], lc[&keys[&DefId::new(C9_F)]]);
+        assert_eq!(l0[&keys[&DefId::new(C9_F)]], l0[&keys[&DefId::new(C9_G)]]);
+        assert_eq!(lc[&keys[&DefId::new(C9_F)]], lc[&keys[&DefId::new(C9_G)]]);
+        for kept in [C9_H, C9_K] {
+            let key = &keys[&DefId::new(kept)];
+            assert_eq!(l0[key], lc[key], "record {kept} kept");
+        }
+        assert_ne!(
+            &*p0.operational.authority.bytes,
+            &*pc.operational.authority.bytes
+        );
+        assert_ne!(&*p0.source_binding.bytes, &*pc.source_binding.bytes);
+    });
+}
+
+/// K2d (crucible 50, first half): a non-cycling f->h changes the f/g record
+/// and the quotient; h and k keep their records despite the incoming edge.
+#[test]
+fn c9_k2d_noncycling_edge_keeps_the_target_records() {
+    stack512(|| {
+        let p0 = c9_k2_candidate(&[], false);
+        let pd = c9_k2_candidate(&[(C9_F, C9_H)], false);
+        let keys = c9_same_keys(&p0, &pd);
+        let (p0, pd) = (c9_prepare(p0, "K2d P0"), c9_prepare(pd, "K2d changed"));
+        let (l0, ld) = (c9_locals(&p0), c9_locals(&pd));
+        assert_ne!(l0[&keys[&DefId::new(C9_F)]], ld[&keys[&DefId::new(C9_F)]]);
+        for kept in [C9_H, C9_K] {
+            let key = &keys[&DefId::new(kept)];
+            assert_eq!(l0[key], ld[key], "record {kept} kept");
+        }
+        assert_eq!(
+            (
+                p0.operational.condensation.len(),
+                pd.operational.condensation.len()
+            ),
+            (1, 2),
+            "quotient gains the f/g -> h pair"
+        );
+        assert_ne!(
+            &*p0.operational.authority.bytes,
+            &*pd.operational.authority.bytes
+        );
+    });
+}
+
+/// K2e (crucible 50, second half): from K2d, k->f closes one cycle over
+/// f, g, h and k. The former records are absent, the merged one is present,
+/// and the isolated z keeps its record.
+#[test]
+fn c9_k2e_closing_edge_merges_and_keeps_the_unrelated_record() {
+    stack512(|| {
+        let pd = c9_k2_candidate(&[(C9_F, C9_H)], true);
+        let pe = c9_k2_candidate(&[(C9_F, C9_H), (C9_K, C9_F)], true);
+        let keys = c9_same_keys(&pd, &pe);
+        let (pd, pe) = (c9_prepare(pd, "K2e before"), c9_prepare(pe, "K2e merged"));
+        let (ld, le) = (c9_locals(&pd), c9_locals(&pe));
+        assert_eq!(
+            (pd.operational.records.len(), pe.operational.records.len()),
+            (4, 2),
+            "four SCCs become one plus z"
+        );
+        let merged = &le[&keys[&DefId::new(C9_F)]];
+        for member in [C9_G, C9_H, C9_K] {
+            assert_eq!(&le[&keys[&DefId::new(member)]], merged, "one merged record");
+        }
+        for former in [C9_F, C9_H, C9_K] {
+            let record = &ld[&keys[&DefId::new(former)]];
+            assert!(
+                !le.values().any(|value| value == record),
+                "former record {former} absent"
+            );
+        }
+        let z = &keys[&DefId::new(C9_Z)];
+        assert_eq!(ld[z], le[z], "unrelated record kept");
+    });
+}
+
+/// C9 K1c (STOP_DISPOSITION STOP-4): forward_call and the same two
+/// declaration blocks reversed, each block's text preserved, acquired in turn
+/// under one scratch path with fresh Linkers through the typed-source
+/// boundary. Both exact source texts are bound before any output.
+pub(super) fn c9_forward_call_order_pair() -> [(String, PrivateCallableMaterializedV5CandidateV1); 2]
+{
+    const MAIN: &str = "fn{main, {x},\n    forward_target{x, 2}}\n";
+    const TARGET: &str = "fn{forward_target, {a, b},\n    add{a, b}}\n";
+    let declared = format!("{MAIN}\n{TARGET}");
+    let pinned = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/lir/forward_call.loom");
+    assert_eq!(
+        std::fs::read(&pinned).unwrap(),
+        declared.as_bytes(),
+        "PREMISE_FAILED: forward_call bytes"
+    );
+    let reversed = format!("{TARGET}\n{MAIN}");
+    let dir = std::env::temp_dir().join(format!("loom_c9_k1c_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("forward_call.loom");
+    let mut pair = Vec::new();
+    for text in [declared, reversed] {
+        std::fs::write(&path, text.as_bytes()).unwrap();
+        let typed = super::super::source_eligibility::typed_source_for_c9(&path);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            text.as_bytes(),
+            "exact source"
+        );
+        pair.push((text, commit(PrivateI2paConstructionSessionV1::entry(typed))));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    match pair.try_into() {
+        Ok(pair) => pair,
+        Err(_) => unreachable!(),
+    }
+}
+
+/// The six-container descriptor of a candidate's own core, for K4-L2.
+fn c9_core_behavior(c: &PrivateCallableMaterializedV5CandidateV1) -> view::CoreBehavior<'_> {
+    let core = &c.callable_source.core;
+    view::CoreBehavior {
+        owners: &core.predecessor.shadow.owners,
+        occurrences: &core.occurrences,
+        direct: &core.direct_edges,
+        candidates: &core.candidate_edges,
+        open: &core.open_dependencies,
+        iterations: &core.iterations,
+    }
+}
+/// The intended two-owner chain after a reaching unchanged baseline: the same
+/// candidate is prepared first and returned through Prepared.
+fn c9_l2_intended() -> PrivateCallableMaterializedV5CandidateV1 {
+    let (module, ordinals) = acyclic_direct_chain_fixture(2);
+    let prepared = prepare_private_i3a_v3(fixture(module, ordinals), Limits::default())
+        .unwrap_or_else(|f| panic!("NOT_REACHED baseline: {:?} {:?}", f.stage, f.error));
+    prepared.candidate
+}
+
+/// K4-L2a (R2-2): only the borrowed descriptor is replaced, by an
+/// independently acquired well-formed foreign core whose compared owner
+/// population differs (2 against 3, fixed before the run). The unchanged
+/// `view::equal` refuses at behavior coverage, at IndependentCheck, and the
+/// intended candidate returns intact.
+#[test]
+fn c9_k4_l2a_foreign_core_is_refused_at_behavior_coverage() {
+    stack512(|| {
+        let intended = c9_l2_intended();
+        let (module, ordinals) = acyclic_direct_chain_fixture(3);
+        let foreign = fixture(module, ordinals);
+        assert_eq!(
+            (
+                c9_core_behavior(&intended).owners.len(),
+                c9_core_behavior(&foreign).owners.len()
+            ),
+            (2, 3),
+            "PREMISE_FAILED: compared owner populations"
+        );
+        assert_ne!(
+            intended.behavior_witness.identity, foreign.behavior_witness.identity,
+            "PREMISE_FAILED: complete B differs"
+        );
+        let custody = Custody::take(&intended);
+        let failure = prepare_core(
+            intended,
+            Limits::default(),
+            |_| Ok(()),
+            Some(c9_core_behavior(&foreign)),
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert_eq!(
+            (failure.stage, failure.error),
+            (
+                Stage::IndependentCheck,
+                Error::Malformed("behavior coverage")
+            )
+        );
+        custody.check(&failure.candidate);
+        assert_eq!(failure.accounting.live, 0);
+    });
+}
+
+/// K4-L2b (R2-2): the intended owner map kept, the five other populations
+/// replaced by empty slices. The nonzero occurrence and direct counts are
+/// fixed before the run; refusal is at behavior coverage, before bind/Tarjan.
+#[test]
+fn c9_k4_l2b_emptied_populations_are_refused_at_behavior_coverage() {
+    stack512(|| {
+        let intended = c9_l2_intended();
+        let core = &intended.callable_source.core;
+        assert_eq!(
+            (core.occurrences.len(), core.direct_edges.len()),
+            (1, 1),
+            "PREMISE_FAILED: nonzero intended populations"
+        );
+        let owners = core.predecessor.shadow.owners.clone();
+        let custody = Custody::take(&intended);
+        let emptied = view::CoreBehavior {
+            owners: &owners,
+            occurrences: &[],
+            direct: &[],
+            candidates: &[],
+            open: &[],
+            iterations: &[],
+        };
+        let failure = prepare_core(intended, Limits::default(), |_| Ok(()), Some(emptied))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            (failure.stage, failure.error),
+            (
+                Stage::IndependentCheck,
+                Error::Malformed("behavior coverage")
+            )
+        );
+        custody.check(&failure.candidate);
+        assert_eq!(failure.accounting.live, 0);
+    });
+}

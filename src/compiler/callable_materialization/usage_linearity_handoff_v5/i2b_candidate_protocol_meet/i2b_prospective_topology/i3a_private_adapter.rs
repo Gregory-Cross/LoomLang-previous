@@ -62,7 +62,23 @@ fn prepare_private_i3a_v3(
 fn prepare(
     candidate: PrivateCallableMaterializedV5CandidateV1,
     limits: Limits,
+    checkpoint: impl FnMut(Stage) -> Result<()>,
+) -> std::result::Result<Prepared, Failure> {
+    #[cfg(not(test))]
+    let result = prepare_core(candidate, limits, checkpoint);
+    #[cfg(test)]
+    let result = prepare_core(candidate, limits, checkpoint, None);
+    result
+}
+
+// Test builds only add `substitute`, the K4-L2 origin discriminator (R2-2): it
+// replaces just the borrowed six-container descriptor at its extraction, after
+// the default descriptor is formed. `None` is the production behavior.
+fn prepare_core<'f>(
+    candidate: PrivateCallableMaterializedV5CandidateV1,
+    limits: Limits,
     mut checkpoint: impl FnMut(Stage) -> Result<()>,
+    #[cfg(test)] substitute: Option<view::CoreBehavior<'f>>,
 ) -> std::result::Result<Prepared, Failure> {
     let scope = match Scope::new(limits) {
         Ok(s) => s,
@@ -126,28 +142,40 @@ fn prepare(
         }
         stage = Stage::IndependentCheck;
         checkpoint(stage)?;
-        let projected = view::View::independent(&independent, &candidate.callable_source.core)?;
-        view::equal(&independent, &projected, &retained)?;
-        let checked_bound = view::bind(&independent, &projected)?;
-        let checked_graph =
-            graph::make_graph(&independent, projected.owners.len(), &checked_bound.pairs)?;
-        let checked_partition = graph::components_i(&independent, &checked_graph)?;
+        // The provenance boundary: the checker's projection borrows only this
+        // candidate's own core, field by field.
+        let core = &candidate.callable_source.core;
+        let behavior = view::CoreBehavior {
+            owners: &core.predecessor.shadow.owners,
+            occurrences: &core.occurrences,
+            direct: &core.direct_edges,
+            candidates: &core.candidate_edges,
+            open: &core.open_dependencies,
+            iterations: &core.iterations,
+        };
+        #[cfg(test)]
+        let behavior = match substitute {
+            Some(foreign) => foreign,
+            None => behavior,
+        };
+        let projected = check::project(&independent, behavior)?;
+        view::equal(&independent, projected.view(), &retained)?;
+        let checked = projected.finish(&independent)?;
         let old = legacy::reconstruct(
             &independent,
-            &projected,
-            &checked_bound,
-            &checked_partition,
+            checked.view(),
+            checked.bound(),
+            checked.partition(),
             &candidate.behavior_witness,
         )?;
-        entry::indexes(&independent, &candidate, &projected, &checked_bound, &old)?;
-        check::verify(
+        entry::indexes(
             &independent,
-            &projected,
-            &checked_bound,
-            &checked_partition,
-            &old.behavior.bytes,
-            &operational,
+            &candidate,
+            checked.view(),
+            checked.bound(),
+            &old,
         )?;
+        check::verify(&independent, &checked, &old.behavior.bytes, &operational)?;
         let expected_source = records::source_v4(
             &independent,
             candidate.source_behavior_binding.identity.canonical_bytes(),

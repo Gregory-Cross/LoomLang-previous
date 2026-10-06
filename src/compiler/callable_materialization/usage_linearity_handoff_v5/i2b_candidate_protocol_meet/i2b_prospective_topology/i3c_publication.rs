@@ -207,11 +207,72 @@ fn encode(
     })
 }
 
+/// The retained I3-A source binding S4 of one EA-4-A session. S4 frames P,
+/// which frames complete X. One borrow, no copy and no charge; the tuple field
+/// is private here, so PUBC cannot wrap an arbitrary identity.
+mod binding {
+    use super::records::Identity;
+    type ASession = super::super::super::Session;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct SourceBinding<'a>(&'a Identity);
+    impl<'a> SourceBinding<'a> {
+        pub(super) fn of(a: &'a ASession) -> Self {
+            Self(
+                &a.predecessor
+                    .predecessor
+                    .predecessor
+                    .preparation
+                    .inputs
+                    .predecessor
+                    .source_binding,
+            )
+        }
+        pub(super) fn bytes(self) -> &'a [u8] {
+            &self.0.bytes
+        }
+    }
+}
+
 struct View<'a> {
     scope: &'a Scope,
     a: &'a super::super::Session,
+    source_binding: binding::SourceBinding<'a>,
     projection: &'a projection::Projection,
     completed: &'a kernel::Completion<Store>,
+}
+impl<'a> View<'a> {
+    /// The only constructor: `source_binding` is derived from the same `a`
+    /// and is never a separately supplied parameter.
+    fn new(
+        scope: &'a Scope,
+        a: &'a super::super::Session,
+        projection: &'a projection::Projection,
+        completed: &'a kernel::Completion<Store>,
+    ) -> Self {
+        Self {
+            scope,
+            a,
+            source_binding: binding::SourceBinding::of(a),
+            projection,
+            completed,
+        }
+    }
+}
+/// K4-U2, test builds only: both Views of one finalization take another
+/// session's S4 through the same private constructor; `None` returns them
+/// unchanged. Nothing else in either View changes.
+#[cfg(test)]
+fn with_source_binding<'v>(
+    mut authoritative: View<'v>,
+    mut fresh: View<'v>,
+    foreign: Option<&'v super::super::Session>,
+) -> (View<'v>, View<'v>) {
+    if let Some(other) = foreign {
+        authoritative.source_binding = binding::SourceBinding::of(other);
+        fresh.source_binding = binding::SourceBinding::of(other);
+    }
+    (authoritative, fresh)
 }
 impl View<'_> {
     fn endpoint(&self) -> &Endpoint {
@@ -219,15 +280,7 @@ impl View<'_> {
     }
     fn source(&self) -> Result<&[u8]> {
         read::<records::Identity>(self.scope)?;
-        Ok(&self
-            .endpoint()
-            .predecessor
-            .predecessor
-            .preparation
-            .inputs
-            .predecessor
-            .source_binding
-            .bytes)
+        Ok(self.source_binding.bytes())
     }
     fn bounds(&self) -> Result<&[u8]> {
         read::<records::Identity>(self.scope)?;
@@ -1057,10 +1110,26 @@ impl super::Session {
         self.finalize_checked(CBudgets::default(), |_| Ok(()), |_| Ok(()))
     }
     fn finalize_checked(
+        self,
+        limits: CBudgets,
+        checkpoint: impl FnMut(u8) -> Result<()>,
+        inspect: impl FnOnce(&mut Core) -> Result<()>,
+    ) -> std::result::Result<Finalized, Failure> {
+        #[cfg(not(test))]
+        let finalized = self.finalize_core(limits, checkpoint, inspect);
+        #[cfg(test)]
+        let finalized = self.finalize_core(limits, checkpoint, inspect, None);
+        finalized
+    }
+    // Test builds only add `foreign_source`, the K4-U2 calibration (R2-5): the
+    // session whose S4 both publication Views take, immediately after they are
+    // built. `None` is the production behavior.
+    fn finalize_core<'f>(
         mut self,
         limits: CBudgets,
         mut checkpoint: impl FnMut(u8) -> Result<()>,
         inspect: impl FnOnce(&mut Core) -> Result<()>,
+        #[cfg(test)] foreign_source: Option<&'f super::super::Session>,
     ) -> std::result::Result<Finalized, Failure> {
         let mut budget = match self.publication_budget.take() {
             Some(b) if b.limits == limits => b,
@@ -1134,18 +1203,11 @@ impl super::Session {
             )?;
             let (core, ready, expected_ready) =
                 run_window(&s, &mut budget, prior, allowance, cr, None, |budget| {
-                    let authoritative = View {
-                        scope: &s,
-                        a,
-                        projection: &self.projection,
-                        completed: &self.completed,
-                    };
-                    let fresh = View {
-                        scope: &independent,
-                        a,
-                        projection: &fresh_projection,
-                        completed: &fresh_completed,
-                    };
+                    let authoritative = View::new(&s, a, &self.projection, &self.completed);
+                    let fresh = View::new(&independent, a, &fresh_projection, &fresh_completed);
+                    #[cfg(test)]
+                    let (authoritative, fresh) =
+                        with_source_binding(authoritative, fresh, foreign_source);
                     let mut core = derive_core(&s, &authoritative, budget, false, &mut checkpoint)?;
                     inspect(&mut core)?;
                     checkpoint(6)?;
