@@ -1,0 +1,2 @@
+fn{foundation_host_result_pair, {value},
+    {add{value, 1}, div{84, mod{value, 7}}}}

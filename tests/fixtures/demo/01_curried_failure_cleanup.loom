@@ -1,0 +1,2 @@
+fn{main, {}, recur{10, sub{sub{0, 9223372036854775807}, 2}}}
+fn{recur, {a, n}, if{eq{n, 0}, a, recur{a, 0}}}
