@@ -7,6 +7,9 @@ use crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_so
 mod catalogue;
 #[path = "i2p_reservation_interval.rs"]
 mod reservation_interval;
+/// S4-META-01: the unwired early semantic-shape metadata helper.
+#[path = "i2p_c4_semantic_shape_metadata.rs"]
+mod semantic_shape_metadata;
 
 /// C4 Slice 3: BB's post-A uniqueness index reuses the reviewed allocation-free
 /// heapsort and its precharge bound; these only forward to them.
