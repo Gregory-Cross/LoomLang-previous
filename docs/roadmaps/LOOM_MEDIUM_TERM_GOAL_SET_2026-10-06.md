@@ -3,6 +3,7 @@
 Status: owner-approved planning record. It adopts the three goals below and the measurement-first
 start of G2. Nothing else is adopted: no limit, design, phase, acceptance or cutover change, and the
 critical path keeps its order. Recorded by Claude B (repository writer) from card 0028.
+2026-10-06: See the [development plan across three horizons](LOOM_DEVELOPMENT_PLAN_HORIZONS_2026-10-06.md) for current status and proposed next work.
 
 ## Owner record and bound inputs
 
