@@ -864,11 +864,11 @@ fn c4_slice2_scalar_only_scan_exact_work_and_one_short_are_operation_bound() {
         assert_eq!(bounds.scalars, [1, 0, 0, 0, 0, 0]);
         assert_eq!(bounds.local, 0);
         // Independent schedule: headers64; 4 node + 2 owner arrays and owner
-        // rows56; reserved offset/arm cleanup3; owner12; Pending16+1; frame192;
+        // rows56; reserved offset/arm cleanup3; owner12; Pending16+1; frame193;
         // construction-kind query40; scalar equality8; marginals24; weights128;
         // one owner union48. No observed-event total is used as the allowance.
-        let expected = 64 + 56 + 3 + 12 + 16 + 1 + 192 + 40 + 8 + 24 + 128 + 48;
-        assert_eq!(expected, 592);
+        let expected = 64 + 56 + 3 + 12 + 16 + 1 + 193 + 40 + 8 + 24 + 128 + 48;
+        assert_eq!(expected, 593);
         for reverse in [false, true] {
             let (exact, spent) = operation_limit(expected);
             let got = scan(acquired, reverse, bounds, 1, &exact, ALLOWANCE, 0).unwrap();
@@ -883,13 +883,13 @@ fn c4_slice2_scalar_only_scan_exact_work_and_one_short_are_operation_bound() {
             assert_eq!(spent.borrow().0, expected - 48);
             assert_eq!(spent.borrow().1.last(), Some(&48));
             let prefix = 64 + 56 + 3 + 12 + 16 + 1;
-            let (short, spent) = operation_limit(prefix + 192 - 1);
+            let (short, spent) = operation_limit(prefix + 193 - 1);
             assert!(matches!(
                 scan(acquired, reverse, bounds, 1, &short, ALLOWANCE, 0),
                 Err(Error::Observed(_))
             ));
             assert_eq!(spent.borrow().0, prefix);
-            assert_eq!(spent.borrow().1.last(), Some(&192));
+            assert_eq!(spent.borrow().1.last(), Some(&193));
         }
     });
 }

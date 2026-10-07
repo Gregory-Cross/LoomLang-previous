@@ -10,6 +10,10 @@ use crate::pcg::ids::CallableEntrySignatureId;
 #[path = "i2p_c4_slice2_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "i2p_c4_evidence_tests.rs"]
+mod evidence_tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Construction {
     owner: DefId,
@@ -198,6 +202,8 @@ pub(super) fn scan(
     allowance: Allowance,
     retained: usize,
 ) -> Result<Parts, Error> {
+    #[cfg(test)]
+    let _evidence_scope = evidence_tests::scan_scope();
     operation(observer, 64)?; // bound arithmetic and all request/header lifetimes
     let storage = bounds.storage()?;
     scratch(add(retained, storage)?, allowance)?;
@@ -276,14 +282,31 @@ pub(super) fn scan(
             depth: 0,
         });
         while let Some(frame) = frontier.frames.last().copied() {
+            #[cfg(test)]
+            evidence_tests::begin_occurrence(
+                owner,
+                frame.node,
+                frontier.frames.len(),
+                scalars,
+                &stamps,
+                &ordinals,
+                &sites,
+                &current_helpers,
+                &definitions,
+                constructions.len(),
+                uses.len(),
+            );
             transport::visit(observer, 1)?;
             // Per path: scalar checks/updates, generation/ordinal/site accesses,
-            // row counters, direct/use discrimination, bounded 32-node fanout query.
-            operation(observer, 192)?;
+            // row counters, direct/use discrimination, bounded 32-node fanout query,
+            // and one dispatch of the independent static-Evidence source guard.
+            operation(observer, 193)?;
             frontier.frames.pop();
             scalars[0] = add(scalars[0], 1)?;
             scalars[1] = add(scalars[1], frame.depth)?;
             scalars[2] = scalars[2].max(frame.depth);
+            #[cfg(test)]
+            evidence_tests::popped(frontier.frames.len(), scalars);
             if scalars[0] > bounds.scalars[0]
                 || scalars[1] > bounds.scalars[1]
                 || scalars[2] > bounds.scalars[2]
@@ -295,6 +318,16 @@ pub(super) fn scan(
                 .nodes
                 .get(frame.node)
                 .ok_or(Error::MissingObject)?;
+            let evidence_survived = matches!(value, MonoCatNode::CatEvidenceOperation { .. });
+            #[cfg(test)]
+            evidence_tests::read_and_checked();
+            if evidence_survived {
+                return Err(Error::Observed(
+                    super::super::super::super::c4_static_evidence_survived(
+                        observer, owner, frame.node,
+                    ),
+                ));
+            }
             let node = frame.node.index();
             let stamp = stamps.get_mut(node).ok_or(Error::MissingObject)?;
             if *stamp != owner.index() {
@@ -306,6 +339,14 @@ pub(super) fn scan(
             ordinals[node] = add(ordinal, 1)?;
             let owner_row = row_mut(&mut definitions, owner)?;
             add_u64(&mut owner_row.structural_occurrences, 1)?;
+            #[cfg(test)]
+            evidence_tests::protected(
+                stamps[node],
+                ordinals[node],
+                sites[node],
+                current_helpers[node],
+                owner_row.structural_occurrences,
+            );
             match value {
                 MonoCatNode::CatFanout { left, right } => {
                     add_u64(&mut owner_row.fanouts, 1)?;
@@ -642,6 +683,8 @@ pub(super) fn scan(
     reservation_interval::sort_index_by_key(&mut constructions, |s| (s.owner, s.node));
     #[cfg(test)]
     observer.operation_boundary("c4 source sort", true);
+    #[cfg(test)]
+    evidence_tests::parts_returned();
     Ok(Parts {
         definitions,
         recursive,

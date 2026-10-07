@@ -412,8 +412,8 @@ struct SealedBlockedCallableTopologyV5AuthorityV2 {
     relationship: SourceReconstructionRelationshipV1,
 }
 
-#[derive(Debug)]
-enum C12ErrorV1 {
+#[derive(Debug, PartialEq, Eq)]
+pub(in super::super) enum C12ErrorV1 {
     ProtectedFeedUnavailable {
         receiver: C12ReceiverV1,
     },
@@ -483,7 +483,7 @@ enum C12ErrorV1 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum C12ReceiverV1 {
+pub(in super::super) enum C12ReceiverV1 {
     Producer4a,
     Consume,
     EligibleFinalizer,
@@ -494,7 +494,7 @@ enum C12ReceiverV1 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum C12WidthOperandV1 {
+pub(in super::super) enum C12WidthOperandV1 {
     ContextCount,
     AssociationCount,
     FamilyCount,

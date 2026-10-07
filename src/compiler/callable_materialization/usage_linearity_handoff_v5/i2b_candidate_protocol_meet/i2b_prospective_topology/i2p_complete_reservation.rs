@@ -10,7 +10,7 @@ mod reservation_interval;
 /// S4-META-01: the unwired early semantic-shape metadata helper.
 #[path = "i2p_c4_semantic_shape_metadata.rs"]
 mod semantic_shape_metadata;
-pub(in super::super) use semantic_shape_metadata::{MetaErrorV1, MetaFieldV1};
+pub(in super::super::super) use semantic_shape_metadata::{MetaErrorV1, MetaFieldV1};
 
 #[cfg(test)]
 pub(in super::super) fn c4_relationship_actual_entry_layouts()

@@ -386,5 +386,6 @@ pub(super) fn outer_error_code(error: &I2paErrorV1) -> u64 {
         I2paErrorV1::ProspectiveTopology(_) => 31,
         I2paErrorV1::B12CensusMismatch { .. } => 32,
         I2paErrorV1::B12WeightViolation { .. } => 33,
+        I2paErrorV1::SourceRelationship(_) => 34,
     }
 }

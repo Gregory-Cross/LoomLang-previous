@@ -60,7 +60,7 @@ pub(super) type ObjectTable = PrimaryMap<SemanticObjectId, SemanticObject>;
 
 /// Private typed failures. None has a public signature or canonical encoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in super::super::super) enum MetaErrorV1 {
+pub(in super::super::super::super) enum MetaErrorV1 {
     /// A refused or failed metered charge, as the observer reports it.
     Observed(I1Error),
     /// The storage allowance refused a request before allocation.
@@ -82,7 +82,7 @@ pub(in super::super::super) enum MetaErrorV1 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super::super) enum MetaFieldV1 {
+pub(in super::super::super::super) enum MetaFieldV1 {
     Source,
     Mode,
     Nobj,

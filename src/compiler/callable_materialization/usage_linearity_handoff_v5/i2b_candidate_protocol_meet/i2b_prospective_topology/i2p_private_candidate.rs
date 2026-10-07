@@ -36,6 +36,7 @@ mod i3a_private_adapter;
 mod relationship_layout_tests;
 #[path = "i2p_c4_relationship_types.rs"]
 mod relationship_types;
+use relationship_types::C12ErrorV1;
 
 #[cfg(test)]
 #[path = "i2p_capacity_diagnostic.rs"]
@@ -90,6 +91,33 @@ stable_identity_type!(
     StablePrivateI2paReadinessIdentityV1,
     b"LOOM\0PRIVATE_I2PA_READINESS\0V1"
 );
+
+// Preserve the current observer's first resource failure without recording a
+// semantic source refusal in its sticky cell.
+fn c4_static_evidence_survived(
+    observer: &AuthorityObservationV1,
+    owner: crate::pcg::ids::DefId,
+    node: crate::pcg::ids::MonoCatId,
+) -> I2paErrorV1 {
+    observed_i2pa_error(
+        observer,
+        I2paErrorV1::SourceRelationship(C12ErrorV1::StaticEvidenceSurvived { owner, node }),
+    )
+}
+
+// Shared by the actual frozen_try route and its typed adapter control.
+// The caller reads failure once and keeps its existing neutral attribution.
+fn frozen_source_failure(
+    observation_failure: Option<AuthorityObservationFailureV1>,
+    error: I2paErrorV1,
+) -> (I2paFailureStageV1, I2paErrorV1) {
+    (
+        I2paFailureStageV1::FrozenSourceDerivation,
+        observation_failure
+            .map(i2pa_error_from_observation)
+            .unwrap_or(error),
+    )
+}
 
 fn authorize_b12_stage(reservation: usize) -> Result<(), I2paErrorV1> {
     if reservation > I2PA_PREDECESSOR_ADMISSION_RESERVATION_LIMIT {
@@ -197,6 +225,7 @@ pub(super) enum I2paErrorV1 {
     PreparedCommitMismatch,
     CallableMaterialization(CallableMaterializationError),
     SourceAuthority(I1Error),
+    SourceRelationship(C12ErrorV1),
     ProspectiveTopology(I2bDTopologyError),
 }
 
@@ -6967,13 +6996,9 @@ impl PrivateI2paConstructionSessionV1 {
                                             authority_observer.neutral_cause().and_then(|c| h.returned_observer_failure(c, 0x5001))
                                         });
                                     }
-                                    let error = observation_failure
-                                        .map(i2pa_error_from_observation)
-                                        .unwrap_or(error);
-                                    break 'frozen Err(reject(
-                                        I2paFailureStageV1::FrozenSourceDerivation,
-                                        error,
-                                    ));
+                                    let (stage, error) =
+                                        frozen_source_failure(observation_failure, error);
+                                    break 'frozen Err(reject(stage, error));
                                 }
                             }
                         };
