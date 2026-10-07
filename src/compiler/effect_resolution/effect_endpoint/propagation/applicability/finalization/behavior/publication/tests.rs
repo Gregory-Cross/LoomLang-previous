@@ -341,12 +341,19 @@ fn ea4_c_016_published_type_has_no_proof_minting_escape_hatches() {
 
 #[test]
 fn ea4_c_017_stage_local_work_cannot_exceed_the_whole_ea4_ceiling_in_sum() {
-    let a = 80 * 1024 * 1024;
-    let b = 80 * 1024 * 1024;
+    use crate::compiler::effect_resolution::finalization_rules::{Ea4aBudgets, Ea4aResource};
+
+    let a_limit = Ea4aBudgets::default().limit(Ea4aResource::AggregateWork);
+    let b_limit =
+        super::super::Ea4bBudgets::default().limit(super::super::Ea4bResource::AggregateWork);
+    let c_limit = EffectAuditFinalizationBudgets::default()
+        .limit(EffectAuditFinalizationResource::AggregateWork);
+    let a = a_limit - 1;
+    let b = b_limit - 1;
     let c = WHOLE_EA4_AGGREGATE_LIMIT - a - b + 1;
-    assert!(a < 256 * 1024 * 1024);
-    assert!(b < 256 * 1024 * 1024);
-    assert!(c < 256 * 1024 * 1024);
+    assert!(a < a_limit);
+    assert!(b < b_limit);
+    assert!(c < c_limit);
     assert_eq!(
         reconstruct_ea4_total_usage_from_stage_work(a, b, c, WHOLE_EA4_AGGREGATE_LIMIT,),
         Err(EffectAuditFinalizationError::BudgetExceeded {

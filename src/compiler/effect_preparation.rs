@@ -148,7 +148,7 @@ impl Default for Ea3pControlPreparationBudgets {
             max_iteration_relation_work: 262_144,
             max_candidate_arm_relation_work: 262_144,
             max_scc_witness_bytes: 64 * 1024 * 1024,
-            max_aggregate_preparation_work: 1_048_576,
+            max_aggregate_preparation_work: 2_293_760,
         }
     }
 }

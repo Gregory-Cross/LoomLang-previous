@@ -49,7 +49,7 @@ impl Resource {
     }
 }
 
-pub(crate) const WHOLE_EA4_AGGREGATE_LIMIT: usize = 268_435_456;
+pub(crate) const WHOLE_EA4_AGGREGATE_LIMIT: usize = 971_767_808;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Budgets {
@@ -66,10 +66,10 @@ impl Default for Budgets {
                 128 * 1024 * 1024,
                 128 * 1024 * 1024,
                 262_144,
-                128 * 1024 * 1024,
+                173_801_472,
                 8_388_608,
-                8_388_608,
-                268_435_456,
+                299_433_984,
+                598_933_504,
                 WHOLE_EA4_AGGREGATE_LIMIT,
             ],
         }
