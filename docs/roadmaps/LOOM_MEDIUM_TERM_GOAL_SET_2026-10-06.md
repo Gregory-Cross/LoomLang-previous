@@ -62,6 +62,8 @@ the owner separately selects another. It maps E1/E2/E3/E8 and only the refinemen
 does not promise a written program before the supported path exists, nor an immediate executed
 result.
 
+2026-10-07: The [LoomLab demo deferral](LOOM_LOOMLAB_DEMO_DEFERRAL_2026-10-07.md) supersedes G3's day-one public-demo timing; retained paper work and the no-early-loop boundary remain, with the tile game internal only after the checked path.
+
 ## Retained and optional
 
 - **The existing no-early-LoomLab-loop boundary is retained:** defer LoomLab code and prioritize
