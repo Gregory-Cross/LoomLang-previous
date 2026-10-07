@@ -41,6 +41,10 @@
     ],
     "capability_references": [
       [
+        "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/fpre_route_tests.rs",
+        "crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new())"
+      ],
+      [
         "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_capacity_diagnostic.rs",
         "crate::compiler::callable_materialization::PrivateI2paSourceReturnCertificate::new(),"
       ],
