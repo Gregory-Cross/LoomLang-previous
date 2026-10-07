@@ -185,7 +185,7 @@ impl View<'_> {
         atom.raw(&ep::IDENTITY_VERSION.to_le_bytes(), m)?;
         atom.tag(3, m)?;
         atom.bytes(body.as_slice(), m)?;
-        if !bytes_eq(actual.stable.canonical_bytes(), atom.as_slice(), m)? {
+        if !coordinate_bytes_eq(&actual.stable, atom.as_slice(), m)? {
             return Err(c::Error::DifferentUniverse(
                 "endpoint construction association",
             ));

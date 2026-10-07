@@ -49,10 +49,17 @@ impl EffectAuditedMonoCatProgram {
                 .records
                 .get(i)
                 .ok_or(c::Error::Missing("V4 endpoint projection outcome"))?;
-            if !m.bytes_equal(
-                coordinate.stable.canonical_bytes(),
-                record.coordinate.canonical_bytes(),
-            )? {
+            // `Meter::bytes_equal` of both canonical byte strings, compared in
+            // place: the same ComparedBytes charge, without temporary copies.
+            m.charge(
+                c::Resource::ComparedBytes,
+                coordinate
+                    .stable
+                    .canonical_len()
+                    .checked_add(record.coordinate.canonical_len())
+                    .ok_or(c::Error::Overflow)?,
+            )?;
+            if coordinate.stable != record.coordinate {
                 return Err(c::Error::DifferentUniverse(
                     "V4 endpoint projection coordinate",
                 ));

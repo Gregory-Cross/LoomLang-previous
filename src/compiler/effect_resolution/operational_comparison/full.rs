@@ -175,6 +175,21 @@ impl Encoder {
         self.count(bytes.len(), m)?;
         self.raw(bytes, m)
     }
+    /// `bytes` of the concatenation of `parts`: the same charges, in the same
+    /// order, without first copying the parts into one temporary buffer.
+    pub fn bytes_parts(&mut self, parts: &[&[u8]], m: &mut Meter) -> Result<()> {
+        let len = parts.iter().try_fold(0usize, |total, part| {
+            total.checked_add(part.len()).ok_or(Error::Overflow)
+        })?;
+        self.count(len, m)?;
+        m.charge(Resource::SourceBytes, len)?;
+        reserve(&mut self.data, len, m)?;
+        m.charge(Resource::Records, len)?;
+        for part in parts {
+            self.data.extend_from_slice(part);
+        }
+        Ok(())
+    }
     pub fn path(&mut self, path: &[u16], m: &mut Meter) -> Result<()> {
         self.count(path.len(), m)?;
         for &part in path {

@@ -48,10 +48,10 @@ impl EffectAuditedMonoCatProgram {
         ));
         let mut meter = c::Meter::new(c::Limits::default());
         let mut key = f::Encoder::new();
-        key.bytes(
-            propagation.topology.coordinates[choice.index()]
+        key.bytes_parts(
+            &propagation.topology.coordinates[choice.index()]
                 .stable
-                .canonical_bytes(),
+                .canonical_parts(),
             &mut meter,
         )
         .unwrap();

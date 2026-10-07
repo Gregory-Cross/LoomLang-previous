@@ -41,6 +41,37 @@ fn bytes_eq(left: &[u8], right: &[u8], m: &mut c::Meter) -> c::Result<bool> {
     m.bytes_equal(left, right)
 }
 
+/// `bytes_eq` of two coordinates' canonical bytes: the same charges in the same
+/// order, compared in place without a temporary copy.
+fn coordinate_eq(
+    left: &ep::StableEndpointCoordinate,
+    right: &ep::StableEndpointCoordinate,
+    m: &mut c::Meter,
+) -> c::Result<bool> {
+    let compared = left
+        .canonical_len()
+        .checked_add(right.canonical_len())
+        .ok_or(c::Error::Overflow)?;
+    m.charge(c::Resource::SourceBytes, compared)?;
+    m.charge(c::Resource::ComparedBytes, compared)?;
+    Ok(left == right)
+}
+
+/// `bytes_eq` of a coordinate's canonical bytes with `right`, without a copy.
+fn coordinate_bytes_eq(
+    left: &ep::StableEndpointCoordinate,
+    right: &[u8],
+    m: &mut c::Meter,
+) -> c::Result<bool> {
+    let compared = left
+        .canonical_len()
+        .checked_add(right.len())
+        .ok_or(c::Error::Overflow)?;
+    m.charge(c::Resource::SourceBytes, compared)?;
+    m.charge(c::Resource::ComparedBytes, compared)?;
+    Ok(left.canonical_bytes_eq(right))
+}
+
 #[derive(Clone, Copy)]
 struct Work<'a> {
     source: &'a OperationalOccurrenceExpr,
@@ -85,11 +116,7 @@ impl<'a> View<'a> {
             .get(point.index())
             .ok_or(c::Error::Missing("endpoint outcome row"))?;
         let coordinate = self.coordinate(point, m)?;
-        if !bytes_eq(
-            row.coordinate.canonical_bytes(),
-            coordinate.stable.canonical_bytes(),
-            m,
-        )? {
+        if !coordinate_eq(&row.coordinate, &coordinate.stable, m)? {
             return Err(c::Error::DifferentUniverse("endpoint outcome coordinate"));
         }
         Ok(&row.ordered_outcomes)
@@ -108,11 +135,7 @@ impl<'a> View<'a> {
             .get(point.index())
             .ok_or(c::Error::Missing("endpoint fact row"))?;
         let coordinate = self.coordinate(point, m)?;
-        if !bytes_eq(
-            row.coordinate.canonical_bytes(),
-            coordinate.stable.canonical_bytes(),
-            m,
-        )? {
+        if !coordinate_eq(&row.coordinate, &coordinate.stable, m)? {
             return Err(c::Error::DifferentUniverse("endpoint fact coordinate"));
         }
         let execute = match &row.reachability {
@@ -150,7 +173,7 @@ impl<'a> View<'a> {
     ) -> c::Result<()> {
         let mut key = f::Encoder::new();
         // Diagnostic identity only: versioned source bytes never enter a matched record.
-        key.bytes(self.coordinate(point, m)?.stable.canonical_bytes(), m)?;
+        key.bytes_parts(&self.coordinate(point, m)?.stable.canonical_parts(), m)?;
         out.gap(f::Channel::Endpoints, reason, key, m)?;
         self.mark(point, 3, m)
     }
@@ -1050,6 +1073,89 @@ mod metering_tests {
         c::Limits {
             channels: [bytes, 0, 0, bytes],
             aggregate: bytes.checked_mul(2).unwrap(),
+        }
+    }
+
+    // G2 (card claude-c/0016): the in-place coordinate comparisons and the
+    // part-wise encoder write must match the pre-change materialized route on
+    // result and on every meter channel, at the exact budget and one short of
+    // it on each charged channel and on the aggregate. They allocate nothing.
+    #[test]
+    fn g2_opt1_in_place_coordinate_work_charges_as_materialized_bytes() {
+        let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(b"binding identity".to_vec());
+        let coordinate = |suffix: &[u8]| {
+            ep::StableEndpointCoordinate::from_shared_payload(ep::SharedCoordinatePayload {
+                prefix: b"prefix".to_vec(),
+                shared: std::sync::Arc::clone(&shared),
+                suffix: suffix.to_vec(),
+            })
+            .unwrap()
+        };
+        let left = coordinate(b"a");
+        for right in [coordinate(b"a"), coordinate(b"bb")] {
+            let (left_bytes, right_bytes) = (left.to_canonical_bytes(), right.to_canonical_bytes());
+            let both = u64::try_from(left_bytes.len() + right_bytes.len()).unwrap();
+            let mut budgets = vec![limits(left_bytes.len() + right_bytes.len())];
+            for short in 0..3 {
+                let mut budget = limits(left_bytes.len() + right_bytes.len());
+                match short {
+                    0 => budget.channels[0] = both - 1,
+                    1 => budget.channels[3] = both - 1,
+                    _ => budget.aggregate = 2 * both - 1,
+                }
+                budgets.push(budget);
+            }
+            for budget in budgets {
+                let (mut in_place, mut materialized) = (
+                    c::Meter::new(c::Limits { ..budget }),
+                    c::Meter::new(c::Limits { ..budget }),
+                );
+                assert_eq!(
+                    coordinate_eq(&left, &right, &mut in_place),
+                    bytes_eq(&left_bytes, &right_bytes, &mut materialized)
+                );
+                assert_eq!(in_place.used, materialized.used);
+                assert_eq!(in_place.aggregate, materialized.aggregate);
+                let (mut in_place, mut materialized) = (
+                    c::Meter::new(c::Limits { ..budget }),
+                    c::Meter::new(c::Limits { ..budget }),
+                );
+                assert_eq!(
+                    coordinate_bytes_eq(&left, &right_bytes, &mut in_place),
+                    bytes_eq(&left_bytes, &right_bytes, &mut materialized)
+                );
+                assert_eq!(in_place.used, materialized.used);
+                assert_eq!(in_place.aggregate, materialized.aggregate);
+            }
+            let mut reference = c::Meter::new(c::Limits::default());
+            let mut expected = f::Encoder::new();
+            expected.bytes(&right_bytes, &mut reference).unwrap();
+            let mut budgets = vec![(reference.used, reference.aggregate)];
+            for channel in 0..4 {
+                if reference.used[channel] > 0 {
+                    let mut channels = reference.used;
+                    channels[channel] -= 1;
+                    budgets.push((channels, reference.aggregate));
+                }
+            }
+            budgets.push((reference.used, reference.aggregate - 1));
+            for (channels, aggregate) in budgets {
+                let budget = || c::Limits {
+                    channels,
+                    aggregate,
+                };
+                let (mut in_place, mut materialized) =
+                    (c::Meter::new(budget()), c::Meter::new(budget()));
+                let (mut parts, mut whole) = (f::Encoder::new(), f::Encoder::new());
+                assert_eq!(
+                    parts.bytes_parts(&right.canonical_parts(), &mut in_place),
+                    whole.bytes(&right_bytes, &mut materialized)
+                );
+                assert_eq!(parts.as_slice(), whole.as_slice());
+                assert_eq!(in_place.used, materialized.used);
+                assert_eq!(in_place.aggregate, materialized.aggregate);
+            }
+            assert_eq!(expected.as_slice().len(), 8 + right_bytes.len());
         }
     }
 

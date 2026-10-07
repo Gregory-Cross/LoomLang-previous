@@ -203,7 +203,112 @@ struct PropagationTopology {
     invocations: Box<[InvocationRelation]>,
     controls: Box<[ControlRelation]>,
     definitions: Box<[DefinitionRelation]>,
-    canonical_bytes: Box<[u8]>,
+    canonical_bytes: CanonicalByteParts,
+}
+
+/// Canonical bytes held as consecutive parts. A coordinate's shared binding
+/// buffer is referenced, not copied, so a topology's canonical bytes stay
+/// linear in program size. Equality is over the concatenated bytes.
+#[derive(Clone)]
+struct CanonicalByteParts {
+    parts: Vec<CanonicalBytePart>,
+}
+
+#[derive(Clone)]
+enum CanonicalBytePart {
+    Owned(Box<[u8]>),
+    Shared(Arc<[u8]>),
+}
+
+impl CanonicalBytePart {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
+impl CanonicalByteParts {
+    fn slices(&self) -> Vec<&[u8]> {
+        self.parts.iter().map(CanonicalBytePart::bytes).collect()
+    }
+
+    fn len(&self) -> usize {
+        self.parts.iter().map(|part| part.bytes().len()).sum()
+    }
+
+    /// The canonical bytes as one buffer; transient use only.
+    fn to_vec(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.len());
+        for part in self.parts.iter() {
+            bytes.extend_from_slice(part.bytes());
+        }
+        bytes
+    }
+}
+
+impl PartialEq for CanonicalByteParts {
+    fn eq(&self, other: &Self) -> bool {
+        let aligned = self.parts.len() == other.parts.len()
+            && self
+                .parts
+                .iter()
+                .zip(other.parts.iter())
+                .all(|pair| match pair {
+                    (CanonicalBytePart::Shared(left), CanonicalBytePart::Shared(right)) => {
+                        Arc::ptr_eq(left, right) || left == right
+                    }
+                    (left, right) => left.bytes() == right.bytes(),
+                });
+        aligned
+            || (self.len() == other.len()
+                && compare_byte_parts(&self.slices(), &other.slices()) == std::cmp::Ordering::Equal)
+    }
+}
+
+impl Eq for CanonicalByteParts {}
+
+impl std::fmt::Debug for CanonicalByteParts {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.to_vec().as_slice(), formatter)
+    }
+}
+
+#[derive(Default)]
+struct CanonicalBytePartsBuilder {
+    parts: Vec<CanonicalBytePart>,
+    owned: Vec<u8>,
+}
+
+impl CanonicalBytePartsBuilder {
+    /// `put_bytes` of the coordinate's canonical bytes, sharing its binding buffer.
+    fn put_coordinate(
+        &mut self,
+        coordinate: &StableEndpointCoordinate,
+    ) -> Result<(), EndpointPropagationError> {
+        put_len(&mut self.owned, coordinate.canonical_len())?;
+        self.owned.extend_from_slice(&coordinate.head);
+        if !coordinate.shared.is_empty() {
+            let owned = std::mem::take(&mut self.owned);
+            if !owned.is_empty() {
+                self.parts
+                    .push(CanonicalBytePart::Owned(owned.into_boxed_slice()));
+            }
+            self.parts
+                .push(CanonicalBytePart::Shared(Arc::clone(&coordinate.shared)));
+        }
+        self.owned.extend_from_slice(&coordinate.tail);
+        Ok(())
+    }
+
+    fn finish(self) -> CanonicalByteParts {
+        let Self { mut parts, owned } = self;
+        if !owned.is_empty() {
+            parts.push(CanonicalBytePart::Owned(owned.into_boxed_slice()));
+        }
+        CanonicalByteParts { parts }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -219,10 +324,13 @@ fn propagated_coordinate(
     kind: PropagatedCoordinateKind,
     payload: &[u8],
 ) -> Result<StableEndpointCoordinate, EndpointPropagationError> {
+    // The payload is `B_COORDINATE_DOMAIN ‖ version ‖ framed binding identity ‖
+    // kind ‖ framed payload`, with the binding identity shared, not copied.
+    let mut prefix = Vec::new();
+    put_bytes(&mut prefix, B_COORDINATE_DOMAIN)?;
+    prefix.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_len(&mut prefix, binding.identity.canonical_bytes().len())?;
     let mut bytes = Vec::new();
-    put_bytes(&mut bytes, B_COORDINATE_DOMAIN)?;
-    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-    put_bytes(&mut bytes, binding.identity.canonical_bytes())?;
     bytes.push(match kind {
         PropagatedCoordinateKind::DefinitionEntry => 0x01,
         PropagatedCoordinateKind::ExpressionOccurrence => 0x02,
@@ -238,7 +346,13 @@ fn propagated_coordinate(
         PropagatedCoordinateKind::EndpointOutcomeProjection => 0x0c,
     });
     put_bytes(&mut bytes, payload)?;
-    Ok(StableEndpointCoordinate::from_payload(&bytes)?)
+    Ok(StableEndpointCoordinate::from_shared_payload(
+        SharedCoordinatePayload {
+            prefix,
+            shared: binding.identity.shared_canonical_bytes(),
+            suffix: bytes,
+        },
+    )?)
 }
 
 fn definition_root_path(identity: &[u8]) -> Result<Box<[u8]>, EndpointPropagationError> {
@@ -694,14 +808,10 @@ fn build_topology(
         }
     }
     meter.charge(PropagationResource::EndpointCoordinates, pending.len())?;
-    pending.sort_by(|left, right| {
-        left.stable
-            .canonical_bytes()
-            .cmp(right.stable.canonical_bytes())
-    });
+    pending.sort_by(|left, right| left.stable.cmp(&right.stable));
     if pending
         .windows(2)
-        .any(|pair| pair[0].stable.canonical_bytes() == pair[1].stable.canonical_bytes())
+        .any(|pair| pair[0].stable == pair[1].stable)
     {
         return Err(EndpointPropagationError::DuplicateCoordinate);
     }
@@ -1064,101 +1174,103 @@ fn encode_topology_authority(
     invocations: &[InvocationRelation],
     controls: &[ControlRelation],
     definitions: &[DefinitionRelation],
-) -> Result<Box<[u8]>, EndpointPropagationError> {
+) -> Result<CanonicalByteParts, EndpointPropagationError> {
     let stable = |id: PropagatedCoordinateId| {
         coordinates
             .get(id.index())
-            .map(|coordinate| coordinate.stable.canonical_bytes())
+            .map(|coordinate| &coordinate.stable)
             .ok_or(EndpointPropagationError::SourceTopologyMismatch)
     };
-    let mut bytes = Vec::new();
-    put_bytes(&mut bytes, b"loom.effect-audit.ea3e-b.topology")?;
-    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-    put_len(&mut bytes, coordinates.len())?;
+    let mut bytes = CanonicalBytePartsBuilder::default();
+    put_bytes(&mut bytes.owned, b"loom.effect-audit.ea3e-b.topology")?;
+    bytes
+        .owned
+        .extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_len(&mut bytes.owned, coordinates.len())?;
     for coordinate in coordinates {
-        put_bytes(&mut bytes, coordinate.stable.canonical_bytes())?;
+        bytes.put_coordinate(&coordinate.stable)?;
     }
-    put_len(&mut bytes, predecessors.len())?;
+    put_len(&mut bytes.owned, predecessors.len())?;
     for edge in predecessors {
-        bytes.push(0x11);
-        put_bytes(&mut bytes, stable(edge.predecessor)?)?;
-        put_bytes(&mut bytes, stable(edge.successor)?)?;
-        bytes.push(u8::from(edge.requires_continuation));
+        bytes.owned.push(0x11);
+        bytes.put_coordinate(stable(edge.predecessor)?)?;
+        bytes.put_coordinate(stable(edge.successor)?)?;
+        bytes.owned.push(u8::from(edge.requires_continuation));
     }
-    put_len(&mut bytes, sequences.len())?;
+    put_len(&mut bytes.owned, sequences.len())?;
     for sequence in sequences {
-        bytes.push(0x12);
-        put_bytes(&mut bytes, stable(sequence.sequence)?)?;
-        put_len(&mut bytes, sequence.ordered_slots.len())?;
+        bytes.owned.push(0x12);
+        bytes.put_coordinate(stable(sequence.sequence)?)?;
+        put_len(&mut bytes.owned, sequence.ordered_slots.len())?;
         for slot in sequence.ordered_slots.iter().copied() {
-            put_bytes(&mut bytes, stable(slot)?)?;
+            bytes.put_coordinate(stable(slot)?)?;
         }
-        put_len(&mut bytes, sequence.ordered_children.len())?;
+        put_len(&mut bytes.owned, sequence.ordered_children.len())?;
         for child in sequence.ordered_children.iter().copied() {
-            put_bytes(&mut bytes, stable(child)?)?;
+            bytes.put_coordinate(stable(child)?)?;
         }
     }
-    put_len(&mut bytes, choices.len())?;
+    put_len(&mut bytes.owned, choices.len())?;
     for choice in choices {
-        bytes.push(0x13);
-        put_bytes(&mut bytes, stable(choice.expression)?)?;
-        put_bytes(&mut bytes, stable(choice.region)?)?;
-        put_len(&mut bytes, choice.ordered_arms.len())?;
+        bytes.owned.push(0x13);
+        bytes.put_coordinate(stable(choice.expression)?)?;
+        bytes.put_coordinate(stable(choice.region)?)?;
+        put_len(&mut bytes.owned, choice.ordered_arms.len())?;
         for arm in choice.ordered_arms.iter().copied() {
-            put_bytes(&mut bytes, stable(arm)?)?;
+            bytes.put_coordinate(stable(arm)?)?;
         }
-        put_len(&mut bytes, choice.ordered_bodies.len())?;
+        put_len(&mut bytes.owned, choice.ordered_bodies.len())?;
         for body in choice.ordered_bodies.iter().copied() {
-            put_bytes(&mut bytes, stable(body)?)?;
+            bytes.put_coordinate(stable(body)?)?;
         }
     }
-    put_len(&mut bytes, invocations.len())?;
+    put_len(&mut bytes.owned, invocations.len())?;
     for invocation in invocations {
-        bytes.push(0x14);
-        put_bytes(&mut bytes, stable(invocation.expression)?)?;
-        put_bytes(&mut bytes, stable(invocation.invocation)?)?;
+        bytes.owned.push(0x14);
+        bytes.put_coordinate(stable(invocation.expression)?)?;
+        bytes.put_coordinate(stable(invocation.invocation)?)?;
         match invocation.target {
             InvocationTargetRelation::Definition(target) => {
-                bytes.push(0x01);
-                put_bytes(&mut bytes, stable(target)?)?;
+                bytes.owned.push(0x01);
+                bytes.put_coordinate(stable(target)?)?;
             }
             InvocationTargetRelation::RecursiveMember(target) => {
-                bytes.push(0x02);
-                put_bytes(&mut bytes, stable(target)?)?;
+                bytes.owned.push(0x02);
+                bytes.put_coordinate(stable(target)?)?;
             }
-            InvocationTargetRelation::OpenExplicit => bytes.push(0x03),
-            InvocationTargetRelation::MaximalUnknown => bytes.push(0x04),
+            InvocationTargetRelation::OpenExplicit => bytes.owned.push(0x03),
+            InvocationTargetRelation::MaximalUnknown => bytes.owned.push(0x04),
         }
     }
-    put_len(&mut bytes, controls.len())?;
+    put_len(&mut bytes.owned, controls.len())?;
     for control in controls {
-        bytes.push(0x15);
+        bytes.owned.push(0x15);
         match control.expression {
             Some(expression) => {
-                bytes.push(0x01);
-                put_bytes(&mut bytes, stable(expression)?)?;
+                bytes.owned.push(0x01);
+                bytes.put_coordinate(stable(expression)?)?;
             }
-            None => bytes.push(0x00),
+            None => bytes.owned.push(0x00),
         }
-        put_bytes(&mut bytes, stable(control.equation)?)?;
-        bytes.push(match control.kind {
+        bytes.put_coordinate(stable(control.equation)?)?;
+        bytes.owned.push(match control.kind {
             ResolvedControlKind::OptionMap => 0x01,
             ResolvedControlKind::VectorMap => 0x02,
             ResolvedControlKind::Iterate => 0x03,
         });
-        put_len(&mut bytes, control.ordered_outcomes.len())?;
+        put_len(&mut bytes.owned, control.ordered_outcomes.len())?;
         for outcome in control.ordered_outcomes.iter().copied() {
-            put_bytes(&mut bytes, stable(outcome)?)?;
+            bytes.put_coordinate(stable(outcome)?)?;
         }
     }
-    put_len(&mut bytes, definitions.len())?;
+    put_len(&mut bytes.owned, definitions.len())?;
     for definition in definitions {
-        bytes.push(0x16);
-        put_bytes(&mut bytes, stable(definition.entry)?)?;
-        put_bytes(&mut bytes, stable(definition.root)?)?;
-        put_bytes(&mut bytes, stable(definition.projection)?)?;
+        bytes.owned.push(0x16);
+        bytes.put_coordinate(stable(definition.entry)?)?;
+        bytes.put_coordinate(stable(definition.root)?)?;
+        bytes.put_coordinate(stable(definition.projection)?)?;
     }
-    Ok(bytes.into_boxed_slice())
+    Ok(bytes.finish())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3859,7 +3971,8 @@ mod tests {
                 .topology
                 .coordinates
                 .windows(2)
-                .all(|pair| pair[0].stable.canonical_bytes() < pair[1].stable.canonical_bytes())
+                .all(|pair| pair[0].stable.to_canonical_bytes()
+                    < pair[1].stable.to_canonical_bytes())
         );
     }
 
@@ -4051,13 +4164,13 @@ mod tests {
             left.topology
                 .coordinates
                 .iter()
-                .map(|coordinate| coordinate.stable.canonical_bytes())
+                .map(|coordinate| coordinate.stable.to_canonical_bytes())
                 .collect::<Vec<_>>(),
             right
                 .topology
                 .coordinates
                 .iter()
-                .map(|coordinate| coordinate.stable.canonical_bytes())
+                .map(|coordinate| coordinate.stable.to_canonical_bytes())
                 .collect::<Vec<_>>()
         );
     }
@@ -5812,8 +5925,14 @@ mod tests {
             b"same",
         )
         .unwrap();
-        assert_ne!(expression.canonical_bytes(), invocation.canonical_bytes());
-        assert_ne!(expression.canonical_bytes(), shorter.canonical_bytes());
+        assert_ne!(
+            expression.to_canonical_bytes(),
+            invocation.to_canonical_bytes()
+        );
+        assert_ne!(
+            expression.to_canonical_bytes(),
+            shorter.to_canonical_bytes()
+        );
     }
 
     fn topology_local(

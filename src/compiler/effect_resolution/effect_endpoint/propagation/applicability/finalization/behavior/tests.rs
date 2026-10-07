@@ -1761,9 +1761,7 @@ fn ea4_b_113_source_bound_occurrence_injection_is_rejected() {
         )
         .unwrap()
         .stable
-        .canonical_bytes()
-        .to_vec()
-        .into_boxed_slice();
+        .to_canonical_bytes();
     let edge = &mut session.graph.semantic_edges[0];
     assert_ne!(edge.occurrence_bytes, source_bound_occurrence);
     edge.occurrence_bytes = source_bound_occurrence;

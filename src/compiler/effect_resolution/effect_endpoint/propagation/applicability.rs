@@ -1016,7 +1016,7 @@ fn build_use(
         &mut bytes,
         propagation.base.source_binding.identity.canonical_bytes(),
     )?;
-    put_c_bytes(&mut bytes, stable_coordinate.canonical_bytes())?;
+    put_c_coordinate(&mut bytes, &stable_coordinate)?;
     put_c_bytes(&mut bytes, &declaration.canonical_bytes)?;
     put_c_bytes(
         &mut bytes,
@@ -1038,11 +1038,9 @@ fn build_use(
         bytes.push(0x01);
         put_u16_slice(&mut bytes, &context.callback_component_path)?;
         let control_coordinate = control_equation_coordinate(propagation, context.equation)?;
-        put_c_bytes(
+        put_c_coordinate(
             &mut bytes,
-            propagation.topology.coordinates[control_coordinate.index()]
-                .stable
-                .canonical_bytes(),
+            &propagation.topology.coordinates[control_coordinate.index()].stable,
         )?;
     } else {
         bytes.push(0x00);
@@ -1746,11 +1744,9 @@ fn encode_pending_core(
             put_c_len(&mut bytes, required_control_equations.len())?;
             for equation in required_control_equations.iter().copied() {
                 let coordinate = control_equation_coordinate(propagation, equation)?;
-                put_c_bytes(
+                put_c_coordinate(
                     &mut bytes,
-                    propagation.topology.coordinates[coordinate.index()]
-                        .stable
-                        .canonical_bytes(),
+                    &propagation.topology.coordinates[coordinate.index()].stable,
                 )?;
             }
             put_declaration_coordinate(
@@ -1847,11 +1843,9 @@ fn put_optional_traversal(
         bytes.push(0);
     }
     let coordinate = control_equation_coordinate(propagation, traversal.control_equation)?;
-    put_c_bytes(
+    put_c_coordinate(
         bytes,
-        propagation.topology.coordinates[coordinate.index()]
-            .stable
-            .canonical_bytes(),
+        &propagation.topology.coordinates[coordinate.index()].stable,
     )?;
     Ok(())
 }
@@ -2077,6 +2071,16 @@ fn put_c_len(bytes: &mut Vec<u8>, value: usize) -> Result<(), EndpointApplicabil
 fn put_c_bytes(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), EndpointApplicabilityError> {
     put_c_len(bytes, value.len())?;
     bytes.extend_from_slice(value);
+    Ok(())
+}
+
+/// `put_c_bytes` of a coordinate's canonical bytes, without materializing them.
+fn put_c_coordinate(
+    bytes: &mut Vec<u8>,
+    coordinate: &StableEndpointCoordinate,
+) -> Result<(), EndpointApplicabilityError> {
+    put_c_len(bytes, coordinate.canonical_len())?;
+    coordinate.append_canonical_bytes(bytes);
     Ok(())
 }
 

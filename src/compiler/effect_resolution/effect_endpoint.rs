@@ -7,6 +7,7 @@
 
 use cranelift_entity::{EntityRef, PrimaryMap, entity_impl};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(crate) mod rules;
 
@@ -37,7 +38,9 @@ struct EndpointFingerprint([u64; 4]);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct StableSemanticAtom {
-    canonical_bytes: Box<[u8]>,
+    // Shared so that a clone, and every coordinate that frames a source-binding
+    // identity, reuses one buffer instead of copying it.
+    canonical_bytes: Arc<[u8]>,
     fingerprint: EndpointFingerprint,
 }
 
@@ -50,7 +53,7 @@ impl StableSemanticAtom {
         put_bytes(&mut bytes, payload)?;
         let fingerprint = stable_fingerprint(SEMANTIC_ATOM_DOMAIN, &bytes);
         Ok(Self {
-            canonical_bytes: bytes.into_boxed_slice(),
+            canonical_bytes: bytes.into(),
             fingerprint,
         })
     }
@@ -83,9 +86,198 @@ macro_rules! stable_atom_type {
 
 stable_atom_type!(FatalEndpointIdentity, 0x01);
 stable_atom_type!(StableControlOutcomeIdentity, 0x02);
-stable_atom_type!(StableEndpointCoordinate, 0x03);
 stable_atom_type!(EndpointEvidenceOriginIdentity, 0x04);
 stable_atom_type!(EndpointSourceAuthorityIdentity, 0x05);
+
+impl EndpointSourceAuthorityIdentity {
+    /// The canonical bytes as one shared buffer, which coordinates frame
+    /// without copying.
+    fn shared_canonical_bytes(&self) -> Arc<[u8]> {
+        Arc::clone(&self.0.canonical_bytes)
+    }
+}
+
+/// A coordinate payload `prefix ‖ shared ‖ suffix` whose middle part is a
+/// shared buffer.
+struct SharedCoordinatePayload {
+    prefix: Vec<u8>,
+    shared: Arc<[u8]>,
+    suffix: Vec<u8>,
+}
+
+/// Kind 0x03 stable semantic atom. Its canonical bytes and fingerprint are
+/// exactly those of `StableSemanticAtom::new(0x03, prefix ‖ shared ‖ suffix)`,
+/// held as `head ‖ shared ‖ tail`. Every coordinate of one source binding
+/// frames the same binding identity, so that buffer is shared, not copied per
+/// coordinate. Equality, order and hashing follow the canonical bytes.
+#[derive(Clone)]
+struct StableEndpointCoordinate {
+    head: Box<[u8]>,
+    shared: Arc<[u8]>,
+    tail: Box<[u8]>,
+    fingerprint: EndpointFingerprint,
+}
+
+impl StableEndpointCoordinate {
+    const KIND: u8 = 0x03;
+
+    #[cfg(test)]
+    fn from_payload(payload: &[u8]) -> Result<Self, EndpointAnalysisError> {
+        Self::from_shared_payload(SharedCoordinatePayload {
+            prefix: payload.to_vec(),
+            shared: Arc::from(Vec::new()),
+            suffix: Vec::new(),
+        })
+    }
+
+    fn from_shared_payload(
+        payload: SharedCoordinatePayload,
+    ) -> Result<Self, EndpointAnalysisError> {
+        let length = payload
+            .prefix
+            .len()
+            .checked_add(payload.shared.len())
+            .and_then(|length| length.checked_add(payload.suffix.len()))
+            .ok_or(EndpointAnalysisError::CanonicalLengthOverflow)?;
+        let mut head = Vec::new();
+        put_bytes(&mut head, SEMANTIC_ATOM_DOMAIN)?;
+        head.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+        head.push(Self::KIND);
+        put_len(&mut head, length)?;
+        head.extend_from_slice(&payload.prefix);
+        let fingerprint = stable_fingerprint_parts(
+            SEMANTIC_ATOM_DOMAIN,
+            &[head.as_slice(), &*payload.shared, payload.suffix.as_slice()],
+        );
+        Ok(Self {
+            head: head.into_boxed_slice(),
+            shared: payload.shared,
+            tail: payload.suffix.into_boxed_slice(),
+            fingerprint,
+        })
+    }
+
+    fn canonical_parts(&self) -> [&[u8]; 3] {
+        [&*self.head, &*self.shared, &*self.tail]
+    }
+
+    fn canonical_len(&self) -> usize {
+        self.head.len() + self.shared.len() + self.tail.len()
+    }
+
+    fn append_canonical_bytes(&self, bytes: &mut Vec<u8>) {
+        for part in self.canonical_parts() {
+            bytes.extend_from_slice(part);
+        }
+    }
+
+    /// Whether the canonical bytes equal `bytes`, without materializing them.
+    #[cfg(test)]
+    fn canonical_bytes_eq(&self, bytes: &[u8]) -> bool {
+        self.canonical_len() == bytes.len()
+            && compare_byte_parts(&self.canonical_parts(), &[bytes]) == std::cmp::Ordering::Equal
+    }
+
+    /// The canonical bytes as one buffer; transient use only.
+    fn to_canonical_bytes(&self) -> Box<[u8]> {
+        let mut bytes = Vec::with_capacity(self.canonical_len());
+        self.append_canonical_bytes(&mut bytes);
+        bytes.into_boxed_slice()
+    }
+
+    fn fingerprint(&self) -> EndpointFingerprint {
+        self.fingerprint
+    }
+}
+
+impl PartialEq for StableEndpointCoordinate {
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+            && self.canonical_len() == other.canonical_len()
+            && self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for StableEndpointCoordinate {}
+
+impl Ord for StableEndpointCoordinate {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if self.head == other.head && Arc::ptr_eq(&self.shared, &other.shared) {
+            return self.tail.cmp(&other.tail);
+        }
+        compare_byte_parts(&self.canonical_parts(), &other.canonical_parts())
+    }
+}
+
+impl PartialOrd for StableEndpointCoordinate {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::hash::Hash for StableEndpointCoordinate {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Exactly HEAD's derived Hash of `StableSemanticAtom { canonical_bytes,
+        // fingerprint }`: the canonical byte slice, then the fingerprint.
+        std::hash::Hash::hash(&*self.to_canonical_bytes(), state);
+        std::hash::Hash::hash(&self.fingerprint, state);
+    }
+}
+
+impl std::fmt::Debug for StableEndpointCoordinate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let atom = StableSemanticAtom {
+            canonical_bytes: self.to_canonical_bytes().into(),
+            fingerprint: self.fingerprint,
+        };
+        formatter
+            .debug_tuple("StableEndpointCoordinate")
+            .field(&atom)
+            .finish()
+    }
+}
+
+/// Lexicographic order of two byte strings, each given as consecutive parts.
+fn compare_byte_parts(left: &[&[u8]], right: &[&[u8]]) -> std::cmp::Ordering {
+    let (mut left_part, mut left_offset) = (0, 0);
+    let (mut right_part, mut right_offset) = (0, 0);
+    loop {
+        while left_part < left.len() && left_offset == left[left_part].len() {
+            left_part += 1;
+            left_offset = 0;
+        }
+        while right_part < right.len() && right_offset == right[right_part].len() {
+            right_part += 1;
+            right_offset = 0;
+        }
+        match (left_part < left.len(), right_part < right.len()) {
+            (false, false) => return std::cmp::Ordering::Equal,
+            (false, true) => return std::cmp::Ordering::Less,
+            (true, false) => return std::cmp::Ordering::Greater,
+            (true, true) => {}
+        }
+        let left_rest = &left[left_part][left_offset..];
+        let right_rest = &right[right_part][right_offset..];
+        let common = left_rest.len().min(right_rest.len());
+        match left_rest[..common].cmp(&right_rest[..common]) {
+            std::cmp::Ordering::Equal => {
+                left_offset += common;
+                right_offset += common;
+            }
+            unequal => return unequal,
+        }
+    }
+}
+
+/// `put_bytes` of a coordinate's canonical bytes, without materializing them.
+fn put_coordinate(
+    bytes: &mut Vec<u8>,
+    coordinate: &StableEndpointCoordinate,
+) -> Result<(), EndpointAnalysisError> {
+    put_len(bytes, coordinate.canonical_len())?;
+    coordinate.append_canonical_bytes(bytes);
+    Ok(())
+}
 
 #[cfg(test)]
 stable_atom_type!(FixtureEndpointProducerIdentity, 0x06);
@@ -244,7 +436,7 @@ impl EndpointConclusionKey {
             }
             EndpointConclusionSubject::ProvenDivergence => bytes.push(0x04),
         }
-        put_bytes(&mut bytes, self.occurrence_or_region.canonical_bytes())?;
+        put_coordinate(&mut bytes, &self.occurrence_or_region)?;
         put_optional_bytes(
             &mut bytes,
             self.control_outcome
@@ -764,23 +956,23 @@ fn encode_derivation(
         }
         EndpointDerivationRule::SequenceSuffixUnreachable(coordinate) => {
             bytes.push(0x02);
-            put_bytes(bytes, coordinate.canonical_bytes())?;
+            put_coordinate(bytes, coordinate)?;
         }
         EndpointDerivationRule::ChoiceNoContinuation(coordinate) => {
             bytes.push(0x03);
-            put_bytes(bytes, coordinate.canonical_bytes())?;
+            put_coordinate(bytes, coordinate)?;
         }
         EndpointDerivationRule::RegionUnreachable(coordinate) => {
             bytes.push(0x04);
-            put_bytes(bytes, coordinate.canonical_bytes())?;
+            put_coordinate(bytes, coordinate)?;
         }
         EndpointDerivationRule::CallPropagation(coordinate) => {
             bytes.push(0x05);
-            put_bytes(bytes, coordinate.canonical_bytes())?;
+            put_coordinate(bytes, coordinate)?;
         }
         EndpointDerivationRule::ControlPropagation { equation, outcome } => {
             bytes.push(0x06);
-            put_bytes(bytes, equation.canonical_bytes())?;
+            put_coordinate(bytes, equation)?;
             put_bytes(bytes, outcome.canonical_bytes())?;
         }
     }
@@ -1889,11 +2081,11 @@ fn production_coordinates(
     let definition_identities = stable_definition_identities(&binding.snapshot)?;
     for (definition, identity) in definition_identities.iter() {
         let mut payload = coordinate_header(binding, ProductionEndpointCoordinateKind::Definition)?;
-        put_bytes(&mut payload, identity)?;
+        put_bytes(&mut payload.suffix, identity)?;
         coordinates.push(ConservativeEndpointCoordinate {
             kind: ProductionEndpointCoordinateKind::Definition,
             current_artifact_index: CurrentArtifactEndpointIndex::Definition(*definition),
-            stable: StableEndpointCoordinate::from_payload(&payload)?,
+            stable: StableEndpointCoordinate::from_shared_payload(payload)?,
         });
     }
     let expression_access =
@@ -1903,56 +2095,58 @@ fn production_coordinates(
             binding,
             ProductionEndpointCoordinateKind::ResolvedExpression,
         )?;
-        put_len(&mut payload, paths.len())?;
+        put_len(&mut payload.suffix, paths.len())?;
         for path in paths {
-            put_bytes(&mut payload, &path)?;
+            put_bytes(&mut payload.suffix, &path)?;
         }
         coordinates.push(ConservativeEndpointCoordinate {
             kind: ProductionEndpointCoordinateKind::ResolvedExpression,
             current_artifact_index: CurrentArtifactEndpointIndex::ResolvedExpression(expression),
-            stable: StableEndpointCoordinate::from_payload(&payload)?,
+            stable: StableEndpointCoordinate::from_shared_payload(payload)?,
         });
     }
     for manifest in binding.snapshot.control_dependencies.iter() {
         let mut payload =
             coordinate_header(binding, ProductionEndpointCoordinateKind::ControlEquation)?;
-        encode_control_manifest_coordinate(&mut payload, manifest, &definition_identities)?;
+        encode_control_manifest_coordinate(&mut payload.suffix, manifest, &definition_identities)?;
         coordinates.push(ConservativeEndpointCoordinate {
             kind: ProductionEndpointCoordinateKind::ControlEquation,
             current_artifact_index: CurrentArtifactEndpointIndex::ControlEquation(
                 manifest.equation(),
             ),
-            stable: StableEndpointCoordinate::from_payload(&payload)?,
+            stable: StableEndpointCoordinate::from_shared_payload(payload)?,
         });
     }
-    coordinates.sort_by(|left, right| {
-        left.stable
-            .canonical_bytes()
-            .cmp(right.stable.canonical_bytes())
-    });
+    coordinates.sort_by(|left, right| left.stable.cmp(&right.stable));
     if coordinates
         .windows(2)
-        .any(|pair| pair[0].stable.canonical_bytes() == pair[1].stable.canonical_bytes())
+        .any(|pair| pair[0].stable == pair[1].stable)
     {
         return Err(EndpointAnalysisError::DuplicateStableEndpointCoordinate);
     }
     Ok(coordinates.into_boxed_slice())
 }
 
+/// The coordinate payload `ENDPOINT_COORDINATE_DOMAIN ‖ version ‖ framed
+/// binding identity ‖ kind`, with the binding identity shared.
 fn coordinate_header(
     binding: &EndpointSourceBinding,
     kind: ProductionEndpointCoordinateKind,
-) -> Result<Vec<u8>, EndpointAnalysisError> {
-    let mut bytes = Vec::new();
-    put_bytes(&mut bytes, ENDPOINT_COORDINATE_DOMAIN)?;
-    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
-    put_bytes(&mut bytes, binding.identity.canonical_bytes())?;
-    bytes.push(match kind {
+) -> Result<SharedCoordinatePayload, EndpointAnalysisError> {
+    let mut prefix = Vec::new();
+    put_bytes(&mut prefix, ENDPOINT_COORDINATE_DOMAIN)?;
+    prefix.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_len(&mut prefix, binding.identity.canonical_bytes().len())?;
+    let suffix = vec![match kind {
         ProductionEndpointCoordinateKind::Definition => 0x01,
         ProductionEndpointCoordinateKind::ResolvedExpression => 0x02,
         ProductionEndpointCoordinateKind::ControlEquation => 0x03,
-    });
-    Ok(bytes)
+    }];
+    Ok(SharedCoordinatePayload {
+        prefix,
+        shared: binding.identity.shared_canonical_bytes(),
+        suffix,
+    })
 }
 
 fn stable_definition_identities(
@@ -2735,6 +2929,11 @@ fn put_fingerprint(bytes: &mut Vec<u8>, fingerprint: EndpointFingerprint) {
 }
 
 fn stable_fingerprint(domain: &[u8], bytes: &[u8]) -> EndpointFingerprint {
+    stable_fingerprint_parts(domain, &[bytes])
+}
+
+/// `stable_fingerprint` of the concatenation of `parts`.
+fn stable_fingerprint_parts(domain: &[u8], parts: &[&[u8]]) -> EndpointFingerprint {
     const OFFSETS: [u64; 4] = [
         0xcbf29ce484222325,
         0x84222325cbf29ce4,
@@ -2743,6 +2942,7 @@ fn stable_fingerprint(domain: &[u8], bytes: &[u8]) -> EndpointFingerprint {
     ];
     const PRIME: u64 = 0x100000001b3;
     let mut lanes = OFFSETS;
+    let bytes = parts.iter().flat_map(|part| part.iter());
     for (index, byte) in domain.iter().chain(bytes).enumerate() {
         for (lane_index, lane) in lanes.iter_mut().enumerate() {
             *lane ^= u64::from(*byte).wrapping_add((index as u64) << (lane_index + 1));
@@ -4361,8 +4561,8 @@ mod tests {
         for (left_coordinate, right_coordinate) in left.coordinates.iter().zip(&right.coordinates) {
             assert_eq!(left_coordinate.kind, right_coordinate.kind);
             assert_eq!(
-                left_coordinate.stable.canonical_bytes(),
-                right_coordinate.stable.canonical_bytes()
+                left_coordinate.stable.to_canonical_bytes(),
+                right_coordinate.stable.to_canonical_bytes()
             );
         }
 
@@ -4405,8 +4605,8 @@ mod tests {
         {
             assert_eq!(left_coordinate.kind, right_coordinate.kind);
             assert_eq!(
-                left_coordinate.stable.canonical_bytes(),
-                right_coordinate.stable.canonical_bytes()
+                left_coordinate.stable.to_canonical_bytes(),
+                right_coordinate.stable.to_canonical_bytes()
             );
         }
 
@@ -4573,8 +4773,8 @@ mod tests {
         for (left, right) in control.coordinates.iter().zip(&control_coordinates) {
             assert_eq!(left.kind, right.kind);
             assert_eq!(
-                left.stable.canonical_bytes(),
-                right.stable.canonical_bytes()
+                left.stable.to_canonical_bytes(),
+                right.stable.to_canonical_bytes()
             );
         }
         assert!(control_coordinates.iter().any(|coordinate| {
@@ -4668,8 +4868,8 @@ mod tests {
         for (left, right) in recursive.coordinates.iter().zip(&scc_coordinates) {
             assert_eq!(left.kind, right.kind);
             assert_eq!(
-                left.stable.canonical_bytes(),
-                right.stable.canonical_bytes()
+                left.stable.to_canonical_bytes(),
+                right.stable.to_canonical_bytes()
             );
         }
     }

@@ -743,7 +743,7 @@ fn maximal_observation(
         &mut bytes,
         propagation.base.source_binding.identity.canonical_bytes(),
     )?;
-    put_a_bytes(&mut bytes, stable_coordinate.canonical_bytes())?;
+    put_a_coordinate(&mut bytes, &stable_coordinate)?;
     put_a_bytes(&mut bytes, canonical_protocol.canonical_bytes())?;
     Ok(MaximalUnknownObservation {
         stable_coordinate,
@@ -1129,6 +1129,16 @@ fn put_a_len(bytes: &mut Vec<u8>, value: usize) -> Result<(), Ea4aError> {
 fn put_a_bytes(bytes: &mut Vec<u8>, value: &[u8]) -> Result<(), Ea4aError> {
     put_a_len(bytes, value.len())?;
     bytes.extend_from_slice(value);
+    Ok(())
+}
+
+/// `put_a_bytes` of a coordinate's canonical bytes, without materializing them.
+fn put_a_coordinate(
+    bytes: &mut Vec<u8>,
+    coordinate: &StableEndpointCoordinate,
+) -> Result<(), Ea4aError> {
+    put_a_len(bytes, coordinate.canonical_len())?;
+    coordinate.append_canonical_bytes(bytes);
     Ok(())
 }
 

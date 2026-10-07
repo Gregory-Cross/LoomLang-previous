@@ -7018,6 +7018,40 @@ mod recursive_tests {
         publish_pretyped_fixture_for_effect_audit(module).unwrap()
     }
 
+    /// `count` independent exported pass-through definitions: a synthetic flat
+    /// shape for the G2 retained-memory growth control.
+    pub(super) fn materialized_ea3d_flat_program(
+        count: usize,
+    ) -> CallableMaterializedMonoCatProgram {
+        let mut graph = MonoCatGraph::new();
+        let mut roots = Vec::with_capacity(count);
+        for _ in 0..count {
+            let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
+            graph.mark_as_root(root);
+            roots.push(root);
+        }
+        let mut module = MonoCatModule::new(graph);
+        let mut definitions = Vec::with_capacity(count);
+        for (index, root) in roots.iter().copied().enumerate() {
+            definitions.push(add_definition(
+                &mut module,
+                &format!("ea3d-c.flat-{index}"),
+                DefinitionKind::Function,
+                root,
+            ));
+        }
+        module.exports.extend(definitions.iter().copied());
+        module.entry_point = definitions.first().copied();
+        let (_, object) = declare_i64_protocol(&mut module, &definitions);
+        for root in roots {
+            module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+                source: object,
+                target: object,
+            });
+        }
+        publish_pretyped_fixture_for_effect_audit(module).unwrap()
+    }
+
     pub(super) fn materialized_ea3d_equal_canonical_protocol_program() -> (
         CallableMaterializedMonoCatProgram,
         CallableEntrySignatureId,

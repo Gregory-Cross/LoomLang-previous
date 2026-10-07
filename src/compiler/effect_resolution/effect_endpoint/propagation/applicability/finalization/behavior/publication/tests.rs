@@ -1125,3 +1125,409 @@ fn g2_corpus_identity_probe() {
         "coordinate-bearing population {coordinate_bearing} < 3"
     );
 }
+
+// G2 Option 1 controls (card claude-c/0015): a coordinate holds its source
+// binding identity as a shared buffer, and every canonical byte, fingerprint,
+// order and framing stays exactly what the flat (pre-change) route produced.
+
+fn g2_hash<T: std::hash::Hash>(value: &T) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(value, &mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
+fn g2_corpus() -> Vec<(&'static str, Ea3eReadyOperationalProgram)> {
+    vec![
+        ("identity", ea3e_identity()),
+        ("maximal-unknown", ea3e_maximal_unknown()),
+        ("unused", ea3e_unused()),
+        ("open-implicit", ea3e_open(false)),
+        ("open-explicit", ea3e_open(true)),
+        ("known", ea3e_known()),
+        ("option-map", ea3e_control(PrimitiveId::OptionMap)),
+        ("vector-map", ea3e_control(PrimitiveId::VectorMap)),
+        ("iterate", ea3e_iterate(false)),
+        ("iterate-shared", ea3e_iterate(true)),
+    ]
+}
+
+/// Every retained EA-3E coordinate: the B topology, fact and outcome records,
+/// then the A refinement coordinates, fact records and outcome roots.
+fn g2_retained_coordinates(
+    ready: &Ea3eReadyOperationalProgram,
+) -> (
+    Vec<&StableEndpointCoordinate>,
+    Vec<&StableEndpointCoordinate>,
+) {
+    let propagation = &ready.propagation;
+    let base = &propagation.base;
+    let mut b = Vec::new();
+    b.extend(propagation.topology.coordinates.iter().map(|c| &c.stable));
+    b.extend(propagation.facts.records.iter().map(|r| &r.coordinate));
+    b.extend(propagation.outcomes.records.iter().map(|r| &r.coordinate));
+    let mut a = Vec::new();
+    a.extend(base.coordinates.iter().map(|c| &c.stable));
+    a.extend(base.facts.records.iter().map(|r| &r.coordinate.stable));
+    a.extend(base.outcome_roots.iter().map(|r| &r.coordinate.stable));
+    (b, a)
+}
+
+/// The pre-change coordinate prefix: framed domain ‖ version ‖ binding length.
+fn g2_binding_prefix(domain: &[u8], binding_len: usize) -> Vec<u8> {
+    let mut prefix = Vec::new();
+    put_bytes(&mut prefix, domain).unwrap();
+    prefix.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_len(&mut prefix, binding_len).unwrap();
+    prefix
+}
+
+/// The pre-change `encode_topology_authority`, verbatim apart from reading
+/// each coordinate's bytes through `to_canonical_bytes`.
+fn g2_flat_topology_bytes(topology: &PropagationTopology) -> Vec<u8> {
+    let stable =
+        |id: PropagatedCoordinateId| topology.coordinates[id.index()].stable.to_canonical_bytes();
+    let mut bytes = Vec::new();
+    put_bytes(&mut bytes, b"loom.effect-audit.ea3e-b.topology").unwrap();
+    bytes.extend_from_slice(&IDENTITY_VERSION.to_le_bytes());
+    put_len(&mut bytes, topology.coordinates.len()).unwrap();
+    for coordinate in topology.coordinates.iter() {
+        put_bytes(&mut bytes, &coordinate.stable.to_canonical_bytes()).unwrap();
+    }
+    put_len(&mut bytes, topology.predecessors.len()).unwrap();
+    for edge in topology.predecessors.iter() {
+        bytes.push(0x11);
+        put_bytes(&mut bytes, &stable(edge.predecessor)).unwrap();
+        put_bytes(&mut bytes, &stable(edge.successor)).unwrap();
+        bytes.push(u8::from(edge.requires_continuation));
+    }
+    put_len(&mut bytes, topology.sequences.len()).unwrap();
+    for sequence in topology.sequences.iter() {
+        bytes.push(0x12);
+        put_bytes(&mut bytes, &stable(sequence.sequence)).unwrap();
+        put_len(&mut bytes, sequence.ordered_slots.len()).unwrap();
+        for slot in sequence.ordered_slots.iter().copied() {
+            put_bytes(&mut bytes, &stable(slot)).unwrap();
+        }
+        put_len(&mut bytes, sequence.ordered_children.len()).unwrap();
+        for child in sequence.ordered_children.iter().copied() {
+            put_bytes(&mut bytes, &stable(child)).unwrap();
+        }
+    }
+    put_len(&mut bytes, topology.choices.len()).unwrap();
+    for choice in topology.choices.iter() {
+        bytes.push(0x13);
+        put_bytes(&mut bytes, &stable(choice.expression)).unwrap();
+        put_bytes(&mut bytes, &stable(choice.region)).unwrap();
+        put_len(&mut bytes, choice.ordered_arms.len()).unwrap();
+        for arm in choice.ordered_arms.iter().copied() {
+            put_bytes(&mut bytes, &stable(arm)).unwrap();
+        }
+        put_len(&mut bytes, choice.ordered_bodies.len()).unwrap();
+        for body in choice.ordered_bodies.iter().copied() {
+            put_bytes(&mut bytes, &stable(body)).unwrap();
+        }
+    }
+    put_len(&mut bytes, topology.invocations.len()).unwrap();
+    for invocation in topology.invocations.iter() {
+        bytes.push(0x14);
+        put_bytes(&mut bytes, &stable(invocation.expression)).unwrap();
+        put_bytes(&mut bytes, &stable(invocation.invocation)).unwrap();
+        match invocation.target {
+            InvocationTargetRelation::Definition(target) => {
+                bytes.push(0x01);
+                put_bytes(&mut bytes, &stable(target)).unwrap();
+            }
+            InvocationTargetRelation::RecursiveMember(target) => {
+                bytes.push(0x02);
+                put_bytes(&mut bytes, &stable(target)).unwrap();
+            }
+            InvocationTargetRelation::OpenExplicit => bytes.push(0x03),
+            InvocationTargetRelation::MaximalUnknown => bytes.push(0x04),
+        }
+    }
+    put_len(&mut bytes, topology.controls.len()).unwrap();
+    for control in topology.controls.iter() {
+        bytes.push(0x15);
+        match control.expression {
+            Some(expression) => {
+                bytes.push(0x01);
+                put_bytes(&mut bytes, &stable(expression)).unwrap();
+            }
+            None => bytes.push(0x00),
+        }
+        put_bytes(&mut bytes, &stable(control.equation)).unwrap();
+        bytes.push(match control.kind {
+            crate::compiler::effect_preparation::effect_control::ResolvedControlKind::OptionMap => {
+                0x01
+            }
+            crate::compiler::effect_preparation::effect_control::ResolvedControlKind::VectorMap => {
+                0x02
+            }
+            crate::compiler::effect_preparation::effect_control::ResolvedControlKind::Iterate => {
+                0x03
+            }
+        });
+        put_len(&mut bytes, control.ordered_outcomes.len()).unwrap();
+        for outcome in control.ordered_outcomes.iter().copied() {
+            put_bytes(&mut bytes, &stable(outcome)).unwrap();
+        }
+    }
+    put_len(&mut bytes, topology.definitions.len()).unwrap();
+    for definition in topology.definitions.iter() {
+        bytes.push(0x16);
+        put_bytes(&mut bytes, &stable(definition.entry)).unwrap();
+        put_bytes(&mut bytes, &stable(definition.root)).unwrap();
+        put_bytes(&mut bytes, &stable(definition.projection)).unwrap();
+    }
+    bytes
+}
+
+#[test]
+fn g2_opt1_shared_coordinate_matches_the_flat_atom_constructor() {
+    let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(b"binding identity bytes".to_vec());
+    for (prefix, suffix) in [
+        (b"p".to_vec(), b"suffix".to_vec()),
+        (Vec::new(), Vec::new()),
+        (b"a longer prefix".to_vec(), Vec::new()),
+        (Vec::new(), b"tail only".to_vec()),
+    ] {
+        let payload = [prefix.as_slice(), &*shared, suffix.as_slice()].concat();
+        let flat = StableSemanticAtom::new(StableEndpointCoordinate::KIND, &payload).unwrap();
+        let split = StableEndpointCoordinate::from_shared_payload(SharedCoordinatePayload {
+            prefix: prefix.clone(),
+            shared: std::sync::Arc::clone(&shared),
+            suffix: suffix.clone(),
+        })
+        .unwrap();
+        let single = StableEndpointCoordinate::from_payload(&payload).unwrap();
+        assert_eq!(&*split.to_canonical_bytes(), flat.canonical_bytes());
+        assert_eq!(split.canonical_len(), flat.canonical_bytes().len());
+        assert_eq!(split.fingerprint(), flat.fingerprint);
+        assert_eq!(single.to_canonical_bytes(), split.to_canonical_bytes());
+        assert_eq!(single.fingerprint(), split.fingerprint());
+        assert_eq!(split, single);
+        assert_eq!(split.cmp(&single), std::cmp::Ordering::Equal);
+        // HEAD's coordinate was `StableEndpointCoordinate(atom)` with derived
+        // Hash, which hashes exactly the atom: compare with the flat atom.
+        assert_eq!(g2_hash(&split), g2_hash(&flat));
+        assert_eq!(g2_hash(&single), g2_hash(&flat));
+        assert_eq!(
+            format!("{split:?}"),
+            format!("StableEndpointCoordinate({flat:?})")
+        );
+        let mut framed = Vec::new();
+        put_coordinate(&mut framed, &split).unwrap();
+        let mut expected = Vec::new();
+        put_bytes(&mut expected, flat.canonical_bytes()).unwrap();
+        assert_eq!(framed, expected);
+    }
+}
+
+#[test]
+fn g2_opt1_coordinate_order_and_equality_follow_canonical_bytes() {
+    let one: std::sync::Arc<[u8]> = std::sync::Arc::from(b"binding-one".to_vec());
+    let same_content: std::sync::Arc<[u8]> = std::sync::Arc::from(b"binding-one".to_vec());
+    let other: std::sync::Arc<[u8]> = std::sync::Arc::from(b"binding-two!".to_vec());
+    let piece: std::sync::Arc<[u8]> = std::sync::Arc::from(b"binding-".to_vec());
+    let shared = |prefix: &[u8], buffer: &std::sync::Arc<[u8]>, suffix: &[u8]| {
+        StableEndpointCoordinate::from_shared_payload(SharedCoordinatePayload {
+            prefix: prefix.to_vec(),
+            shared: std::sync::Arc::clone(buffer),
+            suffix: suffix.to_vec(),
+        })
+        .unwrap()
+    };
+    let coordinates = vec![
+        shared(b"pre", &one, b"a"),
+        shared(b"pre", &one, b"b"),
+        shared(b"pre", &one, b""),
+        shared(b"pre", &same_content, b"a"),
+        shared(b"pre", &other, b"a"),
+        shared(b"pr", &one, b"a"),
+        shared(b"pre", &piece, b"onea"),
+        StableEndpointCoordinate::from_payload(b"prebinding-onea").unwrap(),
+        StableEndpointCoordinate::from_payload(b"prebinding-one").unwrap(),
+        StableEndpointCoordinate::from_payload(b"").unwrap(),
+    ];
+    for left in coordinates.iter() {
+        for right in coordinates.iter() {
+            let (left_bytes, right_bytes) = (left.to_canonical_bytes(), right.to_canonical_bytes());
+            assert_eq!(left.cmp(right), left_bytes.cmp(&right_bytes));
+            assert_eq!(left.partial_cmp(right), Some(left_bytes.cmp(&right_bytes)));
+            assert_eq!(left == right, left_bytes == right_bytes);
+            if left == right {
+                assert_eq!(g2_hash(left), g2_hash(right));
+                assert_eq!(left.fingerprint(), right.fingerprint());
+            }
+        }
+    }
+    // Equal bytes across distinct buffers and across segmentations.
+    assert_eq!(coordinates[0], coordinates[3]);
+    assert_eq!(coordinates[0], coordinates[7]);
+    assert_eq!(coordinates[0], coordinates[6]);
+    assert_eq!(coordinates[2], coordinates[8]);
+}
+
+#[test]
+fn g2_opt1_production_coordinates_share_one_binding_and_keep_pre_change_bytes() {
+    let header = 8 + SEMANTIC_ATOM_DOMAIN.len() + 2 + 1 + 8;
+    for (label, ready) in g2_corpus() {
+        let binding = ready
+            .propagation
+            .base
+            .source_binding
+            .identity
+            .shared_canonical_bytes();
+        let (b, a) = g2_retained_coordinates(&ready);
+        assert!(!b.is_empty() && !a.is_empty(), "{label}: no coordinates");
+        for (domain, coordinates) in [(B_COORDINATE_DOMAIN, b), (ENDPOINT_COORDINATE_DOMAIN, a)] {
+            let prefix = g2_binding_prefix(domain, binding.len());
+            for coordinate in coordinates {
+                assert!(
+                    std::sync::Arc::ptr_eq(&coordinate.shared, &binding),
+                    "{label}: a coordinate copies its binding"
+                );
+                assert_eq!(&coordinate.head[header..], prefix.as_slice(), "{label}");
+                let bytes = coordinate.to_canonical_bytes();
+                let flat =
+                    StableSemanticAtom::new(StableEndpointCoordinate::KIND, &bytes[header..])
+                        .unwrap();
+                assert_eq!(flat.canonical_bytes(), &*bytes, "{label}");
+                assert_eq!(flat.fingerprint, coordinate.fingerprint(), "{label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn g2_opt1_topology_parts_equal_the_pre_change_topology_encoding() {
+    for (label, ready) in g2_corpus() {
+        let topology = &ready.propagation.topology;
+        let flat = g2_flat_topology_bytes(topology);
+        assert_eq!(topology.canonical_bytes.to_vec(), flat, "{label}");
+        assert_eq!(topology.canonical_bytes.len(), flat.len(), "{label}");
+        let binding = ready
+            .propagation
+            .base
+            .source_binding
+            .identity
+            .shared_canonical_bytes();
+        for part in topology.canonical_bytes.parts.iter() {
+            if let CanonicalBytePart::Shared(shared) = part {
+                assert!(std::sync::Arc::ptr_eq(shared, &binding), "{label}");
+            }
+        }
+        // Equality is over bytes, not segmentation; one changed byte is unequal.
+        let single = CanonicalByteParts {
+            parts: vec![CanonicalBytePart::Owned(flat.clone().into_boxed_slice())],
+        };
+        assert_eq!(single, topology.canonical_bytes, "{label}");
+        let mut changed = flat.clone();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        let changed = CanonicalByteParts {
+            parts: vec![CanonicalBytePart::Owned(changed.into_boxed_slice())],
+        };
+        assert_ne!(changed, topology.canonical_bytes, "{label}");
+        assert_eq!(
+            format!("{:?}", topology.canonical_bytes),
+            format!("{:?}", flat.as_slice()),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn g2_opt1_framing_helpers_equal_framed_materialized_bytes() {
+    for (label, ready) in g2_corpus() {
+        let (b, a) = g2_retained_coordinates(&ready);
+        for coordinate in b.into_iter().chain(a) {
+            let mut expected = Vec::new();
+            put_bytes(&mut expected, &coordinate.to_canonical_bytes()).unwrap();
+            let mut endpoint = Vec::new();
+            put_coordinate(&mut endpoint, coordinate).unwrap();
+            let mut applicability = Vec::new();
+            put_c_coordinate(&mut applicability, coordinate).unwrap();
+            let mut finalization = Vec::new();
+            put_a_coordinate(&mut finalization, coordinate).unwrap();
+            assert_eq!(endpoint, expected, "{label}");
+            assert_eq!(applicability, expected, "{label}");
+            assert_eq!(finalization, expected, "{label}");
+        }
+    }
+}
+
+/// Retained EA-3E coordinate storage for one program: bytes each coordinate
+/// owns, distinct shared binding buffers (counted once), topology part bytes,
+/// and the bytes the same records held before the change (each flat).
+fn g2_retained_census(ready: &Ea3eReadyOperationalProgram) -> [usize; 6] {
+    let (b, a) = g2_retained_coordinates(ready);
+    let mut owned = 0usize;
+    let mut flat = 0usize;
+    let mut shared = std::collections::BTreeMap::new();
+    let mut count = 0usize;
+    for coordinate in b.into_iter().chain(a) {
+        count += 1;
+        owned += coordinate.head.len() + coordinate.tail.len();
+        flat += coordinate.canonical_len();
+        shared.insert(
+            std::sync::Arc::as_ptr(&coordinate.shared) as *const u8 as usize,
+            coordinate.shared.len(),
+        );
+    }
+    let topology = &ready.propagation.topology.canonical_bytes;
+    let mut topology_owned = 0usize;
+    for part in topology.parts.iter() {
+        match part {
+            CanonicalBytePart::Owned(bytes) => topology_owned += bytes.len(),
+            CanonicalBytePart::Shared(bytes) => {
+                shared.insert(
+                    std::sync::Arc::as_ptr(bytes) as *const u8 as usize,
+                    bytes.len(),
+                );
+            }
+        }
+    }
+    flat += topology.len();
+    let shared_bytes = shared.values().sum::<usize>();
+    [
+        count,
+        owned,
+        shared.len(),
+        shared_bytes,
+        topology_owned,
+        flat,
+    ]
+}
+
+#[test]
+fn g2_opt1_retained_coordinate_bytes_grow_linearly_in_definitions() {
+    let mut rows = Vec::new();
+    for definitions in [8usize, 16, 32, 64] {
+        let ready = resolve_source(recursive_tests::materialized_ea3d_flat_program(definitions));
+        let [count, owned, buffers, shared, topology_owned, flat] = g2_retained_census(&ready);
+        let retained = owned + shared + topology_owned;
+        println!(
+            "G2_GROWTH definitions={definitions} coordinates={count} owned={owned} \
+             shared_buffers={buffers} shared={shared} topology_owned={topology_owned} \
+             retained={retained} retained_per_definition={} pre_change={flat} \
+             pre_change_per_definition={}",
+            retained / definitions,
+            flat / definitions,
+        );
+        assert_eq!(buffers, 1, "every coordinate shares the one binding buffer");
+        rows.push((definitions, retained, flat));
+    }
+    let (small, small_retained, small_flat) = rows[0];
+    let (large, large_retained, large_flat) = rows[rows.len() - 1];
+    // Linear: per-definition retained bytes at most double over an 8x program.
+    assert!(
+        large_retained * small <= 2 * small_retained * large,
+        "retained {small_retained}@{small} -> {large_retained}@{large}"
+    );
+    // The same records held flat grow quadratically (at least 4x per definition).
+    assert!(
+        large_flat * small >= 4 * small_flat * large,
+        "pre-change {small_flat}@{small} -> {large_flat}@{large}"
+    );
+}

@@ -92,7 +92,7 @@ impl EffectAuditedMonoCatProgram {
         let (left, right) = selected.expect("two equal-fact detached call occurrences");
         let keys = [left, right].map(|index| {
             let mut key = f::Encoder::new();
-            key.bytes(coordinates[index].stable.canonical_bytes(), &mut meter)
+            key.bytes_parts(&coordinates[index].stable.canonical_parts(), &mut meter)
                 .unwrap();
             key.into_bytes()
         });
