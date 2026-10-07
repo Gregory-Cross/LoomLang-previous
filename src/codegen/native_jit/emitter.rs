@@ -681,6 +681,24 @@ fn compile_with_fatal_callback(
     observation_mode: NativeObservationMode,
     fatal_callback: FatalCallbackBinding,
 ) -> NativeJitResult<JitArtifact> {
+    compile_with_hooks(
+        validated,
+        observation_mode,
+        fatal_callback,
+        #[cfg(test)]
+        None,
+    )
+}
+
+/// The compile body. In a test build one extra argument carries an
+/// invocation-local fault for the sum-drop glue's fatal edge; production has no
+/// such parameter and no way to configure one.
+fn compile_with_hooks(
+    validated: super::ValidatedBackendLegalLirModule,
+    observation_mode: NativeObservationMode,
+    fatal_callback: FatalCallbackBinding,
+    #[cfg(test)] sum_glue_fault: Option<SumGlueFault>,
+) -> NativeJitResult<JitArtifact> {
     let source = validated.into_inner();
     let isa = target::host_isa(&source.selected_target)?.into_isa();
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
@@ -732,20 +750,15 @@ fn compile_with_fatal_callback(
                     super::emission_validation::empty_function_report(function_id),
                 )
             }
-            FunctionOrigin::SumDropGlue { .. } => {
-                let (text, audit) = emit_sum_drop_glue(
-                    &source,
-                    function_id,
-                    function,
-                    &declarations,
-                    pending.get_mut(),
-                )?;
-                (
-                    text,
-                    audit,
-                    super::emission_validation::empty_function_report(function_id),
-                )
-            }
+            FunctionOrigin::SumDropGlue { .. } => emit_sum_drop_glue(
+                &source,
+                function_id,
+                function,
+                &declarations,
+                pending.get_mut(),
+                #[cfg(test)]
+                sum_glue_fault,
+            )?,
             FunctionOrigin::DictionaryDropGlue { .. } => {
                 let (text, audit) = emit_drop_glue(
                     &source,
@@ -1528,10 +1541,19 @@ fn emit_sum_drop_glue(
     function: &BackendLegalFunction,
     declarations: &NativeDeclarations,
     module: &mut JITModule,
-) -> NativeJitResult<(String, NativeFunctionAudit)> {
+    #[cfg(test)] fault: Option<SumGlueFault>,
+) -> NativeJitResult<(
+    String,
+    NativeFunctionAudit,
+    NativeFunctionCleanupEmissionReport,
+)> {
     let FunctionOrigin::SumDropGlue { layout } = function.origin else {
         unreachable!()
     };
+    let cleanup_authority = super::emission_validation::function_authority(
+        source.cleanup_validation_report(),
+        function_id,
+    )?;
     if function.blocks.len() != 5 {
         return Err(NativeJitError::InvalidControlFlow(format!(
             "sum drop glue {} must contain exactly five blocks",
@@ -1551,12 +1573,15 @@ fn emit_sum_drop_glue(
         block_count: function.blocks.len(),
         ..NativeFunctionAudit::default()
     };
-    {
+    // The builder block returns its witness, so validation below can use it.
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let mut witness = {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
         let mut blocks = SecondaryMap::new();
         for (block_id, _) in function.blocks.iter() {
             blocks[block_id] = Some(builder.create_block());
         }
+        let mut witness = NativeEmissionWitness::new(function_id, blocks.clone());
         let entry = function.entry_block.ok_or_else(|| {
             NativeJitError::InvalidControlFlow("sum drop glue has no entry block".into())
         })?;
@@ -1711,16 +1736,37 @@ fn emit_sum_drop_glue(
                     layout: abort_layout,
                     observed_tag,
                 } if *abort_layout == layout => {
+                    let authority = exceptional_authority(cleanup_authority, block_id)?;
+                    if !authority.process_fatal
+                        || authority.status.is_some()
+                        || authority.cleanup.is_some()
+                    {
+                        return Err(NativeJitError::NativeEmissionValidation(
+                            "invalid-sum abort has recoverable backend authority".into(),
+                        ));
+                    }
                     let tag = values[*observed_tag].ok_or_else(|| {
                         NativeJitError::InvalidControlFlow(
                             "corrupted sum tag is unavailable".into(),
                         )
                     })?;
                     let descriptor = builder.ins().iconst(types::I32, i64::from(layout.as_u32()));
-                    builder
+                    let abort_call = builder
                         .ins()
                         .call(abort, &[runtime_context, descriptor, tag]);
-                    builder.ins().trap(TrapCode::unwrap_user(2));
+                    let defensive_trap = builder.ins().trap(TrapCode::unwrap_user(2));
+                    let native_block =
+                        builder.func.layout.inst_block(abort_call).ok_or_else(|| {
+                            NativeJitError::NativeEmissionValidation(
+                                "fatal abort call has no Cranelift block".into(),
+                            )
+                        })?;
+                    witness.fatal_exits.push(NativeFatalExitWitness {
+                        backend_block: block_id,
+                        block: native_block,
+                        abort_call,
+                        defensive_trap,
+                    });
                 }
                 unsupported => {
                     return Err(NativeJitError::InvalidControlFlow(format!(
@@ -1731,10 +1777,21 @@ fn emit_sum_drop_glue(
         }
         builder.seal_all_blocks();
         builder.finalize();
-    }
+        witness
+    };
     context
         .verify(module.isa())
         .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
+    #[cfg(test)]
+    if let Some(fault) = fault {
+        fault(&mut context.func, &mut witness);
+    }
+    let report = super::emission_validation::validate_function(
+        &context.func,
+        function,
+        cleanup_authority,
+        &witness,
+    )?;
     audit.verified = true;
     let text = context.func.display().to_string();
     module.define_function(declared, &mut context)?;
@@ -1742,7 +1799,29 @@ fn emit_sum_drop_glue(
         .compiled_code()
         .map(|code| code.code_buffer().len())
         .unwrap_or_default();
-    Ok((text, audit))
+    Ok((text, audit, report))
+}
+
+/// Test-only fault for the sum-drop glue's fatal edge. A test passes one
+/// function through `compile_with_sum_glue_fault`; it edits the real Cranelift
+/// function or its witness just before the real validator runs, so the negative
+/// controls exercise `emission_validation::validate_function` itself. The fault
+/// travels as an argument of that one compile, so nothing is installed, shared
+/// between tests, or left behind; absent in every non-test build.
+#[cfg(test)]
+type SumGlueFault = fn(&mut Function, &mut NativeEmissionWitness);
+
+#[cfg(test)]
+fn compile_with_sum_glue_fault(
+    validated: super::ValidatedBackendLegalLirModule,
+    fault: SumGlueFault,
+) -> NativeJitResult<JitArtifact> {
+    compile_with_hooks(
+        validated,
+        NativeObservationMode::Disabled,
+        FatalCallbackBinding::Production,
+        Some(fault),
+    )
 }
 
 fn declare_native_frame(
@@ -4857,5 +4936,355 @@ mod tests {
         assert_eq!(state.live_objects, 0);
         assert_eq!(state.live_roots, 0);
         assert_eq!(state.maximum_observed_drop_depth, 1);
+    }
+
+    /// S2-F1. The sum-drop glue's invalid-tag edge is a native fatal exit like
+    /// the ordinary route's: it is witnessed, validated by
+    /// `emission_validation::validate_function` (immediate Call then Trap, exact
+    /// backend authority, exact count) and counted in the function's report.
+    mod sum_drop_glue_fatal_edge {
+        use super::super::{
+            Function, InstBuilder, NativeEmissionWitness, SumGlueFault,
+            compile_with_sum_glue_fault, types,
+        };
+        use super::{OwnershipValidatedLirModule, legalize_storage};
+        use crate::codegen::native_jit::NativeJitError;
+        use crate::lir::backend_legal::BackendLegalLirModule;
+        use crate::lir::ids::{BackendBlockId, LirFunctionId};
+        use cranelift_codegen::cursor::{Cursor, FuncCursor};
+
+        /// The subject of `ssa_lowerer::tests::callable_sum_drop_glue_is_tag_sensitive_and_native`
+        /// (SOURCE: ssa_lowerer.rs:5643-5765 and classify_existing_fixture at :4710-4751
+        /// of bc21fef): a `Sum<Callable, I64>` whose left variant is managed, so
+        /// the lowerer's `materialize_drop_glue` makes one five-block SumDropGlue
+        /// helper. Rebuilt here with public entry points only.
+        fn fixture() -> (BackendLegalLirModule, LirFunctionId) {
+            use crate::compiler::representation_classifier::RepresentationClassifier;
+            use crate::lir::types::{
+                AbiParameter, AbiParameterRole, AbiResult, AbiSignature, ConcreteMorphismSignature,
+                LirType, ParameterOwnership, ResultOwnership,
+            };
+            use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
+            use crate::pcg::callable_signature::{
+                CallableEntrySignature, OwnershipConvention, SemanticMorphismSignature,
+                SemanticObject,
+            };
+            use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
+            use crate::pcg::mono_cat_node::MonoCatNode;
+            use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+
+            let mut structures = StructureGraph::new();
+            let closure = structures.nodes.push(ConcreteStructure::Closure);
+            let i64_structure = structures
+                .nodes
+                .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
+                variants: smallvec::smallvec![closure, i64_structure],
+            });
+            let mut graph = MonoCatGraph::new();
+            let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+            let mut module = MonoCatModule::new(graph);
+            module.definitions.push(MonoCatDefinition {
+                name: "callable_sum_drop_glue".into(),
+                kind: DefinitionKind::Function,
+                user_parameter_count: 0,
+                root,
+                signature: Some(ConcreteMorphismSignature {
+                    source: sum_structure,
+                    target: sum_structure,
+                }),
+                provenance: SourceAnchor::default(),
+            });
+            let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
+            let callable = module.callable_signatures.declare(CallableEntrySignature {
+                domain: i64_object,
+                codomain: i64_object,
+                parameter_ownership: OwnershipConvention::Consumed,
+                result_ownership: OwnershipConvention::Produced,
+                effects: module.callable_signatures.pure_effects,
+            });
+            let callable_object = module
+                .callable_signatures
+                .objects
+                .push(SemanticObject::Callable(callable));
+            let sum_object =
+                module
+                    .callable_signatures
+                    .objects
+                    .push(SemanticObject::Sum(smallvec::smallvec![
+                        callable_object,
+                        i64_object,
+                    ]));
+            module.node_semantic_signatures[root] = Some(SemanticMorphismSignature {
+                source: sum_object,
+                target: sum_object,
+            });
+            for definition in module.definitions.values() {
+                if module
+                    .node_signatures
+                    .get(definition.root)
+                    .and_then(Option::as_ref)
+                    .is_none()
+                {
+                    module.node_signatures[definition.root] = definition.signature.clone();
+                }
+            }
+            let monomorphized =
+                crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                    module, structures,
+                );
+            let erased = crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(
+                monomorphized,
+            )
+            .unwrap();
+            let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+            let materialized =
+                crate::compiler::callable_materialization::CallableMaterialization::run(typed)
+                    .unwrap();
+            let optimized =
+                crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                    materialized,
+                    crate::compiler::target_layout::SelectedTarget::bootstrap_host(),
+                    &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                        enabled: false,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let signed =
+                crate::compiler::representation_classifier::TargetSignedMonoCatProgram::validate(
+                    optimized,
+                )
+                .unwrap();
+            let classified = RepresentationClassifier::classify(signed).unwrap();
+
+            let mut lir =
+                crate::lir::LirModule::with_selected_target(classified.selected_target().clone());
+            lir.representations = classified.representations().clone();
+            lir.callable_signatures = classified.module().callable_signatures.clone();
+            lir.materialized_sum_layouts = classified.materialized_sum_layouts().clone();
+            lir.sum_layout_by_structure = classified.sum_layout_by_structure().clone();
+            lir.sum_layout_by_semantic = classified.sum_layout_by_semantic().clone();
+            let callable_abi = lir.abi_signatures.push(AbiSignature {
+                params: smallvec::smallvec![
+                    AbiParameter {
+                        ty: LirType::EnvironmentRef,
+                        representation: lir.representations.builtins.borrowed_environment,
+                        role: AbiParameterRole::HiddenEnvironment,
+                        ownership: ParameterOwnership::Borrowed,
+                    },
+                    AbiParameter {
+                        ty: LirType::I64,
+                        representation: lir.representations.builtins.machine_i64,
+                        role: AbiParameterRole::User,
+                        ownership: ParameterOwnership::Trivial,
+                    },
+                ],
+                returns: smallvec::smallvec![AbiResult {
+                    ty: LirType::I64,
+                    representation: lir.representations.builtins.machine_i64,
+                    ownership: ResultOwnership::Trivial,
+                }],
+            });
+            lir.callable_signatures
+                .resolve(callable, callable_abi)
+                .unwrap();
+            crate::compiler::ssa_lowerer::materialize_drop_glue(&mut lir).unwrap();
+            let (layout, _) = lir
+                .materialized_sum_layouts
+                .iter()
+                .find(|(_, layout)| !layout.ownership.left.managed_components.is_empty())
+                .unwrap();
+            let glue = lir.sum_drop_glue_by_layout[layout].unwrap();
+            let target = lir.selected_target.clone();
+            let legal =
+                legalize_storage(OwnershipValidatedLirModule::validate(lir).unwrap(), &target)
+                    .unwrap();
+            (legal, glue)
+        }
+
+        #[test]
+        fn s2_t01_sum_drop_report_counts_exact_fatal_population() {
+            let (legal, glue) = fixture();
+            let authority = legal.cleanup_validation_report().functions[glue]
+                .as_ref()
+                .unwrap();
+            assert!(authority.recoverable_instructions.is_empty());
+            assert_eq!(authority.exceptional_terminals.len(), 1);
+            assert!(authority.exceptional_terminals[0].process_fatal);
+            assert!(authority.exceptional_terminals[0].status.is_none());
+            assert!(authority.exceptional_terminals[0].cleanup.is_none());
+            let artifact = crate::codegen::native_jit::compile(legal).unwrap();
+            let native = artifact.cleanup_emission_report().functions[glue]
+                .as_ref()
+                .unwrap();
+            assert_eq!(native.function, glue);
+            assert_eq!(native.fatal_exit_count, 1);
+            assert!(native.failure_exits.is_empty());
+            assert!(native.cleanup_pads.is_empty());
+            assert!(!native.recursion_guarded);
+            assert_eq!(native.success_status_writes, 0);
+            assert_eq!(native.failure_status_writes, 0);
+            let audit = artifact.audit(glue).unwrap();
+            assert!(audit.verified);
+            assert_eq!(audit.block_count, 5);
+            assert_eq!(audit.capture_loads, 1);
+            assert_eq!(audit.releases, 1);
+            let clif = artifact.clif(glue).unwrap();
+            assert!(clif.contains("trap user2"));
+            assert_eq!(clif.matches("trap user2").count(), 1);
+        }
+
+        fn compile_with(fault: SumGlueFault) -> NativeJitError {
+            let (legal, _) = fixture();
+            let validated =
+                crate::codegen::native_jit::ValidatedBackendLegalLirModule::validate(legal)
+                    .unwrap();
+            match compile_with_sum_glue_fault(validated, fault) {
+                Ok(_) => panic!("a defective fatal witness or trap was accepted"),
+                Err(error) => error,
+            }
+        }
+
+        fn rejected_with(fault: SumGlueFault, expected: &str) {
+            match compile_with(fault) {
+                NativeJitError::NativeEmissionValidation(message) => {
+                    assert!(message.contains(expected), "{message}")
+                }
+                other => panic!("expected an emission-validation refusal, got {other:?}"),
+            }
+        }
+
+        const NOT_CALL_THEN_TRAP: &str =
+            "fatal invalid-sum exit is not call followed by defensive trap";
+
+        fn missing_witness(_: &mut Function, witness: &mut NativeEmissionWitness) {
+            witness.fatal_exits.clear();
+        }
+
+        fn duplicated_witness(_: &mut Function, witness: &mut NativeEmissionWitness) {
+            let again = witness.fatal_exits[0].clone();
+            witness.fatal_exits.push(again);
+        }
+
+        fn missing_trap(function: &mut Function, witness: &mut NativeEmissionWitness) {
+            function
+                .layout
+                .remove_inst(witness.fatal_exits[0].defensive_trap);
+        }
+
+        fn trap_before_call(function: &mut Function, witness: &mut NativeEmissionWitness) {
+            let fatal = &witness.fatal_exits[0];
+            function.layout.remove_inst(fatal.defensive_trap);
+            function
+                .layout
+                .insert_inst(fatal.defensive_trap, fatal.abort_call);
+        }
+
+        /// Moves the descriptor `iconst` from before the call to just before the
+        /// trap. That also puts its definition after its use by the call, so this
+        /// mutant is NOT valid Cranelift; it shows only that the adjacency check
+        /// refuses a changed order (the seam runs after `verify`).
+        fn descriptor_moved_after_its_use(
+            function: &mut Function,
+            witness: &mut NativeEmissionWitness,
+        ) {
+            let fatal = &witness.fatal_exits[0];
+            let first = function.layout.first_inst(fatal.block).unwrap();
+            assert_ne!(
+                first, fatal.abort_call,
+                "the block has an instruction before the call"
+            );
+            function.layout.remove_inst(first);
+            function.layout.insert_inst(first, fatal.defensive_trap);
+        }
+
+        /// Inserts an independent, unused `iconst` between the call and the trap.
+        /// Unlike the mutant above this one is well-formed: the function is
+        /// verified here, before the native validator's adjacency check must
+        /// refuse it.
+        fn unused_instruction_between_call_and_trap(
+            function: &mut Function,
+            witness: &mut NativeEmissionWitness,
+        ) {
+            let call = witness.fatal_exits[0].abort_call;
+            let mut cursor = FuncCursor::new(function).after_inst(call);
+            cursor.ins().iconst(types::I32, 7);
+            let flags =
+                cranelift_codegen::settings::Flags::new(cranelift_codegen::settings::builder());
+            cranelift_codegen::verify_function(function, &flags)
+                .expect("the inserted-instruction mutant is structurally valid Cranelift");
+        }
+
+        fn wrong_native_block(function: &mut Function, witness: &mut NativeEmissionWitness) {
+            let entry = function.layout.entry_block().unwrap();
+            assert_ne!(entry, witness.fatal_exits[0].block);
+            witness.fatal_exits[0].block = entry;
+        }
+
+        fn abort_names_the_trap(_: &mut Function, witness: &mut NativeEmissionWitness) {
+            witness.fatal_exits[0].abort_call = witness.fatal_exits[0].defensive_trap;
+        }
+
+        fn trap_names_the_call(_: &mut Function, witness: &mut NativeEmissionWitness) {
+            witness.fatal_exits[0].defensive_trap = witness.fatal_exits[0].abort_call;
+        }
+
+        fn wrong_backend_block(_: &mut Function, witness: &mut NativeEmissionWitness) {
+            let block = witness.fatal_exits[0].backend_block;
+            witness.fatal_exits[0].backend_block = BackendBlockId::from_u32(block.as_u32() + 1);
+        }
+
+        #[test]
+        fn s2_t01_sum_drop_missing_or_extra_witness_is_rejected() {
+            rejected_with(
+                missing_witness,
+                "native fatal-exit count disagrees with backend authority",
+            );
+            rejected_with(
+                duplicated_witness,
+                "native fatal-exit count disagrees with backend authority",
+            );
+        }
+
+        #[test]
+        fn s2_t01_sum_drop_missing_or_misplaced_trap_is_rejected() {
+            rejected_with(
+                missing_trap,
+                "fatal defensive trap names a missing Cranelift instruction",
+            );
+            rejected_with(trap_before_call, NOT_CALL_THEN_TRAP);
+            rejected_with(descriptor_moved_after_its_use, NOT_CALL_THEN_TRAP);
+        }
+
+        #[test]
+        fn s2_t01_sum_drop_well_formed_instruction_between_call_and_trap_is_rejected() {
+            rejected_with(unused_instruction_between_call_and_trap, NOT_CALL_THEN_TRAP);
+        }
+
+        #[test]
+        fn s2_t01_sum_drop_witness_naming_the_wrong_block_or_instruction_is_rejected() {
+            rejected_with(wrong_native_block, NOT_CALL_THEN_TRAP);
+            rejected_with(abort_names_the_trap, NOT_CALL_THEN_TRAP);
+            rejected_with(trap_names_the_call, NOT_CALL_THEN_TRAP);
+            rejected_with(
+                wrong_backend_block,
+                "fatal invalid-sum exit lacks exact backend authority",
+            );
+        }
+
+        #[test]
+        fn s2_t01_a_faulted_compile_does_not_affect_the_next_compile() {
+            drop(compile_with(missing_witness));
+            let (legal, glue) = fixture();
+            let artifact = crate::codegen::native_jit::compile(legal).unwrap();
+            assert_eq!(
+                artifact.cleanup_emission_report().functions[glue]
+                    .as_ref()
+                    .unwrap()
+                    .fatal_exit_count,
+                1
+            );
+        }
     }
 }
