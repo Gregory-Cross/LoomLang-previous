@@ -3,6 +3,7 @@ use super::*;
 
 #[path = "i3a_meter.rs"]
 mod meter;
+pub(super) use meter::Error as I3aResourceErrorV1;
 use meter::*;
 
 #[path = "i3a_graph.rs"]

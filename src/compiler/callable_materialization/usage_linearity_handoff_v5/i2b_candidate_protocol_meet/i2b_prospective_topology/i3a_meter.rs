@@ -118,7 +118,7 @@ pub(super) const GRAPH: usize = 5;
 pub(super) const CLEANUP: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Lane {
+pub(in super::super) enum Lane {
     A,
     I,
 }
@@ -185,7 +185,7 @@ pub(super) struct Accounting {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Error {
+pub(in super::super) enum Error {
     Overflow,
     Policy,
     ControlLimit {

@@ -60,7 +60,7 @@ pub(super) type ObjectTable = PrimaryMap<SemanticObjectId, SemanticObject>;
 
 /// Private typed failures. None has a public signature or canonical encoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum MetaErrorV1 {
+pub(in super::super::super) enum MetaErrorV1 {
     /// A refused or failed metered charge, as the observer reports it.
     Observed(I1Error),
     /// The storage allowance refused a request before allocation.
@@ -82,7 +82,7 @@ pub(super) enum MetaErrorV1 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MetaFieldV1 {
+pub(in super::super::super) enum MetaFieldV1 {
     Source,
     Mode,
     Nobj,
@@ -1767,4 +1767,57 @@ mod tests {
             }
         }
     }
+}
+
+/// Actual Entry mode under this executable's cfg; no u8 or proxy instantiation.
+#[cfg(test)]
+pub(in super::super::super) fn actual_entry_layouts()
+-> [(&'static str, &'static str, usize, usize); 12] {
+    use crate::compiler::callable_materialization::usage_linearity_handoff_v5::initializer_entry::EntryDerivationModeV1;
+    fn row<T>(id: &'static str) -> (&'static str, &'static str, usize, usize) {
+        (
+            id,
+            std::any::type_name::<T>(),
+            std::mem::size_of::<T>(),
+            std::mem::align_of::<T>(),
+        )
+    }
+    let _: fn(Derived<'static, EntryDerivationModeV1>) =
+        |Derived {
+             source,
+             mode,
+             metadata,
+         }| {
+            let _: &'static ObjectTable = source;
+            let _: EntryDerivationModeV1 = mode;
+            let _: SourceShapeMetadataV1 = metadata;
+        };
+    let _: fn(ReverseDerived<'static, EntryDerivationModeV1>) =
+        |ReverseDerived {
+             source,
+             mode,
+             tally,
+             peak_frames,
+         }| {
+            let _: &'static ObjectTable = source;
+            let _: EntryDerivationModeV1 = mode;
+            let _: ReverseTally = tally;
+            let _: usize = peak_frames;
+        };
+    [
+        row::<EntryDerivationModeV1>("ENTRY::EntryDerivationModeV1"),
+        row::<SourceShapeMetadataV1>("META::SourceShapeMetadataV1"),
+        row::<ReverseFrame>("META::ReverseFrame"),
+        row::<MetaErrorV1>("META::MetaErrorV1"),
+        row::<MetaFieldV1>("META::MetaFieldV1"),
+        row::<StorageAllowanceV1>("META::StorageAllowanceV1"),
+        row::<Derived<'static, EntryDerivationModeV1>>("META::Derived<EntryDerivationModeV1>"),
+        row::<ReverseTally>("META::ReverseTally"),
+        row::<ReverseDerived<'static, EntryDerivationModeV1>>(
+            "META::ReverseDerived<EntryDerivationModeV1>",
+        ),
+        row::<ObjectTable>("META::ObjectTable"),
+        row::<Vec<u64>>("META::Vec<u64>"),
+        row::<Vec<ReverseFrame>>("META::Vec<ReverseFrame>"),
+    ]
 }

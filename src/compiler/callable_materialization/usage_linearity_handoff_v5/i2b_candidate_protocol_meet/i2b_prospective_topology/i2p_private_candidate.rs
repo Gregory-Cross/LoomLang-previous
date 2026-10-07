@@ -32,6 +32,12 @@ mod neutral_session_tests;
 mod i3a_private_adapter;
 
 #[cfg(test)]
+#[path = "i2p_c4_relationship_layout_tests.rs"]
+mod relationship_layout_tests;
+#[path = "i2p_c4_relationship_types.rs"]
+mod relationship_types;
+
+#[cfg(test)]
 #[path = "i2p_capacity_diagnostic.rs"]
 mod capacity_diagnostic;
 

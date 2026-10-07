@@ -10,6 +10,13 @@ mod reservation_interval;
 /// S4-META-01: the unwired early semantic-shape metadata helper.
 #[path = "i2p_c4_semantic_shape_metadata.rs"]
 mod semantic_shape_metadata;
+pub(in super::super) use semantic_shape_metadata::{MetaErrorV1, MetaFieldV1};
+
+#[cfg(test)]
+pub(in super::super) fn c4_relationship_actual_entry_layouts()
+-> [(&'static str, &'static str, usize, usize); 12] {
+    semantic_shape_metadata::actual_entry_layouts()
+}
 
 /// C4 Slice 3: BB's post-A uniqueness index reuses the reviewed allocation-free
 /// heapsort and its precharge bound; these only forward to them.
