@@ -1223,3 +1223,404 @@ fn c4s4_probe_collector_off_records_nothing() {
         assert_off("after");
     });
 }
+
+// ---------------------------------------------------------------------------
+// S4-M1-DELTA-01: component reach of the two existing, previously unreached frames
+// ---------------------------------------------------------------------------
+
+// These bounded component inputs are actual CM trees, not textual-source
+// admission or successor types. The seams and all helper implementations stay
+// unchanged. Native measurements and controls are NOT RUN at proposal delivery.
+fn m1_delta_limits(worklist_steps: usize, memberships: usize) -> cm::CandidateFlowLimits {
+    cm::CandidateFlowLimits {
+        coordinates: 32,
+        worklist_steps,
+        memberships,
+        union_insertions: 0,
+        candidates_per_set: 1,
+    }
+}
+
+fn m1_delta_callables() -> (cm::CandidateFlowTree, cm::CandidateFlowTree) {
+    let (module, owner) = h5::tests::open_ordinary_indirect_origin_fixture();
+    let protocol = cm::definition_protocol(&module, owner).unwrap();
+    let closed = cm::CandidateFlowTree::closed(
+        protocol,
+        owner,
+        &mut cm::CandidateMembershipBudget::new(m1_delta_limits(1, 1)),
+    )
+    .unwrap();
+    let open = cm::CandidateFlowTree::Callable {
+        protocol,
+        knowledge: cm::CandidateKnowledgeState::Open,
+    };
+    (closed, open)
+}
+
+fn m1_delta_snapshot(label: &str, snapshot: &Snapshot, reached: &[FrameSite]) {
+    assert!(!assert_complete(label, snapshot, Reach::Optional));
+    assert!(
+        snapshot.runs.iter().all(Option::is_none)
+            && snapshot.uses.iter().all(Option::is_none)
+            && snapshot.edges.iter().all(Option::is_none),
+        "{label}: component calls acquire no ordinary-route authority"
+    );
+    assert_eq!(snapshot.frames.iter().flatten().count(), reached.len());
+    for site in FrameSite::ALL {
+        let measured = snapshot.frames[site.slot()];
+        assert_eq!(
+            measured.is_some(),
+            reached.contains(&site),
+            "{label}: {site:?}"
+        );
+        let Some(layout) = measured else { continue };
+        let (helper, inventory): (&str, probe::Inventory) = match site {
+            FrameSite::OpenCallableLeaves => (
+                "open_callable_leaves",
+                &[
+                    ("Visit", "0", stringify!(&CandidateFlowTree)),
+                    ("FinishProduct", "0", stringify!(usize)),
+                    ("FinishSum", "0", stringify!(usize)),
+                ],
+            ),
+            FrameSite::OpenFlattenedProductSuffix => (
+                "open_flattened_product_suffix",
+                &[
+                    ("Visit", "0", stringify!(&CandidateFlowTree)),
+                    ("FinishProduct", "0", stringify!(usize)),
+                ],
+            ),
+            FrameSite::CandidateMaterializer | FrameSite::SemanticMaterializer => continue,
+        };
+        assert_eq!(
+            layout.identity,
+            format!(
+                "{}::{helper}::Frame<'_>",
+                std::any::type_name::<cm::CandidateFlowTree>()
+            ),
+            "{label}: actual lexical type"
+        );
+        assert_eq!(
+            layout.inventory, inventory,
+            "{label}: exact fields, no missing/duplicate rows"
+        );
+        assert!(layout.size > 0 && layout.align.is_power_of_two());
+        assert!(layout.worklist_header > 0);
+    }
+}
+
+fn m1_delta_print(site: FrameSite, layout: probe::FrameLayout) {
+    println!(
+        "C4S4_M1_DELTA_FRAME site={site:?} identity={} size={} align={} worklist_header={}",
+        layout.identity, layout.size, layout.align, layout.worklist_header
+    );
+    for (variant, field, ty) in layout.inventory {
+        println!("C4S4_M1_DELTA_FIELD site={site:?} variant={variant} field={field} type={ty}");
+    }
+    println!(
+        "C4S4_M1_DELTA_BORROW site={site:?} rust_type={} size={} align={} referent=C01/CandidateFlowTree",
+        std::any::type_name::<&cm::CandidateFlowTree>(),
+        size_of::<&cm::CandidateFlowTree>(),
+        align_of::<&cm::CandidateFlowTree>()
+    );
+    println!(
+        "C4S4_M1_DELTA_SCOPE component layout only; successor types and final Join dependency OPEN"
+    );
+}
+
+fn m1_delta_open(
+    input: &cm::CandidateFlowTree,
+    limit: usize,
+) -> (
+    Result<cm::CandidateFlowTree, cm::CallableMaterializationError>,
+    usize,
+) {
+    let mut budget = cm::CandidateFlowBudget::new(m1_delta_limits(limit, 0));
+    let result = input.open_callable_leaves(&mut budget);
+    assert_eq!(budget.coordinates, 0);
+    (result, budget.worklist_steps)
+}
+
+#[test]
+fn c4s4_m1_open_callable_leaves_actual_frame() {
+    assert_off("open delta start");
+    let (closed, open) = m1_delta_callables();
+    let input = cm::CandidateFlowTree::Product(Box::new([
+        closed.clone(),
+        cm::CandidateFlowTree::Sum(Box::new([
+            cm::CandidateFlowTree::NonCallable,
+            closed.clone(),
+        ])),
+        cm::CandidateFlowTree::Product(Box::new([])),
+        cm::CandidateFlowTree::Sum(Box::new([])),
+    ]));
+    let expected = cm::CandidateFlowTree::Product(Box::new([
+        open.clone(),
+        cm::CandidateFlowTree::Sum(Box::new([cm::CandidateFlowTree::NonCallable, open])),
+        cm::CandidateFlowTree::Product(Box::new([])),
+        cm::CandidateFlowTree::Sum(Box::new([])),
+    ]));
+    let cases = [
+        (
+            "valid-empty-product",
+            cm::CandidateFlowTree::Product(Box::new([])),
+            2,
+            2,
+            Ok(cm::CandidateFlowTree::Product(Box::new([]))),
+        ),
+        (
+            "valid-empty-sum",
+            cm::CandidateFlowTree::Sum(Box::new([])),
+            2,
+            2,
+            Ok(cm::CandidateFlowTree::Sum(Box::new([]))),
+        ),
+        (
+            "valid-nonempty-exact-work",
+            input.clone(),
+            11,
+            11,
+            Ok(expected),
+        ),
+        (
+            "one-short-work",
+            input,
+            10,
+            10,
+            Err(cm::CallableMaterializationError::CandidateFlowWorkBudgetExceeded { budget: 10 }),
+        ),
+        (
+            "zero-work",
+            closed,
+            0,
+            0,
+            Err(cm::CallableMaterializationError::CandidateFlowWorkBudgetExceeded { budget: 0 }),
+        ),
+    ];
+    let mut measured = None;
+    for (label, input, limit, steps, expected) in cases {
+        let before = input.clone();
+        let off = m1_delta_open(&input, limit);
+        assert_eq!(
+            off,
+            (expected, steps),
+            "{label}: expected result and admitted work"
+        );
+        assert_eq!(input, before, "{label}: off custody");
+        assert_off(label);
+        let session = probe::enable();
+        let on = m1_delta_open(&input, limit);
+        let snapshot = probe::snapshot();
+        drop(session);
+        assert_off(label);
+        assert_eq!(
+            on, off,
+            "{label}: collector changes neither result nor budget"
+        );
+        assert_eq!(input, before, "{label}: on custody");
+        m1_delta_snapshot(label, &snapshot, &[FrameSite::OpenCallableLeaves]);
+        let layout = snapshot.frames[FrameSite::OpenCallableLeaves.slot()].unwrap();
+        if let Some(previous) = measured {
+            assert_eq!(previous, layout, "{label}: one consistent layout slot");
+        } else {
+            measured = Some(layout);
+        }
+        println!(
+            "C4S4_M1_DELTA_DRIVER site=OpenCallableLeaves case={label} work_limit={limit} steps={} outcome={:?} collector_on_off=equal custody=equal",
+            off.1, off.0
+        );
+    }
+    m1_delta_print(FrameSite::OpenCallableLeaves, measured.unwrap());
+}
+
+fn m1_delta_flatten(
+    input: &cm::CandidateFlowTree,
+    captures: usize,
+    work: usize,
+    members: usize,
+) -> (
+    Result<cm::CandidateFlowTree, cm::CallableMaterializationError>,
+    usize,
+    usize,
+    usize,
+) {
+    let limits = m1_delta_limits(work, members);
+    let mut budget = cm::CandidateFlowBudget::new(limits);
+    let mut memberships = cm::CandidateMembershipBudget::new(limits);
+    let mut paths = cm::StructuralPathBudget::new(8);
+    let result = input.open_flattened_product_suffix(
+        captures,
+        &mut budget,
+        DefId::new(0),
+        &[],
+        &mut paths,
+        &mut memberships,
+    );
+    assert_eq!(budget.coordinates, 0);
+    assert_eq!(memberships.union_insertions, 0);
+    (
+        result,
+        budget.worklist_steps,
+        memberships.memberships,
+        paths.used,
+    )
+}
+
+#[test]
+fn c4s4_m1_open_flattened_suffix_actual_frame() {
+    assert_off("flatten delta start");
+    let (closed, open) = m1_delta_callables();
+    let singleton = cm::CandidateFlowTree::Product(Box::new([closed.clone()]));
+    let prefix = cm::CandidateFlowTree::Sum(Box::new([
+        closed.clone(),
+        cm::CandidateFlowTree::NonCallable,
+    ]));
+    let nested = cm::CandidateFlowTree::Product(Box::new([
+        prefix.clone(),
+        cm::CandidateFlowTree::Product(Box::new([closed.clone()])),
+    ]));
+    let opened = cm::CandidateFlowTree::Product(Box::new([
+        prefix,
+        cm::CandidateFlowTree::Product(Box::new([open.clone()])),
+    ]));
+    let shape_error = || cm::CallableMaterializationError::CandidateFlowShapeMismatch {
+        definition: DefId::new(0),
+        path: Box::new([]),
+    };
+    let suffix = &[FrameSite::OpenFlattenedProductSuffix][..];
+    let both = &[
+        FrameSite::OpenCallableLeaves,
+        FrameSite::OpenFlattenedProductSuffix,
+    ][..];
+    let cases = [
+        (
+            "valid-nonempty-no-captures",
+            singleton.clone(),
+            0,
+            4,
+            0,
+            4,
+            0,
+            both,
+            Ok(cm::CandidateFlowTree::Product(Box::new([open.clone()]))),
+        ),
+        (
+            "valid-empty-child",
+            cm::CandidateFlowTree::Product(Box::new([
+                cm::CandidateFlowTree::Product(Box::new([])),
+                closed,
+            ])),
+            0,
+            6,
+            0,
+            6,
+            0,
+            both,
+            Ok(cm::CandidateFlowTree::Product(Box::new([
+                cm::CandidateFlowTree::Product(Box::new([])),
+                open,
+            ]))),
+        ),
+        (
+            "valid-nonempty-sum-capture-exact",
+            nested.clone(),
+            1,
+            7,
+            1,
+            7,
+            1,
+            both,
+            Ok(opened),
+        ),
+        (
+            "empty-root-refused-after-seam",
+            cm::CandidateFlowTree::Product(Box::new([])),
+            0,
+            2,
+            0,
+            2,
+            0,
+            suffix,
+            Err(shape_error()),
+        ),
+        (
+            "wrong-root-refused-before-seam",
+            cm::CandidateFlowTree::NonCallable,
+            0,
+            0,
+            0,
+            0,
+            0,
+            &[][..],
+            Err(shape_error()),
+        ),
+        (
+            "all-captures-refused-after-seam",
+            singleton,
+            1,
+            3,
+            1,
+            3,
+            1,
+            suffix,
+            Err(shape_error()),
+        ),
+        (
+            "one-short-work",
+            nested.clone(),
+            1,
+            6,
+            1,
+            6,
+            1,
+            both,
+            Err(cm::CallableMaterializationError::CandidateFlowWorkBudgetExceeded { budget: 6 }),
+        ),
+        (
+            "one-short-membership",
+            nested,
+            1,
+            7,
+            0,
+            2,
+            0,
+            suffix,
+            Err(cm::CallableMaterializationError::CandidateMembershipBudgetExceeded { budget: 0 }),
+        ),
+    ];
+    let mut measured = None;
+    for (label, input, captures, work, members, steps, copied, reached, expected) in cases {
+        let before = input.clone();
+        let off = m1_delta_flatten(&input, captures, work, members);
+        assert_eq!(
+            off,
+            (expected, steps, copied, 0),
+            "{label}: result and admitted charges"
+        );
+        assert_eq!(input, before, "{label}: off custody");
+        assert_off(label);
+        let session = probe::enable();
+        let on = m1_delta_flatten(&input, captures, work, members);
+        let snapshot = probe::snapshot();
+        drop(session);
+        assert_off(label);
+        assert_eq!(
+            on, off,
+            "{label}: collector changes neither result nor budgets"
+        );
+        assert_eq!(input, before, "{label}: on custody");
+        m1_delta_snapshot(label, &snapshot, reached);
+        if let Some(layout) = snapshot.frames[FrameSite::OpenFlattenedProductSuffix.slot()] {
+            if let Some(previous) = measured {
+                assert_eq!(previous, layout, "{label}: one consistent layout slot");
+            } else {
+                measured = Some(layout);
+            }
+        }
+        println!(
+            "C4S4_M1_DELTA_DRIVER site=OpenFlattenedProductSuffix case={label} capture_components={captures} work_limit={work} membership_limit={members} steps={} memberships={} path_ordinals={} outcome={:?} collector_on_off=equal custody=equal",
+            off.1, off.2, off.3, off.0
+        );
+    }
+    m1_delta_print(FrameSite::OpenFlattenedProductSuffix, measured.unwrap());
+}
