@@ -252,7 +252,8 @@ pub(crate) fn transport_info(error: &TransportError) -> ErrorInfo {
 }
 fn transport_info_inner(error: &TransportError) -> context::ErrorInfo {
     match error {
-        TransportError::Limit => info(40, None),
+        // A quota denial keeps its own limit in the refusal row; the code is shared.
+        TransportError::Limit | TransportError::QuotaExceeded(_) => info(40, None),
         TransportError::ObservationInterrupted => info(41, None),
         TransportError::Invalid(_) => info(42, None),
     }

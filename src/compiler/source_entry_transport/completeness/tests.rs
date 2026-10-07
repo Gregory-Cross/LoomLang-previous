@@ -289,7 +289,10 @@ fn c2_refusal_dense_internal_limit_is_not_observer_interruption() {
     let reserve_seed = internal_limit - (reservation - 1);
     let mut budget = Budget::with_reserve(usize::MAX);
     let (result, work, records) = dense_with_budget(&mut budget, reserve_seed);
-    assert!(matches!(result, Err(TransportError::Limit)));
+    assert!(matches!(
+        result,
+        Err(TransportError::QuotaExceeded(TransportQuota::Reserve))
+    ));
     assert_eq!(budget.denied, None);
     assert_eq!(budget.accepted, [0, 7 + 16, reserve_seed]);
     assert_eq!((work, records), (7 + 16, reserve_seed));

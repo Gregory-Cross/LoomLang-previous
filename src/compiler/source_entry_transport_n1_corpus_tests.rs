@@ -14,7 +14,8 @@ use crate::pcg::source_identity::{
 use std::sync::atomic::{AtomicU64, Ordering};
 
 type Edge = (DefId, MonoCatId, usize);
-const LIMIT: usize = 1_048_576;
+const WORK_LIMIT: usize = 8_388_608;
+const RESERVE_LIMIT: usize = 1_048_576;
 
 fn on_stack(run: impl FnOnce() + Send + 'static) {
     let result = std::thread::Builder::new()
@@ -443,7 +444,7 @@ fn assert_selected_result(run: &Observed, module: &MonoCatModule) {
         checked.calls.get(&application.stage_calls[0]),
         Some(&entry.stages[0].helper)
     );
-    assert!(run.visits + run.operations <= LIMIT && run.reserve <= LIMIT);
+    assert!(run.visits + run.operations <= WORK_LIMIT && run.reserve <= RESERVE_LIMIT);
 }
 
 fn padded(base: &MonoCatModule, n: usize) -> MonoCatModule {
@@ -523,7 +524,7 @@ fn n1_corpus_balanced_253_254_and_genuine_empty_companions() {
             assert_eq!(run.reserve, 26 * n + 30 + reserve_addition);
             if leaves == 253 {
                 assert!(run.visits + run.operations <= 67_139 + work_addition);
-                assert!(67_139 + work_addition <= LIMIT);
+                assert!(67_139 + work_addition <= WORK_LIMIT);
             }
             // No 254 full-work upper bound is borrowed from the old refused
             // prefix: completion and total work are measured by this run.
@@ -571,15 +572,18 @@ fn n1_corpus_sparse_full_and_setup_admission_brackets() {
                 assert_selected_result(&run, &raw);
                 assert_eq!(run.reserve, 14 * n + 138 + reserve_addition);
                 assert!(run.visits + run.operations <= 9 * n + 676 + work_addition);
-                assert!(9 * n + 676 + work_addition <= LIMIT);
+                assert!(9 * n + 676 + work_addition <= WORK_LIMIT);
             } else {
-                assert!(matches!(run.answer, Err(TransportError::Limit)));
+                assert!(matches!(
+                    run.answer,
+                    Err(TransportError::QuotaExceeded(TransportQuota::Reserve))
+                ));
                 if n >= 74_896 {
                     // G0/G1 spent40 first. The setup attempt is not sent to
                     // the observer; no dense initialization or row exists.
-                    assert!(prefix + setup > LIMIT);
+                    assert!(prefix + setup > RESERVE_LIMIT);
                     if n == 74_896 {
-                        assert_eq!(prefix + setup, LIMIT + 14);
+                        assert_eq!(prefix + setup, RESERVE_LIMIT + 14);
                     }
                     assert_eq!(run.reserve, prefix);
                     assert_eq!(run.events.last(), Some(&(TransportWork::Operation, 16)));
@@ -599,13 +603,13 @@ fn n1_corpus_sparse_full_and_setup_admission_brackets() {
                         1,
                         "setup and initialization completed before later refusal"
                     );
-                    assert!(run.reserve >= prefix + setup && run.reserve <= LIMIT);
+                    assert!(run.reserve >= prefix + setup && run.reserve <= RESERVE_LIMIT);
                     if n == 74_895 {
                         // Exact setup fills Reserve after prefix. Its first
                         // root-stack store2 then fails internally, before any
                         // occurrence is materialized; initialization completed.
-                        assert_eq!(prefix + setup, LIMIT);
-                        assert_eq!(run.reserve, LIMIT);
+                        assert_eq!(prefix + setup, RESERVE_LIMIT);
+                        assert_eq!(run.reserve, RESERVE_LIMIT);
                         assert!(run.events.ends_with(&[
                             (TransportWork::Reserve, setup),
                             (TransportWork::Operation, init),
@@ -632,7 +636,7 @@ fn n1_corpus_sparse_full_and_setup_admission_brackets() {
                             run.reserve,
                             prefix + setup + census_reserve + spent_constructor
                         );
-                        assert!(run.reserve + refused > LIMIT);
+                        assert!(run.reserve + refused > RESERVE_LIMIT);
                         assert_eq!(
                             run.events
                                 .windows(3)

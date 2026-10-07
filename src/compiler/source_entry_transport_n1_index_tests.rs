@@ -5,7 +5,8 @@
 
 use super::*;
 
-const LIMIT: usize = 1_048_576;
+const WORK_LIMIT: usize = 8_388_608;
+const RESERVE_LIMIT: usize = 1_048_576;
 type Event = (TransportWork, usize);
 type Edge = (DefId, MonoCatId, usize);
 
@@ -126,24 +127,47 @@ fn n1_index_setup_exact_and_local_one_short_operands() {
     // storage 2*(3+7*3)=48, initialization 7*3=21.
     let expected = vec![(Operation, 16), (Reserve, 48), (Operation, 21)];
     let (answer, visits, records, events) =
-        metered(LIMIT - 37, LIMIT - 48, None, |m| CensusIndex::new(3, m));
+        metered(WORK_LIMIT - 37, RESERVE_LIMIT - 48, None, |m| {
+            CensusIndex::new(3, m)
+        });
     assert!(answer.is_ok());
-    assert_eq!((visits, records), (LIMIT, LIMIT));
+    assert_eq!((visits, records), (WORK_LIMIT, RESERVE_LIMIT));
     assert_eq!(events, expected);
     drop(answer);
 
     let cases = [
         // One short at setup: no event is sent to the observer.
-        (LIMIT - 15, 11, LIMIT - 15, 11, 0),
+        (
+            WORK_LIMIT - 15,
+            11,
+            WORK_LIMIT - 15,
+            11,
+            0,
+            TransportQuota::Work,
+        ),
         // One short at storage: setup remains spent; initialization is absent.
-        (13, LIMIT - 47, 29, LIMIT - 47, 1),
+        (
+            13,
+            RESERVE_LIMIT - 47,
+            29,
+            RESERVE_LIMIT - 47,
+            1,
+            TransportQuota::Reserve,
+        ),
         // One short at initialization: both prior debits remain spent.
-        (LIMIT - 36, 11, LIMIT - 20, 59, 2),
+        (
+            WORK_LIMIT - 36,
+            11,
+            WORK_LIMIT - 20,
+            59,
+            2,
+            TransportQuota::Work,
+        ),
     ];
-    for (before_w, before_r, after_w, after_r, accepted_events) in cases {
+    for (before_w, before_r, after_w, after_r, accepted_events, quota) in cases {
         let (answer, visits, records, events) =
             metered(before_w, before_r, None, |m| CensusIndex::new(3, m));
-        assert!(matches!(answer, Err(TransportError::Limit)));
+        assert!(matches!(answer, Err(TransportError::QuotaExceeded(denied)) if denied == quota));
         assert_eq!((visits, records), (after_w, after_r));
         assert_eq!(events, expected[..accepted_events]);
         // A refused constructor publishes no index. The fresh retry pays all
@@ -271,14 +295,15 @@ fn n1_index_read_exact_and_one_short_local_and_observer_operands() {
     let node = MonoCatId::from_u32(0);
     let edge = (DefId::from_u32(0), MonoCatId::from_u32(1), 0);
     let (answer, visits, records, events) =
-        metered(LIMIT - 16, 23, None, |m| index.occurrence(node, m));
+        metered(WORK_LIMIT - 16, 23, None, |m| index.occurrence(node, m));
     assert_eq!(answer.unwrap(), None);
-    assert_eq!((visits, records), (LIMIT, 23));
+    assert_eq!((visits, records), (WORK_LIMIT, 23));
     assert_eq!(events, vec![(TransportWork::Operation, 16)]);
-    let (answer, visits, records, events) =
-        metered(LIMIT - 16, 23, None, |m| index.incoming_is(node, edge, m));
+    let (answer, visits, records, events) = metered(WORK_LIMIT - 16, 23, None, |m| {
+        index.incoming_is(node, edge, m)
+    });
     assert!(!answer.unwrap());
-    assert_eq!((visits, records), (LIMIT, 23));
+    assert_eq!((visits, records), (WORK_LIMIT, 23));
     assert_eq!(events, vec![(TransportWork::Operation, 16)]);
     for incoming in [false, true] {
         let access = |m: &mut Meter<'_>| -> Result<(), TransportError> {
@@ -288,9 +313,12 @@ fn n1_index_read_exact_and_one_short_local_and_observer_operands() {
                 index.occurrence(node, m).map(|_| ())
             }
         };
-        let (answer, visits, records, events) = metered(LIMIT - 15, 23, None, access);
-        assert!(matches!(answer, Err(TransportError::Limit)));
-        assert_eq!((visits, records), (LIMIT - 15, 23));
+        let (answer, visits, records, events) = metered(WORK_LIMIT - 15, 23, None, access);
+        assert!(matches!(
+            answer,
+            Err(TransportError::QuotaExceeded(TransportQuota::Work))
+        ));
+        assert_eq!((visits, records), (WORK_LIMIT - 15, 23));
         assert!(events.is_empty());
         let (answer, visits, records, events) = metered(19, 23, Some(0), access);
         assert!(matches!(
@@ -320,12 +348,21 @@ fn n1_index_occurrence_refusal_preserves_vacant_and_existing_summary() {
             } else {
                 None
             };
-            let seed_w = if observer_refuses { 19 } else { LIMIT - 15 };
+            let seed_w = if observer_refuses {
+                19
+            } else {
+                WORK_LIMIT - 15
+            };
             let (answer, visits, records, events) =
                 metered(seed_w, 23, observer_refuses.then_some(0), |m| {
                     index.record_occurrence(node, other, m)
                 });
-            assert!(matches!(answer, Err(TransportError::Limit)) == !observer_refuses);
+            assert!(
+                matches!(
+                    answer,
+                    Err(TransportError::QuotaExceeded(TransportQuota::Work))
+                ) == !observer_refuses
+            );
             assert!(
                 matches!(answer, Err(TransportError::ObservationInterrupted)) == observer_refuses
             );
@@ -342,11 +379,11 @@ fn n1_index_occurrence_refusal_preserves_vacant_and_existing_summary() {
         }
     }
     let mut index = fresh();
-    let (answer, visits, records, events) = metered(LIMIT - 16, 23, None, |m| {
+    let (answer, visits, records, events) = metered(WORK_LIMIT - 16, 23, None, |m| {
         index.record_occurrence(node, first, m)
     });
     answer.unwrap();
-    assert_eq!((visits, records), (LIMIT, 23));
+    assert_eq!((visits, records), (WORK_LIMIT, 23));
     assert_eq!(events, vec![(TransportWork::Operation, 16)]);
     facts(&index, node, Some((Some(first), 1)), None);
     let (answer, ..) = metered(0, 0, None, |m| index.record_occurrence(node, first, m));
@@ -365,11 +402,12 @@ fn n1_index_append_exact_and_one_short_local_and_observer_operands() {
     let node = MonoCatId::from_u32(0);
     let edge = (DefId::from_u32(0), MonoCatId::from_u32(1), 0);
     let mut index = fresh();
-    let (answer, visits, records, events) = metered(LIMIT - 16, LIMIT - 8, None, |m| {
-        index.append_incoming(node, edge, m)
-    });
+    let (answer, visits, records, events) =
+        metered(WORK_LIMIT - 16, RESERVE_LIMIT - 8, None, |m| {
+            index.append_incoming(node, edge, m)
+        });
     answer.unwrap();
-    assert_eq!((visits, records), (LIMIT, LIMIT));
+    assert_eq!((visits, records), (WORK_LIMIT, RESERVE_LIMIT));
     assert_eq!(
         events,
         vec![(TransportWork::Operation, 16), (TransportWork::Reserve, 8)]
@@ -379,11 +417,27 @@ fn n1_index_append_exact_and_one_short_local_and_observer_operands() {
     // An existing singleton makes a refused second append observable: it must
     // remain a singleton. Repeat the same cases against an empty bucket too.
     for occupied in [false, true] {
-        for (seed_w, seed_r, refused, after_w, after_r, visible) in [
-            (LIMIT - 15, 31, None, LIMIT - 15, 31, 0),
-            (31, LIMIT - 7, None, 47, LIMIT - 7, 1),
-            (31, 37, Some(0), 31, 37, 1),
-            (31, 37, Some(1), 47, 37, 2),
+        for (seed_w, seed_r, refused, after_w, after_r, visible, quota) in [
+            (
+                WORK_LIMIT - 15,
+                31,
+                None,
+                WORK_LIMIT - 15,
+                31,
+                0,
+                Some(TransportQuota::Work),
+            ),
+            (
+                31,
+                RESERVE_LIMIT - 7,
+                None,
+                47,
+                RESERVE_LIMIT - 7,
+                1,
+                Some(TransportQuota::Reserve),
+            ),
+            (31, 37, Some(0), 31, 37, 1, None),
+            (31, 37, Some(1), 47, 37, 2, None),
         ] {
             let mut index = fresh();
             if occupied {
@@ -394,7 +448,12 @@ fn n1_index_append_exact_and_one_short_local_and_observer_operands() {
             let (answer, visits, records, events) = metered(seed_w, seed_r, refused, |m| {
                 index.append_incoming(node, next, m)
             });
-            assert!(matches!(answer, Err(TransportError::Limit)) == refused.is_none());
+            assert_eq!(
+                answer.clone().err(),
+                quota
+                    .map(TransportError::QuotaExceeded)
+                    .or(refused.map(|_| { TransportError::ObservationInterrupted })),
+            );
             assert!(
                 matches!(answer, Err(TransportError::ObservationInterrupted)) == refused.is_some()
             );
@@ -441,8 +500,16 @@ fn n1_index_pending_child_refusal_keeps_preceding_row_debit_spent() {
     let node = MonoCatId::from_u32(0);
     let edge = (DefId::from_u32(0), MonoCatId::from_u32(1), 0);
     for (seed_w, seed_r, refused, after_w, after_r, prefix, complete) in [
-        (LIMIT - 16, LIMIT - 10, None, LIMIT, LIMIT, 3, true),
-        (31, LIMIT - 9, None, 47, LIMIT - 1, 2, false),
+        (
+            WORK_LIMIT - 16,
+            RESERVE_LIMIT - 10,
+            None,
+            WORK_LIMIT,
+            RESERVE_LIMIT,
+            3,
+            true,
+        ),
+        (31, RESERVE_LIMIT - 9, None, 47, RESERVE_LIMIT - 1, 2, false),
         (31, 37, Some(2), 47, 45, 3, false),
     ] {
         let mut index = fresh();
@@ -458,7 +525,8 @@ fn n1_index_pending_child_refusal_keeps_preceding_row_debit_spent() {
         if !complete {
             assert!(matches!(
                 answer,
-                Err(TransportError::Limit | TransportError::ObservationInterrupted)
+                Err(TransportError::QuotaExceeded(TransportQuota::Reserve)
+                    | TransportError::ObservationInterrupted)
             ));
         }
         assert_eq!((visits, records), (after_w, after_r));

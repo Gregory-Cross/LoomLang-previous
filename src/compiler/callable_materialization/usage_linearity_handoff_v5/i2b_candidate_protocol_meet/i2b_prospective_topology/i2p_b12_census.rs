@@ -570,10 +570,19 @@ fn acquire_inner(
         let result = native_transport();
         result.map_err(|error| match error {
             TransportError::Invalid(reason) => Error::InvalidSourceTransport(reason),
-            TransportError::Limit => Error::TransportLimit {
-                resource: "B12-S source transport",
-                limit: 1_048_576,
+            // A meter denial names its own meter and limit. The generic `Limit`
+            // (checked arithmetic, an allocation request, the seed sink's bound)
+            // is not a meter denial and is not reported as one.
+            TransportError::QuotaExceeded(quota) => Error::TransportLimit {
+                resource: match quota {
+                    source_entry_transport::TransportQuota::Work => "B12-S source transport work",
+                    source_entry_transport::TransportQuota::Reserve => {
+                        "B12-S source transport reserve"
+                    }
+                },
+                limit: quota.limit(),
             },
+            TransportError::Limit => Error::Arithmetic,
             TransportError::ObservationInterrupted => Error::Observed(observed.unwrap_or(
                 I2paErrorV1::AcquisitionCandidate(FailureKind::ExtentMismatch),
             )),

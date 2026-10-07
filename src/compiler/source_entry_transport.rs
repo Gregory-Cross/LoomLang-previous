@@ -21,12 +21,53 @@ pub(crate) enum TransportWork {
     Reserve,
 }
 
+/// Ceiling of the shared Visit and Operation work meter (`Meter::visits`). A
+/// provisional value, not a derived one: the owner raised it from 1,048,576 on
+/// 2026-10-06 (docs/roadmaps/LOOM_TRANSPORT_LIMIT_DECISION_2026-10-06.md).
+/// EXP-TRANSPORT-01 cleared flat programs of 142 to 225 functions with this
+/// meter raised, under its working-set rule and with paging; the largest cleared
+/// run used 1,799,708 units, so 2^23 leaves 4.66x over it. Tests keep their own
+/// literals so a change here fails them.
+pub(crate) const TRANSPORT_WORK_LIMIT: usize = 8_388_608;
+
+/// Ceiling of the Reserve meter (`Meter::records`). Unchanged and provisional:
+/// no completed EXP-TRANSPORT-01 run used more than 43,686 units of it.
+pub(crate) const TRANSPORT_RESERVE_LIMIT: usize = 1_048_576;
+
+/// Which of the two meters refused a charge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransportQuota {
+    /// Visit and Operation units share this meter.
+    Work,
+    Reserve,
+}
+
+impl TransportQuota {
+    pub(crate) const fn limit(self) -> usize {
+        match self {
+            Self::Work => TRANSPORT_WORK_LIMIT,
+            Self::Reserve => TRANSPORT_RESERVE_LIMIT,
+        }
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Work => "visit/operation work",
+            Self::Reserve => "reserve",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum TransportError {
     #[error("declared source transport: {0}")]
     Invalid(&'static str),
+    /// Checked arithmetic, an allocation request or a caller's own bound failed.
+    /// A refusal by one of the two meters is `QuotaExceeded`, never this.
     #[error("declared source transport resource limit")]
     Limit,
+    #[error("declared source transport {} quota exhausted", .0.name())]
+    QuotaExceeded(TransportQuota),
     #[error("declared source transport observation interrupted")]
     ObservationInterrupted,
 }
@@ -115,9 +156,15 @@ impl Meter<'_> {
         {
             let key = neutral_front::key(self);
             let before = [self.visits as u64, self.records as u64];
-            let (used, limit) = match work {
-                TransportWork::Visit | TransportWork::Operation => (&mut self.visits, 1_048_576),
-                TransportWork::Reserve => (&mut self.records, 1_048_576),
+            let (used, limit, quota) = match work {
+                TransportWork::Visit | TransportWork::Operation => {
+                    (&mut self.visits, TRANSPORT_WORK_LIMIT, TransportQuota::Work)
+                }
+                TransportWork::Reserve => (
+                    &mut self.records,
+                    TRANSPORT_RESERVE_LIMIT,
+                    TransportQuota::Reserve,
+                ),
             };
             let next = used.checked_add(amount).ok_or_else(|| {
                 neutral_front::refusal(
@@ -139,11 +186,11 @@ impl Meter<'_> {
                     neutral_front::Site::TransportLimit,
                     &before,
                     &before,
-                    neutral_front::transport_info(&TransportError::Limit),
+                    neutral_front::transport_info(&TransportError::QuotaExceeded(quota)),
                     Some(limit),
                     Some(amount),
                 );
-                return Err(TransportError::Limit);
+                return Err(TransportError::QuotaExceeded(quota));
             }
             let observed = neutral_front::observer_child(|| (self.observer)(work, amount));
             if observed.is_err() {
@@ -168,13 +215,19 @@ impl Meter<'_> {
         }
         #[cfg(not(test))]
         {
-            let (used, limit) = match work {
-                TransportWork::Visit | TransportWork::Operation => (&mut self.visits, 1_048_576),
-                TransportWork::Reserve => (&mut self.records, 1_048_576),
+            let (used, limit, quota) = match work {
+                TransportWork::Visit | TransportWork::Operation => {
+                    (&mut self.visits, TRANSPORT_WORK_LIMIT, TransportQuota::Work)
+                }
+                TransportWork::Reserve => (
+                    &mut self.records,
+                    TRANSPORT_RESERVE_LIMIT,
+                    TransportQuota::Reserve,
+                ),
             };
             let next = used.checked_add(amount).ok_or(TransportError::Limit)?;
             if next > limit {
-                return Err(TransportError::Limit);
+                return Err(TransportError::QuotaExceeded(quota));
             }
             (self.observer)(work, amount).map_err(|_| TransportError::ObservationInterrupted)?;
             *used = next;
@@ -721,7 +774,7 @@ fn reconstruct_inner(
             neutral_front::Site::Transport,
             neutral_front::key(&meter),
             &[meter.visits as u64, meter.records as u64],
-            &[1_048_576, 1_048_576],
+            &[TRANSPORT_WORK_LIMIT as u64, TRANSPORT_RESERVE_LIMIT as u64],
         );
         let native_result = (|| {
             let mut checked = CheckedSourceTransports::default();
