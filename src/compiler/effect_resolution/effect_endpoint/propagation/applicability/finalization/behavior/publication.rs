@@ -215,6 +215,16 @@ pub(crate) enum EffectAuditFinalizationError {
     },
     #[error("EA-4-C {0:?} budget arithmetic overflow")]
     BudgetArithmeticOverflow(EffectAuditFinalizationResource),
+    // An EA-4-B refusal keeps its own owner, resource, budget and attempt; it is
+    // never relabelled as an EA-4-C resource.
+    #[error("EA-4-B {resource:?} exceeded budget {budget} at charge {attempted}")]
+    Ea4bBudgetExceeded {
+        resource: Ea4bResource,
+        budget: usize,
+        attempted: usize,
+    },
+    #[error("EA-4-B {0:?} budget arithmetic overflow")]
+    Ea4bBudgetArithmeticOverflow(Ea4bResource),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1139,16 +1149,16 @@ fn map_b_error(error: Ea4bError) -> EffectAuditFinalizationError {
             EffectAuditFinalizationError::CanonicalEncodingOverflow
         }
         Ea4bError::BudgetExceeded {
-            budget, attempted, ..
-        } => EffectAuditFinalizationError::BudgetExceeded {
-            resource: EffectAuditFinalizationResource::AggregateWork,
+            resource,
+            budget,
+            attempted,
+        } => EffectAuditFinalizationError::Ea4bBudgetExceeded {
+            resource,
             budget,
             attempted,
         },
-        Ea4bError::BudgetArithmeticOverflow(_) => {
-            EffectAuditFinalizationError::BudgetArithmeticOverflow(
-                EffectAuditFinalizationResource::AggregateWork,
-            )
+        Ea4bError::BudgetArithmeticOverflow(resource) => {
+            EffectAuditFinalizationError::Ea4bBudgetArithmeticOverflow(resource)
         }
         other => EffectAuditFinalizationError::Ea4bSourceAuthorityMismatch(other.to_string()),
     }

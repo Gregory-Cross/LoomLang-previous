@@ -891,3 +891,237 @@ fn ea4_c_028_legacy_whole_total_errors_match_shared_helper() {
         );
     }
 }
+
+#[test]
+fn g2_side_b_ea4b_refusal_keeps_its_native_owner_and_resource() {
+    let mapped = map_b_error(Ea4bError::BudgetExceeded {
+        resource: Ea4bResource::ReconstructionWork,
+        budget: 8_388_608,
+        attempted: 11_587_786,
+    });
+    assert_eq!(
+        mapped,
+        EffectAuditFinalizationError::Ea4bBudgetExceeded {
+            resource: Ea4bResource::ReconstructionWork,
+            budget: 8_388_608,
+            attempted: 11_587_786,
+        }
+    );
+    assert_eq!(
+        mapped.to_string(),
+        "EA-4-B ReconstructionWork exceeded budget 8388608 at charge 11587786"
+    );
+    for resource in Ea4bResource::ALL {
+        assert_eq!(
+            map_b_error(Ea4bError::BudgetExceeded {
+                resource,
+                budget: 1,
+                attempted: 2,
+            }),
+            EffectAuditFinalizationError::Ea4bBudgetExceeded {
+                resource,
+                budget: 1,
+                attempted: 2,
+            }
+        );
+        assert_eq!(
+            map_b_error(Ea4bError::BudgetArithmeticOverflow(resource)),
+            EffectAuditFinalizationError::Ea4bBudgetArithmeticOverflow(resource)
+        );
+    }
+    assert_eq!(
+        map_b_error(Ea4bError::CanonicalDigestCollision),
+        EffectAuditFinalizationError::CanonicalDigestCollision("ea4-b")
+    );
+    assert_eq!(
+        map_b_error(Ea4bError::CanonicalEncodingOverflow),
+        EffectAuditFinalizationError::CanonicalEncodingOverflow
+    );
+}
+
+fn g2_fnv64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+fn g2_frame_all<'a>(records: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for record in records {
+        bytes.extend_from_slice(&(record.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(record);
+    }
+    bytes
+}
+
+/// Non-overlapping occurrences of `needle` in `haystack`.
+fn g2_occurrences(haystack: &[u8], needle: &[u8]) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    let (mut count, mut index) = (0, 0);
+    while index + needle.len() <= haystack.len() {
+        if &haystack[index..index + needle.len()] == needle {
+            count += 1;
+            index += needle.len();
+        } else {
+            index += 1;
+        }
+    }
+    count
+}
+
+/// G2 byte-identity gate, corpus half (cards claude-c/0015 and 0016). The
+/// writer runs it once before and once after the shared-binding change, each
+/// time into a fresh empty `LOOM_G2_CORPUS_OUT`. Every printed `G2_CORPUS` line
+/// and every written file must be identical between the two runs.
+///
+/// Expected outcomes are bound from the owning EA-4-C tests: identity,
+/// maximal-unknown, unused and the four control programs publish
+/// (ea4_c_001..004); known, complete and open-explicit refuse (ea4_c_005..007);
+/// open-implicit is classified, not required. A positive population is
+/// enforced: every expected publication must be non-empty, and use identities
+/// and the maximal-unknown manifest must carry a coordinate (the binding framed
+/// at least twice: once directly, once inside the coordinate).
+#[test]
+#[ignore = "G2 byte-identity gate; run explicitly with --nocapture and LOOM_G2_CORPUS_OUT"]
+fn g2_corpus_identity_probe() {
+    let out = std::path::PathBuf::from(
+        std::env::var_os("LOOM_G2_CORPUS_OUT")
+            .expect("set LOOM_G2_CORPUS_OUT to an existing empty directory"),
+    );
+    assert!(
+        std::fs::read_dir(&out).unwrap().next().is_none(),
+        "LOOM_G2_CORPUS_OUT must be empty, so no stale artifact can survive"
+    );
+    type Make = fn() -> Ea3eReadyOperationalProgram;
+    // (label, constructor, expected publication, use identities required)
+    let subjects: [(&str, Make, Option<bool>, bool); 11] = [
+        ("identity", ea3e_identity, Some(true), false),
+        ("maximal-unknown", ea3e_maximal_unknown, Some(true), false),
+        ("unused", ea3e_unused, Some(true), false),
+        ("open-implicit", || ea3e_open(false), None, false),
+        ("open-explicit", || ea3e_open(true), Some(false), true),
+        ("known", ea3e_known, Some(false), false),
+        ("complete", ea3e_complete, Some(false), true),
+        (
+            "option-map",
+            || ea3e_control(PrimitiveId::OptionMap),
+            Some(true),
+            false,
+        ),
+        (
+            "vector-map",
+            || ea3e_control(PrimitiveId::VectorMap),
+            Some(true),
+            false,
+        ),
+        ("iterate", || ea3e_iterate(false), Some(true), false),
+        ("iterate-shared", || ea3e_iterate(true), Some(true), false),
+    ];
+    let mut inventory = String::new();
+    let (mut published, mut coordinate_bearing) = (0usize, 0usize);
+    println!();
+    for (label, make, expected, uses_required) in subjects {
+        let ready = make();
+        let binding = ready
+            .propagation
+            .base
+            .source_binding
+            .identity
+            .canonical_bytes()
+            .to_vec();
+        let uses = ready
+            .bound_uses
+            .records
+            .iter()
+            .map(|record| record.canonical_bytes.as_ref())
+            .collect::<Vec<&[u8]>>();
+        assert!(
+            !uses_required || !uses.is_empty(),
+            "{label}: no use identity"
+        );
+        for record in uses.iter() {
+            assert!(
+                g2_occurrences(record, &binding) >= 2,
+                "{label}: a use identity carries no coordinate"
+            );
+            coordinate_bearing += 1;
+        }
+        let mut files = vec![
+            ("ea3e-use-identities", g2_frame_all(uses.into_iter())),
+            (
+                "ea3e-declaration-identities",
+                g2_frame_all(
+                    ready
+                        .bound_declarations
+                        .records
+                        .iter()
+                        .map(|record| record.canonical_bytes.as_ref()),
+                ),
+            ),
+        ];
+        let outcome = match EffectAuditFinalization::run(ready) {
+            Ok(audited) => {
+                assert_ne!(expected, Some(false), "{label}: expected a refusal");
+                let identity = audited.program_identity_bytes().to_vec();
+                let manifest = audited.evidence_manifest_bytes().to_vec();
+                assert!(
+                    !identity.is_empty() && !manifest.is_empty(),
+                    "{label}: empty publication"
+                );
+                if label == "maximal-unknown" {
+                    assert!(
+                        g2_occurrences(&manifest, &binding) >= 2,
+                        "maximal-unknown manifest carries no coordinate"
+                    );
+                    coordinate_bearing += 1;
+                }
+                published += 1;
+                let summary = format!(
+                    "published final_records={} components={} bindings={} readiness={:?} aggregate_work={}",
+                    audited.final_record_count(),
+                    audited.completed_component_count(),
+                    audited.definition_binding_count(),
+                    audited.readiness_counts(),
+                    audited.aggregate_work(),
+                );
+                files.push(("program-identity", identity));
+                files.push(("evidence-manifest", manifest));
+                summary
+            }
+            Err(error) => {
+                assert_ne!(
+                    expected,
+                    Some(true),
+                    "{label}: expected publication, refused: {error}"
+                );
+                format!("refused error={error}")
+            }
+        };
+        let mut line = format!("G2_CORPUS label={label} {outcome}");
+        for (kind, bytes) in files.iter() {
+            line.push_str(&format!(
+                " {kind}_len={} {kind}_fnv={:016x}",
+                bytes.len(),
+                g2_fnv64(bytes)
+            ));
+            std::fs::write(out.join(format!("corpus.{label}.{kind}.bin")), bytes).unwrap();
+        }
+        println!("{line}");
+        inventory.push_str(&line);
+        inventory.push('\n');
+    }
+    let summary = format!(
+        "G2_CORPUS_SUMMARY subjects=11 published={published} coordinate_bearing={coordinate_bearing}"
+    );
+    println!("{summary}");
+    inventory.push_str(&summary);
+    inventory.push('\n');
+    std::fs::write(out.join("corpus.INVENTORY.txt"), inventory).unwrap();
+    assert!(published >= 7, "published population {published} < 7");
+    assert!(
+        coordinate_bearing >= 3,
+        "coordinate-bearing population {coordinate_bearing} < 3"
+    );
+}

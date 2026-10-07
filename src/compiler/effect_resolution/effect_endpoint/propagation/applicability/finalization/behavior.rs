@@ -357,8 +357,9 @@ struct EffectAuditBehaviorCompletionSession {
     readiness: Ea4bReadinessWitness,
 }
 
+// Crate-visible only so EA-4-C can name a native EA-4-B refusal (G2 side fix B).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Ea4bResource {
+pub(crate) enum Ea4bResource {
     BehaviorCoordinates,
     CallableVertices,
     ControlVertices,
@@ -474,6 +475,11 @@ struct Ea4bUsage {
 struct Ea4bMeter {
     budgets: Ea4bBudgets,
     usage: Ea4bUsage,
+    // Set only on an independent replica: the owner's ReconstructionWork usage
+    // when the replica started. The owner charges the replica's whole aggregate
+    // to ReconstructionWork afterwards, so each replica charge is checked against
+    // the owner's remaining ReconstructionWork allowance as it happens.
+    reconstruction_base: Option<usize>,
 }
 
 impl Ea4bMeter {
@@ -483,7 +489,41 @@ impl Ea4bMeter {
             usage: Ea4bUsage {
                 values: BTreeMap::new(),
             },
+            reconstruction_base: None,
         }
+    }
+
+    fn reconstruction_replica(owner: &Self) -> Self {
+        let mut replica = Self::new(owner.budgets);
+        replica.reconstruction_base = Some(
+            owner
+                .usage
+                .values
+                .get(&Ea4bResource::ReconstructionWork)
+                .copied()
+                .unwrap_or(0),
+        );
+        replica
+    }
+
+    fn check_reconstruction_window(&self, aggregate: usize) -> Result<(), Ea4bError> {
+        let Some(base) = self.reconstruction_base else {
+            return Ok(());
+        };
+        let attempted = base
+            .checked_add(aggregate)
+            .ok_or(Ea4bError::BudgetArithmeticOverflow(
+                Ea4bResource::ReconstructionWork,
+            ))?;
+        let budget = self.budgets.limit(Ea4bResource::ReconstructionWork);
+        if attempted > budget {
+            return Err(Ea4bError::BudgetExceeded {
+                resource: Ea4bResource::ReconstructionWork,
+                budget,
+                attempted,
+            });
+        }
+        Ok(())
     }
 
     fn charge(&mut self, resource: Ea4bResource, amount: usize) -> Result<(), Ea4bError> {
@@ -520,9 +560,12 @@ impl Ea4bMeter {
                     attempted: aggregate,
                 });
             }
+            self.check_reconstruction_window(aggregate)?;
             self.usage
                 .values
                 .insert(Ea4bResource::AggregateWork, aggregate);
+        } else {
+            self.check_reconstruction_window(attempted)?;
         }
         self.usage.values.insert(resource, attempted);
         Ok(())
@@ -624,7 +667,7 @@ fn prepare_ea4b(
     fail_after_b(injected, Ea4bFailureStage::Ea4aInputValidation)?;
     let mut meter = Ea4bMeter::new(budgets);
     let core = derive_behavior_core(&ea4a.ea3e, &mut meter, injected)?;
-    let mut independent_meter = Ea4bMeter::new(budgets);
+    let mut independent_meter = Ea4bMeter::reconstruction_replica(&meter);
     let independent = derive_behavior_core(&ea4a.ea3e, &mut independent_meter, None)?;
     ensure_b_digest_bytes_agree(&core, &independent)?;
     if core != independent {
@@ -664,7 +707,7 @@ fn validate_ea4b_session(session: &EffectAuditBehaviorCompletionSession) -> Resu
     validate_ea4a_session(&session.ea4a)?;
     let mut meter = Ea4bMeter::new(session.budgets);
     let core = derive_behavior_core(&session.ea4a.ea3e, &mut meter, None)?;
-    let mut independent_meter = Ea4bMeter::new(session.budgets);
+    let mut independent_meter = Ea4bMeter::reconstruction_replica(&meter);
     let independent = derive_behavior_core(&session.ea4a.ea3e, &mut independent_meter, None)?;
     ensure_b_digest_bytes_agree(&core, &independent)?;
     if core != independent {

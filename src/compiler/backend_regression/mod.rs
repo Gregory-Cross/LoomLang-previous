@@ -3,6 +3,7 @@
 
 mod characterization;
 mod demo_runner;
+mod g2_byte_identity_probe;
 mod guarded_match_tests;
 mod lir_golden;
 mod native_jit;

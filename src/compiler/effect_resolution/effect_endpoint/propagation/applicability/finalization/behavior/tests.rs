@@ -1437,6 +1437,88 @@ budget_boundary_test!(
 );
 budget_boundary_test!(ea4_b_073q_aggregate_budget_is_exact, AggregateWork);
 
+#[test]
+fn g2_side_a_replica_refuses_at_its_first_charge_past_the_owner_window() {
+    let budgets = Ea4bBudgets::default().with_limit(Ea4bResource::ReconstructionWork, 10);
+    let mut owner = Ea4bMeter::new(budgets);
+    owner.charge(Ea4bResource::ReconstructionWork, 5).unwrap();
+    let mut replica = Ea4bMeter::reconstruction_replica(&owner);
+    replica.charge(Ea4bResource::SccWork, 3).unwrap();
+    replica
+        .charge(Ea4bResource::BehaviorCoordinates, 2)
+        .unwrap();
+    assert_eq!(
+        replica.charge(Ea4bResource::SemanticEdgeRecords, 1),
+        Err(Ea4bError::BudgetExceeded {
+            resource: Ea4bResource::ReconstructionWork,
+            budget: 10,
+            attempted: 11,
+        })
+    );
+    // The refused charge left no usage behind.
+    assert_eq!(replica.aggregate(), 5);
+    assert_eq!(
+        replica.usage.values.get(&Ea4bResource::SemanticEdgeRecords),
+        None
+    );
+    // A direct AggregateWork charge on a replica is windowed the same way.
+    let mut direct = Ea4bMeter::reconstruction_replica(&owner);
+    assert_eq!(
+        direct.charge(Ea4bResource::AggregateWork, 6),
+        Err(Ea4bError::BudgetExceeded {
+            resource: Ea4bResource::ReconstructionWork,
+            budget: 10,
+            attempted: 11,
+        })
+    );
+    // The owner was never charged by its replicas; their accepted aggregate fits exactly.
+    assert_eq!(owner.usage.values[&Ea4bResource::ReconstructionWork], 5);
+    owner
+        .charge(Ea4bResource::ReconstructionWork, replica.aggregate())
+        .unwrap();
+    assert_eq!(owner.usage.values[&Ea4bResource::ReconstructionWork], 10);
+    // An ordinary meter has no window.
+    let mut plain = Ea4bMeter::new(budgets);
+    plain.charge(Ea4bResource::SccWork, 1_000).unwrap();
+}
+
+#[test]
+fn g2_side_a_reconstruction_refusal_is_charged_incrementally() {
+    let mut measured = Ea4bMeter::new(Ea4bBudgets::default());
+    derive_behavior_core(&ea3e_nested_iterate(), &mut measured, None).unwrap();
+    let own = measured
+        .usage
+        .values
+        .get(&Ea4bResource::ReconstructionWork)
+        .copied()
+        .unwrap_or(0);
+    let whole = measured.aggregate();
+    assert!(whole > 1);
+    // A whole-aggregate charge would have attempted own + whole. The replica
+    // refuses at its first charge past the owner's remaining allowance.
+    let error = complete_with(
+        ea3e_nested_iterate(),
+        Ea4bBudgets::default().with_limit(Ea4bResource::ReconstructionWork, own),
+        None,
+    )
+    .err()
+    .expect("a ReconstructionWork limit equal to the core's own use refuses");
+    match error {
+        Ea4bError::BudgetExceeded {
+            resource: Ea4bResource::ReconstructionWork,
+            budget,
+            attempted,
+        } => {
+            assert_eq!(budget, own);
+            assert!(
+                attempted > own && attempted < own + whole,
+                "attempted {attempted}, own {own}, whole {whole}"
+            );
+        }
+        other => panic!("expected an incremental ReconstructionWork refusal, got {other:?}"),
+    }
+}
+
 fn assert_injected_failure(stage: Ea4bFailureStage) {
     assert!(matches!(
         complete_with(ea3e_nested_iterate(), Ea4bBudgets::default(), Some(stage)),
