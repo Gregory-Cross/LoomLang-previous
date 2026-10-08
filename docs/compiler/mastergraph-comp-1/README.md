@@ -11,6 +11,8 @@
 
 The reviewed R1 technical payload, canonical grammar blocks, tables and all control rows are preserved. Repository changes reflect adoption/status and evidence links only. The outside patch retains an exact line-by-line EDITS.json and the pre/post digests; they are authoring/review evidence outside the repository, not an additional contract part.
 
+**SOURCE — Erratum 1 applied by this document revision.** The two B1a clarifications (declared structure universe contexts and registered refusal event codes) carry the seven exact edits from the [Codex A rulings](C:/Users/grego/.codex/reviews/2026-10-08-CODEX-A-STAGE-A-B1A-QUESTIONS/RULINGS.md) (SHA-256 `1b065c126ec62c66d9c5f82f7c0ec7a70065f7e8903e56c8725a0a351f193973`), closed by the [D104 paper review](C:/Users/grego/.codex/reviews/2026-10-08-CODEX-D-REVIEW-STAGE-A-B1A-RULINGS/REVIEW.md) (SHA-256 `349e52cbf9e2c8b2b0378a250ba8bb04eaf6aa9818da4eaa1e27d35c0250b9b2`). All 105 required controls remain **NOT RUN**.
+
 ## Adoption and scope
 
 **SOURCE.** At `2026-10-08T06:37:11.488Z` (01:37:11.488 CDT), the owner answered **“Adopt and start (Recommended)”** to **“Adopt the reviewed MasterGraph composition design (Stage A) and start Stage B, the first Semigroup/Monoid slice?”**

@@ -25,7 +25,7 @@ The baseline fixtures are independently formed from raw declarations on each pat
 | I15 | Unknown variant, trailing field, relation/partial-domain payload or dependency naming Structure | `UnsupportedProfile`/`InvalidTag`/`TrailingBytes`; no `Other` bypass |
 | I16 | Forge occurrence key from declaration instead of structure-content key | `OccurrenceKeyMismatch` |
 | I17 | Coherently alter advertised result sorts/cache/member index while source bodies stay fixed | Independent type derivation/reconstruction catches exact inconsistency |
-| I18 | Empty declared population / overflow count / extreme depth | Empty well-formed cases explicitly supported where grammar allows; overflow/depth refuse before allocation/traversal |
+| I18 | Empty declared population / overflow count / extreme depth | Empty structures with universe counts 0 and 1 both form and independently reconstruct as distinct canonical content; unused template parameters still refuse, as do out-of-scope actuals. Full declared context is retained. Overflow/depth refuse before allocation/traversal |
 
 ## 2. Exact comparison, model admission and mode separation
 
@@ -160,7 +160,7 @@ The source census is bound to the authentic 658,119-byte export; every row below
 | R09 | Fresh buffer and later copy | `2*n` storage allowance precedes `n` content copy; later one-short retains storage debit and empty encoded content |
 | R10 | Snapshot/source independent reconstruction | Producer-produced cache cannot make the check free; predecessor/source unchanged |
 | R11 | Final publication with old/new overlap | Full live peak priced; no partial visible root |
-| R12 | Refusal diagnostics and release | Fixed diagnostic storage/cleanup prepaid; no unbounded Vec/backtrace/reconstruction on failure |
+| R12 | Refusal diagnostics and release | Fixed 27-byte diagnostic storage/cleanup prepaid; same-stage distinct charged operations retain distinct registered event codes even when the same counter refuses. Exact/one-short controls reach the named event, preserve the first code through later refusals, and reject unknown or mismatched registry decoding. No unbounded Vec/backtrace/reconstruction on failure |
 | R13 | Offline proof/source receipt replay | Full dependency availability plus new replay charge; original search cost not incorrectly rerun or treated as credit |
 | R14 | G3 normalization/substitution/memo path | Complete receiver-bound keys, expanded terms, allocations and traversals charged |
 
