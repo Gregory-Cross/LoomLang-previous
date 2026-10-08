@@ -30,6 +30,8 @@ Owner-record copy: `C:\Users\grego\.codex\reviews\2026-10-07-CODEX-D-SRE-DECISIO
 
 This selects external SRE search rather than search inside the compiler process. The compiler owns the semantic export, the small trusted checker for results it consumes, and the exact-original fallback. Search does not become a trusted source of compiler semantics merely because it runs in Loom.
 
+**SOURCE — fallback meaning, 2026-10-08:** [D4](LOOM_PLANS_ROUND_DECISIONS_2026-10-08.md#d4-funded-fallback-within-an-explicit-envelope) selects funded completion of the ordinary route within an explicit envelope; optional work spends only admitted surplus after reserving continuation, cleanup and overlapping workspace. This policy is not an implemented guarantee.
+
 **INFERENCE — remaining engineering choices.** The answers do not freeze a transport, serialization, service, process-isolation mechanism or concrete capability profile. Those require a bounded design for an actual consumer. Moving search outside does not discharge the existing checking, admission, audit, resource or recovery obligations.
 
 ## OD-SRE-2: checked facts with explicit permitted uses

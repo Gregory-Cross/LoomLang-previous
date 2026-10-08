@@ -201,6 +201,8 @@ No extracted structure or foreign dictionary is automatically a Loom model. Whol
 
 **ADOPTED STAGE B TARGET.** These are finite implementation subjects with the review exits below. The owner adoption authorizes the first Stage B slice as a separately reviewed outside patch in `tools/master_graph_types`, followed by Lean G3; the assigned writers and task boundaries are recorded in [README](README.md#adoption-and-scope). No implementation acceptance, ordinary-compiler wiring or phase advancement follows from this documentation.
 
+**SOURCE — 2026-10-08 schedule amendment:** [D1](../../roadmaps/LOOM_PLANS_ROUND_DECISIONS_2026-10-08.md#d1-literal-g3-may-overlap-b2) permits literal G3 extraction after reviewed B1 is usable, alongside B2; model/proof-dependent controls still wait for B2, and all G3 source, account and independent-review exits remain.
+
 | Subject | Implement and verify | Exit / what remains |
 | --- | --- | --- |
 | B1: direct-content vertical | Versioned templates/structures/occurrence keys; independent reconstruction; fixed-map Exact queries; successor snapshot transaction; Semigroup/Monoid-core fixtures | Peer review plus exact resource/refusal and collision/mutation tests. No legacy or proof fallthrough. |
