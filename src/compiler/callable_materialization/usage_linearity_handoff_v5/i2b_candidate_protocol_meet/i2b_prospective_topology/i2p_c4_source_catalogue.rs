@@ -1353,3 +1353,40 @@ fn check_containment(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod c4_m2_binding_layout_tests {
+    use super::*;
+
+    fn row<T>(id: &str) {
+        let size = std::mem::size_of::<T>();
+        let align = std::mem::align_of::<T>();
+        assert!(align.is_power_of_two());
+        assert_eq!(size % align, 0);
+        println!(
+            "C4S4_M2_LAYOUT id={id} rust_type={} size={size} align={align} vec_header={} box_slice_header={} cfg=test",
+            std::any::type_name::<T>(),
+            std::mem::size_of::<Vec<T>>(),
+            std::mem::size_of::<Box<[T]>>(),
+        );
+    }
+
+    #[test]
+    fn c4s4_m2_scan_missing_actual_layouts() {
+        row::<DefinitionInput>("SCAN::DefinitionInput");
+        row::<u64>("SCAN::u64");
+        row::<usize>("SCAN::usize");
+        row::<Construction>("SCAN::Construction");
+        row::<DirectKey>("SCAN::DirectKey");
+        row::<DirectInput>("SCAN::DirectInput");
+        row::<OwnedUse>("SCAN::OwnedUse");
+        row::<transport::PendingFrame>("SCAN::PendingFrame");
+        row::<Parts>("SCAN::Parts");
+        row::<Bounds>("SCAN::Bounds");
+        row::<Result<Parts, Error>>("SCAN::scan_result");
+        row::<Result<Option<Construction>, Error>>("SCAN::construction_result");
+        println!(
+            "C4S4_M2_LAYOUT_SCOPE cfg=test; backing/capacity/allocator and cfg-not-test layout UNKNOWN; allocation probes HELD GAP-LINK"
+        );
+    }
+}
