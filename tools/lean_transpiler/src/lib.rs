@@ -1,3 +1,13 @@
+//! Lean import tooling.
+//!
+//! - [`ndjson`]: lossless decoder and encoder for the lean4export NDJSON format 3.1.0 (G2).
+//! - [`normalized`]: the `LeanNormalizedDeclarationV1` view of a decoded export (G2).
+//! - [`structure_gen`]: the earlier placeholder generated-structure types, unchanged.
+
+pub mod json;
+pub mod ndjson;
+pub mod normalized;
+
 pub mod structure_gen {
     pub struct LoomField {
         pub ty: String,
