@@ -10,15 +10,20 @@
 //! the builder, and trusts no builder key, index or cache. `synthetic` is the B1a synthetic source
 //! profile, whose independent census is the only source-fidelity rule here.
 
+pub mod b1b;
+pub mod exact;
 pub mod formation;
 pub mod meter;
 pub mod pool;
 pub mod reconstruct;
+pub mod snapshot;
 mod storage;
 pub mod syntax;
 pub mod synthetic;
 pub mod wire;
 
+#[cfg(test)]
+mod b1b_tests;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
@@ -237,6 +242,26 @@ pub enum CompositionError {
     },
     SourceContentMismatch,
     ExpectedSubjectMismatch,
+    MapKindMismatch,
+    MapSubjectMismatch,
+    MapCountMismatch,
+    NonInjectiveMap {
+        population: u8,
+        index: u32,
+    },
+    StaleExactIndex,
+    SnapshotLocation {
+        domain: Domain,
+    },
+    SnapshotOrder,
+    SnapshotClosure,
+    DiagnosticCounter {
+        code: u8,
+    },
+    DiagnosticLength {
+        bytes: u64,
+    },
+    DiagnosticOperands,
     PoolFull {
         capacity: u64,
     },

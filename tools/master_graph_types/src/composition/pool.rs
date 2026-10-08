@@ -46,6 +46,23 @@ impl ContentPool {
         })
     }
 
+    /// Immutable logical input bound: the complete private table capacity plus retained object
+    /// bodies and the fixed pool record. Only priced admission/insertion maintains this aggregate;
+    /// allocator overhead beyond the declared fixed regions is not part of this logical profile.
+    pub(crate) fn input_footprint(&self, account: &mut Account) -> Result<u64, CompositionError> {
+        account.charge(
+            Event::ExactPoolRead,
+            Debit {
+                work: 1,
+                read: size_of::<ContentPool>() as u64,
+                ..Debit::NONE
+            },
+        )?;
+        self.footprint
+            .checked_add(size_of::<ContentPool>() as u64)
+            .ok_or(CompositionError::SnapshotClosure)
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -129,6 +146,13 @@ impl ContentPool {
                         capacity: self.capacity as u64,
                     });
                 }
+                let footprint = match self.footprint.checked_add(size) {
+                    Some(footprint) => footprint,
+                    None => {
+                        account.release(size);
+                        return Err(CompositionError::SnapshotClosure);
+                    }
+                };
                 let moved = (self.entries.len() - position) as u64;
                 let write = Debit {
                     work: 1 + moved,
@@ -140,7 +164,7 @@ impl ContentPool {
                     return Err(refusal.into());
                 }
                 self.entries.insert(position, Entry { key, bytes });
-                self.footprint += size;
+                self.footprint = footprint;
                 Ok(key)
             }
         }
@@ -156,6 +180,24 @@ impl ContentPool {
 
     pub fn release(self, account: &mut Account) {
         account.release(self.footprint);
+    }
+
+    /// Successor snapshot inventory only. Each retained key/table record is an authority read.
+    pub(crate) fn entry_at<'a>(
+        &'a self,
+        index: usize,
+        account: &mut Account,
+    ) -> Result<(Key, &'a [u8]), CompositionError> {
+        account.charge(
+            Event::SnapshotInventoryRead,
+            Debit {
+                work: 1,
+                read: size_of::<Entry>() as u64,
+                ..Debit::NONE
+            },
+        )?;
+        let entry = &self.entries[index];
+        Ok((entry.key, &entry.bytes))
     }
 
     /// Test seam for I14: places `bytes` under `key` without hashing, as a forged or colliding entry.

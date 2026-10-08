@@ -81,6 +81,9 @@ pub enum Stage {
     Reconstruct,
     Source,
     Binding,
+    Exact,
+    Snapshot,
+    Diagnostic,
 }
 
 impl Stage {
@@ -98,6 +101,9 @@ impl Stage {
             Stage::Reconstruct => 10,
             Stage::Source => 11,
             Stage::Binding => 12,
+            Stage::Exact => 13,
+            Stage::Snapshot => 14,
+            Stage::Diagnostic => 15,
         }
     }
 }
@@ -177,10 +183,58 @@ pub enum Event {
     BindingReserve,
     BindingInit,
     BindingFill,
+    ExactIndexReserve,
+    ExactIndexWrite,
+    ExactIndexRead,
+    ExactIndexHash,
+    ExactIndexCompare,
+    ExactMapRead,
+    ExactMapNode,
+    ExactMapCompare,
+    ExactMapReserve,
+    ExactMapWrite,
+    ExactCandidate,
+    ExactAdvance,
+    ExactResultReserve,
+    ExactResultWrite,
+    ExactResultHash,
+    ExactContextHash,
+    ExactInputRetain,
+    ExactMemberCompare,
+    ExactAnswerReserve,
+    ExactAnswerWrite,
+    ExactIndexRetain,
+    SnapshotInputRetain,
+    SnapshotInventoryRead,
+    SnapshotInventoryWrite,
+    SnapshotReserve,
+    SnapshotRead,
+    SnapshotHash,
+    SnapshotCompare,
+    SnapshotSourceWrite,
+    SnapshotPublish,
+    SnapshotRootReserve,
+    SnapshotOldRetain,
+    DiagnosticRead,
+    DiagnosticWrite,
+    DiagnosticRegistryCompare,
+    DiagnosticCodeProbe,
+    DiagnosticValidate,
+    CheckerTemplateEnter,
+    ExactMapFootprint,
+    ExactMapEncodeCensus,
+    ExactMapEncodeRead,
+    ExactPoolRead,
+    ExactPoolRetain,
+    ExactTemplateProbe,
+    ExactTemplateCompare,
+    SnapshotDescriptorRetain,
+    SnapshotStagedCensus,
+    SnapshotSourceCensus,
 }
 
 impl Event {
-    pub const ALL: [Event; 72] = [
+    pub const ALL: [Event; 120] = [
         Event::OpenRecord,
         Event::HeaderRead,
         Event::MagicProbe,
@@ -240,6 +294,7 @@ impl Event {
         Event::CheckerOccurrenceKey,
         Event::CheckerOccurrenceCompare,
         Event::CheckerTextValidate,
+        Event::CheckerTemplateEnter,
         Event::SourceAnchorHash,
         Event::SourceAnchorCompare,
         Event::SourceSelectHash,
@@ -253,6 +308,53 @@ impl Event {
         Event::BindingReserve,
         Event::BindingInit,
         Event::BindingFill,
+        Event::ExactIndexReserve,
+        Event::ExactIndexWrite,
+        Event::ExactIndexRead,
+        Event::ExactIndexHash,
+        Event::ExactIndexCompare,
+        Event::ExactMapRead,
+        Event::ExactMapNode,
+        Event::ExactMapCompare,
+        Event::ExactMapReserve,
+        Event::ExactMapWrite,
+        Event::ExactCandidate,
+        Event::ExactAdvance,
+        Event::ExactResultReserve,
+        Event::ExactResultWrite,
+        Event::ExactResultHash,
+        Event::ExactContextHash,
+        Event::ExactInputRetain,
+        Event::ExactMemberCompare,
+        Event::ExactAnswerReserve,
+        Event::ExactAnswerWrite,
+        Event::ExactIndexRetain,
+        Event::ExactMapFootprint,
+        Event::ExactMapEncodeCensus,
+        Event::ExactMapEncodeRead,
+        Event::ExactPoolRead,
+        Event::ExactPoolRetain,
+        Event::ExactTemplateProbe,
+        Event::ExactTemplateCompare,
+        Event::SnapshotInputRetain,
+        Event::SnapshotInventoryRead,
+        Event::SnapshotInventoryWrite,
+        Event::SnapshotReserve,
+        Event::SnapshotRead,
+        Event::SnapshotHash,
+        Event::SnapshotCompare,
+        Event::SnapshotSourceWrite,
+        Event::SnapshotPublish,
+        Event::SnapshotRootReserve,
+        Event::SnapshotOldRetain,
+        Event::SnapshotDescriptorRetain,
+        Event::SnapshotStagedCensus,
+        Event::SnapshotSourceCensus,
+        Event::DiagnosticRead,
+        Event::DiagnosticWrite,
+        Event::DiagnosticRegistryCompare,
+        Event::DiagnosticCodeProbe,
+        Event::DiagnosticValidate,
     ];
 
     pub const fn code(self) -> u16 {
@@ -329,6 +431,54 @@ impl Event {
             Event::BindingReserve => 0x0C01,
             Event::BindingInit => 0x0C02,
             Event::BindingFill => 0x0C03,
+            Event::ExactIndexReserve => 0x0D01,
+            Event::ExactIndexWrite => 0x0D02,
+            Event::ExactIndexRead => 0x0D03,
+            Event::ExactIndexHash => 0x0D04,
+            Event::ExactIndexCompare => 0x0D05,
+            Event::ExactMapRead => 0x0D06,
+            Event::ExactMapNode => 0x0D07,
+            Event::ExactMapCompare => 0x0D08,
+            Event::ExactMapReserve => 0x0D09,
+            Event::ExactMapWrite => 0x0D0A,
+            Event::ExactCandidate => 0x0D0B,
+            Event::ExactAdvance => 0x0D0C,
+            Event::ExactResultReserve => 0x0D0D,
+            Event::ExactResultWrite => 0x0D0E,
+            Event::ExactResultHash => 0x0D0F,
+            Event::ExactContextHash => 0x0D10,
+            Event::ExactInputRetain => 0x0D11,
+            Event::ExactMemberCompare => 0x0D12,
+            Event::ExactAnswerReserve => 0x0D13,
+            Event::ExactAnswerWrite => 0x0D14,
+            Event::ExactIndexRetain => 0x0D15,
+            Event::SnapshotInputRetain => 0x0E01,
+            Event::SnapshotInventoryRead => 0x0E02,
+            Event::SnapshotInventoryWrite => 0x0E03,
+            Event::SnapshotReserve => 0x0E04,
+            Event::SnapshotRead => 0x0E05,
+            Event::SnapshotHash => 0x0E06,
+            Event::SnapshotCompare => 0x0E07,
+            Event::SnapshotSourceWrite => 0x0E08,
+            Event::SnapshotPublish => 0x0E09,
+            Event::SnapshotRootReserve => 0x0E0A,
+            Event::SnapshotOldRetain => 0x0E0B,
+            Event::DiagnosticRead => 0x0F01,
+            Event::DiagnosticWrite => 0x0F02,
+            Event::DiagnosticRegistryCompare => 0x0F03,
+            Event::DiagnosticCodeProbe => 0x0F04,
+            Event::DiagnosticValidate => 0x0F05,
+            Event::CheckerTemplateEnter => 0x0A14,
+            Event::ExactMapFootprint => 0x0D16,
+            Event::ExactMapEncodeCensus => 0x0D17,
+            Event::ExactMapEncodeRead => 0x0D18,
+            Event::ExactPoolRead => 0x0D19,
+            Event::ExactPoolRetain => 0x0D1A,
+            Event::ExactTemplateProbe => 0x0D1B,
+            Event::ExactTemplateCompare => 0x0D1C,
+            Event::SnapshotDescriptorRetain => 0x0E0C,
+            Event::SnapshotStagedCensus => 0x0E0D,
+            Event::SnapshotSourceCensus => 0x0E0E,
         }
     }
 
@@ -406,6 +556,54 @@ impl Event {
             Event::BindingReserve => Stage::Binding,
             Event::BindingInit => Stage::Binding,
             Event::BindingFill => Stage::Binding,
+            Event::ExactIndexReserve => Stage::Exact,
+            Event::ExactIndexWrite => Stage::Exact,
+            Event::ExactIndexRead => Stage::Exact,
+            Event::ExactIndexHash => Stage::Exact,
+            Event::ExactIndexCompare => Stage::Exact,
+            Event::ExactMapRead => Stage::Exact,
+            Event::ExactMapNode => Stage::Exact,
+            Event::ExactMapCompare => Stage::Exact,
+            Event::ExactMapReserve => Stage::Exact,
+            Event::ExactMapWrite => Stage::Exact,
+            Event::ExactCandidate => Stage::Exact,
+            Event::ExactAdvance => Stage::Exact,
+            Event::ExactResultReserve => Stage::Exact,
+            Event::ExactResultWrite => Stage::Exact,
+            Event::ExactResultHash => Stage::Exact,
+            Event::ExactContextHash => Stage::Exact,
+            Event::ExactInputRetain => Stage::Exact,
+            Event::ExactMemberCompare => Stage::Exact,
+            Event::ExactAnswerReserve => Stage::Exact,
+            Event::ExactAnswerWrite => Stage::Exact,
+            Event::ExactIndexRetain => Stage::Exact,
+            Event::SnapshotInputRetain => Stage::Snapshot,
+            Event::SnapshotInventoryRead => Stage::Snapshot,
+            Event::SnapshotInventoryWrite => Stage::Snapshot,
+            Event::SnapshotReserve => Stage::Snapshot,
+            Event::SnapshotRead => Stage::Snapshot,
+            Event::SnapshotHash => Stage::Snapshot,
+            Event::SnapshotCompare => Stage::Snapshot,
+            Event::SnapshotSourceWrite => Stage::Snapshot,
+            Event::SnapshotPublish => Stage::Snapshot,
+            Event::SnapshotRootReserve => Stage::Snapshot,
+            Event::SnapshotOldRetain => Stage::Snapshot,
+            Event::DiagnosticRead => Stage::Diagnostic,
+            Event::DiagnosticWrite => Stage::Diagnostic,
+            Event::DiagnosticRegistryCompare => Stage::Diagnostic,
+            Event::DiagnosticCodeProbe => Stage::Diagnostic,
+            Event::DiagnosticValidate => Stage::Diagnostic,
+            Event::CheckerTemplateEnter => Stage::Reconstruct,
+            Event::ExactMapFootprint => Stage::Exact,
+            Event::ExactMapEncodeCensus => Stage::Exact,
+            Event::ExactMapEncodeRead => Stage::Exact,
+            Event::ExactPoolRead => Stage::Exact,
+            Event::ExactPoolRetain => Stage::Exact,
+            Event::ExactTemplateProbe => Stage::Exact,
+            Event::ExactTemplateCompare => Stage::Exact,
+            Event::SnapshotDescriptorRetain => Stage::Snapshot,
+            Event::SnapshotStagedCensus => Stage::Snapshot,
+            Event::SnapshotSourceCensus => Stage::Snapshot,
         }
     }
 
@@ -483,19 +681,67 @@ impl Event {
             Event::BindingReserve => "BindingReserve",
             Event::BindingInit => "BindingInit",
             Event::BindingFill => "BindingFill",
+            Event::ExactIndexReserve => "ExactIndexReserve",
+            Event::ExactIndexWrite => "ExactIndexWrite",
+            Event::ExactIndexRead => "ExactIndexRead",
+            Event::ExactIndexHash => "ExactIndexHash",
+            Event::ExactIndexCompare => "ExactIndexCompare",
+            Event::ExactMapRead => "ExactMapRead",
+            Event::ExactMapNode => "ExactMapNode",
+            Event::ExactMapCompare => "ExactMapCompare",
+            Event::ExactMapReserve => "ExactMapReserve",
+            Event::ExactMapWrite => "ExactMapWrite",
+            Event::ExactCandidate => "ExactCandidate",
+            Event::ExactAdvance => "ExactAdvance",
+            Event::ExactResultReserve => "ExactResultReserve",
+            Event::ExactResultWrite => "ExactResultWrite",
+            Event::ExactResultHash => "ExactResultHash",
+            Event::ExactContextHash => "ExactContextHash",
+            Event::ExactInputRetain => "ExactInputRetain",
+            Event::ExactMemberCompare => "ExactMemberCompare",
+            Event::ExactAnswerReserve => "ExactAnswerReserve",
+            Event::ExactAnswerWrite => "ExactAnswerWrite",
+            Event::ExactIndexRetain => "ExactIndexRetain",
+            Event::SnapshotInputRetain => "SnapshotInputRetain",
+            Event::SnapshotInventoryRead => "SnapshotInventoryRead",
+            Event::SnapshotInventoryWrite => "SnapshotInventoryWrite",
+            Event::SnapshotReserve => "SnapshotReserve",
+            Event::SnapshotRead => "SnapshotRead",
+            Event::SnapshotHash => "SnapshotHash",
+            Event::SnapshotCompare => "SnapshotCompare",
+            Event::SnapshotSourceWrite => "SnapshotSourceWrite",
+            Event::SnapshotPublish => "SnapshotPublish",
+            Event::SnapshotRootReserve => "SnapshotRootReserve",
+            Event::SnapshotOldRetain => "SnapshotOldRetain",
+            Event::DiagnosticRead => "DiagnosticRead",
+            Event::DiagnosticWrite => "DiagnosticWrite",
+            Event::DiagnosticRegistryCompare => "DiagnosticRegistryCompare",
+            Event::DiagnosticCodeProbe => "DiagnosticCodeProbe",
+            Event::DiagnosticValidate => "DiagnosticValidate",
+            Event::CheckerTemplateEnter => "CheckerTemplateEnter",
+            Event::ExactMapFootprint => "ExactMapFootprint",
+            Event::ExactMapEncodeCensus => "ExactMapEncodeCensus",
+            Event::ExactMapEncodeRead => "ExactMapEncodeRead",
+            Event::ExactPoolRead => "ExactPoolRead",
+            Event::ExactPoolRetain => "ExactPoolRetain",
+            Event::ExactTemplateProbe => "ExactTemplateProbe",
+            Event::ExactTemplateCompare => "ExactTemplateCompare",
+            Event::SnapshotDescriptorRetain => "SnapshotDescriptorRetain",
+            Event::SnapshotStagedCensus => "SnapshotStagedCensus",
+            Event::SnapshotSourceCensus => "SnapshotSourceCensus",
         }
     }
 }
 
 /// SHA-256 of the canonical registry bytes (see `registry_bytes_len` and the R12 registry test).
 pub const EVENT_REGISTRY_ID: [u8; 32] = [
-    0x6c, 0x95, 0xd1, 0xc6, 0xcf, 0x2e, 0x14, 0x91, 0x3e, 0xd7, 0x66, 0x19, 0xc6, 0xe1, 0x60, 0xa4,
-    0x77, 0xa0, 0xce, 0x47, 0xac, 0xa8, 0x2a, 0x96, 0xfd, 0xb2, 0xbb, 0x6f, 0x35, 0xc1, 0x5c, 0x70,
+    0x64, 0xde, 0x79, 0x97, 0x05, 0x65, 0x0a, 0x1c, 0x0b, 0xe9, 0x23, 0x28, 0x6c, 0x44, 0xc5, 0x4c,
+    0x59, 0x86, 0x18, 0xb0, 0x6f, 0xfc, 0x1f, 0xe4, 0x89, 0x28, 0xd5, 0xbc, 0x98, 0x3b, 0xcf, 0x59,
 ];
 
 /// The canonical registry bytes whose SHA-256 is `EVENT_REGISTRY_ID`: a fixed prefix, then for each
 /// event in code order `U16 code || U16 stage || U64 name length || name`.
-pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1a-event-registry/1\n";
+pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1b-event-registry/1\n";
 
 impl Event {
     /// Resolves a recorded code through a named registry. Only this build's registry is bound: any
@@ -617,6 +863,10 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    pub(crate) fn from_checked_envelope(envelope: [u8; REFUSAL_BYTES]) -> Refusal {
+        Refusal { envelope }
+    }
+
     fn new(event: Event, counter: CounterId, accepted: u64, denied: u64, ceiling: u64) -> Refusal {
         let mut envelope = [0_u8; REFUSAL_BYTES];
         envelope[0] = counter.code();
@@ -673,7 +923,43 @@ pub struct Account {
     refusal: Option<Refusal>,
 }
 
+#[cfg(test)]
+thread_local! { static CUT_AT:std::cell::Cell<Option<(Event,CounterId,u64)>>=const {std::cell::Cell::new(None)}; }
+#[cfg(test)]
+pub(crate) fn cut_at(event: Event, counter: CounterId, remaining: u64) {
+    CUT_AT.with(|v| v.set(Some((event, counter, remaining))));
+}
+#[cfg(test)]
+pub(crate) fn clear_cut() {
+    CUT_AT.with(|v| v.set(None));
+}
+
+// Fixed test-only single-event observation, no trace allocation or production state.
+#[cfg(test)]
+thread_local! { static WATCH_AT: std::cell::Cell<Option<(Event,u64,u64)>> = const { std::cell::Cell::new(None) }; }
+#[cfg(test)]
+pub(crate) fn watch_at(event: Event) {
+    WATCH_AT.with(|v| v.set(Some((event, 0, 0))));
+}
+#[cfg(test)]
+pub(crate) fn take_watch() -> Option<(u64, u64)> {
+    WATCH_AT.with(|v| v.replace(None).map(|(_, n, l)| (n, l)))
+}
+
 impl Account {
+    #[cfg(test)]
+    pub(crate) fn restrict_candidates(&mut self, remaining: u64) {
+        self.limits.candidates = self.spent[7].checked_add(remaining).expect("fixture bound");
+    }
+    #[cfg(test)]
+    pub(crate) fn restrict_compare(&mut self, remaining: u64) {
+        self.limits.compare = self.spent[2].checked_add(remaining).expect("fixture bound");
+    }
+    #[cfg(test)]
+    pub(crate) fn restrict_output(&mut self, remaining: u64) {
+        self.limits.output = self.spent[3].checked_add(remaining).expect("fixture bound");
+    }
+
     /// Opens an account and prepays its fixed refusal record as one region of `REFUSAL_BYTES`
     /// (W 2, A 54, L 27). If even that is refused, the refusal is returned by value.
     pub fn open(limits: Limits) -> Result<Account, Refusal> {
@@ -739,6 +1025,37 @@ impl Account {
         debit: Debit,
         shapes: &[(CounterId, u64)],
     ) -> Result<(), Refusal> {
+        #[cfg(test)]
+        WATCH_AT.with(|v| {
+            if let Some((target, n, live)) = v.get() {
+                if target == event {
+                    v.set(Some((
+                        target,
+                        n + 1,
+                        if n == 0 { self.live() } else { live },
+                    )));
+                }
+            }
+        });
+        #[cfg(test)]
+        CUT_AT.with(|cell| {
+            if let Some((target, counter, remaining)) = cell.get() {
+                if event == target {
+                    cell.set(None);
+                    let ceiling = self.spent[usize::from(counter.code())]
+                        .checked_add(remaining)
+                        .expect("fixture bound");
+                    match counter {
+                        CounterId::Output => self.limits.output = ceiling,
+                        CounterId::Live => self.limits.live = ceiling,
+                        CounterId::Work => self.limits.work = ceiling,
+                        CounterId::Read => self.limits.read = ceiling,
+                        CounterId::Compare => self.limits.compare = ceiling,
+                        _ => panic!("unsupported test cut"),
+                    }
+                }
+            }
+        });
         if let Some(refusal) = self.refusal {
             return Err(refusal);
         }

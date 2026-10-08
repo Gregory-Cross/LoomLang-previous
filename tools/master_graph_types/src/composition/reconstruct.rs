@@ -1330,3 +1330,33 @@ pub(crate) fn slot_layouts() -> (u64, u64) {
         size_of::<OperationSlot<'static>>() as u64,
     )
 }
+
+/// Independently reconstructs a raw content subject without any producer index or claim.
+pub fn reconstruct_content(
+    pool: &ContentPool,
+    key: Key,
+    account: &mut Account,
+) -> Result<Receipt, CompositionError> {
+    let mut checker = Checker { pool, scratch: 0 };
+    let result = checker.structure(key, account).map(|facts| Receipt {
+        key,
+        populations: facts.populations,
+    });
+    account.release(checker.scratch);
+    result
+}
+
+/// Independent template-only inventory entry. This crate-private caller takes a pool already
+/// funded by snapshot construction. No builder decode/validation, producer claim or used-only
+/// filter is accepted; the re-encoding region and every checker allocation are released on return.
+pub(crate) fn reconstruct_template(
+    pool: &ContentPool,
+    key: Key,
+    account: &mut Account,
+) -> Result<(), CompositionError> {
+    account.charge(Event::CheckerTemplateEnter, Debit::work(1))?;
+    let mut checker = Checker { pool, scratch: 0 };
+    let result = checker.template(key, account).map(|_| ());
+    account.release(checker.scratch);
+    result
+}

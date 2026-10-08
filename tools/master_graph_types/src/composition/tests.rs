@@ -1645,8 +1645,11 @@ fn m06_legacy_and_serialized_hierarchy_bytes_are_refused() {
     assert!(pool.is_empty());
 }
 
-const PRODUCTION_SOURCES: [(&str, &str); 9] = [
+const PRODUCTION_SOURCES: [(&str, &str); 12] = [
     ("mod.rs", include_str!("mod.rs")),
+    ("b1b.rs", include_str!("b1b.rs")),
+    ("exact.rs", include_str!("exact.rs")),
+    ("snapshot.rs", include_str!("snapshot.rs")),
     ("meter.rs", include_str!("meter.rs")),
     ("wire.rs", include_str!("wire.rs")),
     ("syntax.rs", include_str!("syntax.rs")),
@@ -1719,6 +1722,7 @@ fn xtask_marker_text_is_absent_from_the_successor_module() {
     let others = [
         ("fixtures.rs", include_str!("fixtures.rs")),
         ("tests.rs", include_str!("tests.rs")),
+        ("b1b_tests.rs", include_str!("b1b_tests.rs")),
     ];
     for (file, text) in PRODUCTION_SOURCES.into_iter().chain(others) {
         assert!(!text.contains(marker), "{file}");
@@ -2167,7 +2171,7 @@ fn r12_event_registry_is_closed_and_pinned() {
     let mut hasher = Sha256::new();
     hasher.update(&canonical);
     assert_eq!(hasher.finish(), EVENT_REGISTRY_ID);
-    assert_eq!(Event::ALL.len(), 72);
+    assert_eq!(Event::ALL.len(), 120);
 }
 
 #[test]

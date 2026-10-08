@@ -411,6 +411,20 @@ impl Encoded {
         account.release(self.bytes.len() as u64);
     }
 
+    /// Only callers that have already preauthorized the complete write and hash may use this.
+    /// The Exact result finalizer needs observations taken after those final debits.
+    pub(crate) fn from_authorized_region(region: Region, domain: Domain) -> Encoded {
+        let mut hasher = Sha256::new();
+        hasher.update(region.as_slice());
+        Encoded {
+            key: Key {
+                domain,
+                digest: hasher.finish(),
+            },
+            bytes: region.into_bytes(),
+        }
+    }
+
     pub(crate) fn into_parts(self) -> (Vec<u8>, Key) {
         (self.bytes, self.key)
     }
@@ -565,6 +579,47 @@ pub(crate) fn copy_object(
 
 /// Hashes complete E bytes of a freshly written region after pricing them (W 1, H n) and returns the
 /// typed key. The bytes are workspace this operation produced, so no read is charged.
+// Conditional SHA collision witness only: two selected, unequal canonical Tsort objects hash
+// to the left object's actual digest. Both closures still run the full independent checker. This
+// changes no stored key/index directly and is absent from every non-test build.
+#[cfg(test)]
+thread_local! { static TSORT_COLLISION: std::cell::RefCell<Option<(Vec<u8>,Vec<u8>,[u8;32])>> = const { std::cell::RefCell::new(None) }; }
+#[cfg(test)]
+pub(crate) struct TsortCollisionGuard;
+#[cfg(test)]
+impl Drop for TsortCollisionGuard {
+    fn drop(&mut self) {
+        TSORT_COLLISION.with(|v| *v.borrow_mut() = None);
+    }
+}
+#[cfg(test)]
+pub(crate) fn tsort_collision(left: &[u8], right: &[u8]) -> TsortCollisionGuard {
+    assert_ne!(left, right);
+    assert!(left.starts_with(&header(Domain::SortTemplate)));
+    assert!(right.starts_with(&header(Domain::SortTemplate)));
+    let mut h = Sha256::new();
+    h.update(left);
+    let digest = h.finish();
+    TSORT_COLLISION.with(|v| {
+        assert!(v.borrow().is_none());
+        *v.borrow_mut() = Some((left.to_vec(), right.to_vec(), digest));
+    });
+    TsortCollisionGuard
+}
+fn finish_object_hash(bytes: &[u8], digest: [u8; 32]) -> [u8; 32] {
+    #[cfg(test)]
+    if let Some(hit) = TSORT_COLLISION.with(|v| {
+        v.borrow()
+            .as_ref()
+            .filter(|(left, right, _)| bytes == left.as_slice() || bytes == right.as_slice())
+            .map(|(_, _, digest)| *digest)
+    }) {
+        return hit;
+    }
+    let _ = bytes;
+    digest
+}
+
 pub fn key_of(
     account: &mut Account,
     event: Event,
@@ -583,7 +638,7 @@ pub fn key_of(
     hasher.update(object);
     Ok(Key {
         domain,
-        digest: hasher.finish(),
+        digest: finish_object_hash(object, hasher.finish()),
     })
 }
 
@@ -604,7 +659,7 @@ pub fn hash_input(
     )?;
     let mut hasher = Sha256::new();
     hasher.update(input);
-    Ok(hasher.finish())
+    Ok(finish_object_hash(input, hasher.finish()))
 }
 
 /// `Key(0105, R(structure) || kind || U32(slot))`, priced as its 94 hashed bytes. Callers check
