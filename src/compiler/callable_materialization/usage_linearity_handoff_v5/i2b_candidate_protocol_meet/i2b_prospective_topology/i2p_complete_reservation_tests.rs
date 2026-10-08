@@ -773,10 +773,13 @@ fn i2pa_complete_same_size_profile_mismatch_rejects_at_real_entry() {
     let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
         panic!("same-size profile substituted for selected baseline")
     };
+    // S4-E4-4 IMPL-01: the exact typed cause at P's actual stage, unblocked.
     assert_eq!(
         failure.error,
-        I2paErrorV1::AcquisitionCandidate(FailureKind::ProfileMismatch)
+        I2paErrorV1::SourceRelationship(C12ErrorV1::RuleProfileMismatch)
     );
+    assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+    assert!(failure.blocked.is_none());
     assert!(trace.borrow().computed.is_none());
     assert!(!trace.borrow().checked);
     assert!(trace.borrow().authorizer_operand.is_none());
@@ -799,40 +802,51 @@ fn i2pa_complete_entry_profile_mismatches_stop_before_acquisition() {
     let mut eligibility = EntryV1::default();
     eligibility.eligibility.block_unadmitted_open = false;
 
+    // S4-E4-4 IMPL-01: the four field/content cases return C12's typed rule
+    // cause; the two valid-profile/wrong-mode cases keep the separate mode
+    // failure.
+    let rule = || I2paErrorV1::SourceRelationship(C12ErrorV1::RuleProfileMismatch);
+    let lane = || I2paErrorV1::AcquisitionCandidate(FailureKind::ProfileMismatch);
     let cases = [
         (
             "same-size-K-seed",
             SelectedProfile::EntryV1(k_seed),
             EntryDerivationModeV1::EntryV1,
+            rule(),
         ),
         (
             "same-size-K-content",
             SelectedProfile::EntryV1(k_content),
             EntryDerivationModeV1::EntryV1,
+            rule(),
         ),
         (
             "B0-content",
             SelectedProfile::EntryV1(b0),
             EntryDerivationModeV1::EntryV1,
+            rule(),
         ),
         (
             "entry-eligibility",
             SelectedProfile::EntryV1(eligibility),
             EntryDerivationModeV1::EntryV1,
+            rule(),
         ),
         (
             "entry-profile-baseline-lane",
             SelectedProfile::entry(),
             EntryDerivationModeV1::Baseline,
+            lane(),
         ),
         (
             "baseline-profile-entry-lane",
             SelectedProfile::default(),
             EntryDerivationModeV1::EntryV1,
+            lane(),
         ),
     ];
 
-    for (name, profile, selected_mode) in cases {
+    for (name, profile, selected_mode, expected) in cases {
         assert_eq!(profile.limits(), I2bDTopologyLimits::default(), "{name}");
         let options = Options {
             profile,
@@ -865,11 +879,7 @@ fn i2pa_complete_entry_profile_mismatches_stop_before_acquisition() {
             Ok(_) => panic!("{name}: mismatched Entry selection reached acquisition"),
             Err(error) => error,
         };
-        assert_eq!(
-            error,
-            I2paErrorV1::AcquisitionCandidate(FailureKind::ProfileMismatch),
-            "{name}"
-        );
+        assert_eq!(error, expected, "{name}");
         assert!(
             matches!(
                 &*trace.borrow(),

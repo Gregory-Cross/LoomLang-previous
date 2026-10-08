@@ -1,5 +1,6 @@
 //! Selected private baseline acquisition and reservation (EI32/EI33).
 //! This does not publish a production V5 caller or add a constructor limit.
+use super::super::relationship_types::C12ErrorV1;
 use super::*;
 use crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_source_scan::ScanTotals;
 
@@ -97,11 +98,14 @@ impl Baseline {
         observer
             .charge(AuthorityWorkV1::Operation, 1)
             .map_err(|e| observed_i2pa_error(observer, e.into()))?;
+        #[cfg(test)]
+        note_profile_comparison(0);
         // Exact field equality (including every family-work lane), not entry
         // count equality. Baseline and caller-selected P limits are separate.
+        // S4-E4-4 IMPL-01: the refusal is C12's typed rule-profile cause.
         if self != &Self::default() {
-            return Err(I2paErrorV1::AcquisitionCandidate(
-                FailureKind::ProfileMismatch,
+            return Err(I2paErrorV1::SourceRelationship(
+                C12ErrorV1::RuleProfileMismatch,
             ));
         }
         Ok(())
@@ -161,12 +165,14 @@ impl EntryV1 {
         observer
             .charge(AuthorityWorkV1::Operation, 1)
             .map_err(|e| observed_i2pa_error(observer, e.into()))?;
+        #[cfg(test)]
+        note_profile_comparison(1);
         // Includes B0's exact fields/limits, each initializer class/seed and
         // matching field, and every selected eligibility field. Counts alone
         // never establish applicability to the Entry interval derivation.
         if self != &Self::default() {
-            return Err(I2paErrorV1::AcquisitionCandidate(
-                FailureKind::ProfileMismatch,
+            return Err(I2paErrorV1::SourceRelationship(
+                C12ErrorV1::RuleProfileMismatch,
             ));
         }
         Ok(())
@@ -179,6 +185,49 @@ impl EntryV1 {
         }
     }
 }
+
+// S4-E4-4 IMPL-01 (test builds): entries into each profile comparison,
+// [Baseline, EntryV1], noted after its Operation(1) is admitted. Fixed size
+// and thread-local; it charges, stores and returns nothing on any route.
+#[cfg(test)]
+thread_local! {
+    static PROFILE_COMPARISONS: std::cell::Cell<[usize; 2]> =
+        const { std::cell::Cell::new([0; 2]) };
+}
+
+#[cfg(test)]
+fn note_profile_comparison(slot: usize) {
+    let mut entries = PROFILE_COMPARISONS.get();
+    entries[slot] += 1;
+    PROFILE_COMPARISONS.set(entries);
+}
+
+#[cfg(test)]
+fn profile_comparisons() -> [usize; 2] {
+    PROFILE_COMPARISONS.get()
+}
+
+/// S4-E4-4 IMPL-01 layout readout, in this build's configuration: (size,
+/// align) of C12ErrorV1, Option<C12ErrorV1>, I2paErrorV1, Option<I2paErrorV1>,
+/// the checks' Result<(), I2paErrorV1> slot, DA's Error and Option<Error>.
+/// Compile-time words only; no observer, authority or runtime path reads it.
+#[used]
+static E4_4_IMPL01_LAYOUT_WORDS: [usize; 14] = [
+    std::mem::size_of::<C12ErrorV1>(),
+    std::mem::align_of::<C12ErrorV1>(),
+    std::mem::size_of::<Option<C12ErrorV1>>(),
+    std::mem::align_of::<Option<C12ErrorV1>>(),
+    std::mem::size_of::<I2paErrorV1>(),
+    std::mem::align_of::<I2paErrorV1>(),
+    std::mem::size_of::<Option<I2paErrorV1>>(),
+    std::mem::align_of::<Option<I2paErrorV1>>(),
+    std::mem::size_of::<Result<(), I2paErrorV1>>(),
+    std::mem::align_of::<Result<(), I2paErrorV1>>(),
+    std::mem::size_of::<super::Error>(),
+    std::mem::align_of::<super::Error>(),
+    std::mem::size_of::<Option<super::Error>>(),
+    std::mem::align_of::<Option<super::Error>>(),
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) enum SelectedProfile {
@@ -938,29 +987,32 @@ fn i2pa_complete_baseline_matches_existing_profile_and_rejects_same_size_changes
     assert_eq!(baseline.registry(), RegistrySpecV1::default());
     assert_eq!(baseline.eligibility, EligibilitySpecV1::default());
     let observer = AuthorityObservationV1::disabled();
-    assert!(baseline.check(&observer).is_ok());
+    assert_eq!(baseline.check(&observer), Ok(()));
+    // S4-E4-4 IMPL-01: each same-size change returns the exact typed cause.
+    let rule = Err(I2paErrorV1::SourceRelationship(
+        C12ErrorV1::RuleProfileMismatch,
+    ));
     let mut changed = baseline.clone();
     changed.direct[0].stable_seed += 1;
-    assert_eq!(
-        changed.check(&observer),
-        Err(I2paErrorV1::AcquisitionCandidate(
-            FailureKind::ProfileMismatch
-        ))
-    );
+    assert_eq!(changed.check(&observer), rule);
     changed = baseline.clone();
     changed.direct.swap(0, 1);
-    assert!(changed.check(&observer).is_err());
+    assert_eq!(changed.check(&observer), rule);
     changed = baseline.clone();
     changed.eligibility.block_unadmitted_open = false;
-    assert!(changed.check(&observer).is_err());
+    assert_eq!(changed.check(&observer), rule);
     changed = baseline;
     changed.limits.aggregate_work -= 1;
-    assert!(changed.check(&observer).is_err());
+    assert_eq!(changed.check(&observer), rule);
 }
 
 #[cfg(test)]
 #[path = "i2p_complete_reservation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "i2p_c4_e4_4_impl01_tests.rs"]
+mod e4_4_impl01_tests;
 
 #[cfg(test)]
 #[path = "i2p_checked_handoff_tests.rs"]
