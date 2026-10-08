@@ -231,7 +231,7 @@ Exact selected answer:
 
 | Item | Status and required boundary |
 | --- | --- |
-| Exact successor contract | **OPEN**; Stage A, referenced as Codex A card 0146, must specify identities, formation, decoding, reconstruction and query contracts; this record does not adopt its result. |
+| Exact successor contract | **ADOPTED as the Stage B target, 2026-10-08**; [MG-COMP-1 successor contract](../compiler/mastergraph-comp-1/README.md), reviewed R1 and owner answer at original line 48265. All 105 controls remain NOT RUN; no implementation acceptance, conformance, CURRENT routing or compiler phase advancement is claimed. |
 | G3 R1 | **OPEN**; retarget extraction and receipts to the reviewed successor contract, preserving source fidelity and qualified scope. |
 | Implementation | **OPEN**; no implementation acceptance or repository development authority is supplied here. |
 | SSG/PSG schemas | **OPEN**; include their consumer contracts and separate justification/provenance roles without carrying structure edges or inheritance through reuse. |
