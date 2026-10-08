@@ -2132,3 +2132,181 @@ fn ea4_b_fpre_iterate_capture_kind_separates_behavior_coordinate() {
         .expect("restored SourceProduct manifest must encode");
     assert_eq!(restored_coordinate, source_coordinate);
 }
+
+fn used(usage: &Ea4bUsage, resource: Ea4bResource) -> i128 {
+    i128::try_from(usage.values.get(&resource).copied().unwrap_or(0)).unwrap()
+}
+
+// G2 indexed scheduler (GSI-01): the same shared-kernel subjects under the
+// frozen predecessor scheduler give the same complete core; only the
+// scheduler's SccWork, and so AggregateWork, moves.
+#[test]
+fn g2_indexed_scheduler_matches_frozen_predecessor_on_native_cores() {
+    use crate::compiler::effect_resolution::completed_behavior::scheduler_tests::with_predecessor_scheduler;
+    for (name, ea3e) in [
+        ("identity", ea3e_identity()),
+        ("closed-candidate", ea3e_closed_candidate()),
+        ("option-map", ea3e_control(PrimitiveId::OptionMap)),
+        ("vector-map", ea3e_control(PrimitiveId::VectorMap)),
+        ("iterate", ea3e_iterate(false)),
+        ("nested-iterate", ea3e_nested_iterate()),
+        ("recursive-traversal", ea3e_recursive_traversal()),
+        ("open-explicit", ea3e_open(true)),
+        ("maximal-unknown", ea3e_maximal_invocation()),
+    ] {
+        let mut old_meter = Ea4bMeter::new(Ea4bBudgets::default());
+        let old = with_predecessor_scheduler(|| {
+            shared_adapter::derive_behavior_core_shared(&ea3e, &mut old_meter, None)
+        })
+        .unwrap_or_else(|error| panic!("predecessor {name}: {error:?}"));
+        let mut new_meter = Ea4bMeter::new(Ea4bBudgets::default());
+        let new = shared_adapter::derive_behavior_core_shared(&ea3e, &mut new_meter, None)
+            .unwrap_or_else(|error| panic!("indexed {name}: {error:?}"));
+        assert_eq!(new, old, "EA-4-B indexed scheduler record drift: {name}");
+        let delta = used(&new_meter.usage, Ea4bResource::SccWork)
+            - used(&old_meter.usage, Ea4bResource::SccWork);
+        for resource in Ea4bResource::ALL {
+            let expected = match resource {
+                Ea4bResource::SccWork | Ea4bResource::AggregateWork => delta,
+                _ => 0,
+            };
+            assert_eq!(
+                used(&new_meter.usage, resource) - used(&old_meter.usage, resource),
+                expected,
+                "{name} {resource:?}"
+            );
+        }
+    }
+}
+
+// GSI-11 at B: completed authority and structural readiness are unchanged.
+// The owner runs the scheduler once and the independent replica once, so
+// SccWork and ReconstructionWork move by the scheduler delta and the owner's
+// AggregateWork by twice it.
+#[test]
+fn g2_indexed_scheduler_b_sessions_keep_authority_and_shift_work_by_the_scheduler_delta() {
+    use crate::compiler::effect_resolution::completed_behavior::scheduler_tests::with_predecessor_scheduler;
+    let subjects: [(&str, fn() -> Ea3eReadyOperationalProgram); 4] = [
+        ("identity", ea3e_identity),
+        ("closed-candidate", ea3e_closed_candidate),
+        ("nested-iterate", ea3e_nested_iterate),
+        ("recursive-traversal", ea3e_recursive_traversal),
+    ];
+    for (name, subject) in subjects {
+        let old = with_predecessor_scheduler(|| complete(subject()));
+        let new = complete(subject());
+        assert_eq!(new.behavior_schema, old.behavior_schema, "{name}");
+        assert_eq!(new.graph, old.graph, "{name}");
+        assert_eq!(new.components, old.components, "{name}");
+        assert_eq!(new.component_index, old.component_index, "{name}");
+        assert_eq!(new.definition_summaries, old.definition_summaries, "{name}");
+        assert_eq!(new.behavior_identities, old.behavior_identities, "{name}");
+        assert_eq!(new.readiness, old.readiness, "{name}");
+        let delta =
+            used(&new.usage, Ea4bResource::SccWork) - used(&old.usage, Ea4bResource::SccWork);
+        for resource in Ea4bResource::ALL {
+            let expected = match resource {
+                Ea4bResource::SccWork | Ea4bResource::ReconstructionWork => delta,
+                Ea4bResource::AggregateWork => 2 * delta,
+                _ => 0,
+            };
+            assert_eq!(
+                used(&new.usage, resource) - used(&old.usage, resource),
+                expected,
+                "{name} {resource:?}"
+            );
+        }
+    }
+}
+
+// n vertices, m semantic edge records, U distinct vertex pairs and C
+// components, counted from the completed graph rather than from a meter.
+fn scc_populations(ea3e: &Ea3eReadyOperationalProgram) -> (usize, usize, usize, usize) {
+    let core = behavior_core(ea3e);
+    let graph = &core.graph;
+    let pairs = graph
+        .semantic_edges
+        .iter()
+        .filter_map(|edge| match &edge.target {
+            SemanticEdgeTarget::Vertex(target) => Some((
+                edge.source.canonical_bytes.clone(),
+                target.canonical_bytes.clone(),
+            )),
+            SemanticEdgeTarget::OpenProtocol { .. } => None,
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(pairs.len(), graph.adjacency.len());
+    (
+        graph.vertices.len(),
+        graph.semantic_edges.len(),
+        pairs.len(),
+        graph.components.len(),
+    )
+}
+
+// GSI-R11, native SccWork. From CB:928-1062 the SccWork spent before the
+// SccDecomposition checkpoint is m + U + n + (U + n) + n + n + U + n
+// = m + 3U + 5n; CB:1068-1083 then adds C + n + U before the scheduler.
+// The one-component scheduler census is 23 (ACCOUNTING.md, C = 1, D = 0).
+#[test]
+fn g2_indexed_scheduler_native_scc_work_prefix_and_scheduler_are_exact() {
+    let scc_work = |limit: usize| Ea4bBudgets::default().with_limit(Ea4bResource::SccWork, limit);
+    let (n, m, u, c) = scc_populations(&ea3e_nested_iterate());
+    assert!(
+        u > 0 && c > 1,
+        "nested Iterate must have edges and components"
+    );
+    let decomposition = m + 3 * u + 5 * n;
+    assert_eq!(
+        complete_with(
+            ea3e_nested_iterate(),
+            scc_work(decomposition),
+            Some(Ea4bFailureStage::SccDecomposition)
+        )
+        .err(),
+        Some(Ea4bError::InjectedFailure(
+            Ea4bFailureStage::SccDecomposition
+        ))
+    );
+    assert_eq!(
+        complete_with(
+            ea3e_nested_iterate(),
+            scc_work(decomposition - 1),
+            Some(Ea4bFailureStage::SccDecomposition)
+        )
+        .err(),
+        Some(Ea4bError::BudgetExceeded {
+            resource: Ea4bResource::SccWork,
+            budget: decomposition - 1,
+            attempted: decomposition,
+        })
+    );
+    let (n, m, u, c) = scc_populations(&ea3e_identity());
+    assert_eq!(c, 1, "the identity subject must be one component");
+    let prefix = m + 4 * u + 6 * n + c;
+    let ordered = prefix + 23;
+    assert_eq!(
+        complete_with(
+            ea3e_identity(),
+            scc_work(ordered),
+            Some(Ea4bFailureStage::CondensationOrdering)
+        )
+        .err(),
+        Some(Ea4bError::InjectedFailure(
+            Ea4bFailureStage::CondensationOrdering
+        ))
+    );
+    assert_eq!(
+        complete_with(
+            ea3e_identity(),
+            scc_work(ordered - 1),
+            Some(Ea4bFailureStage::CondensationOrdering)
+        )
+        .err(),
+        Some(Ea4bError::BudgetExceeded {
+            resource: Ea4bResource::SccWork,
+            budget: ordered - 1,
+            attempted: ordered,
+        })
+    );
+}

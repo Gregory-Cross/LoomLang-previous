@@ -166,7 +166,27 @@ impl Meter<'_> {
                     TransportQuota::Reserve,
                 ),
             };
+            crate::compiler::backend_regression::cap_attrib::raw(
+                9,
+                match quota {
+                    TransportQuota::Work => 0,
+                    TransportQuota::Reserve => 1,
+                },
+                *used,
+            );
             let next = used.checked_add(amount).ok_or_else(|| {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    9,
+                    match quota {
+                        TransportQuota::Work => 0,
+                        TransportQuota::Reserve => 1,
+                    },
+                    *used,
+                    amount,
+                    None,
+                    limit,
+                    &TransportError::Limit,
+                );
                 neutral_front::refusal(
                     6,
                     key,
@@ -180,6 +200,18 @@ impl Meter<'_> {
                 TransportError::Limit
             })?;
             if next > limit {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    9,
+                    match quota {
+                        TransportQuota::Work => 0,
+                        TransportQuota::Reserve => 1,
+                    },
+                    *used,
+                    amount,
+                    Some(next),
+                    limit,
+                    &TransportError::QuotaExceeded(quota),
+                );
                 neutral_front::refusal(
                     6,
                     key,
@@ -204,6 +236,22 @@ impl Meter<'_> {
                 return Err(TransportError::ObservationInterrupted);
             }
             *used = next;
+            crate::compiler::backend_regression::cap_attrib::sample(
+                9,
+                match quota {
+                    TransportQuota::Work => 0,
+                    TransportQuota::Reserve => 1,
+                },
+                next,
+            );
+            crate::compiler::backend_regression::cap_attrib::raw(
+                9,
+                match quota {
+                    TransportQuota::Work => 0,
+                    TransportQuota::Reserve => 1,
+                },
+                next,
+            );
             neutral_front::event(
                 6,
                 key,
@@ -767,6 +815,17 @@ fn reconstruct_inner(
             visits: 0,
             records: 0,
         };
+        let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+            9,
+            "source-transport:reconstruction",
+            &[
+                ("Work", TRANSPORT_WORK_LIMIT),
+                ("Reserve", TRANSPORT_RESERVE_LIMIT),
+            ],
+        );
+
+        crate::compiler::backend_regression::cap_attrib::sample(9, 0, meter.visits);
+        crate::compiler::backend_regression::cap_attrib::sample(9, 1, meter.records);
 
         #[cfg(test)]
         let neutral_window = neutral_front::Guard::open(

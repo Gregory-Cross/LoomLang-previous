@@ -145,6 +145,15 @@ impl StableEndpointCoordinate {
         head.push(Self::KIND);
         put_len(&mut head, length)?;
         head.extend_from_slice(&payload.prefix);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::header(
+                SEMANTIC_ATOM_DOMAIN,
+                &head,
+                &payload.shared,
+                payload.suffix.len(),
+            );
+        }
         let fingerprint = stable_fingerprint_parts(
             SEMANTIC_ATOM_DOMAIN,
             &[head.as_slice(), &*payload.shared, payload.suffix.as_slice()],
@@ -217,6 +226,13 @@ impl PartialOrd for StableEndpointCoordinate {
 
 impl std::hash::Hash for StableEndpointCoordinate {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::materialized(
+                "coordinate-Hash",
+                self.canonical_len(),
+            );
+        }
         // Exactly HEAD's derived Hash of `StableSemanticAtom { canonical_bytes,
         // fingerprint }`: the canonical byte slice, then the fingerprint.
         std::hash::Hash::hash(&*self.to_canonical_bytes(), state);
@@ -2934,6 +2950,9 @@ fn stable_fingerprint(domain: &[u8], bytes: &[u8]) -> EndpointFingerprint {
 
 /// `stable_fingerprint` of the concatenation of `parts`.
 fn stable_fingerprint_parts(domain: &[u8], parts: &[&[u8]]) -> EndpointFingerprint {
+    #[cfg(test)]
+    let _g2_fingerprint =
+        crate::compiler::backend_regression::cap_attrib::fingerprint_parts(domain, parts);
     const OFFSETS: [u64; 4] = [
         0xcbf29ce484222325,
         0x84222325cbf29ce4,

@@ -1538,3 +1538,121 @@ fn g2_opt1_retained_coordinate_bytes_grow_linearly_in_definitions() {
         "pre-change {small_flat}@{small} -> {large_flat}@{large}"
     );
 }
+
+fn trailer_word(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+}
+
+// G2 indexed scheduler, C119-3 option (a): native final readiness under the
+// frozen predecessor scheduler and the indexed scheduler. The subject has one
+// component, asserted below, so it has no condensation dependency: the old
+// scheduler spends Sold = C + C*C = 2 SccWork and the new one Snew = 9 + 13C =
+// 23 (ACCOUNTING.md), deltaS = 21. B's owner runs the kernel once and charges its
+// independent replica's aggregate as ReconstructionWork, so B's AggregateWork and
+// the whole total move by 2 * deltaS = 42; A's work and C's ordinary work do not.
+// The readiness trailer is 12 counts then the A, B, C and whole totals, 8 bytes
+// each; only counts[11] (offset 88), B (104) and whole (120) may change.
+#[test]
+fn g2_indexed_scheduler_native_final_readiness_moves_only_the_work_trailer() {
+    use crate::compiler::effect_resolution::completed_behavior::scheduler_tests::with_predecessor_scheduler;
+    let old = with_predecessor_scheduler(|| EffectAuditFinalization::run(ea3e_identity()).unwrap());
+    let new = EffectAuditFinalization::run(ea3e_identity()).unwrap();
+    assert_eq!(old.completed.components.records.len(), 1);
+    assert_eq!(new.completed.components.records.len(), 1);
+    let delta_s = 23 - 2;
+
+    assert_eq!(new.final_records, old.final_records);
+    assert_eq!(new.evidence_manifest, old.evidence_manifest);
+    assert_eq!(new.definition_bindings, old.definition_bindings);
+    assert_eq!(new.program_identity, old.program_identity);
+    assert_eq!(new.completed.behavior_schema, old.completed.behavior_schema);
+    assert_eq!(new.completed.graph, old.completed.graph);
+    assert_eq!(new.completed.components, old.completed.components);
+    assert_eq!(new.completed.component_index, old.completed.component_index);
+    assert_eq!(
+        new.completed.definition_summaries,
+        old.completed.definition_summaries
+    );
+    assert_eq!(
+        new.completed.behavior_identities,
+        old.completed.behavior_identities
+    );
+    assert_eq!(new.completed.readiness, old.completed.readiness);
+
+    let b = |program: &EffectAuditedMonoCatProgram, resource: Ea4bResource| {
+        program
+            .completed
+            .usage
+            .values
+            .get(&resource)
+            .copied()
+            .unwrap_or(0)
+    };
+    for resource in Ea4bResource::ALL {
+        let expected = match resource {
+            Ea4bResource::SccWork | Ea4bResource::ReconstructionWork => b(&old, resource) + delta_s,
+            Ea4bResource::AggregateWork => b(&old, resource) + 2 * delta_s,
+            _ => b(&old, resource),
+        };
+        assert_eq!(b(&new, resource), expected, "B {resource:?}");
+    }
+    assert_eq!(
+        new.completed.ea4a.usage.values,
+        old.completed.ea4a.usage.values
+    );
+    for resource in EffectAuditFinalizationResource::ALL {
+        let c = |program: &EffectAuditedMonoCatProgram| {
+            program
+                .resource_usage
+                .values
+                .get(&resource)
+                .copied()
+                .unwrap_or(0)
+        };
+        let expected = if resource == EffectAuditFinalizationResource::WholeEa4AggregateWork {
+            c(&old) + 2 * delta_s
+        } else {
+            c(&old)
+        };
+        assert_eq!(c(&new), expected, "C {resource:?}");
+    }
+
+    let (was, now) = (old.readiness.work_usage, new.readiness.work_usage);
+    assert_eq!(now.ea4a_stage_work, was.ea4a_stage_work);
+    assert_eq!(now.ea4b_stage_work, was.ea4b_stage_work + 2 * delta_s);
+    assert_eq!(now.ea4c_stage_work, was.ea4c_stage_work);
+    assert_eq!(now.total_ea4_work, was.total_ea4_work + 2 * delta_s);
+    assert_eq!(
+        now.total_ea4_work,
+        now.ea4a_stage_work + now.ea4b_stage_work + now.ea4c_stage_work
+    );
+    assert_eq!(new.readiness.counts[..11], old.readiness.counts[..11]);
+    assert_eq!(new.readiness.counts[11], now.total_ea4_work);
+
+    let (before, after) = (
+        &old.readiness.canonical_bytes,
+        &new.readiness.canonical_bytes,
+    );
+    assert_eq!(after.len(), before.len());
+    let trailer = after.len() - 128;
+    assert_eq!(after[..trailer], before[..trailer]);
+    for offset in (0..128).step_by(8) {
+        let (was, now) = (
+            trailer_word(before, trailer + offset),
+            trailer_word(after, trailer + offset),
+        );
+        let moved = if matches!(offset, 88 | 104 | 120) {
+            2 * delta_s as u64
+        } else {
+            0
+        };
+        assert_eq!(now, was + moved, "trailer offset {offset}");
+    }
+    let total = now.total_ea4_work as u64;
+    assert_eq!(trailer_word(after, trailer + 88), total);
+    assert_eq!(
+        trailer_word(after, trailer + 104),
+        now.ea4b_stage_work as u64
+    );
+    assert_eq!(trailer_word(after, trailer + 120), total);
+}

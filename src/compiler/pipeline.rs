@@ -220,6 +220,9 @@ impl EffectAuditPipeline {
     fn finish_typed(
         typed: crate::compiler::mono_cat_phase::SemanticallyTypedMonoCatProgram,
     ) -> Result<EffectAuditedCompilation, EffectAuditPipelineError> {
+        #[cfg(test)]
+        let _g2_span =
+            crate::compiler::backend_regression::cap_attrib::span("pipeline:effect-audit", 0);
         let materialized =
             crate::compiler::callable_materialization::CallableMaterialization::run(typed)
                 .map_err(|error| {

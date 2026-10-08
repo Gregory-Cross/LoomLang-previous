@@ -100,12 +100,58 @@ pub(crate) fn checked_whole_total(
     c: usize,
     limit: usize,
 ) -> Result<usize, WholeTotalError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:whole-total-guard", 0);
+    #[cfg(test)]
+    let _g2_whole = crate::compiler::backend_regression::cap_attrib::meter(2);
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::cap(
+            _g2_whole,
+            2,
+            Resource::WholeEa4AggregateWork as usize,
+            &Resource::WholeEa4AggregateWork,
+            limit,
+        );
+        if a.checked_add(b).and_then(|ab| ab.checked_add(c)).is_none() {
+            crate::compiler::backend_regression::cap_attrib::deny_unknown(
+                _g2_whole,
+                &Resource::WholeEa4AggregateWork,
+                limit,
+                &WholeTotalError::Overflow,
+            );
+        }
+    }
     let total = a
         .checked_add(b)
         .and_then(|ab| ab.checked_add(c))
         .ok_or(WholeTotalError::Overflow)?;
     if total > limit {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::deny(
+                _g2_whole,
+                "whole-total",
+                &Resource::WholeEa4AggregateWork,
+                0,
+                total,
+                Some(total),
+                limit,
+                None,
+                None,
+                &WholeTotalError::Exceeded { attempted: total },
+            );
+        }
         return Err(WholeTotalError::Exceeded { attempted: total });
+    }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::accepted(
+            _g2_whole,
+            Resource::WholeEa4AggregateWork as usize,
+            total,
+        );
     }
     Ok(total)
 }

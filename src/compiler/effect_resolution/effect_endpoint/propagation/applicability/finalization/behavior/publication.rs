@@ -73,6 +73,8 @@ struct EffectAuditFinalizationUsage {
 
 #[derive(Clone, Debug)]
 struct EffectAuditFinalizationMeter {
+    #[cfg(test)]
+    observer_id: u64,
     budgets: EffectAuditFinalizationBudgets,
     usage: EffectAuditFinalizationUsage,
 }
@@ -80,6 +82,20 @@ struct EffectAuditFinalizationMeter {
 impl EffectAuditFinalizationMeter {
     fn new(budgets: EffectAuditFinalizationBudgets) -> Self {
         Self {
+            #[cfg(test)]
+            observer_id: {
+                let id = crate::compiler::backend_regression::cap_attrib::meter(2);
+                for resource in EffectAuditFinalizationResource::ALL {
+                    crate::compiler::backend_regression::cap_attrib::cap(
+                        id,
+                        2,
+                        resource as usize,
+                        &resource,
+                        budgets.limit(resource),
+                    );
+                }
+                id
+            },
             budgets,
             usage: EffectAuditFinalizationUsage {
                 values: BTreeMap::new(),
@@ -92,6 +108,24 @@ impl EffectAuditFinalizationMeter {
         resource: EffectAuditFinalizationResource,
         amount: usize,
     ) -> Result<(), EffectAuditFinalizationError> {
+        #[cfg(test)]
+        {
+            let prior = self.usage.values.get(&resource).copied().unwrap_or(0);
+            if prior.checked_add(amount).is_none() {
+                crate::compiler::backend_regression::cap_attrib::deny(
+                    self.observer_id,
+                    "local-arithmetic",
+                    &resource,
+                    prior,
+                    amount,
+                    None,
+                    self.budgets.limit(resource),
+                    None,
+                    None,
+                    &EffectAuditFinalizationError::BudgetArithmeticOverflow(resource),
+                );
+            }
+        }
         let attempted = self
             .usage
             .values
@@ -103,6 +137,25 @@ impl EffectAuditFinalizationMeter {
                 resource,
             ))?;
         if attempted > self.budgets.limit(resource) {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::deny(
+                    self.observer_id,
+                    "local",
+                    &resource,
+                    attempted - amount,
+                    amount,
+                    Some(attempted),
+                    self.budgets.limit(resource),
+                    None,
+                    None,
+                    &EffectAuditFinalizationError::BudgetExceeded {
+                        resource,
+                        budget: self.budgets.limit(resource),
+                        attempted,
+                    },
+                );
+            }
             return Err(EffectAuditFinalizationError::BudgetExceeded {
                 resource,
                 budget: self.budgets.limit(resource),
@@ -114,6 +167,32 @@ impl EffectAuditFinalizationMeter {
             EffectAuditFinalizationResource::AggregateWork
                 | EffectAuditFinalizationResource::WholeEa4AggregateWork
         ) {
+            #[cfg(test)]
+            {
+                let prior = self
+                    .usage
+                    .values
+                    .get(&EffectAuditFinalizationResource::AggregateWork)
+                    .copied()
+                    .unwrap_or(0);
+                if prior.checked_add(amount).is_none() {
+                    crate::compiler::backend_regression::cap_attrib::deny(
+                        self.observer_id,
+                        "aggregate-arithmetic",
+                        &resource,
+                        prior,
+                        amount,
+                        None,
+                        self.budgets
+                            .limit(EffectAuditFinalizationResource::AggregateWork),
+                        None,
+                        None,
+                        &EffectAuditFinalizationError::BudgetArithmeticOverflow(
+                            EffectAuditFinalizationResource::AggregateWork,
+                        ),
+                    );
+                }
+            }
             let aggregate = self
                 .usage
                 .values
@@ -129,6 +208,28 @@ impl EffectAuditFinalizationMeter {
                     .budgets
                     .limit(EffectAuditFinalizationResource::AggregateWork)
             {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::deny(
+                        self.observer_id,
+                        "aggregate",
+                        &resource,
+                        aggregate - amount,
+                        amount,
+                        Some(aggregate),
+                        self.budgets
+                            .limit(EffectAuditFinalizationResource::AggregateWork),
+                        None,
+                        None,
+                        &EffectAuditFinalizationError::BudgetExceeded {
+                            resource: EffectAuditFinalizationResource::AggregateWork,
+                            budget: self
+                                .budgets
+                                .limit(EffectAuditFinalizationResource::AggregateWork),
+                            attempted: aggregate,
+                        },
+                    );
+                }
                 return Err(EffectAuditFinalizationError::BudgetExceeded {
                     resource: EffectAuditFinalizationResource::AggregateWork,
                     budget: self
@@ -142,6 +243,19 @@ impl EffectAuditFinalizationMeter {
                 .insert(EffectAuditFinalizationResource::AggregateWork, aggregate);
         }
         self.usage.values.insert(resource, attempted);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::accepted(
+                self.observer_id,
+                resource as usize,
+                attempted,
+            );
+            crate::compiler::backend_regression::cap_attrib::accepted(
+                self.observer_id,
+                EffectAuditFinalizationResource::AggregateWork as usize,
+                self.aggregate(),
+            );
+        }
         Ok(())
     }
 
@@ -376,6 +490,9 @@ fn run_internal(
     budgets: EffectAuditFinalizationBudgets,
     injected: Option<EffectAuditFinalizationStage>,
 ) -> Result<EffectAuditedMonoCatProgram, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:run_internal", 0);
     let ea4a = prepare_ea4a(ea3e, Ea4aBudgets::default(), None).map_err(map_a_error)?;
     fail_after_c(injected, EffectAuditFinalizationStage::Ea4aValidation)?;
     let completed = prepare_ea4b(ea4a, Ea4bBudgets::default(), None).map_err(map_b_error)?;
@@ -458,6 +575,9 @@ fn derive_final_core(
     meter: &mut EffectAuditFinalizationMeter,
     injected: Option<EffectAuditFinalizationStage>,
 ) -> Result<EffectAuditFinalCore, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:derive_final_core", 0);
     let final_records = select_final_records(completed, meter, injected)?;
     let evidence_manifest = construct_evidence_manifest(completed, &final_records, meter)?;
     fail_after_c(
@@ -597,6 +717,11 @@ fn construct_final_record(
     behavior_identity_bytes: Option<&[u8]>,
     proof_or_admission_bytes: &[u8],
 ) -> Result<EffectAuditFinalRecord, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:construct_final_record",
+        0,
+    );
     let mut bytes = Vec::new();
     put_c_bytes(&mut bytes, FINAL_RECORD_DOMAIN)?;
     bytes.extend_from_slice(&EA4C_VERSION.to_le_bytes());
@@ -718,6 +843,11 @@ fn construct_evidence_manifest(
     final_records: &EffectAuditFinalRecordTable,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditEvidenceManifestIdentity, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:construct_evidence_manifest",
+        0,
+    );
     let source = LegacyManifestSource {
         completed,
         final_records,
@@ -742,6 +872,11 @@ fn construct_definition_bindings(
     completed: &EffectAuditBehaviorCompletionSession,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<DefinitionBehaviorBindings, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:construct_definition_bindings",
+        0,
+    );
     let mut records = Vec::with_capacity(completed.definition_summaries.records.len());
     for summary in completed.definition_summaries.records.iter() {
         let mut bytes = Vec::new();
@@ -792,6 +927,11 @@ fn construct_program_identity(
     evidence: &EffectAuditEvidenceManifestIdentity,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditedProgramIdentity, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:construct_program_identity",
+        0,
+    );
     let components = canonical_component_inventory(completed)?;
     construct_program_identity_from_inventory(completed, &components, bindings, evidence, meter)
 }
@@ -877,6 +1017,11 @@ fn construct_program_identity_from_inventory(
     evidence: &EffectAuditEvidenceManifestIdentity,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditedProgramIdentity, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:construct_program_identity_from_inventory",
+        0,
+    );
     let mut components = component_inventory.to_vec();
     components.sort();
     if components.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -909,6 +1054,11 @@ fn reconstruct_final_readiness(
     core: &EffectAuditFinalCore,
     meter: &mut EffectAuditFinalizationMeter,
 ) -> Result<EffectAuditFinalReadiness, EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:reconstruct_final_readiness",
+        0,
+    );
     meter.charge(
         EffectAuditFinalizationResource::ReadinessReconstructionWork,
         completed
@@ -1045,6 +1195,9 @@ fn reconstruct_ea4_total_usage_from_stage_work(
 fn validate_published(
     published: &EffectAuditedMonoCatProgram,
 ) -> Result<(), EffectAuditFinalizationError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:validate_published", 0);
     validate_ea4b_session(&published.completed).map_err(map_b_error)?;
     validate_production_authority(&published.completed)?;
     let mut meter = EffectAuditFinalizationMeter::new(EffectAuditFinalizationBudgets::default());

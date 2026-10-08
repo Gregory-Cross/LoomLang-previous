@@ -173,6 +173,8 @@ pub(crate) struct EffectAuditPreparationSession {
     origin_schema: OperationalBoundClaimOriginSchemaIdentity,
     profile: OperationalBoundProfileIdentity,
     budgets: EffectAuditPreparationBudgets,
+    #[cfg(test)]
+    g2_meter: u64,
     staged_records: Vec<TopologyBoundOperationalBoundRecord>,
     failed_explicit_attempts: BTreeSet<u32>,
     sealed: Option<SealedTopologyBoundOperationalContracts>,
@@ -622,9 +624,32 @@ impl OperationalBoundClaimOrigin {
             OperationalBoundClaimOriginKind::ImportedVerifiedContract => bytes.push(0x04),
             OperationalBoundClaimOriginKind::ExplicitAdmission => bytes.push(0x05),
         }
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(6, 0, bytes.len());
+        }
         if bytes.len() > max_bytes {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    6,
+                    0,
+                    0,
+                    0,
+                    Some(bytes.len()),
+                    max_bytes,
+                    &(EffectPreparationError::ClaimOriginBudgetExceeded { limit: max_bytes }),
+                );
+            }
+
             return Err(EffectPreparationError::ClaimOriginBudgetExceeded { limit: max_bytes });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(6, 0, bytes.len());
+        }
+
         let canonical_bytes = bytes.into_boxed_slice();
         let fingerprint = stable_fingerprint(CLAIM_ORIGIN_DOMAIN, &canonical_bytes);
         Ok(Self {
@@ -673,6 +698,20 @@ impl EffectAuditPreparationSession {
         }
         let ea1 = SealedEa1LocalOperationalSemanticsAuthority::reconstruct()?;
         ea1.validate_against_executable()?;
+        #[cfg(test)]
+        let g2_meter = crate::compiler::backend_regression::cap_attrib::table_meter(
+            6,
+            &[
+                ("max_origin_bytes", budgets.max_origin_bytes),
+                ("max_records", budgets.max_records),
+                (
+                    "max_aggregate_canonical_bytes",
+                    budgets.max_aggregate_canonical_bytes,
+                ),
+                ("max_lookup_work", budgets.max_lookup_work),
+                ("max_imported_bytes", budgets.max_imported_bytes),
+            ],
+        );
         Ok(Self {
             source,
             ea1,
@@ -680,6 +719,8 @@ impl EffectAuditPreparationSession {
             origin_schema: OperationalBoundClaimOriginSchemaIdentity::current(),
             profile: OperationalBoundProfileIdentity::ExactOrMaximalUnknownV1,
             budgets,
+            #[cfg(test)]
+            g2_meter,
             staged_records: Vec::new(),
             failed_explicit_attempts: BTreeSet::new(),
             sealed: None,
@@ -702,16 +743,48 @@ impl EffectAuditPreparationSession {
         &self,
         canonical: &CanonicalCallableProtocolIdentity,
     ) -> Result<TopologyBoundProtocolRef, EffectPreparationError> {
+        #[cfg(test)]
+        let _g2_session = crate::compiler::backend_regression::cap_attrib::enter_meter(
+            6,
+            self.g2_meter,
+            "ea3:bind-canonical-protocol",
+        );
+
         let topology = self.source.callable_topology();
         let mut found = None;
         let mut work = 0usize;
         for (ordinal, (local, candidate)) in topology.canonical_protocol_identities().enumerate() {
             work = work.saturating_add(1);
+
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::raw(6, 3, work);
+            }
             if work > self.budgets.max_lookup_work {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::refusal(
+                        6,
+                        3,
+                        0,
+                        0,
+                        Some(work),
+                        self.budgets.max_lookup_work,
+                        &(EffectPreparationError::LookupBudgetExceeded {
+                            limit: self.budgets.max_lookup_work,
+                        }),
+                    );
+                }
+
                 return Err(EffectPreparationError::LookupBudgetExceeded {
                     limit: self.budgets.max_lookup_work,
                 });
             }
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::sample(6, 3, work);
+            }
+
             if candidate == canonical {
                 if found.is_some() {
                     return Err(EffectPreparationError::AmbiguousCanonicalProtocol);
@@ -733,6 +806,13 @@ impl EffectAuditPreparationSession {
     pub(crate) fn seal_bounds(
         &mut self,
     ) -> Result<&SealedTopologyBoundOperationalContracts, EffectPreparationError> {
+        #[cfg(test)]
+        let _g2_session = crate::compiler::backend_regression::cap_attrib::enter_meter(
+            6,
+            self.g2_meter,
+            "ea3:seal-bounds",
+        );
+
         if self.sealed.is_some() {
             return Err(EffectPreparationError::SessionAlreadySealed);
         }
@@ -817,11 +897,50 @@ impl EffectAuditPreparationSession {
         &self,
         imported: &SealedTopologyBoundOperationalContracts,
     ) -> Result<(), EffectPreparationError> {
+        #[cfg(test)]
+        let _g2_session = crate::compiler::backend_regression::cap_attrib::enter_meter(
+            6,
+            self.g2_meter,
+            "ea3:validate-imported-snapshot",
+        );
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(
+                6,
+                4,
+                imported.canonical_bytes.len(),
+            );
+        }
         if imported.canonical_bytes.len() > self.budgets.max_imported_bytes {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    6,
+                    4,
+                    0,
+                    0,
+                    Some(imported.canonical_bytes.len()),
+                    self.budgets.max_imported_bytes,
+                    &(EffectPreparationError::ImportedByteBudgetExceeded {
+                        limit: self.budgets.max_imported_bytes,
+                    }),
+                );
+            }
+
             return Err(EffectPreparationError::ImportedByteBudgetExceeded {
                 limit: self.budgets.max_imported_bytes,
             });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(
+                6,
+                4,
+                imported.canonical_bytes.len(),
+            );
+        }
+
         let topology = self.source.callable_topology();
         validate_authority_header(
             &imported.ea1.primitive_registry.canonical_bytes,
@@ -858,11 +977,36 @@ impl EffectAuditPreparationSession {
         {
             return Err(EffectPreparationError::ImportedAuthorityMismatch);
         }
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(6, 1, imported.records.len());
+        }
         if imported.records.len() > self.budgets.max_records {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    6,
+                    1,
+                    0,
+                    0,
+                    Some(imported.records.len()),
+                    self.budgets.max_records,
+                    &(EffectPreparationError::RecordBudgetExceeded {
+                        limit: self.budgets.max_records,
+                    }),
+                );
+            }
+
             return Err(EffectPreparationError::RecordBudgetExceeded {
                 limit: self.budgets.max_records,
             });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(6, 1, imported.records.len());
+        }
+
         let mut reconstructed_records = Vec::with_capacity(imported.records.len());
         for record in imported.records.iter() {
             let protocol =
@@ -951,6 +1095,46 @@ impl EffectAuditPreparationSession {
         budgets: Ea3pControlPreparationBudgets,
         injected_failure: Option<Ea3pControlPreparationStage>,
     ) -> Result<Ea3pPreparedControlRoute, EffectPreparationError> {
+        #[cfg(test)]
+        let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+            7,
+            "ea3p:prepare-control-route",
+            &[
+                (
+                    "max_control_inventory_entries",
+                    budgets.max_control_inventory_entries,
+                ),
+                (
+                    "max_inventory_path_ordinals",
+                    budgets.max_inventory_path_ordinals,
+                ),
+                (
+                    "max_traversal_relation_work",
+                    budgets.max_traversal_relation_work,
+                ),
+                (
+                    "max_iteration_relation_work",
+                    budgets.max_iteration_relation_work,
+                ),
+                (
+                    "max_candidate_arm_relation_work",
+                    budgets.max_candidate_arm_relation_work,
+                ),
+                ("max_scc_witness_bytes", budgets.max_scc_witness_bytes),
+                (
+                    "max_aggregate_preparation_work",
+                    budgets.max_aggregate_preparation_work,
+                ),
+            ],
+        );
+
+        #[cfg(test)]
+        let _g2_session = crate::compiler::backend_regression::cap_attrib::enter_meter(
+            6,
+            self.g2_meter,
+            "ea3:session-control-route",
+        );
+
         if self.sealed.is_none() {
             self.seal_bounds()?;
         }
@@ -974,11 +1158,44 @@ impl EffectAuditPreparationSession {
             injected_failure,
             Ea3pControlPreparationStage::Ea3bConstruction,
         )?;
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(
+                7,
+                5,
+                scc.source_topology_bytes().len(),
+            );
+        }
         if scc.source_topology_bytes().len() > budgets.max_scc_witness_bytes {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    7,
+                    5,
+                    0,
+                    0,
+                    Some(scc.source_topology_bytes().len()),
+                    budgets.max_scc_witness_bytes,
+                    &(EffectPreparationError::SccWitnessByteBudgetExceeded {
+                        limit: budgets.max_scc_witness_bytes,
+                    }),
+                );
+            }
+
             return Err(EffectPreparationError::SccWitnessByteBudgetExceeded {
                 limit: budgets.max_scc_witness_bytes,
             });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(
+                7,
+                5,
+                scc.source_topology_bytes().len(),
+            );
+        }
+
         scc.validate_source(&self.source)?;
         scc.validate_against(&self.source)?;
         if scc.source_topology_bytes() != self.source.callable_topology().canonical_bytes()
@@ -1028,11 +1245,44 @@ impl EffectAuditPreparationSession {
         {
             return Err(EffectPreparationError::TopologyAuthorityMismatch);
         }
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(
+                7,
+                1,
+                inventory.retained_path_ordinals,
+            );
+        }
         if inventory.retained_path_ordinals > budgets.max_inventory_path_ordinals {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    7,
+                    1,
+                    0,
+                    0,
+                    Some(inventory.retained_path_ordinals),
+                    budgets.max_inventory_path_ordinals,
+                    &(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                        limit: budgets.max_inventory_path_ordinals,
+                    }),
+                );
+            }
+
             return Err(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
                 limit: budgets.max_inventory_path_ordinals,
             });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(
+                7,
+                1,
+                inventory.retained_path_ordinals,
+            );
+        }
+
         if inventory.traversals.is_empty() && inventory.iterations.is_empty() {
             let control_freedom = build_control_freedom_witness(
                 &common.source,
@@ -1274,8 +1524,54 @@ fn scan_control_occurrences(
     structural: &StructuralOperationalProgram,
     budgets: Ea3pControlPreparationBudgets,
 ) -> Result<RawControlInventory, EffectPreparationError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        7,
+        "ea3p:scan-control-occurrences",
+        &[
+            (
+                "max_control_inventory_entries",
+                budgets.max_control_inventory_entries,
+            ),
+            (
+                "max_inventory_path_ordinals",
+                budgets.max_inventory_path_ordinals,
+            ),
+            (
+                "max_traversal_relation_work",
+                budgets.max_traversal_relation_work,
+            ),
+            (
+                "max_iteration_relation_work",
+                budgets.max_iteration_relation_work,
+            ),
+            (
+                "max_candidate_arm_relation_work",
+                budgets.max_candidate_arm_relation_work,
+            ),
+            ("max_scc_witness_bytes", budgets.max_scc_witness_bytes),
+            (
+                "max_aggregate_preparation_work",
+                budgets.max_aggregate_preparation_work,
+            ),
+        ],
+    );
+
     let mut traversals = Vec::new();
     let mut iterations = Vec::new();
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            7,
+            6,
+            structural.construction_work(),
+            &[structural.path_ordinal_count()],
+            budgets.max_aggregate_preparation_work,
+            &EffectPreparationError::AggregatePreparationWorkBudgetExceeded {
+                limit: budgets.max_aggregate_preparation_work,
+            },
+        );
+    }
     let mut aggregate_work = structural
         .construction_work()
         .checked_add(structural.path_ordinal_count())
@@ -1284,12 +1580,36 @@ fn scan_control_occurrences(
                 limit: budgets.max_aggregate_preparation_work,
             },
         )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(7, 6, aggregate_work);
+    }
     if aggregate_work > budgets.max_aggregate_preparation_work {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                7,
+                6,
+                0,
+                0,
+                Some(aggregate_work),
+                budgets.max_aggregate_preparation_work,
+                &(EffectPreparationError::AggregatePreparationWorkBudgetExceeded {
+                    limit: budgets.max_aggregate_preparation_work,
+                }),
+            );
+        }
+
         return Err(
             EffectPreparationError::AggregatePreparationWorkBudgetExceeded {
                 limit: budgets.max_aggregate_preparation_work,
             },
         );
+    }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 6, aggregate_work);
     }
 
     for definition in source.module().definitions.keys() {
@@ -1355,10 +1675,34 @@ fn scan_control_occurrences(
                     limit: budgets.max_control_inventory_entries,
                 },
             )?;
+
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::raw(7, 0, entries);
+            }
             if entries > budgets.max_control_inventory_entries {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::refusal(
+                        7,
+                        0,
+                        0,
+                        0,
+                        Some(entries),
+                        budgets.max_control_inventory_entries,
+                        &(EffectPreparationError::ControlInventoryBudgetExceeded {
+                            limit: budgets.max_control_inventory_entries,
+                        }),
+                    );
+                }
+
                 return Err(EffectPreparationError::ControlInventoryBudgetExceeded {
                     limit: budgets.max_control_inventory_entries,
                 });
+            }
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::sample(7, 0, entries);
             }
         }
     }
@@ -1387,6 +1731,39 @@ fn build_and_validate_control_inventory(
     budgets: Ea3pControlPreparationBudgets,
     injected_failure: Option<Ea3pControlPreparationStage>,
 ) -> Result<CompleteControlInventory, EffectPreparationError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        7,
+        "ea3p:build-control-inventory",
+        &[
+            (
+                "max_control_inventory_entries",
+                budgets.max_control_inventory_entries,
+            ),
+            (
+                "max_inventory_path_ordinals",
+                budgets.max_inventory_path_ordinals,
+            ),
+            (
+                "max_traversal_relation_work",
+                budgets.max_traversal_relation_work,
+            ),
+            (
+                "max_iteration_relation_work",
+                budgets.max_iteration_relation_work,
+            ),
+            (
+                "max_candidate_arm_relation_work",
+                budgets.max_candidate_arm_relation_work,
+            ),
+            ("max_scc_witness_bytes", budgets.max_scc_witness_bytes),
+            (
+                "max_aggregate_preparation_work",
+                budgets.max_aggregate_preparation_work,
+            ),
+        ],
+    );
+
     let topology = source.callable_topology();
     let raw_traversal_keys = raw
         .traversals
@@ -1414,6 +1791,12 @@ fn build_and_validate_control_inventory(
     let mut traversal_work = 0usize;
     let mut arm_work = 0usize;
     let mut retained_path_ordinals = 0usize;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 2, traversal_work);
+        crate::compiler::backend_regression::cap_attrib::sample(7, 4, arm_work);
+        crate::compiler::backend_regression::cap_attrib::sample(7, 1, retained_path_ordinals);
+    }
     let mut traversals = Vec::with_capacity(raw.traversals.len());
     for raw_entry in &raw.traversals {
         traversal_work = checked_traversal_work(traversal_work, 1, budgets)?;
@@ -1500,6 +1883,10 @@ fn build_and_validate_control_inventory(
     )?;
 
     let mut iteration_work = 0usize;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 3, iteration_work);
+    }
     let raw_iteration_sites = raw
         .iterations
         .iter()
@@ -1880,12 +2267,47 @@ fn checked_work(
     added: usize,
     limit: usize,
 ) -> Result<usize, EffectPreparationError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            7,
+            6,
+            current,
+            &[added],
+            limit,
+            &EffectPreparationError::AggregatePreparationWorkBudgetExceeded { limit: limit },
+        );
+    }
+
     let next = current
         .checked_add(added)
         .ok_or(EffectPreparationError::AggregatePreparationWorkBudgetExceeded { limit })?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(7, 6, next);
+    }
     if next > limit {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                7,
+                6,
+                current,
+                added,
+                Some(next),
+                limit,
+                &(EffectPreparationError::AggregatePreparationWorkBudgetExceeded { limit }),
+            );
+        }
+
         return Err(EffectPreparationError::AggregatePreparationWorkBudgetExceeded { limit });
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 6, next);
+    }
+
     Ok(next)
 }
 
@@ -1894,18 +2316,57 @@ fn checked_traversal_work(
     added: usize,
     budgets: Ea3pControlPreparationBudgets,
 ) -> Result<usize, EffectPreparationError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            7,
+            2,
+            current,
+            &[added],
+            budgets.max_traversal_relation_work,
+            &EffectPreparationError::TraversalRelationWorkBudgetExceeded {
+                limit: budgets.max_traversal_relation_work,
+            },
+        );
+    }
+
     let next = current.checked_add(added).ok_or(
         EffectPreparationError::TraversalRelationWorkBudgetExceeded {
             limit: budgets.max_traversal_relation_work,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(7, 2, next);
+    }
     if next > budgets.max_traversal_relation_work {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                7,
+                2,
+                0,
+                0,
+                Some(next),
+                budgets.max_traversal_relation_work,
+                &(EffectPreparationError::TraversalRelationWorkBudgetExceeded {
+                    limit: budgets.max_traversal_relation_work,
+                }),
+            );
+        }
+
         return Err(
             EffectPreparationError::TraversalRelationWorkBudgetExceeded {
                 limit: budgets.max_traversal_relation_work,
             },
         );
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 2, next);
+    }
+
     Ok(next)
 }
 
@@ -1914,18 +2375,57 @@ fn checked_iteration_work(
     added: usize,
     budgets: Ea3pControlPreparationBudgets,
 ) -> Result<usize, EffectPreparationError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            7,
+            3,
+            current,
+            &[added],
+            budgets.max_iteration_relation_work,
+            &EffectPreparationError::IterationRelationWorkBudgetExceeded {
+                limit: budgets.max_iteration_relation_work,
+            },
+        );
+    }
+
     let next = current.checked_add(added).ok_or(
         EffectPreparationError::IterationRelationWorkBudgetExceeded {
             limit: budgets.max_iteration_relation_work,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(7, 3, next);
+    }
     if next > budgets.max_iteration_relation_work {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                7,
+                3,
+                0,
+                0,
+                Some(next),
+                budgets.max_iteration_relation_work,
+                &(EffectPreparationError::IterationRelationWorkBudgetExceeded {
+                    limit: budgets.max_iteration_relation_work,
+                }),
+            );
+        }
+
         return Err(
             EffectPreparationError::IterationRelationWorkBudgetExceeded {
                 limit: budgets.max_iteration_relation_work,
             },
         );
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 3, next);
+    }
+
     Ok(next)
 }
 
@@ -1934,18 +2434,57 @@ fn checked_arm_work(
     added: usize,
     budgets: Ea3pControlPreparationBudgets,
 ) -> Result<usize, EffectPreparationError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            7,
+            4,
+            current,
+            &[added],
+            budgets.max_candidate_arm_relation_work,
+            &EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
+                limit: budgets.max_candidate_arm_relation_work,
+            },
+        );
+    }
+
     let next = current.checked_add(added).ok_or(
         EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
             limit: budgets.max_candidate_arm_relation_work,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(7, 4, next);
+    }
     if next > budgets.max_candidate_arm_relation_work {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                7,
+                4,
+                0,
+                0,
+                Some(next),
+                budgets.max_candidate_arm_relation_work,
+                &(EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
+                    limit: budgets.max_candidate_arm_relation_work,
+                }),
+            );
+        }
+
         return Err(
             EffectPreparationError::CandidateArmRelationWorkBudgetExceeded {
                 limit: budgets.max_candidate_arm_relation_work,
             },
         );
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 4, next);
+    }
+
     Ok(next)
 }
 
@@ -1954,16 +2493,55 @@ fn checked_path_ordinals(
     added: usize,
     budgets: Ea3pControlPreparationBudgets,
 ) -> Result<usize, EffectPreparationError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            7,
+            1,
+            current,
+            &[added],
+            budgets.max_inventory_path_ordinals,
+            &EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                limit: budgets.max_inventory_path_ordinals,
+            },
+        );
+    }
+
     let next = current.checked_add(added).ok_or(
         EffectPreparationError::ControlPathOrdinalBudgetExceeded {
             limit: budgets.max_inventory_path_ordinals,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(7, 1, next);
+    }
     if next > budgets.max_inventory_path_ordinals {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                7,
+                1,
+                current,
+                added,
+                Some(next),
+                budgets.max_inventory_path_ordinals,
+                &(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
+                    limit: budgets.max_inventory_path_ordinals,
+                }),
+            );
+        }
+
         return Err(EffectPreparationError::ControlPathOrdinalBudgetExceeded {
             limit: budgets.max_inventory_path_ordinals,
         });
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(7, 1, next);
+    }
+
     Ok(next)
 }
 
@@ -2019,6 +2597,13 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
         summary: &OperationalSummary,
         origin_kind: OperationalBoundClaimOriginKind,
     ) -> Result<TopologyBoundOperationalBoundId, EffectPreparationError> {
+        #[cfg(test)]
+        let _g2_session = crate::compiler::backend_regression::cap_attrib::enter_meter(
+            6,
+            self.session.g2_meter,
+            "ea3:insert-bound-record",
+        );
+
         let local_key = local.index() as u32;
         let result = self.prepare_record(local, supplied_canonical, summary, origin_kind);
         let record = match result {
@@ -2044,12 +2629,45 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
                 local_key,
             ));
         }
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(
+                6,
+                1,
+                self.session.staged_records.len(),
+            );
+        }
         if self.session.staged_records.len() >= self.session.budgets.max_records {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    6,
+                    1,
+                    self.session.staged_records.len(),
+                    1,
+                    Some(self.session.staged_records.len()),
+                    self.session.budgets.max_records,
+                    &(EffectPreparationError::RecordBudgetExceeded {
+                        limit: self.session.budgets.max_records,
+                    }),
+                );
+            }
+
             self.session.failed_explicit_attempts.insert(local_key);
             return Err(EffectPreparationError::RecordBudgetExceeded {
                 limit: self.session.budgets.max_records,
             });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(
+                6,
+                1,
+                self.session.staged_records.len(),
+            );
+        }
+
         let id = TopologyBoundOperationalBoundId(
             u32::try_from(self.session.staged_records.len()).map_err(|_| {
                 EffectPreparationError::RecordBudgetExceeded {
@@ -2058,6 +2676,15 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
             })?,
         );
         self.session.staged_records.push(record);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(
+                6,
+                1,
+                self.session.staged_records.len(),
+            );
+        }
+
         self.session.failed_explicit_attempts.remove(&local_key);
         Ok(id)
     }
@@ -2069,6 +2696,13 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
         summary: &OperationalSummary,
         origin_kind: OperationalBoundClaimOriginKind,
     ) -> Result<TopologyBoundOperationalBoundRecord, EffectPreparationError> {
+        #[cfg(test)]
+        let _g2_session = crate::compiler::backend_regression::cap_attrib::enter_meter(
+            6,
+            self.session.g2_meter,
+            "ea3:prepare-bound-record",
+        );
+
         if self.session.sealed.is_some() {
             return Err(EffectPreparationError::SessionAlreadySealed);
         }
@@ -2096,11 +2730,36 @@ impl TopologyBoundOperationalBoundsBuilder<'_> {
             .map(record_canonical_size)
             .sum::<usize>()
             .saturating_add(record_canonical_size_parts(&protocol, &contract, &origin));
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(6, 2, projected);
+        }
         if projected > self.session.budgets.max_aggregate_canonical_bytes {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    6,
+                    2,
+                    0,
+                    0,
+                    Some(projected),
+                    self.session.budgets.max_aggregate_canonical_bytes,
+                    &(EffectPreparationError::AggregateCanonicalBudgetExceeded {
+                        limit: self.session.budgets.max_aggregate_canonical_bytes,
+                    }),
+                );
+            }
+
             return Err(EffectPreparationError::AggregateCanonicalBudgetExceeded {
                 limit: self.session.budgets.max_aggregate_canonical_bytes,
             });
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(6, 2, projected);
+        }
+
         Ok(TopologyBoundOperationalBoundRecord {
             protocol,
             contract,
@@ -2162,10 +2821,34 @@ fn encode_sealed_bounds(
         put_bytes(&mut bytes, &record.contract.canonical_bytes);
         put_bytes(&mut bytes, &record.origin.canonical_bytes);
         bytes.push(0x1c);
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(6, 2, bytes.len());
+        }
         if bytes.len() > max_bytes {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    6,
+                    2,
+                    0,
+                    0,
+                    Some(bytes.len()),
+                    max_bytes,
+                    &(EffectPreparationError::AggregateCanonicalBudgetExceeded {
+                        limit: max_bytes,
+                    }),
+                );
+            }
+
             return Err(EffectPreparationError::AggregateCanonicalBudgetExceeded {
                 limit: max_bytes,
             });
+        }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(6, 2, bytes.len());
         }
     }
     Ok(bytes.into_boxed_slice())
@@ -2610,17 +3293,53 @@ fn encode_summary(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        8,
+        "ea3:encode-summary",
+        &[
+            ("max_expression_depth", limits.max_expression_depth),
+            ("max_expression_nodes", limits.max_expression_nodes),
+            ("max_canonical_bytes", limits.max_canonical_bytes),
+        ],
+    );
+
     bytes.push(0xb0);
     encode_effect_expr(&summary.effects, bytes, limits)?;
     bytes.push(totality_tag(summary.failure.totality));
     encode_failure_expr(&summary.failure.ordered_failures, bytes, limits)?;
     encode_resource_expr(&summary.resources, bytes, limits)?;
     bytes.push(0x0b);
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(8, 2, bytes.len());
+    }
     if bytes.len() > limits.max_canonical_bytes {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                8,
+                2,
+                0,
+                0,
+                Some(bytes.len()),
+                limits.max_canonical_bytes,
+                &(EffectPreparationError::CanonicalByteBudgetExceeded {
+                    limit: limits.max_canonical_bytes,
+                }),
+            );
+        }
+
         return Err(EffectPreparationError::CanonicalByteBudgetExceeded {
             limit: limits.max_canonical_bytes,
         });
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(8, 2, bytes.len());
+    }
+
     Ok(())
 }
 
@@ -2629,6 +3348,17 @@ fn encode_effect_expr(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        8,
+        "ea3:encode-effect-expression",
+        &[
+            ("max_expression_depth", limits.max_expression_depth),
+            ("max_expression_nodes", limits.max_expression_nodes),
+            ("max_canonical_bytes", limits.max_canonical_bytes),
+        ],
+    );
+
     let mut stack = Vec::with_capacity(4);
     stack.push((root, 1usize));
     let mut nodes = 0usize;
@@ -2671,6 +3401,17 @@ fn encode_failure_expr(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        8,
+        "ea3:encode-failure-expression",
+        &[
+            ("max_expression_depth", limits.max_expression_depth),
+            ("max_expression_nodes", limits.max_expression_nodes),
+            ("max_canonical_bytes", limits.max_canonical_bytes),
+        ],
+    );
+
     let mut stack = Vec::with_capacity(4);
     stack.push((root, 1usize));
     let mut nodes = 0usize;
@@ -2720,6 +3461,17 @@ fn encode_resource_expr(
     bytes: &mut Vec<u8>,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        8,
+        "ea3:encode-resource-expression",
+        &[
+            ("max_expression_depth", limits.max_expression_depth),
+            ("max_expression_nodes", limits.max_expression_nodes),
+            ("max_canonical_bytes", limits.max_canonical_bytes),
+        ],
+    );
+
     let mut stack = Vec::with_capacity(4);
     stack.push((root, 1usize));
     let mut nodes = 0usize;
@@ -2812,19 +3564,74 @@ fn check_node_budget(
     depth: usize,
     limits: OperationalEncodingLimits,
 ) -> Result<(), EffectPreparationError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(8, 0, depth);
+    }
     if depth > limits.max_expression_depth {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                8,
+                0,
+                0,
+                0,
+                Some(depth),
+                limits.max_expression_depth,
+                &(EffectPreparationError::ExpressionDepthExceeded {
+                    actual: depth,
+                    limit: limits.max_expression_depth,
+                }),
+            );
+        }
+
         return Err(EffectPreparationError::ExpressionDepthExceeded {
             actual: depth,
             limit: limits.max_expression_depth,
         });
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(8, 0, depth);
+    }
+
+    #[cfg(test)]
+    {}
+    #[cfg(test)]
+    let _g2_nodes_prior = *nodes;
     *nodes = nodes.saturating_add(1);
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(8, 1, *nodes);
+    }
     if *nodes > limits.max_expression_nodes {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                8,
+                1,
+                _g2_nodes_prior,
+                1,
+                Some(*nodes),
+                limits.max_expression_nodes,
+                &(EffectPreparationError::ExpressionNodeBudgetExceeded {
+                    actual: *nodes,
+                    limit: limits.max_expression_nodes,
+                }),
+            );
+        }
+
         return Err(EffectPreparationError::ExpressionNodeBudgetExceeded {
             actual: *nodes,
             limit: limits.max_expression_nodes,
         });
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(8, 1, *nodes);
+    }
+
     Ok(())
 }
 

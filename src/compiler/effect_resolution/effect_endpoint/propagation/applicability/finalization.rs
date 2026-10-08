@@ -179,6 +179,8 @@ struct Ea4aUsage {
 
 #[derive(Clone, Debug)]
 struct Ea4aMeter {
+    #[cfg(test)]
+    observer_id: u64,
     budgets: Ea4aBudgets,
     usage: Ea4aUsage,
 }
@@ -186,6 +188,20 @@ struct Ea4aMeter {
 impl Ea4aMeter {
     fn new(budgets: Ea4aBudgets) -> Self {
         Self {
+            #[cfg(test)]
+            observer_id: {
+                let id = crate::compiler::backend_regression::cap_attrib::meter(0);
+                for resource in Ea4aResource::ALL {
+                    crate::compiler::backend_regression::cap_attrib::cap(
+                        id,
+                        0,
+                        resource as usize,
+                        &resource,
+                        budgets.limit(resource),
+                    );
+                }
+                id
+            },
             budgets,
             usage: Ea4aUsage {
                 values: BTreeMap::new(),
@@ -194,6 +210,24 @@ impl Ea4aMeter {
     }
 
     fn charge(&mut self, resource: Ea4aResource, amount: usize) -> Result<(), Ea4aError> {
+        #[cfg(test)]
+        {
+            let prior = self.usage.values.get(&resource).copied().unwrap_or(0);
+            if prior.checked_add(amount).is_none() {
+                crate::compiler::backend_regression::cap_attrib::deny(
+                    self.observer_id,
+                    "local-arithmetic",
+                    &resource,
+                    prior,
+                    amount,
+                    None,
+                    self.budgets.limit(resource),
+                    None,
+                    None,
+                    &Ea4aError::BudgetArithmeticOverflow(resource),
+                );
+            }
+        }
         let attempted = self
             .usage
             .values
@@ -203,6 +237,25 @@ impl Ea4aMeter {
             .checked_add(amount)
             .ok_or(Ea4aError::BudgetArithmeticOverflow(resource))?;
         if attempted > self.budgets.limit(resource) {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::deny(
+                    self.observer_id,
+                    "local",
+                    &resource,
+                    attempted - amount,
+                    amount,
+                    Some(attempted),
+                    self.budgets.limit(resource),
+                    None,
+                    None,
+                    &Ea4aError::BudgetExceeded {
+                        resource,
+                        budget: self.budgets.limit(resource),
+                        attempted,
+                    },
+                );
+            }
             return Err(Ea4aError::BudgetExceeded {
                 resource,
                 budget: self.budgets.limit(resource),
@@ -210,6 +263,29 @@ impl Ea4aMeter {
             });
         }
         if resource != Ea4aResource::AggregateWork {
+            #[cfg(test)]
+            {
+                let prior = self
+                    .usage
+                    .values
+                    .get(&Ea4aResource::AggregateWork)
+                    .copied()
+                    .unwrap_or(0);
+                if prior.checked_add(amount).is_none() {
+                    crate::compiler::backend_regression::cap_attrib::deny(
+                        self.observer_id,
+                        "aggregate-arithmetic",
+                        &resource,
+                        prior,
+                        amount,
+                        None,
+                        self.budgets.limit(Ea4aResource::AggregateWork),
+                        None,
+                        None,
+                        &Ea4aError::BudgetArithmeticOverflow(Ea4aResource::AggregateWork),
+                    );
+                }
+            }
             let aggregate = self
                 .usage
                 .values
@@ -221,6 +297,25 @@ impl Ea4aMeter {
                     Ea4aResource::AggregateWork,
                 ))?;
             if aggregate > self.budgets.limit(Ea4aResource::AggregateWork) {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::deny(
+                        self.observer_id,
+                        "aggregate",
+                        &resource,
+                        aggregate - amount,
+                        amount,
+                        Some(aggregate),
+                        self.budgets.limit(Ea4aResource::AggregateWork),
+                        None,
+                        None,
+                        &Ea4aError::BudgetExceeded {
+                            resource: Ea4aResource::AggregateWork,
+                            budget: self.budgets.limit(Ea4aResource::AggregateWork),
+                            attempted: aggregate,
+                        },
+                    );
+                }
                 return Err(Ea4aError::BudgetExceeded {
                     resource: Ea4aResource::AggregateWork,
                     budget: self.budgets.limit(Ea4aResource::AggregateWork),
@@ -232,6 +327,19 @@ impl Ea4aMeter {
                 .insert(Ea4aResource::AggregateWork, aggregate);
         }
         self.usage.values.insert(resource, attempted);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::accepted(
+                self.observer_id,
+                resource as usize,
+                attempted,
+            );
+            crate::compiler::backend_regression::cap_attrib::accepted(
+                self.observer_id,
+                Ea4aResource::AggregateWork as usize,
+                self.aggregate(),
+            );
+        }
         Ok(())
     }
 
@@ -308,6 +416,9 @@ fn prepare_ea4a(
     budgets: Ea4aBudgets,
     injected: Option<Ea4aFailureStage>,
 ) -> Result<EffectAuditFinalizationSession, Ea4aError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:prepare_ea4a", 0);
     validate_ea3e(&ea3e)?;
     fail_after(injected, Ea4aFailureStage::Ea3eInputValidation)?;
     let mut meter = Ea4aMeter::new(budgets);
@@ -346,6 +457,9 @@ fn prepare_ea4a(
 }
 
 fn validate_ea3e(ea3e: &Ea3eReadyOperationalProgram) -> Result<(), Ea4aError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:validate_ea3e", 0);
     ea3e.propagation
         .validate_private(true)
         .map_err(|_| Ea4aError::Ea3eSourceAuthorityMismatch)?;
@@ -374,6 +488,9 @@ fn derive_core(
     meter: &mut Ea4aMeter,
     injected: Option<Ea4aFailureStage>,
 ) -> Result<Ea4aCoreAuthority, Ea4aError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:derive_core", 0);
     let origin_registry = reconstruct_origin_registry(meter)?;
     fail_after(injected, Ea4aFailureStage::OriginRegistryConstruction)?;
     validate_producer_census(&origin_registry, meter)?;
@@ -1044,6 +1161,9 @@ fn reconstruct_readiness(
     core: &Ea4aCoreAuthority,
     meter: &mut Ea4aMeter,
 ) -> Result<Ea4aReadinessWitness, Ea4aError> {
+    #[cfg(test)]
+    let _g2_span =
+        crate::compiler::backend_regression::cap_attrib::span("native-v4:reconstruct_readiness", 0);
     let counts = [
         core.origin_registry.records.len(),
         ea3e.bound_declarations.records.len(),

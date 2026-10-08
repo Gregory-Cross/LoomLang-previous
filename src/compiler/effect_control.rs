@@ -712,6 +712,8 @@ pub(crate) enum ControlResolutionError {
 
 #[derive(Debug)]
 pub(crate) struct BudgetMeter {
+    #[cfg(test)]
+    observer_id: u64,
     limits: Ea3dControlResolutionLimits,
     usage: Ea3dControlResolutionUsage,
 }
@@ -719,6 +721,200 @@ pub(crate) struct BudgetMeter {
 impl BudgetMeter {
     pub(crate) fn new(limits: Ea3dControlResolutionLimits) -> Self {
         Self {
+            #[cfg(test)]
+            observer_id: {
+                let id = crate::compiler::backend_regression::cap_attrib::meter(3);
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::ReservedEquations as usize,
+                    &ControlResolutionResource::ReservedEquations,
+                    limits.max_reserved_equations,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::CallbackBindings as usize,
+                    &ControlResolutionResource::CallbackBindings,
+                    limits.max_callback_bindings,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::CandidateArms as usize,
+                    &ControlResolutionResource::CandidateArms,
+                    limits.max_candidate_arms,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::BindingReconstructionWork as usize,
+                    &ControlResolutionResource::BindingReconstructionWork,
+                    limits.max_binding_reconstruction_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::OptionEquations as usize,
+                    &ControlResolutionResource::OptionEquations,
+                    limits.max_option_equations,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::ControlReferences as usize,
+                    &ControlResolutionResource::ControlReferences,
+                    limits.max_control_references,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::OptionProjectionWork as usize,
+                    &ControlResolutionResource::OptionProjectionWork,
+                    limits.max_option_projection_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::CompletenessRequirements as usize,
+                    &ControlResolutionResource::CompletenessRequirements,
+                    limits.max_completeness_requirements,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::AggregateWork as usize,
+                    &ControlResolutionResource::AggregateWork,
+                    limits.max_aggregate_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::VectorEquations as usize,
+                    &ControlResolutionResource::VectorEquations,
+                    limits.max_vector_equations,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::FiniteRecurrenceReferences as usize,
+                    &ControlResolutionResource::FiniteRecurrenceReferences,
+                    limits.max_finite_recurrence_references,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::CallbackOutcomeEdges as usize,
+                    &ControlResolutionResource::CallbackOutcomeEdges,
+                    limits.max_callback_outcome_edges,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::IntrinsicAtomValidation as usize,
+                    &ControlResolutionResource::IntrinsicAtomValidation,
+                    limits.max_intrinsic_atom_validation,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::VectorProjectionWork as usize,
+                    &ControlResolutionResource::VectorProjectionWork,
+                    limits.max_vector_projection_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::MayFailureQueryWork as usize,
+                    &ControlResolutionResource::MayFailureQueryWork,
+                    limits.max_may_failure_query_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::VectorReconstructionWork as usize,
+                    &ControlResolutionResource::VectorReconstructionWork,
+                    limits.max_vector_reconstruction_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::VectorAggregateWork as usize,
+                    &ControlResolutionResource::VectorAggregateWork,
+                    limits.max_vector_aggregate_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::IterateEquations as usize,
+                    &ControlResolutionResource::IterateEquations,
+                    limits.max_iterate_equations,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::IterateSemanticComponents as usize,
+                    &ControlResolutionResource::IterateSemanticComponents,
+                    limits.max_iterate_semantic_components,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::IterateRecurrenceReferences as usize,
+                    &ControlResolutionResource::IterateRecurrenceReferences,
+                    limits.max_iterate_recurrence_references,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::IterateProjectionWork as usize,
+                    &ControlResolutionResource::IterateProjectionWork,
+                    limits.max_iterate_projection_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::IterateReconstructionWork as usize,
+                    &ControlResolutionResource::IterateReconstructionWork,
+                    limits.max_iterate_reconstruction_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::CombinedEquationWork as usize,
+                    &ControlResolutionResource::CombinedEquationWork,
+                    limits.max_combined_equation_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::CandidateSummaryReferences as usize,
+                    &ControlResolutionResource::CandidateSummaryReferences,
+                    limits.max_candidate_summary_references,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::PendingObligations as usize,
+                    &ControlResolutionResource::PendingObligations,
+                    limits.max_pending_obligations,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::ObligationValidationWork as usize,
+                    &ControlResolutionResource::ObligationValidationWork,
+                    limits.max_obligation_validation_work,
+                );
+                crate::compiler::backend_regression::cap_attrib::cap(
+                    id,
+                    3,
+                    ControlResolutionResource::ReadinessReconstructionWork as usize,
+                    &ControlResolutionResource::ReadinessReconstructionWork,
+                    limits.max_readiness_reconstruction_work,
+                );
+                id
+            },
             limits,
             usage: Ea3dControlResolutionUsage::default(),
         }
@@ -839,10 +1035,52 @@ impl BudgetMeter {
                 self.limits.max_readiness_reconstruction_work,
             ),
         };
+        #[cfg(test)]
+        let _g2_prior = *counter;
+        #[cfg(test)]
+        {
+            if _g2_prior.checked_add(amount).is_none() {
+                crate::compiler::backend_regression::cap_attrib::deny(
+                    self.observer_id,
+                    "control-arithmetic",
+                    &resource,
+                    _g2_prior,
+                    amount,
+                    None,
+                    limit,
+                    None,
+                    None,
+                    &ControlResolutionError::BudgetExceeded { resource, limit },
+                );
+            }
+        }
         *counter = counter
             .checked_add(amount)
             .ok_or(ControlResolutionError::BudgetExceeded { resource, limit })?;
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw_id(
+                self.observer_id,
+                resource as usize,
+                *counter,
+            );
+        }
         if *counter > limit {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::deny(
+                    self.observer_id,
+                    "control-local",
+                    &resource,
+                    _g2_prior,
+                    amount,
+                    Some(*counter),
+                    limit,
+                    None,
+                    None,
+                    &ControlResolutionError::BudgetExceeded { resource, limit },
+                );
+            }
             return Err(ControlResolutionError::BudgetExceeded { resource, limit });
         }
         if !matches!(
@@ -863,6 +1101,14 @@ impl BudgetMeter {
                 | ControlResolutionResource::VectorReconstructionWork
         ) {
             self.charge(ControlResolutionResource::VectorAggregateWork, amount)?;
+        }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::accepted(
+                self.observer_id,
+                resource as usize,
+                self.usage(resource),
+            );
         }
         Ok(())
     }

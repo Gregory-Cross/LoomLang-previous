@@ -1766,3 +1766,50 @@ fn c9_k4_u2_coordinated_foreign_source_binding_is_caught_by_the_oracle() {
         drop(foreign);
     });
 }
+
+// G2 indexed scheduler, C119-3 option (a): private typed readiness under the
+// frozen predecessor scheduler and the indexed scheduler, each built entirely on
+// this worker thread with its selector in force. The subject has one component,
+// asserted below. One kernel call's scheduler then costs 6 physical units before
+// (two reservation fees; VISIT for the done push, the round, the candidate and
+// the output append) and 37 after (the C = 1, D = 0 account: VISIT 23 events plus
+// 7 pushes, CLEANUP 5, GRAPH 2), so 31 more per call. B calls the kernel twice
+// (owner and independent) and C once more for its fresh reconstruction: B's
+// stage work moves by 62, C's by 31 and the whole total by 93. A's stage work and
+// counts 0..10 do not move.
+#[test]
+fn i3c_ea4c_indexed_scheduler_moves_only_b_c_and_whole_readiness_work() {
+    use crate::compiler::effect_resolution::completed_behavior::scheduler_tests::with_predecessor_scheduler;
+    stack512(|| {
+        let build = || {
+            let candidate = textual("textual_source_scalar");
+            let custody = Custody::take(&candidate);
+            let finalized = completed(candidate).finalize().unwrap();
+            (custody, finalized)
+        };
+        let (old_custody, old) = with_predecessor_scheduler(build);
+        let (new_custody, new) = build();
+        assert_eq!(old.predecessor.completed.components.len(), 1);
+        assert_eq!(new.predecessor.completed.components.len(), 1);
+
+        let s = scope_of(&new.predecessor).independent();
+        same_source(&s, &old.predecessor.projection, &new.predecessor.projection).unwrap();
+        same_completion(&s, &old.predecessor.completed, &new.predecessor.completed).unwrap();
+        assert_eq!(
+            old.predecessor.predecessor.identity.bytes.as_ref(),
+            new.predecessor.predecessor.identity.bytes.as_ref()
+        );
+        assert_eq!(old.program_identity(), new.program_identity());
+        assert_eq!(old.evidence_manifest(), new.evidence_manifest());
+
+        assert_eq!(new.readiness.counts[..11], old.readiness.counts[..11]);
+        let [a, b, c, whole] = old.readiness.work;
+        assert_eq!(new.readiness.work, [a, b + 62, c + 31, whole + 93]);
+        let [a, b, c, whole] = new.readiness.work;
+        assert_eq!(whole, a + b + c);
+        assert_eq!(new.readiness.counts[11] as u64, whole);
+
+        old_custody.check(&recover(old.into_behavior().into_finalization()));
+        new_custody.check(&recover(new.into_behavior().into_finalization()));
+    });
+}

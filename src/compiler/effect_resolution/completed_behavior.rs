@@ -375,6 +375,10 @@ fn len<B: Backend>(out: &mut B::ByteBuffer, n: usize) -> ResultOf<(), B> {
     .map_err(back)
 }
 fn framed<B: Backend>(out: &mut B::ByteBuffer, bytes: &[u8]) -> ResultOf<(), B> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::payload_segment(bytes.len());
+    }
     len::<B>(out, bytes.len())?;
     out.append(bytes).map_err(back)
 }
@@ -441,6 +445,8 @@ fn completeness_size(value: Completeness) -> usize {
     }
 }
 fn schema<B: Backend>(backend: &mut B, p: EncodingProfile<'_>) -> ResultOf<B::ByteBuffer, B> {
+    #[cfg(test)]
+    let _g2_output = crate::compiler::backend_regression::cap_attrib::output_family("schema");
     let mut size = sum(frame_size::<B::Error>(SCHEMA_DOMAIN)?, 2)?;
     for part in p.schema_parts {
         backend.visit_source(1).map_err(back)?;
@@ -661,6 +667,9 @@ fn component_bytes<B: Backend>(
     p: EncodingProfile<'_>,
     backend: &mut B,
 ) -> ResultOf<B::ByteBuffer, B> {
+    #[cfg(test)]
+    let _g2_output =
+        crate::compiler::backend_regression::cap_attrib::output_family("component_bytes");
     let mut out = new_bytes(backend)?;
     framed::<B>(&mut out, COMPONENT_DOMAIN)?;
     out.append(&p.version.to_le_bytes()).map_err(back)?;
@@ -683,6 +692,9 @@ fn component_identity<B: Backend>(
     p: EncodingProfile<'_>,
     backend: &mut B,
 ) -> ResultOf<B::ByteBuffer, B> {
+    #[cfg(test)]
+    let _g2_output =
+        crate::compiler::backend_regression::cap_attrib::output_family("component_identity");
     let mut out = new_bytes(backend)?;
     framed::<B>(&mut out, COMPONENT_ID_DOMAIN)?;
     out.append(&p.version.to_le_bytes()).map_err(back)?;
@@ -700,6 +712,9 @@ fn behavior_identity<B: Backend>(
     p: EncodingProfile<'_>,
     backend: &mut B,
 ) -> ResultOf<B::ByteBuffer, B> {
+    #[cfg(test)]
+    let _g2_output =
+        crate::compiler::backend_regression::cap_attrib::output_family("behavior_identity");
     let mut out = new_bytes(backend)?;
     framed::<B>(&mut out, BEHAVIOR_DOMAIN)?;
     out.append(&p.version.to_le_bytes()).map_err(back)?;
@@ -747,6 +762,9 @@ fn definition_summary<B: Backend>(
     p: EncodingProfile<'_>,
     backend: &mut B,
 ) -> ResultOf<B::ByteBuffer, B> {
+    #[cfg(test)]
+    let _g2_output =
+        crate::compiler::backend_regression::cap_attrib::output_family("definition_summary");
     let mut out = new_bytes(backend)?;
     framed::<B>(&mut out, SUMMARY_DOMAIN)?;
     out.append(&p.version.to_le_bytes()).map_err(back)?;
@@ -762,6 +780,422 @@ fn definition_summary<B: Backend>(
     Ok(out)
 }
 
+/// The SccWork-priced events of the indexed condensation scheduler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SchedulerEvent {
+    Entry,
+    Reserve,
+    Initialize,
+    RankCompare,
+    RankAssign,
+    CountDependency,
+    PrefixOffsets,
+    CursorCopy,
+    FillUser,
+    CursorCheck,
+    ReusePop,
+    InitialReady,
+    ScheduleGuard,
+    HeapOperation,
+    HeapStep,
+    HeapCompare,
+    DrainDependency,
+}
+/// Charge one SccWork before the named event acts.
+fn scheduler_charge<B: Backend>(backend: &mut B, event: SchedulerEvent) -> ResultOf<(), B> {
+    backend.charge(Resource::SccWork, 1).map_err(back)?;
+    #[cfg(test)]
+    scheduler_tests::observe(event);
+    let _ = event;
+    Ok(())
+}
+fn checked_increment<E>(value: u32) -> Result<u32, Error<E>> {
+    value
+        .checked_add(1)
+        .ok_or_else(|| sem(SemanticError::Overflow))
+}
+fn checked_offset<E>(value: u32, prior: u32) -> Result<u32, Error<E>> {
+    value
+        .checked_add(prior)
+        .ok_or_else(|| sem(SemanticError::Overflow))
+}
+fn heap_child<E>(parent: usize) -> Result<usize, Error<E>> {
+    parent
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| sem(SemanticError::Overflow))
+}
+/// Fallible heapsort of raw component IDs with `heap_sort`'s sift and
+/// extraction policy. The comparator returns the kernel's combined error, so
+/// semantic overflow and backend refusal both stop the sort unchanged.
+fn rank_sort<B: Backend>(
+    backend: &mut B,
+    items: &mut [u32],
+    mut cmp: impl FnMut(&mut B, u32, u32) -> ResultOf<Ordering, B>,
+) -> ResultOf<(), B> {
+    fn sift<B: Backend>(
+        backend: &mut B,
+        items: &mut [u32],
+        mut root: usize,
+        end: usize,
+        cmp: &mut impl FnMut(&mut B, u32, u32) -> ResultOf<Ordering, B>,
+    ) -> ResultOf<(), B> {
+        loop {
+            let child = heap_child::<B::Error>(root)?;
+            if child >= end {
+                return Ok(());
+            }
+            let mut larger = child;
+            if child + 1 < end && cmp(backend, items[child], items[child + 1])? == Ordering::Less {
+                larger += 1;
+            }
+            if cmp(backend, items[root], items[larger])? != Ordering::Less {
+                return Ok(());
+            }
+            backend.swap(items, root, larger).map_err(back)?;
+            root = larger;
+        }
+    }
+    let len = items.len();
+    for root in (0..len / 2).rev() {
+        sift(backend, items, root, len, &mut cmp)?;
+    }
+    for end in (1..len).rev() {
+        backend.swap(items, 0, end).map_err(back)?;
+        sift(backend, items, 0, end, &mut cmp)?;
+    }
+    Ok(())
+}
+/// Enqueue `id` on the ready min-heap ordered by `priority`.
+fn ready_push<B: Backend>(
+    backend: &mut B,
+    heap: &mut B::Buffer<u32>,
+    priority: &[u32],
+    id: u32,
+) -> ResultOf<(), B> {
+    scheduler_charge(backend, SchedulerEvent::HeapOperation)?;
+    heap.push(id).map_err(back)?;
+    let mut at = heap.len() - 1;
+    loop {
+        scheduler_charge(backend, SchedulerEvent::HeapStep)?;
+        if at == 0 {
+            return Ok(());
+        }
+        let parent = (at - 1) / 2;
+        scheduler_charge(backend, SchedulerEvent::HeapCompare)?;
+        if backend
+            .compare_u32(priority[heap[at] as usize], priority[heap[parent] as usize])
+            .map_err(back)?
+            != Ordering::Less
+        {
+            return Ok(());
+        }
+        backend.swap(&mut heap[..], at, parent).map_err(back)?;
+        at = parent;
+    }
+}
+/// Remove the least-priority ID from the ready min-heap.
+fn ready_pop<B: Backend>(
+    backend: &mut B,
+    heap: &mut B::Buffer<u32>,
+    priority: &[u32],
+) -> ResultOf<u32, B> {
+    scheduler_charge(backend, SchedulerEvent::HeapOperation)?;
+    let last = heap
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| sem(SemanticError::DependencyOrder))?;
+    if last > 0 {
+        backend.swap(&mut heap[..], 0, last).map_err(back)?;
+    }
+    let top = heap
+        .pop()
+        .map_err(back)?
+        .ok_or_else(|| sem(SemanticError::DependencyOrder))?;
+    let len = heap.len();
+    if len == 0 {
+        return Ok(top);
+    }
+    let mut at = 0;
+    loop {
+        scheduler_charge(backend, SchedulerEvent::HeapStep)?;
+        let left = heap_child::<B::Error>(at)?;
+        if left >= len {
+            return Ok(top);
+        }
+        let mut child = left;
+        let right = left + 1;
+        if right < len {
+            scheduler_charge(backend, SchedulerEvent::HeapCompare)?;
+            if backend
+                .compare_u32(
+                    priority[heap[right] as usize],
+                    priority[heap[left] as usize],
+                )
+                .map_err(back)?
+                == Ordering::Less
+            {
+                child = right;
+            }
+        }
+        scheduler_charge(backend, SchedulerEvent::HeapCompare)?;
+        if backend
+            .compare_u32(priority[heap[child] as usize], priority[heap[at] as usize])
+            .map_err(back)?
+            != Ordering::Less
+        {
+            return Ok(top);
+        }
+        backend.swap(&mut heap[..], at, child).map_err(back)?;
+        at = child;
+    }
+}
+/// Dependency-first condensation order. `unique_deps` holds the sorted
+/// distinct pairs in which `from` depends on `to`. Remaining-dependency counts
+/// and one flat user index replace repeated component scans; the ready heap
+/// orders by each component's position in the (framed representative, raw ID)
+/// order, which is the earlier strict least-ready choice. Every event charges
+/// one SccWork before it acts.
+fn schedule_components<S: Source, B: Backend>(
+    source: &S,
+    order: &[u32],
+    raw: &[Raw<B>],
+    unique_deps: &[Arc],
+    backend: &mut B,
+) -> ResultOf<B::Buffer<u32>, B> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span("kernel:scheduler", 0);
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::scheduler_population(
+            raw.len(),
+            unique_deps.len(),
+            order.len(),
+        );
+    }
+    scheduler_charge(backend, SchedulerEvent::Entry)?;
+    narrow::<B::Error>(raw.len())?;
+    narrow::<B::Error>(unique_deps.len())?;
+    sum::<B::Error>(raw.len(), 1)?;
+    if raw.is_empty() && !unique_deps.is_empty() {
+        return Err(sem(SemanticError::MalformedEdge));
+    }
+    scheduler_charge(backend, SchedulerEvent::Reserve)?;
+    let mut schedule = backend.buffer::<u32>(raw.len()).map_err(back)?;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "schedule",
+            schedule.as_ptr() as usize,
+            schedule.len(),
+        );
+    }
+    if !raw.is_empty() {
+        schedule_into(source, order, raw, unique_deps, backend, &mut schedule)?;
+    }
+    Ok(schedule)
+}
+/// The scheduler after its output reservation. The work buffer holds the
+/// sorted raw IDs, then the user-row cursors, then the ready heap. The five
+/// workspace buffers drop at return, before CondensationOrdering.
+fn schedule_into<S: Source, B: Backend>(
+    source: &S,
+    order: &[u32],
+    raw: &[Raw<B>],
+    unique_deps: &[Arc],
+    backend: &mut B,
+    schedule: &mut B::Buffer<u32>,
+) -> ResultOf<(), B> {
+    let components = raw.len();
+    let total = narrow::<B::Error>(unique_deps.len())?;
+    let rows = sum::<B::Error>(components, 1)?;
+    scheduler_charge(backend, SchedulerEvent::Reserve)?;
+    let mut work = backend.buffer::<u32>(components).map_err(back)?;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "work",
+            work.as_ptr() as usize,
+            work.len(),
+        );
+    }
+    scheduler_charge(backend, SchedulerEvent::Reserve)?;
+    let mut priority = backend.buffer::<u32>(components).map_err(back)?;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "priority",
+            priority.as_ptr() as usize,
+            priority.len(),
+        );
+    }
+    scheduler_charge(backend, SchedulerEvent::Reserve)?;
+    let mut remaining = backend.buffer::<u32>(components).map_err(back)?;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "remaining",
+            remaining.as_ptr() as usize,
+            remaining.len(),
+        );
+    }
+    scheduler_charge(backend, SchedulerEvent::Reserve)?;
+    let mut offsets = backend.buffer::<u32>(rows).map_err(back)?;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "offsets",
+            offsets.as_ptr() as usize,
+            offsets.len(),
+        );
+    }
+    scheduler_charge(backend, SchedulerEvent::Reserve)?;
+    let mut users = backend.buffer::<u32>(unique_deps.len()).map_err(back)?;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "users",
+            users.as_ptr() as usize,
+            users.len(),
+        );
+    }
+    for id in 0..components {
+        scheduler_charge(backend, SchedulerEvent::Initialize)?;
+        work.push(narrow::<B::Error>(id)?).map_err(back)?;
+    }
+    for _ in 0..components {
+        scheduler_charge(backend, SchedulerEvent::Initialize)?;
+        priority.push(u32::MAX).map_err(back)?;
+    }
+    for _ in 0..components {
+        scheduler_charge(backend, SchedulerEvent::Initialize)?;
+        remaining.push(0).map_err(back)?;
+    }
+    for _ in 0..rows {
+        scheduler_charge(backend, SchedulerEvent::Initialize)?;
+        offsets.push(0).map_err(back)?;
+    }
+    for _ in 0..unique_deps.len() {
+        scheduler_charge(backend, SchedulerEvent::Initialize)?;
+        users.push(u32::MAX).map_err(back)?;
+    }
+    rank_sort(backend, &mut work, |backend, a, b| {
+        scheduler_charge(backend, SchedulerEvent::RankCompare)?;
+        let left = vtx(
+            source,
+            order[raw[a as usize].members[0] as usize] as usize,
+            backend,
+        )?
+        .coordinate;
+        let right = vtx(
+            source,
+            order[raw[b as usize].members[0] as usize] as usize,
+            backend,
+        )?
+        .coordinate;
+        match compare_framed(backend, left, right)? {
+            #[cfg(test)]
+            Ordering::Equal => {
+                crate::compiler::backend_regression::cap_attrib::scheduler_extra("Qtie");
+                backend.compare_u32(a, b).map_err(back)
+            }
+            #[cfg(not(test))]
+            Ordering::Equal => backend.compare_u32(a, b).map_err(back),
+            unequal => Ok(unequal),
+        }
+    })?;
+    for (rank, &id) in work.iter().enumerate() {
+        scheduler_charge(backend, SchedulerEvent::RankAssign)?;
+        priority[id as usize] = narrow::<B::Error>(rank)?;
+    }
+    for arc in unique_deps {
+        scheduler_charge(backend, SchedulerEvent::CountDependency)?;
+        let (from, to) = (arc.from as usize, arc.to as usize);
+        if from >= components || to >= components {
+            return Err(sem(SemanticError::MalformedEdge));
+        }
+        remaining[from] = checked_increment::<B::Error>(remaining[from])?;
+        offsets[to + 1] = checked_increment::<B::Error>(offsets[to + 1])?;
+    }
+    for row in 0..components {
+        scheduler_charge(backend, SchedulerEvent::PrefixOffsets)?;
+        offsets[row + 1] = checked_offset::<B::Error>(offsets[row + 1], offsets[row])?;
+        if row + 1 == components && offsets[components] != total {
+            return Err(sem(SemanticError::MalformedEdge));
+        }
+    }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "users-cursors",
+            work.as_ptr() as usize,
+            work.len(),
+        );
+    }
+    for row in 0..components {
+        scheduler_charge(backend, SchedulerEvent::CursorCopy)?;
+        work[row] = offsets[row];
+    }
+    for arc in unique_deps {
+        scheduler_charge(backend, SchedulerEvent::FillUser)?;
+        let to = arc.to as usize;
+        let slot = work[to];
+        if slot >= offsets[to + 1] {
+            return Err(sem(SemanticError::MalformedEdge));
+        }
+        users[slot as usize] = arc.from;
+        work[to] = checked_increment::<B::Error>(slot)?;
+    }
+    for row in 0..components {
+        scheduler_charge(backend, SchedulerEvent::CursorCheck)?;
+        if work[row] != offsets[row + 1] {
+            return Err(sem(SemanticError::MalformedEdge));
+        }
+    }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::workspace(
+            "heap-reuse",
+            work.as_ptr() as usize,
+            work.len(),
+        );
+    }
+    for _ in 0..components {
+        scheduler_charge(backend, SchedulerEvent::ReusePop)?;
+        work.pop().map_err(back)?;
+    }
+    for id in 0..components {
+        scheduler_charge(backend, SchedulerEvent::InitialReady)?;
+        if remaining[id] == 0 {
+            ready_push(backend, &mut work, &priority, narrow::<B::Error>(id)?)?;
+        }
+    }
+    loop {
+        scheduler_charge(backend, SchedulerEvent::ScheduleGuard)?;
+        if schedule.len() == components {
+            return Ok(());
+        }
+        if work.is_empty() {
+            return Err(sem(SemanticError::DependencyOrder));
+        }
+        let next = ready_pop(backend, &mut work, &priority)?;
+        schedule.push(next).map_err(back)?;
+        let row = next as usize;
+        for slot in offsets[row]..offsets[row + 1] {
+            scheduler_charge(backend, SchedulerEvent::DrainDependency)?;
+            let user = users[slot as usize];
+            let count = remaining[user as usize];
+            if count == 0 {
+                return Err(sem(SemanticError::MalformedEdge));
+            }
+            remaining[user as usize] = count - 1;
+            if count == 1 {
+                ready_push(backend, &mut work, &priority, user)?;
+            }
+        }
+    }
+}
+
 /// `source` must be an immutable, complete EA-3E projection. No published
 /// authority is constructed here; the owning caller validates independently.
 pub fn complete<S: Source, B: Backend>(source: &S, backend: &mut B) -> ResultOf<Completion<B>, B> {
@@ -772,11 +1206,17 @@ pub fn complete_with_checkpoint<S: Source, B: Backend>(
     backend: &mut B,
     checkpoint: &mut impl FnMut(Stage) -> Result<(), B::Error>,
 ) -> ResultOf<Completion<B>, B> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span("kernel:complete", 0);
     backend.visit_source(3).map_err(back)?;
     let p = source.profile();
     let schema = schema(backend, p)?;
     let n = source.vertex_count();
     let m = source.edge_count();
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::kernel_population(n, m);
+    }
     narrow::<B::Error>(n)?;
     narrow::<B::Error>(m)?;
     let mut order = backend.buffer::<u32>(0).map_err(back)?;
@@ -959,6 +1399,10 @@ pub fn complete_with_checkpoint<S: Source, B: Backend>(
             unique.push(*arc).map_err(back)?;
         }
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::kernel_pairs(unique.len());
+    }
     let mut reverse = backend.buffer::<Arc>(unique.len()).map_err(back)?;
     for arc in unique.iter() {
         backend.charge(Resource::SccWork, 1).map_err(back)?;
@@ -1104,60 +1548,16 @@ pub fn complete_with_checkpoint<S: Source, B: Backend>(
             unique_deps.push(*arc).map_err(back)?;
         }
     }
-    let mut done = backend.buffer::<bool>(raw.len()).map_err(back)?;
-    for _ in 0..raw.len() {
-        done.push(false).map_err(back)?;
-    }
-    let mut schedule = backend.buffer::<u32>(raw.len()).map_err(back)?;
-    while schedule.len() < raw.len() {
-        backend.charge(Resource::SccWork, 1).map_err(back)?;
-        let mut choice: Option<usize> = None;
-        for candidate in 0..raw.len() {
-            backend.charge(Resource::SccWork, 1).map_err(back)?;
-            if done[candidate] {
-                continue;
-            }
-            let mut pending_dependency = false;
-            for dependency in unique_deps.iter() {
-                backend.charge(Resource::SccWork, 1).map_err(back)?;
-                if backend
-                    .compare_u32(dependency.from, narrow::<B::Error>(candidate)?)
-                    .map_err(back)?
-                    == Ordering::Equal
-                    && !done[dependency.to as usize]
-                {
-                    pending_dependency = true;
-                    break;
-                }
-            }
-            if pending_dependency {
-                continue;
-            }
-            match choice {
-                None => choice = Some(candidate),
-                Some(previous) => {
-                    let a = vtx(
-                        source,
-                        order[raw[candidate].members[0] as usize] as usize,
-                        backend,
-                    )?
-                    .coordinate;
-                    let b = vtx(
-                        source,
-                        order[raw[previous].members[0] as usize] as usize,
-                        backend,
-                    )?
-                    .coordinate;
-                    if compare_framed(backend, a, b)? == Ordering::Less {
-                        choice = Some(candidate);
-                    }
-                }
-            }
-        }
-        let next = choice.ok_or_else(|| sem(SemanticError::DependencyOrder))?;
-        done[next] = true;
-        schedule.push(narrow::<B::Error>(next)?).map_err(back)?;
-    }
+    // A test build can select the frozen predecessor as an old/new oracle; a
+    // production build has only the indexed scheduler.
+    #[cfg(test)]
+    let schedule = if scheduler_tests::predecessor_selected() {
+        scheduler_tests::predecessor_schedule::<S, B>(source, &order, &raw, &unique_deps, backend)?
+    } else {
+        schedule_components::<S, B>(source, &order, &raw, &unique_deps, backend)?
+    };
+    #[cfg(not(test))]
+    let schedule = schedule_components::<S, B>(source, &order, &raw, &unique_deps, backend)?;
     checkpoint(Stage::CondensationOrdering).map_err(back)?;
     let mut components = backend.buffer::<Component<B>>(0).map_err(back)?;
     let mut record_by_raw = backend.buffer::<u32>(raw.len()).map_err(back)?;
@@ -1472,3 +1872,6 @@ pub fn complete_with_checkpoint<S: Source, B: Backend>(
         definitions,
     })
 }
+
+#[cfg(test)]
+pub(crate) mod scheduler_tests;

@@ -309,6 +309,47 @@ impl CanonicalSccOperationalAuthorityV2 {
         topology: &CallableTopology,
         limits: OperationalSccAuthorityLimits,
     ) -> Result<(), OperationalSccAuthorityError> {
+        #[cfg(test)]
+        let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+            5,
+            "ea3:scc:validate-reconstruction",
+            &[
+                ("maximum_scc_count", limits.maximum_scc_count),
+                (
+                    "maximum_canonical_edge_records",
+                    limits.maximum_canonical_edge_records,
+                ),
+                ("maximum_canonical_bytes", limits.maximum_canonical_bytes),
+                (
+                    "maximum_condensation_dependencies",
+                    limits.maximum_condensation_dependencies,
+                ),
+                (
+                    "maximum_reconstruction_work",
+                    limits.maximum_reconstruction_work,
+                ),
+            ],
+        );
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+                5,
+                4,
+                topology.recursion_sccs().len(),
+                &[
+                    module.definitions.len(),
+                    topology.call_sites().len(),
+                    topology.traversal_invocations().len(),
+                    self.condensation_dependencies.len(),
+                ],
+                limits.maximum_reconstruction_work,
+                &OperationalSccAuthorityError::OperationalSccAuthorityBudgetExceeded {
+                    resource: OperationalSccAuthorityResource::ReconstructionWork,
+                    budget: limits.maximum_reconstruction_work,
+                },
+            );
+        }
         let work = topology
             .recursion_sccs()
             .len()
@@ -322,12 +363,38 @@ impl CanonicalSccOperationalAuthorityV2 {
                     limits.maximum_reconstruction_work,
                 )
             })?;
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(5, 4, work);
+        }
         if work > limits.maximum_reconstruction_work {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    5,
+                    4,
+                    0,
+                    0,
+                    Some(work),
+                    limits.maximum_reconstruction_work,
+                    &(budget_error(
+                        OperationalSccAuthorityResource::ReconstructionWork,
+                        limits.maximum_reconstruction_work,
+                    )),
+                );
+            }
+
             return Err(budget_error(
                 OperationalSccAuthorityResource::ReconstructionWork,
                 limits.maximum_reconstruction_work,
             ));
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(5, 4, work);
+        }
+
         validate_stored_against_topology(self, module, topology)
     }
 }
@@ -668,17 +735,72 @@ fn build_authority(
     limits: OperationalSccAuthorityLimits,
     fingerprint: fn(&[u8]) -> OperationalSccFingerprint,
 ) -> Result<CanonicalSccOperationalAuthority, OperationalSccAuthorityError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        5,
+        "ea3:scc:build-authority",
+        &[
+            ("maximum_scc_count", limits.maximum_scc_count),
+            (
+                "maximum_canonical_edge_records",
+                limits.maximum_canonical_edge_records,
+            ),
+            ("maximum_canonical_bytes", limits.maximum_canonical_bytes),
+            (
+                "maximum_condensation_dependencies",
+                limits.maximum_condensation_dependencies,
+            ),
+            (
+                "maximum_reconstruction_work",
+                limits.maximum_reconstruction_work,
+            ),
+        ],
+    );
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(5, 0, topology.recursion_sccs().len());
+    }
     if topology.recursion_sccs().len() > limits.maximum_scc_count {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                5,
+                0,
+                0,
+                0,
+                Some(topology.recursion_sccs().len()),
+                limits.maximum_scc_count,
+                &(budget_error(
+                    OperationalSccAuthorityResource::SccCount,
+                    limits.maximum_scc_count,
+                )),
+            );
+        }
+
         return Err(budget_error(
             OperationalSccAuthorityResource::SccCount,
             limits.maximum_scc_count,
         ));
+    }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(
+            5,
+            0,
+            topology.recursion_sccs().len(),
+        );
     }
 
     let mut frozen_membership = SecondaryMap::new();
     let mut staged = Vec::with_capacity(topology.recursion_sccs().len());
     let mut total_edges = 0usize;
     let mut total_bytes = 0usize;
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(5, 1, total_edges);
+        crate::compiler::backend_regression::cap_attrib::sample(5, 2, total_bytes);
+    }
 
     for (frozen, scc) in topology.recursion_sccs().iter() {
         let mut members = Vec::with_capacity(scc.members.len());
@@ -921,6 +1043,20 @@ fn build_authority(
             return Err(OperationalSccAuthorityError::SccAuthorityMismatch);
         }
 
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+                5,
+                1,
+                total_edges,
+                &[internal.len(), external.len(), open.len()],
+                limits.maximum_canonical_edge_records,
+                &OperationalSccAuthorityError::OperationalSccAuthorityBudgetExceeded {
+                    resource: OperationalSccAuthorityResource::CanonicalEdgeRecords,
+                    budget: limits.maximum_canonical_edge_records,
+                },
+            );
+        }
         total_edges = total_edges
             .checked_add(internal.len())
             .and_then(|count| count.checked_add(external.len()))
@@ -931,11 +1067,36 @@ fn build_authority(
                     limits.maximum_canonical_edge_records,
                 )
             })?;
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(5, 1, total_edges);
+        }
         if total_edges > limits.maximum_canonical_edge_records {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    5,
+                    1,
+                    0,
+                    0,
+                    Some(total_edges),
+                    limits.maximum_canonical_edge_records,
+                    &(budget_error(
+                        OperationalSccAuthorityResource::CanonicalEdgeRecords,
+                        limits.maximum_canonical_edge_records,
+                    )),
+                );
+            }
+
             return Err(budget_error(
                 OperationalSccAuthorityResource::CanonicalEdgeRecords,
                 limits.maximum_canonical_edge_records,
             ));
+        }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(5, 1, total_edges);
         }
 
         let canonical_members = members
@@ -954,6 +1115,20 @@ fn build_authority(
             &external,
             &open,
         )?;
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+                5,
+                2,
+                total_bytes,
+                &[canonical_bytes.len()],
+                limits.maximum_canonical_bytes,
+                &OperationalSccAuthorityError::OperationalSccAuthorityBudgetExceeded {
+                    resource: OperationalSccAuthorityResource::CanonicalBytes,
+                    budget: limits.maximum_canonical_bytes,
+                },
+            );
+        }
         total_bytes = total_bytes
             .checked_add(canonical_bytes.len())
             .ok_or_else(|| {
@@ -962,12 +1137,38 @@ fn build_authority(
                     limits.maximum_canonical_bytes,
                 )
             })?;
+
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(5, 2, total_bytes);
+        }
         if total_bytes > limits.maximum_canonical_bytes {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::refusal(
+                    5,
+                    2,
+                    0,
+                    0,
+                    Some(total_bytes),
+                    limits.maximum_canonical_bytes,
+                    &(budget_error(
+                        OperationalSccAuthorityResource::CanonicalBytes,
+                        limits.maximum_canonical_bytes,
+                    )),
+                );
+            }
+
             return Err(budget_error(
                 OperationalSccAuthorityResource::CanonicalBytes,
                 limits.maximum_canonical_bytes,
             ));
         }
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::sample(5, 2, total_bytes);
+        }
+
         let fingerprint = fingerprint(&canonical_bytes);
         staged.push(StagedScc {
             frozen,
@@ -1062,12 +1263,38 @@ fn build_authority(
             });
         }
     }
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(5, 3, dependencies.len());
+    }
     if dependencies.len() > limits.maximum_condensation_dependencies {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                5,
+                3,
+                0,
+                0,
+                Some(dependencies.len()),
+                limits.maximum_condensation_dependencies,
+                &(budget_error(
+                    OperationalSccAuthorityResource::CondensationDependencies,
+                    limits.maximum_condensation_dependencies,
+                )),
+            );
+        }
+
         return Err(budget_error(
             OperationalSccAuthorityResource::CondensationDependencies,
             limits.maximum_condensation_dependencies,
         ));
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(5, 3, dependencies.len());
+    }
+
     let sink_first_resolution_order = sink_first_order(&records, &dependencies)?;
 
     Ok(CanonicalSccOperationalAuthorityV2 {

@@ -310,11 +310,34 @@ fn build_structural_program_with(
     ) -> Result<LocalOperationalFacts, LocalOperationalFactError>
     + Copy,
 ) -> Result<StructuralOperationalProgram, StructuralOperationalError> {
+    #[cfg(test)]
+    let _g2 = crate::compiler::backend_regression::cap_attrib::scope(
+        4,
+        "ea2:construction",
+        &[
+            ("maximum_occurrences", limits.maximum_occurrences),
+            ("maximum_depth", limits.maximum_depth),
+            ("maximum_path_ordinals", limits.maximum_path_ordinals),
+            (
+                "maximum_construction_work",
+                limits.maximum_construction_work,
+            ),
+        ],
+    );
+
     let mut by_definition = SecondaryMap::new();
     let mut occurrence_count = 0usize;
     let mut maximum_depth = 0usize;
     let mut path_ordinal_count = 0usize;
     let mut construction_work = 0usize;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(4, 0, occurrence_count);
+        crate::compiler::backend_regression::cap_attrib::sample(4, 1, maximum_depth);
+        crate::compiler::backend_regression::cap_attrib::sample(4, 2, path_ordinal_count);
+        crate::compiler::backend_regression::cap_attrib::sample(4, 3, construction_work);
+    }
     for (definition, data) in module.definitions.iter() {
         let root = build_occurrence_iterative(
             module,
@@ -442,18 +465,58 @@ fn build_occurrence_iterative(
                     },
                     child_count,
                 });
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+                        4,
+                        1,
+                        depth,
+                        &[1],
+                        limits.maximum_depth,
+                        &StructuralOperationalError::OperationalDepthBudgetExceeded {
+                            actual: usize::MAX,
+                            budget: limits.maximum_depth,
+                        },
+                    );
+                }
                 let child_depth = depth.checked_add(1).ok_or(
                     StructuralOperationalError::OperationalDepthBudgetExceeded {
                         actual: usize::MAX,
                         budget: limits.maximum_depth,
                     },
                 )?;
+
+                #[cfg(test)]
+                {
+                    if child_count > 0 {
+                        crate::compiler::backend_regression::cap_attrib::raw(4, 1, child_depth);
+                    }
+                }
                 if child_count > 0 && child_depth > limits.maximum_depth {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::refusal(
+                            4,
+                            1,
+                            depth,
+                            1,
+                            Some(child_depth),
+                            limits.maximum_depth,
+                            &(StructuralOperationalError::OperationalDepthBudgetExceeded {
+                                actual: child_depth,
+                                budget: limits.maximum_depth,
+                            }),
+                        );
+                    }
+
                     return Err(StructuralOperationalError::OperationalDepthBudgetExceeded {
                         actual: child_depth,
                         budget: limits.maximum_depth,
                     });
                 }
+                #[cfg(test)]
+                { /* Child admission is a raw candidate, not an updated maximum-depth counter. */ }
+
                 for child in children.iter().rev() {
                     tasks.push(OperationalBuildTask::Enter {
                         node: child.node,
@@ -501,49 +564,196 @@ fn account_occurrence(
     path_ordinal_count: &mut usize,
     construction_work: &mut usize,
 ) -> Result<(), StructuralOperationalError> {
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(4, 1, depth);
+    }
     if depth > limits.maximum_depth {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                4,
+                1,
+                0,
+                0,
+                Some(depth),
+                limits.maximum_depth,
+                &(StructuralOperationalError::OperationalDepthBudgetExceeded {
+                    actual: depth,
+                    budget: limits.maximum_depth,
+                }),
+            );
+        }
+
         return Err(StructuralOperationalError::OperationalDepthBudgetExceeded {
             actual: depth,
             budget: limits.maximum_depth,
         });
     }
+    #[cfg(test)]
+    { /* Maximum depth is sampled only when its real counter updates below. */ }
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            4,
+            0,
+            *occurrence_count,
+            &[1],
+            limits.maximum_occurrences,
+            &StructuralOperationalError::OperationalOccurrenceBudgetExceeded {
+                budget: limits.maximum_occurrences,
+            },
+        );
+    }
+    #[cfg(test)]
+    let _g2_occurrence_count_prior = *occurrence_count;
     *occurrence_count = occurrence_count.checked_add(1).ok_or(
         StructuralOperationalError::OperationalOccurrenceBudgetExceeded {
             budget: limits.maximum_occurrences,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(4, 0, *occurrence_count);
+    }
     if *occurrence_count > limits.maximum_occurrences {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                4,
+                0,
+                _g2_occurrence_count_prior,
+                1,
+                Some(*occurrence_count),
+                limits.maximum_occurrences,
+                &(StructuralOperationalError::OperationalOccurrenceBudgetExceeded {
+                    budget: limits.maximum_occurrences,
+                }),
+            );
+        }
+
         return Err(
             StructuralOperationalError::OperationalOccurrenceBudgetExceeded {
                 budget: limits.maximum_occurrences,
             },
         );
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(4, 0, *occurrence_count);
+    }
+
     *maximum_depth = (*maximum_depth).max(depth);
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(4, 1, *maximum_depth);
+    }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            4,
+            2,
+            *path_ordinal_count,
+            &[path_len],
+            limits.maximum_path_ordinals,
+            &StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
+                budget: limits.maximum_path_ordinals,
+            },
+        );
+    }
+    #[cfg(test)]
+    let _g2_path_ordinal_count_prior = *path_ordinal_count;
     *path_ordinal_count = path_ordinal_count.checked_add(path_len).ok_or(
         StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
             budget: limits.maximum_path_ordinals,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(4, 2, *path_ordinal_count);
+    }
     if *path_ordinal_count > limits.maximum_path_ordinals {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                4,
+                2,
+                _g2_path_ordinal_count_prior,
+                path_len,
+                Some(*path_ordinal_count),
+                limits.maximum_path_ordinals,
+                &(StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
+                    budget: limits.maximum_path_ordinals,
+                }),
+            );
+        }
+
         return Err(
             StructuralOperationalError::OperationalPathOrdinalBudgetExceeded {
                 budget: limits.maximum_path_ordinals,
             },
         );
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(4, 2, *path_ordinal_count);
+    }
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::arithmetic_attempt(
+            4,
+            3,
+            *construction_work,
+            &[1],
+            limits.maximum_construction_work,
+            &StructuralOperationalError::OperationalConstructionWorkBudgetExceeded {
+                budget: limits.maximum_construction_work,
+            },
+        );
+    }
+    #[cfg(test)]
+    let _g2_construction_work_prior = *construction_work;
     *construction_work = construction_work.checked_add(1).ok_or(
         StructuralOperationalError::OperationalConstructionWorkBudgetExceeded {
             budget: limits.maximum_construction_work,
         },
     )?;
+
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::raw(4, 3, *construction_work);
+    }
     if *construction_work > limits.maximum_construction_work {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                4,
+                3,
+                _g2_construction_work_prior,
+                1,
+                Some(*construction_work),
+                limits.maximum_construction_work,
+                &(StructuralOperationalError::OperationalConstructionWorkBudgetExceeded {
+                    budget: limits.maximum_construction_work,
+                }),
+            );
+        }
+
         return Err(
             StructuralOperationalError::OperationalConstructionWorkBudgetExceeded {
                 budget: limits.maximum_construction_work,
             },
         );
     }
+    #[cfg(test)]
+    {
+        crate::compiler::backend_regression::cap_attrib::sample(4, 3, *construction_work);
+    }
+
     Ok(())
 }
 

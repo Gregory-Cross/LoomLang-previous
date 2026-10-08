@@ -210,6 +210,18 @@ impl kernel::Source for V4KernelSource<'_> {
 }
 
 struct V4Buffer<T>(Vec<T>);
+#[cfg(test)]
+impl<T> Drop for V4Buffer<T> {
+    fn drop(&mut self) {
+        crate::compiler::backend_regression::cap_attrib::buffer_pointer_drop(
+            "Sequence",
+            std::mem::size_of::<T>(),
+            self.0.as_ptr() as usize,
+            self.0.len(),
+            self.0.capacity(),
+        );
+    }
+}
 impl<T> Deref for V4Buffer<T> {
     type Target = [T];
     fn deref(&self) -> &[T] {
@@ -224,10 +236,25 @@ impl<T> DerefMut for V4Buffer<T> {
 impl<T> kernel::Sequence<T> for V4Buffer<T> {
     type Error = Ea4bError;
     fn push(&mut self, value: T) -> Result<(), Self::Error> {
+        #[cfg(test)]
+        let _g2_before = (self.0.as_ptr() as usize, self.0.capacity());
         self.0
             .try_reserve(1)
             .map_err(|_| Ea4bError::CanonicalEncodingOverflow)?;
         self.0.push(value);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::buffer_pointer_update(
+                "Sequence",
+                std::mem::size_of::<T>(),
+                _g2_before.0,
+                _g2_before.1,
+                self.0.as_ptr() as usize,
+                self.0.len(),
+                self.0.capacity(),
+                0,
+            );
+        }
         Ok(())
     }
     fn pop(&mut self) -> Result<Option<T>, Self::Error> {
@@ -235,6 +262,18 @@ impl<T> kernel::Sequence<T> for V4Buffer<T> {
     }
 }
 struct V4Bytes(Vec<u8>);
+#[cfg(test)]
+impl Drop for V4Bytes {
+    fn drop(&mut self) {
+        crate::compiler::backend_regression::cap_attrib::buffer_pointer_drop(
+            "Bytes",
+            1,
+            self.0.as_ptr() as usize,
+            self.0.len(),
+            self.0.capacity(),
+        );
+    }
+}
 impl Deref for V4Bytes {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
@@ -244,10 +283,25 @@ impl Deref for V4Bytes {
 impl kernel::Bytes for V4Bytes {
     type Error = Ea4bError;
     fn append(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        #[cfg(test)]
+        let _g2_before = (self.0.as_ptr() as usize, self.0.capacity());
         self.0
             .try_reserve(bytes.len())
             .map_err(|_| Ea4bError::CanonicalEncodingOverflow)?;
         self.0.extend_from_slice(bytes);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::buffer_pointer_update(
+                "Bytes",
+                1,
+                _g2_before.0,
+                _g2_before.1,
+                self.0.as_ptr() as usize,
+                self.0.len(),
+                self.0.capacity(),
+                bytes.len(),
+            );
+        }
         Ok(())
     }
 }
@@ -265,6 +319,14 @@ impl kernel::Backend for V4Backend<'_> {
         values
             .try_reserve(capacity)
             .map_err(|_| Ea4bError::CanonicalEncodingOverflow)?;
+        #[cfg(test)]
+        crate::compiler::backend_regression::cap_attrib::buffer_new(
+            "Sequence",
+            capacity,
+            values.capacity(),
+            std::mem::size_of::<T>(),
+            values.as_ptr() as usize,
+        );
         Ok(V4Buffer(values))
     }
     fn bytes(&mut self, capacity: usize) -> Result<Self::ByteBuffer, Self::Error> {
@@ -272,6 +334,14 @@ impl kernel::Backend for V4Backend<'_> {
         bytes
             .try_reserve(capacity)
             .map_err(|_| Ea4bError::CanonicalEncodingOverflow)?;
+        #[cfg(test)]
+        crate::compiler::backend_regression::cap_attrib::buffer_new(
+            "Bytes",
+            capacity,
+            bytes.capacity(),
+            1,
+            bytes.as_ptr() as usize,
+        );
         Ok(V4Bytes(bytes))
     }
     fn charge(&mut self, resource: kernel::Resource, amount: usize) -> Result<(), Self::Error> {
@@ -318,6 +388,10 @@ impl kernel::Backend for V4Backend<'_> {
     }
     fn swap<T>(&mut self, items: &mut [T], left: usize, right: usize) -> Result<(), Self::Error> {
         items.swap(left, right);
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::scheduler_swap();
+        }
         Ok(())
     }
 }
@@ -634,6 +708,11 @@ pub(super) fn derive_behavior_core_shared(
     meter: &mut Ea4bMeter,
     injected: Option<Ea4bFailureStage>,
 ) -> Result<Ea4bCoreAuthority, Ea4bError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:shared-core",
+        ea3e as *const _ as usize,
+    );
     let behavior_schema = construct_behavior_schema(meter)?;
     let coordinates = reconstruct_behavior_coordinates(ea3e, meter)?;
     fail_after_b(injected, Ea4bFailureStage::BehaviorCoordinateConstruction)?;
@@ -843,5 +922,33 @@ mod closure_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod g2_geometry_tests {
+    use super::*;
+    #[test]
+    fn passive_buffer_hooks_preserve_original_wrapper_geometry() {
+        assert_eq!(
+            std::mem::size_of::<V4Bytes>(),
+            std::mem::size_of::<Vec<u8>>()
+        );
+        assert_eq!(
+            std::mem::align_of::<V4Bytes>(),
+            std::mem::align_of::<Vec<u8>>()
+        );
+        assert_eq!(
+            std::mem::size_of::<V4Buffer<u32>>(),
+            std::mem::size_of::<Vec<u32>>()
+        );
+        assert_eq!(
+            std::mem::align_of::<V4Buffer<u32>>(),
+            std::mem::align_of::<Vec<u32>>()
+        );
+        assert_eq!(
+            std::mem::size_of::<V4Buffer<V4Bytes>>(),
+            std::mem::size_of::<Vec<V4Bytes>>()
+        );
     }
 }

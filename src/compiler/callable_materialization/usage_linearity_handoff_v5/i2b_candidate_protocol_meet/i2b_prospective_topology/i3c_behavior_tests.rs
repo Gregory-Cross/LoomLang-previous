@@ -1070,3 +1070,333 @@ pub(super) fn publication_scalar() -> Session {
         .complete_behavior()
         .unwrap()
 }
+
+// G2 indexed scheduler (GSI-02): owning routes under the frozen predecessor
+// scheduler keep the same projection, completion and A identity bytes.
+#[test]
+fn i3c_ea4b_indexed_scheduler_matches_frozen_predecessor_on_owning_routes() {
+    use crate::compiler::effect_resolution::completed_behavior::scheduler_tests::with_predecessor_scheduler;
+    stack512(|| {
+        let subjects: [fn() -> PrivateCallableMaterializedV5CandidateV1; 9] = [
+            || {
+                fixture(
+                    MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new()),
+                    vec![],
+                )
+            },
+            || textual("textual_source_scalar"),
+            || textual("forward_call"),
+            nontrivial_chain,
+            || selected_traversal(true, false),
+            || selected_traversal(false, false),
+            iteration,
+            || checked_cycle_with_caller(false),
+            || checked_cycle_with_caller(true),
+        ];
+        for subject in subjects {
+            let candidate = subject();
+            let custody = Custody::take(&candidate);
+            let new = ready(candidate).complete_behavior().unwrap();
+            let a = ready(subject());
+            let old = with_predecessor_scheduler(|| a.complete_behavior()).unwrap();
+            let s = new
+                .predecessor
+                .predecessor
+                .predecessor
+                .predecessor
+                .resolution_scope
+                .as_ref()
+                .unwrap()
+                .independent();
+            same_source(&s, &old.projection, &new.projection).unwrap();
+            same_completion(&s, &old.completed, &new.completed).unwrap();
+            assert_eq!(
+                old.predecessor.identity.bytes.as_ref(),
+                new.predecessor.identity.bytes.as_ref()
+            );
+            custody.check(&recover(new.into_finalization()));
+        }
+    });
+}
+
+// G2 indexed scheduler private physical controls (GSI-R3..R10, R12). P is the
+// Scope accounting at scheduler entry. `keyed_prefix` derives it from the setup
+// source and the meter rules; every run asserts the observed entry equals it, and
+// every limit is set from it. The scheduler's own amounts are the ACCOUNTING.md
+// hand census for keys [c,b,a] and pair (0,1): schedule [2,1,0], three rank
+// comparisons and swaps, one heap comparison and two heap swaps.
+const THREE_KEYS: [&[u8]; 3] = [b"c", b"b", b"a"];
+const THREE_PAIRS: [(u32, u32); 1] = [(0, 1)];
+
+fn keyed_store(limits: Limits) -> Store {
+    Store {
+        scope: Scope::new(limits).unwrap(),
+        budget: Budget::new(Budgets::default()).unwrap(),
+    }
+}
+
+/// The Scope accounting when `keyed_schedule` reaches the scheduler, derived
+/// rather than observed. `Scope::new` reserves VISIT 1, CLEANUP 1 and
+/// `METER_PAYLOAD` live bytes. The setup (`scheduler_tests::keyed_run`) then
+/// reserves the order buffer (C u32), the raw-component buffer (C records whose
+/// elements own buffers, so CLEANUP C + 1), one single-u32 member buffer per
+/// component, and the pair buffer (D pairs). Each positive capacity costs its
+/// CLEANUP and requested live bytes; a zero capacity costs nothing. Every push
+/// (C order, C member, C raw, D pair) costs VISIT 1. No other coordinate is used.
+fn keyed_prefix(components: usize, pairs: usize) -> Accounting {
+    let (raw, pair) = kernel::scheduler_tests::keyed_setup_layout::<Store>();
+    let (c, d) = (components as u64, pairs as u64);
+    let mut work = [[0; 7]; 2];
+    work[0][VISIT] = 1 + 3 * c + d;
+    work[0][CLEANUP] = 1 + if c > 0 { 2 * c + 2 } else { 0 } + u64::from(d > 0);
+    let live = METER_PAYLOAD + 8 * c + c * raw as u64 + d * pair as u64;
+    Accounting {
+        work,
+        combined: work[0][VISIT] + work[0][CLEANUP],
+        live,
+        peak: live,
+    }
+}
+
+fn keyed_run(
+    keys: &[&[u8]],
+    pairs: &[(u32, u32)],
+    store: &mut Store,
+) -> (kernel::ResultOf<Vec<u32>, Store>, Accounting) {
+    let mut entry = None;
+    let result = kernel::scheduler_tests::keyed_schedule(keys, pairs, store, |s| {
+        entry = Some(s.scope.snapshot());
+    });
+    (result, entry.unwrap())
+}
+
+/// One lane-A coordinate limited to the derived prefix plus `headroom`.
+fn coordinate_run(
+    keys: &[&[u8]],
+    pairs: &[(u32, u32)],
+    coordinate: usize,
+    headroom: u64,
+) -> (kernel::ResultOf<Vec<u32>, Store>, u64) {
+    let prefix = keyed_prefix(keys.len(), pairs.len());
+    let mut limits = Limits::default();
+    limits.work[0][coordinate] = prefix.work[0][coordinate] + headroom;
+    let (result, entry) = keyed_run(keys, pairs, &mut keyed_store(limits));
+    assert_eq!(entry, prefix);
+    (result, prefix.work[0][coordinate])
+}
+
+fn refused(
+    result: &kernel::ResultOf<Vec<u32>, Store>,
+    resource: usize,
+    prior: u64,
+    amount: u64,
+    limit: u64,
+) -> bool {
+    matches!(
+        result,
+        Err(kernel::Error::Backend(Error::Limit {
+            lane: Lane::A,
+            resource: r,
+            prior: p,
+            amount: a,
+            limit: l,
+        })) if (*r, *p, *a, *l) == (resource, prior, amount, limit)
+    )
+}
+
+#[test]
+fn i3c_ea4b_indexed_scheduler_private_physical_census_is_exact() {
+    let p = keyed_prefix(3, 1);
+    assert_eq!(
+        (p.work[0][VISIT], p.work[0][CLEANUP], p.combined),
+        (11, 10, 21)
+    );
+    let mut store = keyed_store(Limits::default());
+    let (result, entry) = keyed_run(&THREE_KEYS, &THREE_PAIRS, &mut store);
+    assert_eq!(entry, p);
+    assert_eq!(result.unwrap(), [2, 1, 0]);
+    let after = store.scope.snapshot();
+    let spent = [READ, WRITE, COMPARE, VISIT, LOOKUP, GRAPH, CLEANUP]
+        .map(|coordinate| after.work[0][coordinate] - p.work[0][coordinate]);
+    assert_eq!(spent, [0, 40, 54, 87, 1, 6, 6]);
+    assert_eq!(after.combined - p.combined, 194);
+    assert_eq!(after.peak - p.live, 68);
+    assert_eq!(store.budget.counts[0][BResource::SccWork.index()], 61);
+    assert_eq!(store.budget.counts[0][BResource::AggregateWork.index()], 61);
+}
+
+// GSI-R3: cumulative combined work P + 194 = 215 / 214, then fresh behavior
+// windows on each lane. A window opened at scheduler entry has no own prefix.
+#[test]
+fn i3c_ea4b_indexed_scheduler_combined_and_behavior_windows_exact_and_one_short() {
+    let p = keyed_prefix(3, 1);
+    assert_eq!(p.combined, 21);
+    for limit in [215, 214] {
+        let mut limits = Limits::default();
+        limits.combined = limit;
+        let mut store = keyed_store(limits);
+        let (result, entry) = keyed_run(&THREE_KEYS, &THREE_PAIRS, &mut store);
+        assert_eq!(entry, p);
+        if limit == 215 {
+            assert_eq!(result.unwrap(), [2, 1, 0]);
+        } else {
+            // The refused charge is the final schedule guard.
+            assert!(refused(&result, 7, 214, 1, 214));
+            assert_eq!(store.budget.counts[0][BResource::SccWork.index()], 60);
+        }
+    }
+    for (independent, remaining, refusal) in [
+        (false, [194, 0], None),
+        (false, [193, 0], Some(BResource::AggregateWork)),
+        (true, [194, 194], None),
+        (true, [193, 194], Some(BResource::AggregateWork)),
+        (true, [194, 193], Some(BResource::ReconstructionWork)),
+    ] {
+        let mut store = keyed_store(Limits::default());
+        if independent {
+            store.scope = store.scope.independent();
+        }
+        let mut window = None;
+        let result =
+            kernel::scheduler_tests::keyed_schedule(&THREE_KEYS, &THREE_PAIRS, &mut store, |s| {
+                window = Some(s.scope.behavior_window(remaining).unwrap());
+            });
+        let spent = window.unwrap().finish();
+        let lane_i = u64::from(independent);
+        match refusal {
+            None => {
+                assert_eq!(result.unwrap(), [2, 1, 0]);
+                assert_eq!(spent, [194, 194 * lane_i]);
+            }
+            Some(resource) => {
+                assert!(matches!(
+                    result,
+                    Err(kernel::Error::Backend(Error::BehaviorLimit { resource: r, limit: 193 }))
+                        if r == resource
+                ));
+                assert_eq!(spent, [193, 193 * lane_i]);
+            }
+        }
+    }
+}
+
+// GSI-R4 and GSI-R5: requested live payload and one positive scalar buffer,
+// against the derived prefix.
+#[test]
+fn i3c_ea4b_indexed_scheduler_live_and_cleanup_reservations_exact_and_one_short() {
+    let p = keyed_prefix(3, 1);
+    let three = |live: u64| {
+        let mut limits = Limits::default();
+        limits.live = p.live + live;
+        let mut store = keyed_store(limits);
+        let (result, entry) = keyed_run(&THREE_KEYS, &THREE_PAIRS, &mut store);
+        assert_eq!(entry, p);
+        (result, store)
+    };
+    let (result, _) = three(68);
+    assert_eq!(result.unwrap(), [2, 1, 0]);
+    // Schedule, work, priority, remaining and offsets hold 64 bytes; the users
+    // reservation is refused before storage. Entry and six reserves are spent.
+    let (result, store) = three(67);
+    assert!(refused(&result, 8, p.live + 64, 4, p.live + 67));
+    assert_eq!(store.budget.counts[0][BResource::SccWork.index()], 7);
+    let after = store.scope.snapshot();
+    assert_eq!(after.work[0][CLEANUP] - p.work[0][CLEANUP], 5);
+    assert_eq!(after.peak, p.live + 64);
+
+    let one: [&[u8]; 1] = [b"x"];
+    let q = keyed_prefix(1, 0);
+    assert_eq!(
+        (q.work[0][VISIT], q.work[0][CLEANUP], q.combined),
+        (4, 5, 9)
+    );
+    let single = |cleanup: Option<u64>, live: Option<u64>| {
+        let mut limits = Limits::default();
+        if let Some(headroom) = cleanup {
+            limits.work[0][CLEANUP] = q.work[0][CLEANUP] + headroom;
+        }
+        if let Some(headroom) = live {
+            limits.live = q.live + headroom;
+        }
+        let mut store = keyed_store(limits);
+        let (result, entry) = keyed_run(&one, &[], &mut store);
+        assert_eq!(entry, q);
+        (result, store.budget.counts[0][BResource::SccWork.index()])
+    };
+    // The schedule buffer is admitted and the work buffer refused, or the
+    // schedule buffer itself is refused after its reserve event.
+    let (result, scc) = single(Some(1), None);
+    assert!(refused(&result, CLEANUP, 6, 1, 6));
+    assert_eq!(scc, 3);
+    let (result, scc) = single(Some(0), None);
+    assert!(refused(&result, CLEANUP, 5, 1, 5));
+    assert_eq!(scc, 2);
+    let (result, scc) = single(None, Some(4));
+    assert!(refused(&result, 8, q.live + 4, 4, q.live + 4));
+    assert_eq!(scc, 3);
+    let (result, scc) = single(None, Some(3));
+    assert!(refused(&result, 8, q.live, 4, q.live + 3));
+    assert_eq!(scc, 2);
+    // A zero-capacity schedule has no cleanup or payload fee.
+    let z = keyed_prefix(0, 0);
+    assert_eq!(
+        (z.work[0][VISIT], z.work[0][CLEANUP], z.combined),
+        (1, 1, 2)
+    );
+    let mut limits = Limits::default();
+    limits.work[0][CLEANUP] = z.work[0][CLEANUP];
+    limits.live = z.live;
+    let mut store = keyed_store(limits);
+    let (result, entry) = keyed_run(&[], &[], &mut store);
+    assert_eq!(entry, z);
+    assert_eq!(result.unwrap(), Vec::<u32>::new());
+    assert_eq!(store.budget.counts[0][BResource::SccWork.index()], 2);
+}
+
+// GSI-R6..R10: framed comparison, scalar comparison, swap and pop boundaries.
+#[test]
+fn i3c_ea4b_indexed_scheduler_compare_lookup_write_and_graph_exact_and_one_short() {
+    // Lengths 256 and 1: the 16 length-frame bytes decide; no content debit.
+    let long = [b'z'; 256];
+    let framed: [&[u8]; 2] = [b"m", &long];
+    let (result, _) = coordinate_run(&framed, &[], COMPARE, 16);
+    assert_eq!(result.unwrap(), [1, 0]);
+    let (result, p) = coordinate_run(&framed, &[], COMPARE, 15);
+    assert!(refused(&result, COMPARE, p, 16, p + 15));
+    // Equal one-byte lengths: 16 + 2; one short retains the accepted 16.
+    let (result, p) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, COMPARE, 18);
+    assert!(refused(&result, COMPARE, p + 18, 16, p + 18));
+    let (result, p) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, COMPARE, 17);
+    assert!(refused(&result, COMPARE, p + 16, 2, p + 17));
+    // The one heap comparison.
+    let (result, _) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, LOOKUP, 1);
+    assert_eq!(result.unwrap(), [2, 1, 0]);
+    let (result, p) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, LOOKUP, 0);
+    assert!(refused(&result, LOOKUP, p, 1, p));
+    // First rank-sort swap, then first ready-heap swap after three sort swaps.
+    for (headroom, prior) in [(8, 8), (7, 0), (32, 32), (31, 24)] {
+        let (result, p) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, WRITE, headroom);
+        assert!(refused(&result, WRITE, p + prior, 8, p + headroom));
+    }
+    let (result, _) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, WRITE, 40);
+    assert_eq!(result.unwrap(), [2, 1, 0]);
+    // First cursor-reuse pop, then first ready pop after three reuse pops.
+    for (headroom, prior) in [(1, 1), (0, 0), (4, 4), (3, 3)] {
+        let (result, p) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, GRAPH, headroom);
+        assert!(refused(&result, GRAPH, p + prior, 1, p + headroom));
+    }
+    let (result, _) = coordinate_run(&THREE_KEYS, &THREE_PAIRS, GRAPH, 6);
+    assert_eq!(result.unwrap(), [2, 1, 0]);
+}
+
+// GSI-R12: the allocation byte product is checked before any reservation.
+#[test]
+fn i3c_ea4b_indexed_scheduler_allocation_size_overflow_is_structured() {
+    let mut store = keyed_store(Limits::default());
+    let before = store.scope.snapshot();
+    assert_eq!(
+        <Store as Backend>::buffer::<u32>(&mut store, usize::MAX / 2 + 1).err(),
+        Some(Error::Overflow)
+    );
+    assert_eq!(store.scope.snapshot(), before);
+}

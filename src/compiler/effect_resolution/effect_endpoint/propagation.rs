@@ -1492,11 +1492,29 @@ fn propagate_facts(
     witnesses: &EndpointWitnessRegistry,
     meter: &mut PropagationBudgetMeter,
 ) -> Result<(PropagatedFactTable, Vec<EndpointSupportHyperedge>), EndpointPropagationError> {
+    #[cfg(test)]
+    let _g2_span = crate::compiler::backend_regression::cap_attrib::span(
+        "native-v4:propagate_facts",
+        binding as *const _ as usize,
+    );
     let (mut facts, mut support) = initialize_facts(topology, binding, witnesses, meter)?;
+    #[cfg(test)]
+    let mut _g2_round = 0;
     let mut changed = true;
     while changed {
         changed = false;
+        #[cfg(test)]
+        {
+            _g2_round = crate::compiler::backend_regression::cap_attrib::next_round(_g2_round);
+        }
         for relation in topology.predecessors.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "predecessor-forward",
+                    _g2_round,
+                );
+            }
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             let predecessor = &facts[relation.predecessor.index()];
             let next = rules::predecessor(
@@ -1514,6 +1532,10 @@ fn propagate_facts(
                     PropagatedReachability::ProvenUnreachable(_)
                 ) && set_reachability(&mut facts[relation.successor.index()], next)?
                 {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1526,6 +1548,10 @@ fn propagate_facts(
                     &mut facts[relation.successor.index()],
                     PropagatedReachability::ProvenUnreachable(key.clone()),
                 )? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1544,12 +1570,22 @@ fn propagate_facts(
             }
         }
         for sequence in topology.sequences.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "sequence", _g2_round,
+                );
+            }
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             if sequence.ordered_children.is_empty() {
                 if set_continuation(
                     &mut facts[sequence.sequence.index()],
                     PropagatedContinuation::MayContinue,
                 )? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1566,6 +1602,10 @@ fn propagate_facts(
                         &mut facts[suffix_slot.index()],
                         PropagatedReachability::ProvenUnreachable(key.clone()),
                     )? {
+                        #[cfg(test)]
+                        {
+                            crate::compiler::backend_regression::cap_attrib::propagation_change();
+                        }
                         meter.charge(PropagationResource::FactRefinements, 1)?;
                         changed = true;
                     }
@@ -1589,6 +1629,10 @@ fn propagate_facts(
                 .ok_or(EndpointPropagationError::SourceTopologyMismatch)?;
             let next = facts[last.index()].continuation.clone();
             if set_continuation(&mut facts[sequence.sequence.index()], next)? {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::propagation_change();
+                }
                 meter.charge(PropagationResource::FactRefinements, 1)?;
                 changed = true;
             }
@@ -1599,16 +1643,30 @@ fn propagate_facts(
             {
                 let next = facts[child.index()].continuation.clone();
                 if set_continuation(&mut facts[slot.index()], next)? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
             }
         }
         for choice in topology.choices.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "choice", _g2_round,
+                );
+            }
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             for (arm, body) in choice.ordered_arms.iter().zip(choice.ordered_bodies.iter()) {
                 let next = facts[body.index()].continuation.clone();
                 if set_continuation(&mut facts[arm.index()], next)? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1651,6 +1709,10 @@ fn propagate_facts(
                     &mut facts[choice.region.index()],
                     PropagatedReachability::ProvenUnreachable(key.clone()),
                 )? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1669,6 +1731,10 @@ fn propagate_facts(
                     &mut facts[choice.region.index()],
                     PropagatedContinuation::MayContinue,
                 )? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1685,6 +1751,10 @@ fn propagate_facts(
                     &mut facts[choice.region.index()],
                     PropagatedContinuation::ProvenNoContinuation(key.clone()),
                 )? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -1701,11 +1771,22 @@ fn propagate_facts(
             }
             let region_continuation = facts[choice.region.index()].continuation.clone();
             if set_continuation(&mut facts[choice.expression.index()], region_continuation)? {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::propagation_change();
+                }
                 meter.charge(PropagationResource::FactRefinements, 1)?;
                 changed = true;
             }
         }
         for invocation in topology.invocations.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "invocation",
+                    _g2_round,
+                );
+            }
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             let target = match invocation.target {
                 InvocationTargetRelation::Definition(target)
@@ -1740,38 +1821,78 @@ fn propagate_facts(
                 &mut facts[invocation.invocation.index()],
                 invocation_next.clone(),
             )? {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::propagation_change();
+                }
                 meter.charge(PropagationResource::FactRefinements, 1)?;
                 changed = true;
             }
             if set_continuation(&mut facts[invocation.expression.index()], invocation_next)? {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::propagation_change();
+                }
                 meter.charge(PropagationResource::FactRefinements, 1)?;
                 changed = true;
             }
         }
         for control in topology.controls.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "control", _g2_round,
+                );
+            }
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             if let Some(expression) = control.expression {
                 let next = facts[control.equation.index()].continuation.clone();
                 if set_continuation(&mut facts[expression.index()], next)? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
             }
         }
         for definition in topology.definitions.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "definition",
+                    _g2_round,
+                );
+            }
             meter.charge(PropagationResource::FixedPointQueueOperations, 1)?;
             let next = facts[definition.root.index()].continuation.clone();
             if set_continuation(&mut facts[definition.entry.index()], next)? {
+                #[cfg(test)]
+                {
+                    crate::compiler::backend_regression::cap_attrib::propagation_change();
+                }
                 meter.charge(PropagationResource::FactRefinements, 1)?;
                 changed = true;
             }
         }
         for relation in topology.predecessors.iter() {
+            #[cfg(test)]
+            {
+                crate::compiler::backend_regression::cap_attrib::propagation_visit(
+                    "predecessor-callable-return",
+                    _g2_round,
+                );
+            }
             if topology.coordinates[relation.predecessor.index()].kind
                 == PropagatedCoordinateKind::CallableMember
             {
                 let next = facts[relation.successor.index()].continuation.clone();
                 if set_continuation(&mut facts[relation.predecessor.index()], next)? {
+                    #[cfg(test)]
+                    {
+                        crate::compiler::backend_regression::cap_attrib::propagation_change();
+                    }
                     meter.charge(PropagationResource::FactRefinements, 1)?;
                     changed = true;
                 }
@@ -4416,16 +4537,14 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn ea3e_b_021_private_firewall_has_no_c_or_downstream_authority() {
-        let source = include_str!("propagation.rs")
-            .split("const B_COORDINATE_DOMAIN")
-            .nth(1)
-            .unwrap()
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        for forbidden in [
+    fn private_firewall_forbidden_reference(source: &str) -> Option<String> {
+        let (_, source) = source
+            .split_once("const B_COORDINATE_DOMAIN")
+            .expect("B coordinate domain must be present");
+        let (source, _) = source
+            .split_once("#[cfg(test)]\n    fn production_with_injected_failure(")
+            .expect("the historical production boundary must be present");
+        [
             ["pub struct ", "EndpointPropagationTransaction"].concat(),
             ["Ea3e", "ReadyOperationalProgram"].concat(),
             ["Effect", "AuditedMonoCatProgram"].concat(),
@@ -4434,9 +4553,29 @@ mod tests {
             ["crate::", "lir"].concat(),
             ["native", "_jit"].concat(),
             ["Compiler", "Pipeline"].concat(),
-        ] {
-            assert!(!source.contains(&forbidden), "found {forbidden}");
-        }
+        ]
+        .into_iter()
+        .find(|forbidden| source.contains(forbidden.as_str()))
+    }
+
+    #[test]
+    fn ea3e_b_021_private_firewall_has_no_c_or_downstream_authority() {
+        let source = include_str!("propagation.rs");
+        assert_eq!(private_firewall_forbidden_reference(source), None);
+    }
+
+    #[test]
+    fn g2_reader_firewall_rejects_forbidden_reference_after_probe_hook() {
+        let source = include_str!("propagation.rs");
+        let hook = source.find("let _g2_span =").unwrap();
+        let target = source.find("fn select_propagation_proofs(").unwrap();
+        assert!(hook < target, "the mutation must follow the probe hook");
+        let mut mutant = source.to_owned();
+        mutant.insert_str(target, &["use crate::", "lir;\n"].concat());
+        assert_eq!(
+            private_firewall_forbidden_reference(&mutant),
+            Some(["crate::", "lir"].concat())
+        );
     }
 
     #[test]

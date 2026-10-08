@@ -1,6 +1,7 @@
 //! Private regression harness for physical compiler mechanisms that are not
 //! reachable from the production pipeline until UsageLinearity exists.
 
+pub(crate) mod cap_attrib;
 mod characterization;
 mod demo_runner;
 mod g2_byte_identity_probe;
