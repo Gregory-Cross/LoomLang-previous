@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod canonical;
+pub mod composition;
 pub mod evidence;
 mod evidence_validation;
 pub mod extension;

@@ -1,0 +1,809 @@
+//! One aggregate operation account with explicit finite budgets (PROOF_AND_METER section 5).
+//!
+//! Every event names its charged operation and states its complete debit before its effect. The
+//! account checks overflow and each counter in the fixed order W, R, C, O, H, A, L, Q, then the
+//! event's shape bounds in their declared order, and commits all of the event's debits or none of
+//! them. Earlier events stay charged.
+//!
+//! The first denied event is kept in a fixed 27-byte record: the WIRE_FORMAT section 5 envelope
+//! `(counter_id U8, accepted U64, denied_operand U64, ceiling U64, event_code U16)`. The event code is
+//! fixed typed data chosen before the charge, and resolves through the closed registry below to its
+//! `(stage, operation)` pair. Opening the account prepays the record as one region, so a refusal never
+//! allocates. Every later event returns the same first refusal; a later error never replaces it.
+
+use super::CompositionError;
+
+/// Counter and shape-bound identifiers in their fixed checking order (the diagnostic `counter_id`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CounterId {
+    Work,
+    Read,
+    Compare,
+    Output,
+    Hashed,
+    Allowance,
+    Live,
+    Candidates,
+    Depth,
+    TermNodes,
+    ProofNodes,
+    SearchStates,
+    CounterCarrier,
+    CounterCandidates,
+}
+
+impl CounterId {
+    pub const fn code(self) -> u8 {
+        match self {
+            CounterId::Work => 0,
+            CounterId::Read => 1,
+            CounterId::Compare => 2,
+            CounterId::Output => 3,
+            CounterId::Hashed => 4,
+            CounterId::Allowance => 5,
+            CounterId::Live => 6,
+            CounterId::Candidates => 7,
+            CounterId::Depth => 8,
+            CounterId::TermNodes => 9,
+            CounterId::ProofNodes => 10,
+            CounterId::SearchStates => 11,
+            CounterId::CounterCarrier => 12,
+            CounterId::CounterCandidates => 13,
+        }
+    }
+}
+
+const COUNTERS: [CounterId; 8] = [
+    CounterId::Work,
+    CounterId::Read,
+    CounterId::Compare,
+    CounterId::Output,
+    CounterId::Hashed,
+    CounterId::Allowance,
+    CounterId::Live,
+    CounterId::Candidates,
+];
+
+const LIVE: usize = 6;
+
+/// The phase an event belongs to. A phase is not an operation: one phase has several events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Stage {
+    Open,
+    Header,
+    Decode,
+    Encode,
+    Hash,
+    Template,
+    Formation,
+    Index,
+    Pool,
+    Reconstruct,
+    Source,
+    Binding,
+}
+
+impl Stage {
+    pub const fn code(self) -> u16 {
+        match self {
+            Stage::Open => 1,
+            Stage::Header => 2,
+            Stage::Decode => 3,
+            Stage::Encode => 4,
+            Stage::Hash => 5,
+            Stage::Template => 6,
+            Stage::Formation => 7,
+            Stage::Index => 8,
+            Stage::Pool => 9,
+            Stage::Reconstruct => 10,
+            Stage::Source => 11,
+            Stage::Binding => 12,
+        }
+    }
+}
+
+/// One charged operation; its registered code is `(phase << 8) | ordinal`. The registry is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Event {
+    OpenRecord,
+    HeaderRead,
+    MagicProbe,
+    DecodeRead,
+    DecodeShape,
+    DecodeReserve,
+    DecodePush,
+    DecodeBoxWrite,
+    DecodeTextValidate,
+    DecodeTextCopy,
+    EncodeSizeNode,
+    EncodeReserve,
+    EncodeWrite,
+    HashWorkspace,
+    TemplateParameterCount,
+    TemplateFlagsReserve,
+    TemplateFlagsInit,
+    TemplateUniverseNode,
+    TemplateSignature,
+    TemplateVariables,
+    TemplateTermNode,
+    TemplateUnusedScan,
+    FormationReserve,
+    FormationPush,
+    FormationActualNode,
+    FormationBindingCount,
+    FormationSlotRange,
+    FormationUniverseCompare,
+    FormationSignatureCompare,
+    FormationLawSortWrite,
+    IndexReserve,
+    IndexOccurrenceKey,
+    IndexKeyWrite,
+    PoolTableReserve,
+    PoolProbe,
+    PoolHitCompare,
+    PoolInsertWrite,
+    PoolAdmitReserve,
+    PoolAdmitCopy,
+    PoolAdmitHash,
+    CheckerVerifyHash,
+    CheckerDigestCompare,
+    CheckerRegionReserve,
+    CheckerRegionWrite,
+    CheckerRead,
+    CheckerShape,
+    CheckerReread,
+    CheckerReserve,
+    CheckerFlagsInit,
+    CheckerMarkWrite,
+    CheckerPush,
+    CheckerUnusedScan,
+    CheckerUniverseCompare,
+    CheckerSignatureCompare,
+    CheckerBytesCompare,
+    CheckerClaimCompare,
+    CheckerOccurrenceKey,
+    CheckerOccurrenceCompare,
+    CheckerTextValidate,
+    SourceAnchorHash,
+    SourceAnchorCompare,
+    SourceSelectHash,
+    SourceParseRead,
+    SourceTemplateHash,
+    SourceReserve,
+    SourceWrite,
+    SourceNameCompare,
+    SourceCensusCompare,
+    SourceLineScan,
+    BindingReserve,
+    BindingInit,
+    BindingFill,
+}
+
+impl Event {
+    pub const ALL: [Event; 72] = [
+        Event::OpenRecord,
+        Event::HeaderRead,
+        Event::MagicProbe,
+        Event::DecodeRead,
+        Event::DecodeShape,
+        Event::DecodeReserve,
+        Event::DecodePush,
+        Event::DecodeBoxWrite,
+        Event::DecodeTextValidate,
+        Event::DecodeTextCopy,
+        Event::EncodeSizeNode,
+        Event::EncodeReserve,
+        Event::EncodeWrite,
+        Event::HashWorkspace,
+        Event::TemplateParameterCount,
+        Event::TemplateFlagsReserve,
+        Event::TemplateFlagsInit,
+        Event::TemplateUniverseNode,
+        Event::TemplateSignature,
+        Event::TemplateVariables,
+        Event::TemplateTermNode,
+        Event::TemplateUnusedScan,
+        Event::FormationReserve,
+        Event::FormationPush,
+        Event::FormationActualNode,
+        Event::FormationBindingCount,
+        Event::FormationSlotRange,
+        Event::FormationUniverseCompare,
+        Event::FormationSignatureCompare,
+        Event::FormationLawSortWrite,
+        Event::IndexReserve,
+        Event::IndexOccurrenceKey,
+        Event::IndexKeyWrite,
+        Event::PoolTableReserve,
+        Event::PoolProbe,
+        Event::PoolHitCompare,
+        Event::PoolInsertWrite,
+        Event::PoolAdmitReserve,
+        Event::PoolAdmitCopy,
+        Event::PoolAdmitHash,
+        Event::CheckerVerifyHash,
+        Event::CheckerDigestCompare,
+        Event::CheckerRegionReserve,
+        Event::CheckerRegionWrite,
+        Event::CheckerRead,
+        Event::CheckerShape,
+        Event::CheckerReread,
+        Event::CheckerReserve,
+        Event::CheckerFlagsInit,
+        Event::CheckerMarkWrite,
+        Event::CheckerPush,
+        Event::CheckerUnusedScan,
+        Event::CheckerUniverseCompare,
+        Event::CheckerSignatureCompare,
+        Event::CheckerBytesCompare,
+        Event::CheckerClaimCompare,
+        Event::CheckerOccurrenceKey,
+        Event::CheckerOccurrenceCompare,
+        Event::CheckerTextValidate,
+        Event::SourceAnchorHash,
+        Event::SourceAnchorCompare,
+        Event::SourceSelectHash,
+        Event::SourceParseRead,
+        Event::SourceTemplateHash,
+        Event::SourceReserve,
+        Event::SourceWrite,
+        Event::SourceNameCompare,
+        Event::SourceCensusCompare,
+        Event::SourceLineScan,
+        Event::BindingReserve,
+        Event::BindingInit,
+        Event::BindingFill,
+    ];
+
+    pub const fn code(self) -> u16 {
+        match self {
+            Event::OpenRecord => 0x0101,
+            Event::HeaderRead => 0x0201,
+            Event::MagicProbe => 0x0202,
+            Event::DecodeRead => 0x0301,
+            Event::DecodeShape => 0x0302,
+            Event::DecodeReserve => 0x0303,
+            Event::DecodePush => 0x0304,
+            Event::DecodeBoxWrite => 0x0305,
+            Event::DecodeTextValidate => 0x0306,
+            Event::DecodeTextCopy => 0x0307,
+            Event::EncodeSizeNode => 0x0401,
+            Event::EncodeReserve => 0x0402,
+            Event::EncodeWrite => 0x0403,
+            Event::HashWorkspace => 0x0501,
+            Event::TemplateParameterCount => 0x0601,
+            Event::TemplateFlagsReserve => 0x0602,
+            Event::TemplateFlagsInit => 0x0603,
+            Event::TemplateUniverseNode => 0x0604,
+            Event::TemplateSignature => 0x0605,
+            Event::TemplateVariables => 0x0606,
+            Event::TemplateTermNode => 0x0607,
+            Event::TemplateUnusedScan => 0x0608,
+            Event::FormationReserve => 0x0701,
+            Event::FormationPush => 0x0702,
+            Event::FormationActualNode => 0x0703,
+            Event::FormationBindingCount => 0x0704,
+            Event::FormationSlotRange => 0x0705,
+            Event::FormationUniverseCompare => 0x0706,
+            Event::FormationSignatureCompare => 0x0707,
+            Event::FormationLawSortWrite => 0x0708,
+            Event::IndexReserve => 0x0801,
+            Event::IndexOccurrenceKey => 0x0802,
+            Event::IndexKeyWrite => 0x0803,
+            Event::PoolTableReserve => 0x0901,
+            Event::PoolProbe => 0x0902,
+            Event::PoolHitCompare => 0x0903,
+            Event::PoolInsertWrite => 0x0904,
+            Event::PoolAdmitReserve => 0x0905,
+            Event::PoolAdmitCopy => 0x0906,
+            Event::PoolAdmitHash => 0x0907,
+            Event::CheckerVerifyHash => 0x0A01,
+            Event::CheckerDigestCompare => 0x0A02,
+            Event::CheckerRegionReserve => 0x0A03,
+            Event::CheckerRegionWrite => 0x0A04,
+            Event::CheckerRead => 0x0A05,
+            Event::CheckerShape => 0x0A06,
+            Event::CheckerReread => 0x0A07,
+            Event::CheckerReserve => 0x0A08,
+            Event::CheckerFlagsInit => 0x0A09,
+            Event::CheckerMarkWrite => 0x0A0A,
+            Event::CheckerPush => 0x0A0B,
+            Event::CheckerUnusedScan => 0x0A0C,
+            Event::CheckerUniverseCompare => 0x0A0D,
+            Event::CheckerSignatureCompare => 0x0A0E,
+            Event::CheckerBytesCompare => 0x0A0F,
+            Event::CheckerClaimCompare => 0x0A10,
+            Event::CheckerOccurrenceKey => 0x0A11,
+            Event::CheckerOccurrenceCompare => 0x0A12,
+            Event::CheckerTextValidate => 0x0A13,
+            Event::SourceAnchorHash => 0x0B01,
+            Event::SourceAnchorCompare => 0x0B02,
+            Event::SourceSelectHash => 0x0B03,
+            Event::SourceParseRead => 0x0B04,
+            Event::SourceTemplateHash => 0x0B05,
+            Event::SourceReserve => 0x0B06,
+            Event::SourceWrite => 0x0B07,
+            Event::SourceNameCompare => 0x0B08,
+            Event::SourceCensusCompare => 0x0B09,
+            Event::SourceLineScan => 0x0B0A,
+            Event::BindingReserve => 0x0C01,
+            Event::BindingInit => 0x0C02,
+            Event::BindingFill => 0x0C03,
+        }
+    }
+
+    pub const fn stage(self) -> Stage {
+        match self {
+            Event::OpenRecord => Stage::Open,
+            Event::HeaderRead => Stage::Header,
+            Event::MagicProbe => Stage::Header,
+            Event::DecodeRead => Stage::Decode,
+            Event::DecodeShape => Stage::Decode,
+            Event::DecodeReserve => Stage::Decode,
+            Event::DecodePush => Stage::Decode,
+            Event::DecodeBoxWrite => Stage::Decode,
+            Event::DecodeTextValidate => Stage::Decode,
+            Event::DecodeTextCopy => Stage::Decode,
+            Event::EncodeSizeNode => Stage::Encode,
+            Event::EncodeReserve => Stage::Encode,
+            Event::EncodeWrite => Stage::Encode,
+            Event::HashWorkspace => Stage::Hash,
+            Event::TemplateParameterCount => Stage::Template,
+            Event::TemplateFlagsReserve => Stage::Template,
+            Event::TemplateFlagsInit => Stage::Template,
+            Event::TemplateUniverseNode => Stage::Template,
+            Event::TemplateSignature => Stage::Template,
+            Event::TemplateVariables => Stage::Template,
+            Event::TemplateTermNode => Stage::Template,
+            Event::TemplateUnusedScan => Stage::Template,
+            Event::FormationReserve => Stage::Formation,
+            Event::FormationPush => Stage::Formation,
+            Event::FormationActualNode => Stage::Formation,
+            Event::FormationBindingCount => Stage::Formation,
+            Event::FormationSlotRange => Stage::Formation,
+            Event::FormationUniverseCompare => Stage::Formation,
+            Event::FormationSignatureCompare => Stage::Formation,
+            Event::FormationLawSortWrite => Stage::Formation,
+            Event::IndexReserve => Stage::Index,
+            Event::IndexOccurrenceKey => Stage::Index,
+            Event::IndexKeyWrite => Stage::Index,
+            Event::PoolTableReserve => Stage::Pool,
+            Event::PoolProbe => Stage::Pool,
+            Event::PoolHitCompare => Stage::Pool,
+            Event::PoolInsertWrite => Stage::Pool,
+            Event::PoolAdmitReserve => Stage::Pool,
+            Event::PoolAdmitCopy => Stage::Pool,
+            Event::PoolAdmitHash => Stage::Pool,
+            Event::CheckerVerifyHash => Stage::Reconstruct,
+            Event::CheckerDigestCompare => Stage::Reconstruct,
+            Event::CheckerRegionReserve => Stage::Reconstruct,
+            Event::CheckerRegionWrite => Stage::Reconstruct,
+            Event::CheckerRead => Stage::Reconstruct,
+            Event::CheckerShape => Stage::Reconstruct,
+            Event::CheckerReread => Stage::Reconstruct,
+            Event::CheckerReserve => Stage::Reconstruct,
+            Event::CheckerFlagsInit => Stage::Reconstruct,
+            Event::CheckerMarkWrite => Stage::Reconstruct,
+            Event::CheckerPush => Stage::Reconstruct,
+            Event::CheckerUnusedScan => Stage::Reconstruct,
+            Event::CheckerUniverseCompare => Stage::Reconstruct,
+            Event::CheckerSignatureCompare => Stage::Reconstruct,
+            Event::CheckerBytesCompare => Stage::Reconstruct,
+            Event::CheckerClaimCompare => Stage::Reconstruct,
+            Event::CheckerOccurrenceKey => Stage::Reconstruct,
+            Event::CheckerOccurrenceCompare => Stage::Reconstruct,
+            Event::CheckerTextValidate => Stage::Reconstruct,
+            Event::SourceAnchorHash => Stage::Source,
+            Event::SourceAnchorCompare => Stage::Source,
+            Event::SourceSelectHash => Stage::Source,
+            Event::SourceParseRead => Stage::Source,
+            Event::SourceTemplateHash => Stage::Source,
+            Event::SourceReserve => Stage::Source,
+            Event::SourceWrite => Stage::Source,
+            Event::SourceNameCompare => Stage::Source,
+            Event::SourceCensusCompare => Stage::Source,
+            Event::SourceLineScan => Stage::Source,
+            Event::BindingReserve => Stage::Binding,
+            Event::BindingInit => Stage::Binding,
+            Event::BindingFill => Stage::Binding,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Event::OpenRecord => "OpenRecord",
+            Event::HeaderRead => "HeaderRead",
+            Event::MagicProbe => "MagicProbe",
+            Event::DecodeRead => "DecodeRead",
+            Event::DecodeShape => "DecodeShape",
+            Event::DecodeReserve => "DecodeReserve",
+            Event::DecodePush => "DecodePush",
+            Event::DecodeBoxWrite => "DecodeBoxWrite",
+            Event::DecodeTextValidate => "DecodeTextValidate",
+            Event::DecodeTextCopy => "DecodeTextCopy",
+            Event::EncodeSizeNode => "EncodeSizeNode",
+            Event::EncodeReserve => "EncodeReserve",
+            Event::EncodeWrite => "EncodeWrite",
+            Event::HashWorkspace => "HashWorkspace",
+            Event::TemplateParameterCount => "TemplateParameterCount",
+            Event::TemplateFlagsReserve => "TemplateFlagsReserve",
+            Event::TemplateFlagsInit => "TemplateFlagsInit",
+            Event::TemplateUniverseNode => "TemplateUniverseNode",
+            Event::TemplateSignature => "TemplateSignature",
+            Event::TemplateVariables => "TemplateVariables",
+            Event::TemplateTermNode => "TemplateTermNode",
+            Event::TemplateUnusedScan => "TemplateUnusedScan",
+            Event::FormationReserve => "FormationReserve",
+            Event::FormationPush => "FormationPush",
+            Event::FormationActualNode => "FormationActualNode",
+            Event::FormationBindingCount => "FormationBindingCount",
+            Event::FormationSlotRange => "FormationSlotRange",
+            Event::FormationUniverseCompare => "FormationUniverseCompare",
+            Event::FormationSignatureCompare => "FormationSignatureCompare",
+            Event::FormationLawSortWrite => "FormationLawSortWrite",
+            Event::IndexReserve => "IndexReserve",
+            Event::IndexOccurrenceKey => "IndexOccurrenceKey",
+            Event::IndexKeyWrite => "IndexKeyWrite",
+            Event::PoolTableReserve => "PoolTableReserve",
+            Event::PoolProbe => "PoolProbe",
+            Event::PoolHitCompare => "PoolHitCompare",
+            Event::PoolInsertWrite => "PoolInsertWrite",
+            Event::PoolAdmitReserve => "PoolAdmitReserve",
+            Event::PoolAdmitCopy => "PoolAdmitCopy",
+            Event::PoolAdmitHash => "PoolAdmitHash",
+            Event::CheckerVerifyHash => "CheckerVerifyHash",
+            Event::CheckerDigestCompare => "CheckerDigestCompare",
+            Event::CheckerRegionReserve => "CheckerRegionReserve",
+            Event::CheckerRegionWrite => "CheckerRegionWrite",
+            Event::CheckerRead => "CheckerRead",
+            Event::CheckerShape => "CheckerShape",
+            Event::CheckerReread => "CheckerReread",
+            Event::CheckerReserve => "CheckerReserve",
+            Event::CheckerFlagsInit => "CheckerFlagsInit",
+            Event::CheckerMarkWrite => "CheckerMarkWrite",
+            Event::CheckerPush => "CheckerPush",
+            Event::CheckerUnusedScan => "CheckerUnusedScan",
+            Event::CheckerUniverseCompare => "CheckerUniverseCompare",
+            Event::CheckerSignatureCompare => "CheckerSignatureCompare",
+            Event::CheckerBytesCompare => "CheckerBytesCompare",
+            Event::CheckerClaimCompare => "CheckerClaimCompare",
+            Event::CheckerOccurrenceKey => "CheckerOccurrenceKey",
+            Event::CheckerOccurrenceCompare => "CheckerOccurrenceCompare",
+            Event::CheckerTextValidate => "CheckerTextValidate",
+            Event::SourceAnchorHash => "SourceAnchorHash",
+            Event::SourceAnchorCompare => "SourceAnchorCompare",
+            Event::SourceSelectHash => "SourceSelectHash",
+            Event::SourceParseRead => "SourceParseRead",
+            Event::SourceTemplateHash => "SourceTemplateHash",
+            Event::SourceReserve => "SourceReserve",
+            Event::SourceWrite => "SourceWrite",
+            Event::SourceNameCompare => "SourceNameCompare",
+            Event::SourceCensusCompare => "SourceCensusCompare",
+            Event::SourceLineScan => "SourceLineScan",
+            Event::BindingReserve => "BindingReserve",
+            Event::BindingInit => "BindingInit",
+            Event::BindingFill => "BindingFill",
+        }
+    }
+}
+
+/// SHA-256 of the canonical registry bytes (see `registry_bytes_len` and the R12 registry test).
+pub const EVENT_REGISTRY_ID: [u8; 32] = [
+    0x6c, 0x95, 0xd1, 0xc6, 0xcf, 0x2e, 0x14, 0x91, 0x3e, 0xd7, 0x66, 0x19, 0xc6, 0xe1, 0x60, 0xa4,
+    0x77, 0xa0, 0xce, 0x47, 0xac, 0xa8, 0x2a, 0x96, 0xfd, 0xb2, 0xbb, 0x6f, 0x35, 0xc1, 0x5c, 0x70,
+];
+
+/// The canonical registry bytes whose SHA-256 is `EVENT_REGISTRY_ID`: a fixed prefix, then for each
+/// event in code order `U16 code || U16 stage || U64 name length || name`.
+pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1a-event-registry/1\n";
+
+impl Event {
+    /// Resolves a recorded code through a named registry. Only this build's registry is bound: any
+    /// other registry identity, or a code it does not list, is not an attributed refusal.
+    pub fn resolve(code: u16, registry: &[u8; 32]) -> Result<Event, CompositionError> {
+        if *registry != EVENT_REGISTRY_ID {
+            return Err(CompositionError::EventRegistryMismatch);
+        }
+        Event::ALL
+            .iter()
+            .copied()
+            .find(|event| event.code() == code)
+            .ok_or(CompositionError::UnknownEventCode { code })
+    }
+}
+
+/// The request's finite budget: eight counters, then six shape bounds (WIRE_FORMAT section 5 order).
+/// Every field is finite; zero forbids its operation. There is no default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub work: u64,
+    pub read: u64,
+    pub compare: u64,
+    pub output: u64,
+    pub hashed: u64,
+    pub allowance: u64,
+    pub live: u64,
+    pub candidates: u64,
+    pub max_depth: u32,
+    pub max_term_nodes: u32,
+    pub max_proof_nodes: u32,
+    pub max_search_states: u32,
+    pub max_counter_carrier: u32,
+    pub max_counter_candidates: u32,
+}
+
+impl Limits {
+    fn counter(&self, index: usize) -> u64 {
+        match index {
+            0 => self.work,
+            1 => self.read,
+            2 => self.compare,
+            3 => self.output,
+            4 => self.hashed,
+            5 => self.allowance,
+            6 => self.live,
+            _ => self.candidates,
+        }
+    }
+
+    fn shape(&self, bound: CounterId) -> u64 {
+        let ceiling = match bound {
+            CounterId::Depth => self.max_depth,
+            CounterId::TermNodes => self.max_term_nodes,
+            CounterId::ProofNodes => self.max_proof_nodes,
+            CounterId::SearchStates => self.max_search_states,
+            CounterId::CounterCarrier => self.max_counter_carrier,
+            CounterId::CounterCandidates => self.max_counter_candidates,
+            _ => 0,
+        };
+        u64::from(ceiling)
+    }
+}
+
+/// The complete debit of one event. `live` is the increase of simultaneously live bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Debit {
+    pub work: u64,
+    pub read: u64,
+    pub compare: u64,
+    pub output: u64,
+    pub hashed: u64,
+    pub allowance: u64,
+    pub live: u64,
+    pub candidates: u64,
+}
+
+impl Debit {
+    pub const NONE: Debit = Debit {
+        work: 0,
+        read: 0,
+        compare: 0,
+        output: 0,
+        hashed: 0,
+        allowance: 0,
+        live: 0,
+        candidates: 0,
+    };
+
+    pub const fn work(units: u64) -> Debit {
+        Debit {
+            work: units,
+            ..Debit::NONE
+        }
+    }
+
+    fn amounts(&self) -> [u64; 8] {
+        [
+            self.work,
+            self.read,
+            self.compare,
+            self.output,
+            self.hashed,
+            self.allowance,
+            self.live,
+            self.candidates,
+        ]
+    }
+}
+
+/// Size of the fixed refusal record.
+pub const REFUSAL_BYTES: usize = 27;
+
+/// The first denied event, stored as its 27-byte diagnostic envelope. For a counter, `accepted` is the
+/// amount already spent; for a shape bound it is zero and `denied` is the size the event reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    envelope: [u8; REFUSAL_BYTES],
+}
+
+impl Refusal {
+    fn new(event: Event, counter: CounterId, accepted: u64, denied: u64, ceiling: u64) -> Refusal {
+        let mut envelope = [0_u8; REFUSAL_BYTES];
+        envelope[0] = counter.code();
+        envelope[1..9].copy_from_slice(&accepted.to_le_bytes());
+        envelope[9..17].copy_from_slice(&denied.to_le_bytes());
+        envelope[17..25].copy_from_slice(&ceiling.to_le_bytes());
+        envelope[25..27].copy_from_slice(&event.code().to_le_bytes());
+        Refusal { envelope }
+    }
+
+    pub fn counter(&self) -> u8 {
+        self.envelope[0]
+    }
+
+    pub fn accepted(&self) -> u64 {
+        le_u64(&self.envelope[1..9])
+    }
+
+    pub fn denied(&self) -> u64 {
+        le_u64(&self.envelope[9..17])
+    }
+
+    pub fn ceiling(&self) -> u64 {
+        le_u64(&self.envelope[17..25])
+    }
+
+    /// The raw registered event code (the final U16 of the envelope).
+    pub fn event_code(&self) -> u16 {
+        u16::from_le_bytes([self.envelope[25], self.envelope[26]])
+    }
+
+    /// The `(stage, operation)` event, resolved through the named registry.
+    pub fn event(&self, registry: &[u8; 32]) -> Result<Event, CompositionError> {
+        Event::resolve(self.event_code(), registry)
+    }
+
+    pub fn envelope(&self) -> &[u8; REFUSAL_BYTES] {
+        &self.envelope
+    }
+}
+
+fn le_u64(bytes: &[u8]) -> u64 {
+    let mut value = [0_u8; 8];
+    value.copy_from_slice(bytes);
+    u64::from_le_bytes(value)
+}
+
+/// One aggregate account. `spent` holds cumulative W, R, C, O, H, A and Q, and the current live L.
+#[derive(Debug)]
+pub struct Account {
+    limits: Limits,
+    spent: [u64; 8],
+    live_peak: u64,
+    refusal: Option<Refusal>,
+}
+
+impl Account {
+    /// Opens an account and prepays its fixed refusal record as one region of `REFUSAL_BYTES`
+    /// (W 2, A 54, L 27). If even that is refused, the refusal is returned by value.
+    pub fn open(limits: Limits) -> Result<Account, Refusal> {
+        let mut account = Account {
+            limits,
+            spent: [0; 8],
+            live_peak: 0,
+            refusal: None,
+        };
+        account.reserve(Event::OpenRecord, REFUSAL_BYTES as u64)?;
+        Ok(account)
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// The registry this account's refusal codes resolve through.
+    pub fn event_registry(&self) -> &'static [u8; 32] {
+        &EVENT_REGISTRY_ID
+    }
+
+    /// The amount spent on a counter (live bytes for `Live`); zero for a shape bound.
+    pub fn spent(&self, counter: CounterId) -> u64 {
+        let index = usize::from(counter.code());
+        if index < self.spent.len() {
+            self.spent[index]
+        } else {
+            0
+        }
+    }
+
+    pub fn live(&self) -> u64 {
+        self.spent[LIVE]
+    }
+
+    pub fn live_peak(&self) -> u64 {
+        self.live_peak
+    }
+
+    pub fn refusal(&self) -> Option<Refusal> {
+        self.refusal
+    }
+
+    /// One event with no shape bound.
+    pub fn charge(&mut self, event: Event, debit: Debit) -> Result<(), Refusal> {
+        self.event(event, debit, &[])
+    }
+
+    /// One event whose shape bounds are checked after its counters, in the order given.
+    pub fn charge_shaped(
+        &mut self,
+        event: Event,
+        debit: Debit,
+        shapes: &[(CounterId, u64)],
+    ) -> Result<(), Refusal> {
+        self.event(event, debit, shapes)
+    }
+
+    fn event(
+        &mut self,
+        event: Event,
+        debit: Debit,
+        shapes: &[(CounterId, u64)],
+    ) -> Result<(), Refusal> {
+        if let Some(refusal) = self.refusal {
+            return Err(refusal);
+        }
+        let amounts = debit.amounts();
+        let mut next = self.spent;
+        for index in 0..COUNTERS.len() {
+            let ceiling = self.limits.counter(index);
+            match self.spent[index].checked_add(amounts[index]) {
+                Some(total) if total <= ceiling => next[index] = total,
+                _ => {
+                    return Err(self.deny(
+                        event,
+                        COUNTERS[index],
+                        self.spent[index],
+                        amounts[index],
+                        ceiling,
+                    ));
+                }
+            }
+        }
+        for &(bound, reached) in shapes {
+            let ceiling = self.limits.shape(bound);
+            if reached > ceiling {
+                return Err(self.deny(event, bound, 0, reached, ceiling));
+            }
+        }
+        self.spent = next;
+        self.live_peak = self.live_peak.max(next[LIVE]);
+        Ok(())
+    }
+
+    fn deny(
+        &mut self,
+        event: Event,
+        counter: CounterId,
+        accepted: u64,
+        denied: u64,
+        ceiling: u64,
+    ) -> Refusal {
+        let refusal = Refusal::new(event, counter, accepted, denied, ceiling);
+        self.refusal = Some(refusal);
+        refusal
+    }
+
+    /// Prices a new region of `bytes` before it is allocated: allocation and release bookkeeping
+    /// (W 2), the storage allowance `2 * bytes` (A, never refunded) and the new live amount (L).
+    ///
+    /// A doubled size beyond `u64::MAX` saturates. It can never be granted: an open account has
+    /// already spent its prepaid record allowance, so the checked addition overflows and refuses at A.
+    pub fn reserve(&mut self, event: Event, bytes: u64) -> Result<(), Refusal> {
+        self.charge(
+            event,
+            Debit {
+                work: 2,
+                allowance: bytes.saturating_mul(2),
+                live: bytes,
+                ..Debit::NONE
+            },
+        )
+    }
+
+    /// Releases a region's live bytes. Its bookkeeping was prepaid by `reserve`, so release never
+    /// charges and works after a refusal.
+    pub fn release(&mut self, bytes: u64) {
+        debug_assert!(bytes <= self.spent[LIVE], "release exceeds live bytes");
+        self.spent[LIVE] = self.spent[LIVE].saturating_sub(bytes);
+    }
+}
