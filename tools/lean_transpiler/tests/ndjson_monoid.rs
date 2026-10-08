@@ -952,3 +952,23 @@ fn f5_deep_name_chain_is_stored_linearly_and_budgeted() {
         normalized
     );
 }
+
+/// Regression control for the scale probe's R9 finding (2026-10-08): lean4export writes a tab in a
+/// string as `\u0009` (Lean's `Json.escape`), so an export holding one must re-encode byte-equal.
+#[test]
+fn strval_tab_round_trips_in_lean_form() {
+    let lean = with_extra_line(r#"{"ie":548,"strVal":":\u0009"}"#);
+    let export = round_trip(&lean);
+    assert_eq!(
+        export.exprs[548],
+        ndjson::ExprNode::StrVal(":\t".to_owned())
+    );
+    // The short spelling decodes to the same export and is rewritten to Lean's form.
+    let short = ndjson::decode(&with_extra_line(r#"{"ie":548,"strVal":":\t"}"#))
+        .expect("short spelling decodes");
+    assert_eq!(short, export);
+    assert!(
+        short.encode() == lean,
+        "the short spelling is re-encoded in Lean's form"
+    );
+}

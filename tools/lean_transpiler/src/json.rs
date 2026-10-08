@@ -282,8 +282,10 @@ impl Parser<'_> {
 }
 
 /// Writes `value` compactly with object keys in byte order, the form lean4export 3.1.0 emits
-/// (Lean's `Json.compress`). Non-ASCII text is written as raw UTF-8; quote, backslash and control
-/// characters are escaped.
+/// (Lean's `Json.compress`). Strings follow Lean's `Json.escape`: quote, backslash, line feed and
+/// carriage return are written `\"`, `\\`, `\n` and `\r`; every other character below U+0020, tab
+/// included, is written `\u00xx` with lowercase hex digits; everything else, DEL and non-ASCII
+/// included, is written as raw UTF-8.
 ///
 /// The general guarantee is field-level: parsing the output gives the same value. Byte equality
 /// with an input holds only when that input is already in this canonical form, as both pinned
@@ -331,7 +333,7 @@ fn write_string(text: &str, out: &mut Vec<u8>) {
             '\\' => out.extend_from_slice(b"\\\\"),
             '\n' => out.extend_from_slice(b"\\n"),
             '\r' => out.extend_from_slice(b"\\r"),
-            '\t' => out.extend_from_slice(b"\\t"),
+            // Lean has no short form for tab, backspace or form feed.
             c if (c as u32) < 0x20 => {
                 out.extend_from_slice(format!("\\u{:04x}", c as u32).as_bytes());
             }
@@ -397,5 +399,87 @@ mod tests {
         assert_eq!(kind("{\"a\":"), JsonErrorKind::UnexpectedEnd);
         let deep = "[".repeat(MAX_DEPTH + 2);
         assert_eq!(kind(&deep), JsonErrorKind::DepthLimit);
+    }
+
+    // Regression controls for the scale probe's R9 finding (2026-10-08): lean4export wrote a tab
+    // as `\u0009` where this writer wrote `\t`. The expected forms below are Lean 4.34.0's
+    // `Json.escapeAux` (`Lean/Data/Json/Printer.lean`), written out by hand.
+
+    fn written(text: &str) -> String {
+        let mut out = Vec::new();
+        write_canonical(&Json::Str(text.to_owned()), &mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    /// Lean's spelling of each character from U+0000 to U+001F, indexed by code point.
+    const LEAN_CONTROL_FORMS: [&str; 32] = [
+        r"\u0000", r"\u0001", r"\u0002", r"\u0003", r"\u0004", r"\u0005", r"\u0006", r"\u0007",
+        r"\u0008", r"\u0009", r"\n", r"\u000b", r"\u000c", r"\r", r"\u000e", r"\u000f", r"\u0010",
+        r"\u0011", r"\u0012", r"\u0013", r"\u0014", r"\u0015", r"\u0016", r"\u0017", r"\u0018",
+        r"\u0019", r"\u001a", r"\u001b", r"\u001c", r"\u001d", r"\u001e", r"\u001f",
+    ];
+
+    #[test]
+    fn lean_c4_tab_line_round_trips_byte_equal() {
+        // Line 18,141,968 of the C4 capture closure-4-ideal-basic.ndjson (34 bytes, SHA-256
+        // 897ffa11…), the only `\u` escape in the four captures.
+        let line = r#"{"ie":16702605,"strVal":":\u0009"}"#;
+        let value = parse(line).unwrap();
+        assert_eq!(
+            value,
+            Json::Obj(vec![
+                ("ie".to_owned(), Json::Int(16_702_605)),
+                ("strVal".to_owned(), Json::Str(":\t".to_owned())),
+            ])
+        );
+        let mut out = Vec::new();
+        write_canonical(&value, &mut out);
+        assert_eq!(String::from_utf8(out).unwrap(), line);
+    }
+
+    #[test]
+    fn writes_control_characters_quote_backslash_and_del_as_lean_does() {
+        for (code, form) in LEAN_CONTROL_FORMS.iter().enumerate() {
+            let ch = char::from_u32(code as u32).unwrap().to_string();
+            let expected = format!("\"{form}\"");
+            assert_eq!(written(&ch), expected, "U+{code:04X}");
+            assert_eq!(parse(&expected).unwrap(), Json::Str(ch), "U+{code:04X}");
+        }
+        assert_eq!(written("\""), r#""\"""#);
+        assert_eq!(written("\\"), r#""\\""#);
+        // At or above U+0020 Lean escapes only quote and backslash: DEL, C1 controls, U+2028 and
+        // astral characters are written raw.
+        for raw in ["\u{7f}", "\u{80}", "\u{9f}", "\u{2028}", "\u{1F600}"] {
+            assert_eq!(written(raw), format!("\"{raw}\""));
+        }
+    }
+
+    #[test]
+    fn parse_then_write_rewrites_spellings_lean_never_emits() {
+        // (accepted input, its value, Lean's spelling of that value)
+        let cases = [
+            (r#""\t""#, "\t", r#""\u0009""#),
+            (r#""\b""#, "\u{8}", r#""\u0008""#),
+            (r#""\f""#, "\u{c}", r#""\u000c""#),
+            (r#""\/""#, "/", r#""/""#),
+            (r#""\u000A""#, "\n", r#""\n""#),
+            (r#""\u000D""#, "\r", r#""\r""#),
+            (r#""\u000B""#, "\u{b}", r#""\u000b""#),
+            (r#""\u001F""#, "\u{1f}", r#""\u001f""#),
+            (r#""\u0022""#, "\"", r#""\"""#),
+            (r#""\u005C""#, "\\", r#""\\""#),
+            (r#""\u0041""#, "A", r#""A""#),
+            (r#""\u007F""#, "\u{7f}", "\"\u{7f}\""),
+            (r#""\u00E9""#, "\u{e9}", "\"\u{e9}\""),
+            (r#""\uD83D\uDE00""#, "\u{1F600}", "\"\u{1F600}\""),
+        ];
+        for (input, value, lean) in cases {
+            let parsed = parse(input).unwrap();
+            assert_eq!(parsed, Json::Str(value.to_owned()), "{input}");
+            let mut out = Vec::new();
+            write_canonical(&parsed, &mut out);
+            assert_eq!(String::from_utf8(out).unwrap(), lean, "{input}");
+            assert_eq!(parse(lean).unwrap(), parsed, "{input}");
+        }
     }
 }
