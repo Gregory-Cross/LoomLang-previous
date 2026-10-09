@@ -36,7 +36,8 @@ pub use formation::{
     validate_template,
 };
 pub use meter::{
-    Account, CounterId, Debit, EVENT_REGISTRY_ID, Event, Limits, REFUSAL_BYTES, Refusal, Stage,
+    Account, CounterId, Debit, EVENT_REGISTRY_ID, Event, ExternalBound, Limits, REFUSAL_BYTES,
+    Refusal, Stage,
 };
 pub use pool::ContentPool;
 pub use reconstruct::{

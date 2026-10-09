@@ -2,8 +2,10 @@
 //!
 //! - [`ndjson`]: lossless decoder and encoder for the lean4export NDJSON format 3.1.0 (G2).
 //! - [`normalized`]: the `LeanNormalizedDeclarationV1` view of a decoded export (G2).
+//! - [`g3`]: the metered G3 entrance and source census for MG-COMP-1 literal extraction (G3 R1).
 //! - [`structure_gen`]: the earlier placeholder generated-structure types, unchanged.
 
+pub mod g3;
 pub mod json;
 pub mod ndjson;
 pub mod normalized;

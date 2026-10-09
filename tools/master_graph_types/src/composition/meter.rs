@@ -53,6 +53,64 @@ impl CounterId {
     }
 }
 
+/// Shape bounds whose ceilings belong to an external limit component bound with an import profile
+/// (the Lean G3 profile's `G3Limits`), not to MG-COMP-1 `Limits`. Their diagnostic `counter_id`s are
+/// a disjoint range, `0x80` upward in this order. The account checks them after its own counters and
+/// shape bounds, with the ceilings the caller passes for the same event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExternalBound {
+    InputBytes,
+    LineBytes,
+    JsonNesting,
+    TableEntries,
+    Declarations,
+    GroupEdges,
+    ExpressionDepth,
+    DeltaDepth,
+    TelescopeFields,
+    SubstitutionEntries,
+    ReceiverPath,
+    GeneratedNodes,
+    GeneratedDepth,
+    ReductionSteps,
+    MemoEntries,
+    MemoKeyBytes,
+    MemoResultBytes,
+    DependencyEdges,
+    ReceiptRows,
+    ReceiptBytes,
+}
+
+impl ExternalBound {
+    pub const ALL: [ExternalBound; 20] = [
+        ExternalBound::InputBytes,
+        ExternalBound::LineBytes,
+        ExternalBound::JsonNesting,
+        ExternalBound::TableEntries,
+        ExternalBound::Declarations,
+        ExternalBound::GroupEdges,
+        ExternalBound::ExpressionDepth,
+        ExternalBound::DeltaDepth,
+        ExternalBound::TelescopeFields,
+        ExternalBound::SubstitutionEntries,
+        ExternalBound::ReceiverPath,
+        ExternalBound::GeneratedNodes,
+        ExternalBound::GeneratedDepth,
+        ExternalBound::ReductionSteps,
+        ExternalBound::MemoEntries,
+        ExternalBound::MemoKeyBytes,
+        ExternalBound::MemoResultBytes,
+        ExternalBound::DependencyEdges,
+        ExternalBound::ReceiptRows,
+        ExternalBound::ReceiptBytes,
+    ];
+
+    /// The diagnostic `counter_id`: `0x80` plus the position in `ALL`.
+    pub const fn code(self) -> u8 {
+        0x80 + self as u8
+    }
+}
+
 const COUNTERS: [CounterId; 8] = [
     CounterId::Work,
     CounterId::Read,
@@ -84,6 +142,8 @@ pub enum Stage {
     Exact,
     Snapshot,
     Diagnostic,
+    G3Input,
+    G3Census,
 }
 
 impl Stage {
@@ -104,7 +164,14 @@ impl Stage {
             Stage::Exact => 13,
             Stage::Snapshot => 14,
             Stage::Diagnostic => 15,
+            Stage::G3Input => 0x40,
+            Stage::G3Census => 0x41,
         }
+    }
+
+    /// A stage added for G3; the preserved B1b registry does not list its events.
+    pub const fn is_g3(self) -> bool {
+        matches!(self, Stage::G3Input | Stage::G3Census)
     }
 }
 
@@ -170,6 +237,7 @@ pub enum Event {
     CheckerOccurrenceKey,
     CheckerOccurrenceCompare,
     CheckerTextValidate,
+    CheckerTemplateEnter,
     SourceAnchorHash,
     SourceAnchorCompare,
     SourceSelectHash,
@@ -204,6 +272,13 @@ pub enum Event {
     ExactAnswerReserve,
     ExactAnswerWrite,
     ExactIndexRetain,
+    ExactMapFootprint,
+    ExactMapEncodeCensus,
+    ExactMapEncodeRead,
+    ExactPoolRead,
+    ExactPoolRetain,
+    ExactTemplateProbe,
+    ExactTemplateCompare,
     SnapshotInputRetain,
     SnapshotInventoryRead,
     SnapshotInventoryWrite,
@@ -215,26 +290,35 @@ pub enum Event {
     SnapshotPublish,
     SnapshotRootReserve,
     SnapshotOldRetain,
+    SnapshotDescriptorRetain,
+    SnapshotStagedCensus,
+    SnapshotSourceCensus,
     DiagnosticRead,
     DiagnosticWrite,
     DiagnosticRegistryCompare,
     DiagnosticCodeProbe,
     DiagnosticValidate,
-    CheckerTemplateEnter,
-    ExactMapFootprint,
-    ExactMapEncodeCensus,
-    ExactMapEncodeRead,
-    ExactPoolRead,
-    ExactPoolRetain,
-    ExactTemplateProbe,
-    ExactTemplateCompare,
-    SnapshotDescriptorRetain,
-    SnapshotStagedCensus,
-    SnapshotSourceCensus,
+    G3InputCustody,
+    G3InputScan,
+    G3InputToken,
+    G3InputTableReserve,
+    G3InputRecordWrite,
+    G3InputNameProbe,
+    G3InputNameCompare,
+    G3InputTextCopy,
+    G3InputShape,
+    G3CensusRecordVisit,
+    G3CensusEdgeVisit,
+    G3CensusResolve,
+    G3CensusReserve,
+    G3CensusWrite,
+    G3CensusProbe,
+    G3CensusRow,
+    G3CensusCompare,
 }
 
 impl Event {
-    pub const ALL: [Event; 120] = [
+    pub const ALL: [Event; 137] = [
         Event::OpenRecord,
         Event::HeaderRead,
         Event::MagicProbe,
@@ -355,6 +439,23 @@ impl Event {
         Event::DiagnosticRegistryCompare,
         Event::DiagnosticCodeProbe,
         Event::DiagnosticValidate,
+        Event::G3InputCustody,
+        Event::G3InputScan,
+        Event::G3InputToken,
+        Event::G3InputTableReserve,
+        Event::G3InputRecordWrite,
+        Event::G3InputNameProbe,
+        Event::G3InputNameCompare,
+        Event::G3InputTextCopy,
+        Event::G3InputShape,
+        Event::G3CensusRecordVisit,
+        Event::G3CensusEdgeVisit,
+        Event::G3CensusResolve,
+        Event::G3CensusReserve,
+        Event::G3CensusWrite,
+        Event::G3CensusProbe,
+        Event::G3CensusRow,
+        Event::G3CensusCompare,
     ];
 
     pub const fn code(self) -> u16 {
@@ -418,6 +519,7 @@ impl Event {
             Event::CheckerOccurrenceKey => 0x0A11,
             Event::CheckerOccurrenceCompare => 0x0A12,
             Event::CheckerTextValidate => 0x0A13,
+            Event::CheckerTemplateEnter => 0x0A14,
             Event::SourceAnchorHash => 0x0B01,
             Event::SourceAnchorCompare => 0x0B02,
             Event::SourceSelectHash => 0x0B03,
@@ -452,6 +554,13 @@ impl Event {
             Event::ExactAnswerReserve => 0x0D13,
             Event::ExactAnswerWrite => 0x0D14,
             Event::ExactIndexRetain => 0x0D15,
+            Event::ExactMapFootprint => 0x0D16,
+            Event::ExactMapEncodeCensus => 0x0D17,
+            Event::ExactMapEncodeRead => 0x0D18,
+            Event::ExactPoolRead => 0x0D19,
+            Event::ExactPoolRetain => 0x0D1A,
+            Event::ExactTemplateProbe => 0x0D1B,
+            Event::ExactTemplateCompare => 0x0D1C,
             Event::SnapshotInputRetain => 0x0E01,
             Event::SnapshotInventoryRead => 0x0E02,
             Event::SnapshotInventoryWrite => 0x0E03,
@@ -463,22 +572,31 @@ impl Event {
             Event::SnapshotPublish => 0x0E09,
             Event::SnapshotRootReserve => 0x0E0A,
             Event::SnapshotOldRetain => 0x0E0B,
+            Event::SnapshotDescriptorRetain => 0x0E0C,
+            Event::SnapshotStagedCensus => 0x0E0D,
+            Event::SnapshotSourceCensus => 0x0E0E,
             Event::DiagnosticRead => 0x0F01,
             Event::DiagnosticWrite => 0x0F02,
             Event::DiagnosticRegistryCompare => 0x0F03,
             Event::DiagnosticCodeProbe => 0x0F04,
             Event::DiagnosticValidate => 0x0F05,
-            Event::CheckerTemplateEnter => 0x0A14,
-            Event::ExactMapFootprint => 0x0D16,
-            Event::ExactMapEncodeCensus => 0x0D17,
-            Event::ExactMapEncodeRead => 0x0D18,
-            Event::ExactPoolRead => 0x0D19,
-            Event::ExactPoolRetain => 0x0D1A,
-            Event::ExactTemplateProbe => 0x0D1B,
-            Event::ExactTemplateCompare => 0x0D1C,
-            Event::SnapshotDescriptorRetain => 0x0E0C,
-            Event::SnapshotStagedCensus => 0x0E0D,
-            Event::SnapshotSourceCensus => 0x0E0E,
+            Event::G3InputCustody => 0x4001,
+            Event::G3InputScan => 0x4002,
+            Event::G3InputToken => 0x4003,
+            Event::G3InputTableReserve => 0x4004,
+            Event::G3InputRecordWrite => 0x4005,
+            Event::G3InputNameProbe => 0x4006,
+            Event::G3InputNameCompare => 0x4007,
+            Event::G3InputTextCopy => 0x4008,
+            Event::G3InputShape => 0x4009,
+            Event::G3CensusRecordVisit => 0x4101,
+            Event::G3CensusEdgeVisit => 0x4102,
+            Event::G3CensusResolve => 0x4103,
+            Event::G3CensusReserve => 0x4104,
+            Event::G3CensusWrite => 0x4105,
+            Event::G3CensusProbe => 0x4106,
+            Event::G3CensusRow => 0x4107,
+            Event::G3CensusCompare => 0x4108,
         }
     }
 
@@ -543,6 +661,7 @@ impl Event {
             Event::CheckerOccurrenceKey => Stage::Reconstruct,
             Event::CheckerOccurrenceCompare => Stage::Reconstruct,
             Event::CheckerTextValidate => Stage::Reconstruct,
+            Event::CheckerTemplateEnter => Stage::Reconstruct,
             Event::SourceAnchorHash => Stage::Source,
             Event::SourceAnchorCompare => Stage::Source,
             Event::SourceSelectHash => Stage::Source,
@@ -577,6 +696,13 @@ impl Event {
             Event::ExactAnswerReserve => Stage::Exact,
             Event::ExactAnswerWrite => Stage::Exact,
             Event::ExactIndexRetain => Stage::Exact,
+            Event::ExactMapFootprint => Stage::Exact,
+            Event::ExactMapEncodeCensus => Stage::Exact,
+            Event::ExactMapEncodeRead => Stage::Exact,
+            Event::ExactPoolRead => Stage::Exact,
+            Event::ExactPoolRetain => Stage::Exact,
+            Event::ExactTemplateProbe => Stage::Exact,
+            Event::ExactTemplateCompare => Stage::Exact,
             Event::SnapshotInputRetain => Stage::Snapshot,
             Event::SnapshotInventoryRead => Stage::Snapshot,
             Event::SnapshotInventoryWrite => Stage::Snapshot,
@@ -588,22 +714,31 @@ impl Event {
             Event::SnapshotPublish => Stage::Snapshot,
             Event::SnapshotRootReserve => Stage::Snapshot,
             Event::SnapshotOldRetain => Stage::Snapshot,
+            Event::SnapshotDescriptorRetain => Stage::Snapshot,
+            Event::SnapshotStagedCensus => Stage::Snapshot,
+            Event::SnapshotSourceCensus => Stage::Snapshot,
             Event::DiagnosticRead => Stage::Diagnostic,
             Event::DiagnosticWrite => Stage::Diagnostic,
             Event::DiagnosticRegistryCompare => Stage::Diagnostic,
             Event::DiagnosticCodeProbe => Stage::Diagnostic,
             Event::DiagnosticValidate => Stage::Diagnostic,
-            Event::CheckerTemplateEnter => Stage::Reconstruct,
-            Event::ExactMapFootprint => Stage::Exact,
-            Event::ExactMapEncodeCensus => Stage::Exact,
-            Event::ExactMapEncodeRead => Stage::Exact,
-            Event::ExactPoolRead => Stage::Exact,
-            Event::ExactPoolRetain => Stage::Exact,
-            Event::ExactTemplateProbe => Stage::Exact,
-            Event::ExactTemplateCompare => Stage::Exact,
-            Event::SnapshotDescriptorRetain => Stage::Snapshot,
-            Event::SnapshotStagedCensus => Stage::Snapshot,
-            Event::SnapshotSourceCensus => Stage::Snapshot,
+            Event::G3InputCustody => Stage::G3Input,
+            Event::G3InputScan => Stage::G3Input,
+            Event::G3InputToken => Stage::G3Input,
+            Event::G3InputTableReserve => Stage::G3Input,
+            Event::G3InputRecordWrite => Stage::G3Input,
+            Event::G3InputNameProbe => Stage::G3Input,
+            Event::G3InputNameCompare => Stage::G3Input,
+            Event::G3InputTextCopy => Stage::G3Input,
+            Event::G3InputShape => Stage::G3Input,
+            Event::G3CensusRecordVisit => Stage::G3Census,
+            Event::G3CensusEdgeVisit => Stage::G3Census,
+            Event::G3CensusResolve => Stage::G3Census,
+            Event::G3CensusReserve => Stage::G3Census,
+            Event::G3CensusWrite => Stage::G3Census,
+            Event::G3CensusProbe => Stage::G3Census,
+            Event::G3CensusRow => Stage::G3Census,
+            Event::G3CensusCompare => Stage::G3Census,
         }
     }
 
@@ -668,6 +803,7 @@ impl Event {
             Event::CheckerOccurrenceKey => "CheckerOccurrenceKey",
             Event::CheckerOccurrenceCompare => "CheckerOccurrenceCompare",
             Event::CheckerTextValidate => "CheckerTextValidate",
+            Event::CheckerTemplateEnter => "CheckerTemplateEnter",
             Event::SourceAnchorHash => "SourceAnchorHash",
             Event::SourceAnchorCompare => "SourceAnchorCompare",
             Event::SourceSelectHash => "SourceSelectHash",
@@ -702,6 +838,13 @@ impl Event {
             Event::ExactAnswerReserve => "ExactAnswerReserve",
             Event::ExactAnswerWrite => "ExactAnswerWrite",
             Event::ExactIndexRetain => "ExactIndexRetain",
+            Event::ExactMapFootprint => "ExactMapFootprint",
+            Event::ExactMapEncodeCensus => "ExactMapEncodeCensus",
+            Event::ExactMapEncodeRead => "ExactMapEncodeRead",
+            Event::ExactPoolRead => "ExactPoolRead",
+            Event::ExactPoolRetain => "ExactPoolRetain",
+            Event::ExactTemplateProbe => "ExactTemplateProbe",
+            Event::ExactTemplateCompare => "ExactTemplateCompare",
             Event::SnapshotInputRetain => "SnapshotInputRetain",
             Event::SnapshotInventoryRead => "SnapshotInventoryRead",
             Event::SnapshotInventoryWrite => "SnapshotInventoryWrite",
@@ -713,47 +856,68 @@ impl Event {
             Event::SnapshotPublish => "SnapshotPublish",
             Event::SnapshotRootReserve => "SnapshotRootReserve",
             Event::SnapshotOldRetain => "SnapshotOldRetain",
+            Event::SnapshotDescriptorRetain => "SnapshotDescriptorRetain",
+            Event::SnapshotStagedCensus => "SnapshotStagedCensus",
+            Event::SnapshotSourceCensus => "SnapshotSourceCensus",
             Event::DiagnosticRead => "DiagnosticRead",
             Event::DiagnosticWrite => "DiagnosticWrite",
             Event::DiagnosticRegistryCompare => "DiagnosticRegistryCompare",
             Event::DiagnosticCodeProbe => "DiagnosticCodeProbe",
             Event::DiagnosticValidate => "DiagnosticValidate",
-            Event::CheckerTemplateEnter => "CheckerTemplateEnter",
-            Event::ExactMapFootprint => "ExactMapFootprint",
-            Event::ExactMapEncodeCensus => "ExactMapEncodeCensus",
-            Event::ExactMapEncodeRead => "ExactMapEncodeRead",
-            Event::ExactPoolRead => "ExactPoolRead",
-            Event::ExactPoolRetain => "ExactPoolRetain",
-            Event::ExactTemplateProbe => "ExactTemplateProbe",
-            Event::ExactTemplateCompare => "ExactTemplateCompare",
-            Event::SnapshotDescriptorRetain => "SnapshotDescriptorRetain",
-            Event::SnapshotStagedCensus => "SnapshotStagedCensus",
-            Event::SnapshotSourceCensus => "SnapshotSourceCensus",
+            Event::G3InputCustody => "G3InputCustody",
+            Event::G3InputScan => "G3InputScan",
+            Event::G3InputToken => "G3InputToken",
+            Event::G3InputTableReserve => "G3InputTableReserve",
+            Event::G3InputRecordWrite => "G3InputRecordWrite",
+            Event::G3InputNameProbe => "G3InputNameProbe",
+            Event::G3InputNameCompare => "G3InputNameCompare",
+            Event::G3InputTextCopy => "G3InputTextCopy",
+            Event::G3InputShape => "G3InputShape",
+            Event::G3CensusRecordVisit => "G3CensusRecordVisit",
+            Event::G3CensusEdgeVisit => "G3CensusEdgeVisit",
+            Event::G3CensusResolve => "G3CensusResolve",
+            Event::G3CensusReserve => "G3CensusReserve",
+            Event::G3CensusWrite => "G3CensusWrite",
+            Event::G3CensusProbe => "G3CensusProbe",
+            Event::G3CensusRow => "G3CensusRow",
+            Event::G3CensusCompare => "G3CensusCompare",
         }
     }
 }
 
 /// SHA-256 of the canonical registry bytes (see `registry_bytes_len` and the R12 registry test).
 pub const EVENT_REGISTRY_ID: [u8; 32] = [
-    0x64, 0xde, 0x79, 0x97, 0x05, 0x65, 0x0a, 0x1c, 0x0b, 0xe9, 0x23, 0x28, 0x6c, 0x44, 0xc5, 0x4c,
-    0x59, 0x86, 0x18, 0xb0, 0x6f, 0xfc, 0x1f, 0xe4, 0x89, 0x28, 0xd5, 0xbc, 0x98, 0x3b, 0xcf, 0x59,
+    0xd8, 0x17, 0xb6, 0x71, 0xfe, 0x56, 0x59, 0xe1, 0xe0, 0x61, 0x96, 0xb0, 0x1a, 0xcf, 0x39, 0x97,
+    0x83, 0x33, 0x67, 0xf1, 0x9f, 0xe2, 0x72, 0x7e, 0xeb, 0xd6, 0xd0, 0xe9, 0x7c, 0x98, 0x8b, 0x11,
 ];
 
 /// The canonical registry bytes whose SHA-256 is `EVENT_REGISTRY_ID`: a fixed prefix, then for each
 /// event in code order `U16 code || U16 stage || U64 name length || name`.
-pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1b-event-registry/1\n";
+pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/1\n";
+
+/// The preserved B1b registry identity: SHA-256 of `B1B_EVENT_REGISTRY_PREFIX` and the same rows for
+/// exactly the events below the G3 stages, whose codes and names are unchanged.
+pub const B1B_EVENT_REGISTRY_ID: [u8; 32] = [
+    0x64, 0xde, 0x79, 0x97, 0x05, 0x65, 0x0a, 0x1c, 0x0b, 0xe9, 0x23, 0x28, 0x6c, 0x44, 0xc5, 0x4c,
+    0x59, 0x86, 0x18, 0xb0, 0x6f, 0xfc, 0x1f, 0xe4, 0x89, 0x28, 0xd5, 0xbc, 0x98, 0x3b, 0xcf, 0x59,
+];
+
+pub const B1B_EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1b-event-registry/1\n";
 
 impl Event {
-    /// Resolves a recorded code through a named registry. Only this build's registry is bound: any
-    /// other registry identity, or a code it does not list, is not an attributed refusal.
+    /// Resolves a recorded code through a named registry. This build's registry resolves every
+    /// listed code. The preserved B1b registry resolves only its own codes, so an old diagnostic
+    /// keeps its meaning and a G3 code under it is unknown. Every other registry identity, or a
+    /// code the named registry does not list, is not an attributed refusal.
     pub fn resolve(code: u16, registry: &[u8; 32]) -> Result<Event, CompositionError> {
-        if *registry != EVENT_REGISTRY_ID {
+        let legacy = *registry == B1B_EVENT_REGISTRY_ID;
+        if *registry != EVENT_REGISTRY_ID && !legacy {
             return Err(CompositionError::EventRegistryMismatch);
         }
         Event::ALL
             .iter()
             .copied()
-            .find(|event| event.code() == code)
+            .find(|event| event.code() == code && !(legacy && event.stage().is_g3()))
             .ok_or(CompositionError::UnknownEventCode { code })
     }
 }
@@ -867,9 +1031,9 @@ impl Refusal {
         Refusal { envelope }
     }
 
-    fn new(event: Event, counter: CounterId, accepted: u64, denied: u64, ceiling: u64) -> Refusal {
+    fn new(event: Event, counter: u8, accepted: u64, denied: u64, ceiling: u64) -> Refusal {
         let mut envelope = [0_u8; REFUSAL_BYTES];
-        envelope[0] = counter.code();
+        envelope[0] = counter;
         envelope[1..9].copy_from_slice(&accepted.to_le_bytes());
         envelope[9..17].copy_from_slice(&denied.to_le_bytes());
         envelope[17..25].copy_from_slice(&ceiling.to_le_bytes());
@@ -1006,7 +1170,7 @@ impl Account {
 
     /// One event with no shape bound.
     pub fn charge(&mut self, event: Event, debit: Debit) -> Result<(), Refusal> {
-        self.event(event, debit, &[])
+        self.event(event, debit, &[], &[])
     }
 
     /// One event whose shape bounds are checked after its counters, in the order given.
@@ -1016,7 +1180,19 @@ impl Account {
         debit: Debit,
         shapes: &[(CounterId, u64)],
     ) -> Result<(), Refusal> {
-        self.event(event, debit, shapes)
+        self.event(event, debit, shapes, &[])
+    }
+
+    /// One event whose external bounds `(bound, reached, ceiling)` are checked after its counters,
+    /// in the order given. A refused bound records accepted 0, the reached size as the denied
+    /// operand, and the passed ceiling, exactly as an account shape bound does.
+    pub fn charge_external(
+        &mut self,
+        event: Event,
+        debit: Debit,
+        bounds: &[(ExternalBound, u64, u64)],
+    ) -> Result<(), Refusal> {
+        self.event(event, debit, &[], bounds)
     }
 
     fn event(
@@ -1024,6 +1200,7 @@ impl Account {
         event: Event,
         debit: Debit,
         shapes: &[(CounterId, u64)],
+        bounds: &[(ExternalBound, u64, u64)],
     ) -> Result<(), Refusal> {
         #[cfg(test)]
         WATCH_AT.with(|v| {
@@ -1068,7 +1245,7 @@ impl Account {
                 _ => {
                     return Err(self.deny(
                         event,
-                        COUNTERS[index],
+                        COUNTERS[index].code(),
                         self.spent[index],
                         amounts[index],
                         ceiling,
@@ -1079,7 +1256,12 @@ impl Account {
         for &(bound, reached) in shapes {
             let ceiling = self.limits.shape(bound);
             if reached > ceiling {
-                return Err(self.deny(event, bound, 0, reached, ceiling));
+                return Err(self.deny(event, bound.code(), 0, reached, ceiling));
+            }
+        }
+        for &(bound, reached, ceiling) in bounds {
+            if reached > ceiling {
+                return Err(self.deny(event, bound.code(), 0, reached, ceiling));
             }
         }
         self.spent = next;
@@ -1090,7 +1272,7 @@ impl Account {
     fn deny(
         &mut self,
         event: Event,
-        counter: CounterId,
+        counter: u8,
         accepted: u64,
         denied: u64,
         ceiling: u64,

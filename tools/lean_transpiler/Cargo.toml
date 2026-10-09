@@ -2,3 +2,6 @@
 name = "lean_transpiler"
 version = "0.1.0"
 edition = "2024"
+
+[dependencies]
+master_graph_types = { path = "../master_graph_types" }

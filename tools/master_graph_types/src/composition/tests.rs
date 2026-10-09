@@ -2171,7 +2171,7 @@ fn r12_event_registry_is_closed_and_pinned() {
     let mut hasher = Sha256::new();
     hasher.update(&canonical);
     assert_eq!(hasher.finish(), EVENT_REGISTRY_ID);
-    assert_eq!(Event::ALL.len(), 120);
+    assert_eq!(Event::ALL.len(), 137);
 }
 
 #[test]
@@ -3078,5 +3078,186 @@ fn meter_overflow_and_shape_bounds_refuse_without_partial_debit() {
         1,
         0,
         Event::DecodeShape,
+    );
+}
+
+// G3 meter support: external bounds take their ceilings from the caller, refuse after every account
+// counter, record codes 0x80 upward, and debit nothing from a refused event.
+#[test]
+fn g3_external_bounds_refuse_after_counters_with_their_own_codes() {
+    use super::meter::ExternalBound;
+    for (index, bound) in ExternalBound::ALL.into_iter().enumerate() {
+        assert_eq!(bound.code(), 0x80 + index as u8);
+    }
+    let rows = ExternalBound::ReceiptRows;
+    let mut account = ample_account();
+    let spent = account.spent(CounterId::Work);
+    account
+        .charge_external(Event::G3CensusRow, Debit::work(1), &[(rows, 6_801, 6_801)])
+        .expect("exact bound");
+    assert_eq!(account.spent(CounterId::Work), spent + 1);
+    let mut account = ample_account();
+    let refusal = account
+        .charge_external(Event::G3CensusRow, Debit::work(1), &[(rows, 6_801, 6_800)])
+        .expect_err("one-short bound");
+    assert_eq!(
+        (
+            refusal.counter(),
+            refusal.accepted(),
+            refusal.denied(),
+            refusal.ceiling(),
+            refusal.event_code()
+        ),
+        (rows.code(), 0, 6_801, 6_800, Event::G3CensusRow.code())
+    );
+    assert_eq!(account.spent(CounterId::Work), spent, "no partial debit");
+    assert_eq!(refusal.event(&EVENT_REGISTRY_ID), Ok(Event::G3CensusRow));
+    // An account counter is checked first: a W refusal is reported even when the bound also fails.
+    let mut account = open(with(ample(), |limits| limits.work = spent));
+    let refusal = account
+        .charge_external(Event::G3CensusRow, Debit::work(1), &[(rows, 6_801, 6_800)])
+        .expect_err("W first");
+    assert_eq!(refusal.counter(), CounterId::Work.code());
+}
+
+// G3 meter support: the B1b registry identity stays resolvable for B1b codes only.
+#[test]
+fn g3_preserves_the_b1b_registry_for_old_diagnostics() {
+    use super::meter::{B1B_EVENT_REGISTRY_ID, B1B_EVENT_REGISTRY_PREFIX};
+    let mut canonical = B1B_EVENT_REGISTRY_PREFIX.to_vec();
+    let mut listed = 0;
+    for event in Event::ALL {
+        let code = event.code();
+        if event.stage().is_g3() {
+            assert_eq!(
+                Event::resolve(code, &B1B_EVENT_REGISTRY_ID),
+                Err(CompositionError::UnknownEventCode { code })
+            );
+            continue;
+        }
+        listed += 1;
+        assert_eq!(Event::resolve(code, &B1B_EVENT_REGISTRY_ID), Ok(event));
+        canonical.extend_from_slice(&code.to_le_bytes());
+        canonical.extend_from_slice(&event.stage().code().to_le_bytes());
+        canonical.extend_from_slice(&(event.name().len() as u64).to_le_bytes());
+        canonical.extend_from_slice(event.name().as_bytes());
+    }
+    assert_eq!((listed, canonical.len()), (120, 3_411));
+    let mut hasher = Sha256::new();
+    hasher.update(&canonical);
+    assert_eq!(hasher.finish(), B1B_EVENT_REGISTRY_ID);
+}
+
+// C144-3 / B112-4: the outside diagnostic decoder reads current envelopes, G3 external-bound
+// envelopes and preserved B1b envelopes, each only under the registry that lists them, and pays
+// each registry comparison before it.
+#[test]
+fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
+    use super::b1b::decode_refusal;
+    use super::meter::{B1B_EVENT_REGISTRY_ID, ExternalBound};
+    // A B1b-era Work refusal: counter 0, accepted 0, denied 1, ceiling 0, event 0x0101.
+    let mut legacy = [0_u8; REFUSAL_BYTES];
+    legacy[9..17].copy_from_slice(&1_u64.to_le_bytes());
+    legacy[25..27].copy_from_slice(&0x0101_u16.to_le_bytes());
+    let mut a = ample_account();
+    let record = decode_refusal(&legacy, &B1B_EVENT_REGISTRY_ID, &mut a).expect("legacy");
+    assert_eq!(
+        (
+            record.counter(),
+            record.accepted(),
+            record.denied(),
+            record.ceiling(),
+            record.event_code()
+        ),
+        (0, 0, 1, 0, 0x0101)
+    );
+    assert_eq!(
+        decode_refusal(&legacy, &EVENT_REGISTRY_ID, &mut a),
+        Ok(record)
+    );
+    // A G3 event code is listed under the current registry only.
+    let code = Event::G3InputToken.code();
+    let mut g3 = legacy;
+    g3[25..27].copy_from_slice(&code.to_le_bytes());
+    assert_eq!(
+        decode_refusal(&g3, &B1B_EVENT_REGISTRY_ID, &mut a),
+        Err(CompositionError::UnknownEventCode { code })
+    );
+    assert_eq!(
+        decode_refusal(&g3, &EVENT_REGISTRY_ID, &mut a).map(|record| record.event_code()),
+        Ok(code)
+    );
+    // A real external-bound refusal decodes under the current registry only.
+    let mut source = ample_account();
+    let external = source
+        .charge_external(
+            Event::G3CensusRow,
+            Debit::work(1),
+            &[(ExternalBound::ReceiptRows, 6_801, 6_800)],
+        )
+        .expect_err("one short");
+    assert_eq!(
+        decode_refusal(external.envelope(), &EVENT_REGISTRY_ID, &mut a),
+        Ok(external)
+    );
+    assert_eq!(
+        decode_refusal(external.envelope(), &B1B_EVENT_REGISTRY_ID, &mut a),
+        Err(CompositionError::DiagnosticCounter {
+            code: ExternalBound::ReceiptRows.code()
+        })
+    );
+    assert_eq!(
+        decode_refusal(&legacy, &[7; 32], &mut a),
+        Err(CompositionError::EventRegistryMismatch)
+    );
+    let mut outside = legacy;
+    outside[0] = 0x7F;
+    assert_eq!(
+        decode_refusal(&outside, &EVENT_REGISTRY_ID, &mut a),
+        Err(CompositionError::DiagnosticCounter { code: 0x7F })
+    );
+    // The legacy route's second registry comparison (C 32 + 32) refuses one short, before it,
+    // after the first comparison's C 64; exactly enough reaches the first code probe (C 4).
+    let short = decode_refusal(
+        &legacy,
+        &B1B_EVENT_REGISTRY_ID,
+        &mut open(with(ample(), |limits| limits.compare = 127)),
+    )
+    .expect_err("one short");
+    let CompositionError::Resource(short) = short else {
+        panic!("{short:?}");
+    };
+    assert_eq!(
+        (
+            short.counter(),
+            short.accepted(),
+            short.denied(),
+            short.ceiling(),
+            short.event(&EVENT_REGISTRY_ID)
+        ),
+        (
+            CounterId::Compare.code(),
+            64,
+            64,
+            127,
+            Ok(Event::DiagnosticRegistryCompare)
+        )
+    );
+    let exact = decode_refusal(
+        &legacy,
+        &B1B_EVENT_REGISTRY_ID,
+        &mut open(with(ample(), |limits| limits.compare = 128)),
+    )
+    .expect_err("the first code probe is next");
+    let CompositionError::Resource(exact) = exact else {
+        panic!("{exact:?}");
+    };
+    assert_eq!(
+        (
+            exact.accepted(),
+            exact.denied(),
+            exact.event(&EVENT_REGISTRY_ID)
+        ),
+        (128, 4, Ok(Event::DiagnosticCodeProbe))
     );
 }
