@@ -26,6 +26,8 @@ fn with_retained_source<T>(
     no_v4: bool,
     run: impl FnOnce(&Acquired<'_>) -> T,
 ) -> T {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let mode = PrivateI2paSourceModeV1::Fixture(
         module
             .definitions
@@ -37,9 +39,11 @@ fn with_retained_source<T>(
     let disabled = AuthorityObservationV1::disabled();
     let mut without = module.clone();
     without.callable_topology = None;
-    let mut acquired = dimensions::acquire(&module, None, &mode, &disabled, ALLOWANCE).unwrap();
+    let mut acquired =
+        dimensions::acquire(&module, None, &mode, &disabled, ALLOWANCE, &hmeta_profile).unwrap();
     if no_v4 {
-        acquired.module = &without;
+        dimensions::complete::hmeta_wire::rebind_source(&mut acquired, &without, &disabled)
+            .unwrap();
     }
     run(&acquired)
 }
@@ -816,6 +820,8 @@ fn c4_slice2_raw_transport_twins_retain_receiving_owner_helper() {
 
 #[test]
 fn c4_slice2_source_current_conflict_is_separate_from_bootstrap_refusal() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let valid = current_shared(false);
     let placeholder = cm::build_topology_for_test(&valid).unwrap();
     let mut raw = current_shared(true);
@@ -832,8 +838,9 @@ fn c4_slice2_source_current_conflict_is_separate_from_bootstrap_refusal() {
     let disabled = AuthorityObservationV1::disabled();
     let mut without = raw.clone();
     without.callable_topology = None;
-    let mut acquired = dimensions::acquire(&raw, None, &mode, &disabled, ALLOWANCE).unwrap();
-    acquired.module = &without;
+    let mut acquired =
+        dimensions::acquire(&raw, None, &mode, &disabled, ALLOWANCE, &hmeta_profile).unwrap();
+    dimensions::complete::hmeta_wire::rebind_source(&mut acquired, &without, &disabled).unwrap();
     let bounds = Bounds::query(&acquired, &disabled).unwrap();
     assert_eq!(bounds.local, 2); // two Fix constructors, for two different helpers
     assert_eq!(bounds.scalars[5], 3); // shared Current: twice in helper0, once in helper2

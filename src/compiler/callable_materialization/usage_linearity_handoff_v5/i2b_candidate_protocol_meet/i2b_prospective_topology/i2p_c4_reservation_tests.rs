@@ -228,6 +228,8 @@ fn c4_fixed_admission_ceiling_remains_12582912() {
 
 #[test]
 fn c4_copied_weight_values_exact_and_one_short_keep_allocation_debits() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::authority_observation::AuthorityObservationFailureV1;
     let (mut module, ordinals) = source(true, false);
     module.callable_topology = Some(build_topology(&module).unwrap());
@@ -236,7 +238,16 @@ fn c4_copied_weight_values_exact_and_one_short_keep_allocation_debits() {
         scratch_bytes: 8 * 1024 * 1024,
     };
     let disabled = AuthorityObservationV1::disabled();
-    let mut acquired = acquire_selected(&module, None, &mode, &disabled, allowance, false).unwrap();
+    let mut acquired = acquire_selected(
+        &module,
+        None,
+        &mode,
+        &disabled,
+        allowance,
+        false,
+        &hmeta_profile,
+    )
+    .unwrap();
     acquired.b12 = Some(b12::acquire(&acquired, &disabled, &mut authorize_b12_stage).unwrap());
     let catalogue = catalogue::read_checked(&acquired, &disabled, allowance).unwrap();
     for budget in [4, 3] {

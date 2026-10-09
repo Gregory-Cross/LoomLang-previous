@@ -114,6 +114,8 @@ struct Evidence {
 }
 
 fn diagnose(source: &MonoCatModule) -> Result<Evidence, String> {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::entry();
+
     let mut module = source.clone();
     let original = module.callable_topology.take();
     module.callable_topology = Some(build_topology(&module).map_err(|e| format!("V4: {e:?}"))?);
@@ -129,6 +131,7 @@ fn diagnose(source: &MonoCatModule) -> Result<Evidence, String> {
         &observer,
         allowance,
         true,
+        &hmeta_profile,
     )
     .map_err(|e| format!("acquire: {e:?}"))?;
     let census = da::b12::acquire(&acquired, &observer, &mut authorize_b12_stage)
@@ -598,6 +601,7 @@ fn c3_w3_one_genuine_alias_direct_reference_attempt_reports_support_boundary() {
 #[test]
 fn c4_e2_genuine_scalar_source_keeps_root_authority_without_new_census_payload() {
     on_stack(|| {
+        let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
         let typed = acquire_text("fn{main, {}, 1}\n").unwrap();
         assert_eq!(typed.module().source_root_binders.len(), 1);
         assert!(typed.module().generated_let_bindings.is_empty());
@@ -610,8 +614,15 @@ fn c4_e2_genuine_scalar_source_keeps_root_authority_without_new_census_payload()
             scratch_bytes: 8 * 1024 * 1024,
         };
         let mode = PrivateI2paSourceModeV1::Production;
-        let early =
-            da::query_early(&module, original.as_ref(), &mode, &observer, allowance).unwrap();
+        let early = da::query_early(
+            &module,
+            original.as_ref(),
+            &mode,
+            &observer,
+            allowance,
+            &hmeta_profile,
+        )
+        .unwrap();
         assert!(early.extents.transport.source_authority);
         assert!(!early.extents.transport.selected);
         assert_eq!(early.extents.transport.b12_kinds, [0; 3]);

@@ -63,6 +63,8 @@ fn run_case(
     mut session: PrivateI2paConstructionSessionV1,
     require_prepared: bool,
 ) -> (Trace, Value) {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     assert_eq!(
         session.limits,
         I2paLimitsV1::default(),
@@ -86,6 +88,7 @@ fn run_case(
             &session.source_mode,
             &obs,
             allowance,
+            &hmeta_profile,
         )
         .unwrap();
         let catalogue = catalogue::read_checked(&acquired, &obs, allowance).unwrap();
@@ -667,6 +670,8 @@ fn i2pa_complete_wide_shared_ports_charge_reader_and_checker_work() {
 
 #[test]
 fn i2pa_complete_same_total_wrong_association_fails_after_numeric_evaluation() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::generated_owner_chain_fixture;
     let source = typed_preserving_original(generated_owner_chain_fixture(true));
     let before = source.clone();
@@ -681,7 +686,15 @@ fn i2pa_complete_same_total_wrong_association_fails_after_numeric_evaluation() {
         let allowance = Allowance {
             scratch_bytes: Options::default().scratch_bytes,
         };
-        let acquired = acquire(&module, original.as_ref(), &mode, &observer, allowance).unwrap();
+        let acquired = acquire(
+            &module,
+            original.as_ref(),
+            &mode,
+            &observer,
+            allowance,
+            &hmeta_profile,
+        )
+        .unwrap();
         let catalogue = catalogue::read_checked(&acquired, &observer, allowance).unwrap();
         let evaluated = catalogue.evaluate(&observer, allowance).unwrap();
         let json = catalogue.oracle_json(&evaluated).unwrap();
@@ -909,6 +922,8 @@ fn i2pa_complete_entry_profile_mismatches_stop_before_acquisition() {
 
 #[test]
 fn i2pa_complete_entry_oracle_modes_and_baseline_bytes() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (module, ordinals) = acyclic_direct_chain_fixture(2);
     let source = fixture(module, ordinals);
     let mut module = source.source.module().clone();
@@ -924,6 +939,7 @@ fn i2pa_complete_entry_oracle_modes_and_baseline_bytes() {
         &source.source_mode,
         &observer,
         allowance,
+        &hmeta_profile,
     )
     .unwrap();
     let catalogue = catalogue::read_checked(&acquired, &observer, allowance).unwrap();

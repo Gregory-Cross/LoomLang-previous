@@ -3,8 +3,8 @@
 //! pass and by an independent reverse pass and compared (DC12-6 R1
 //! BINDING_SHEET_R1.md:228-261; LOOM_C4_SLICE4_ENTRY_SELECTIONS_2026-10-05.md:73-77).
 //!
-//! Private, metered and unwired: no production caller exists, and only this
-//! file's tests invoke it. It is a conservative fallback convention, not a
+//! Private and metered. The R0 caller wire holds its production entrance on
+//! U03; M2 diagnostic callers can observe it. It is a conservative fallback convention, not a
 //! semantic validator: a missing, self or larger-ID child contributes C, a
 //! Callable is atomic and its protocol is never read, and unused roots are not
 //! validated. Every effect is covered by a named charge family (`meta ...`)
@@ -152,6 +152,8 @@ impl StorageAllowanceV1 {
     fn release(&mut self, bytes: usize) {
         debug_assert!(bytes <= self.live);
         self.live -= bytes;
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::scalar_marker("meta.requested-credit", "release", bytes);
     }
 }
 
@@ -237,7 +239,13 @@ fn funded<T>(
     effect(family, 2);
     storage.admit(bytes)?;
     let mut values = Vec::new();
-    if values.try_reserve_exact(cells).is_err() {
+    let reserve_failed = values.try_reserve_exact(cells).is_err();
+    #[cfg(all(test, loom_c4_m2_link))]
+    let reserve_failed = reserve_failed || hmeta_reserve_control::after_owned_reserve();
+    if reserve_failed {
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker(_m2_funded.row(), "failed-before-drop", &values);
+        drop(values);
         storage.release(bytes);
         return Err(MetaErrorV1::Allocation);
     }
@@ -1925,9 +1933,9 @@ mod tests {
         // CAPACITY_LEDGER: this helper binds only the <=3-object controls below.
         // Three reserves/frees: E<=6, L<=2. Each reserve/drop uses 3 markers;
         // init uses 4, and forward write/reverse push/write/pop use <=16*N:
-        // M<=22+16*N<=70. No marker count is inferred from callback absence.
+        // M<=25+16*N<=73. No marker count is inferred from callback absence.
         assert!(source.len() <= 3);
-        let marker_demand = 22usize
+        let marker_demand = 25usize
             .checked_add(16usize.checked_mul(source.len()).unwrap())
             .unwrap();
         assert!(marker_demand <= 128);
@@ -1948,7 +1956,7 @@ mod tests {
         for limit in [3, 2] {
             let (observer, counts) = m2_observer(limit);
             let mut storage = StorageAllowanceV1::new(8);
-            let ((result, capacity), trace) = crate::c4_m2_allocator_probe::record(2, 8, 1, || {
+            let ((result, capacity), trace) = crate::c4_m2_allocator_probe::record(2, 9, 1, || {
                 match funded::<u64>(&observer, &mut storage, "meta forward storage", 1) {
                     Ok((values, bytes)) => {
                         let capacity = values.capacity();
@@ -2162,4 +2170,42 @@ pub(in super::super::super) fn actual_entry_layouts()
         row::<Vec<u64>>("META::Vec<u64>"),
         row::<Vec<ReverseFrame>>("META::Vec<ReverseFrame>"),
     ]
+}
+
+// Concrete whole kernel types for default/test IR collection, not ABI guesses.
+pub(super) const fn hmeta_layout_words() -> [usize; 8] {
+    [
+        std::mem::size_of::<ReverseFrame>(),
+        std::mem::align_of::<ReverseFrame>(),
+        std::mem::size_of::<Derived<'static, super::EntryDerivationModeV1>>(),
+        std::mem::align_of::<Derived<'static, super::EntryDerivationModeV1>>(),
+        std::mem::size_of::<ReverseDerived<'static, super::EntryDerivationModeV1>>(),
+        std::mem::align_of::<ReverseDerived<'static, super::EntryDerivationModeV1>>(),
+        std::mem::size_of::<StorageAllowanceV1>(),
+        std::mem::align_of::<StorageAllowanceV1>(),
+    ]
+}
+#[cfg(all(test, loom_c4_m2_link))]
+pub(super) fn hmeta_m2_prewarm() {
+    let _ = probe::snapshot();
+}
+#[cfg(all(test, loom_c4_m2_link))]
+pub(super) mod hmeta_reserve_control {
+    thread_local! { static REQUEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    pub(in super::super) fn force_after_owned_reserve(request: usize) {
+        REQUEST.set(request);
+    }
+    pub(super) fn after_owned_reserve() -> bool {
+        let n = REQUEST.get();
+        if n == 0 {
+            return false;
+        }
+        REQUEST.set(n - 1);
+        n == 1
+    }
+}
+
+#[cfg(test)]
+pub(super) fn hmeta_test_limit(storage: &StorageAllowanceV1) -> usize {
+    storage.limit
 }

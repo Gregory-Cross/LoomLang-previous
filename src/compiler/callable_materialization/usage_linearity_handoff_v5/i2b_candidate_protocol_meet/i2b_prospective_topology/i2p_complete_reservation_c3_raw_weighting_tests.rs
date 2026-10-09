@@ -8,6 +8,8 @@ use h5::i2b_candidate_origin::{
 use serde_json::Value;
 
 fn assert_raw_two_origin_weight(module: &MonoCatModule, owner: DefId, shared_node: bool) {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let ordinals: Vec<_> = module
         .definitions
         .keys()
@@ -101,7 +103,7 @@ fn assert_raw_two_origin_weight(module: &MonoCatModule, owner: DefId, shared_nod
     let allowance = Allowance {
         scratch_bytes: Options::default().scratch_bytes,
     };
-    let acquired = acquire(module, None, &mode, &observer, allowance).unwrap();
+    let acquired = acquire(module, None, &mode, &observer, allowance, &hmeta_profile).unwrap();
     let catalogue = catalogue::read_checked(&acquired, &observer, allowance).unwrap();
     let evaluated = catalogue.evaluate(&observer, allowance).unwrap();
     let oracle: Value = serde_json::from_str(&catalogue.oracle_json(&evaluated).unwrap()).unwrap();

@@ -353,10 +353,20 @@ fn fixture(owners: usize, shape: Shape, unreachable: bool) -> Fixture {
     }
 }
 fn acquired(f: &Fixture, expected: [usize; 6], run: impl FnOnce(&Acquired<'_>, Bounds)) {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let disabled = AuthorityObservationV1::disabled();
     // Each call acquires a fresh producer AND independent reverse B12 census.
     // Nothing from a positive Acquired is copied into the negative one.
-    let input = dimensions::acquire(&f.module, None, &f.mode, &disabled, ALLOWANCE).unwrap();
+    let input = dimensions::acquire(
+        &f.module,
+        None,
+        &f.mode,
+        &disabled,
+        ALLOWANCE,
+        &hmeta_profile,
+    )
+    .unwrap();
     input.check_extents(&disabled, 0).unwrap();
     assert!(std::ptr::eq(input.module, &f.module));
     let b12 = input.b12.as_ref().unwrap();
@@ -778,6 +788,8 @@ fn s4_evid_actual_carrier_frozen_adapter_and_first_sticky_failure() {
 
 #[test]
 fn s4_evid_earlier_extent_storage_resource_and_missing_node() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let mut f = fixture(1, Shape::Leaf, false);
     positive(&f, [1, 0, 0, 0, 0, 0], 1);
     let node = f.target;
@@ -836,7 +848,8 @@ fn s4_evid_earlier_extent_storage_resource_and_missing_node() {
             None,
             &f.mode,
             &AuthorityObservationV1::disabled(),
-            ALLOWANCE
+            ALLOWANCE,
+            &hmeta_profile
         ),
         Err(Error::MissingObject)
     ));

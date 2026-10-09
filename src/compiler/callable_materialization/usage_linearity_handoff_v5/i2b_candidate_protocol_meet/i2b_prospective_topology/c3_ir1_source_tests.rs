@@ -8,6 +8,7 @@ fn c3_ir1_long_let_raw_retained_attempt() {
         .name("c3-ir1".into())
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
+            let hmeta_profile = paired_dimension_acquisition::complete::SelectedProfile::entry();
             let mut body = "q{63}".to_owned();
             for i in (0..63).rev() {
                 body = format!("add{{q{{{i}}}, {body}}}");
@@ -65,6 +66,7 @@ fn c3_ir1_long_let_raw_retained_attempt() {
             }
             paired_dimension_acquisition::complete::export_oracle_before_prepare_selected(
                 typed.module(), &PrivateI2paSourceModeV1::Production, EntryDerivationModeV1::EntryV1,
+                &hmeta_profile,
             );
         }).unwrap().join().unwrap();
 }

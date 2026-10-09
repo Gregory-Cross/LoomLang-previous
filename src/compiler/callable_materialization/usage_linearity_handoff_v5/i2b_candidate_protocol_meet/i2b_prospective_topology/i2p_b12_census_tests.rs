@@ -134,6 +134,7 @@ fn selected<'a>(
     module: &'a MonoCatModule,
     mode: &'a PrivateI2paSourceModeV1,
     original: Option<&'a CallableTopology>,
+    profile: &'a crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile,
 ) -> Acquired<'a> {
     super::super::acquire_selected(
         module,
@@ -142,6 +143,7 @@ fn selected<'a>(
         &AuthorityObservationV1::disabled(),
         ALLOWANCE,
         false,
+        profile,
     )
     .unwrap()
 }
@@ -514,9 +516,16 @@ fn p1_control(acquired: &Acquired<'_>) {
 
 #[test]
 fn c4_b12_p1_reverse_peak_exact_and_one_short_from_live_buffers() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (module, _) = occurrence_origin_fixture(0);
     let mode = raw_mode(&module);
-    let acquired = selected(&module, &mode, module.callable_topology.as_ref());
+    let acquired = selected(
+        &module,
+        &mode,
+        module.callable_topology.as_ref(),
+        &hmeta_profile,
+    );
     assert!(!acquired.extents.transport.selected);
     let (peak, walk, checking, reverse) = expected_peak(&acquired);
     assert_eq!(walk - checking, module.definitions.len());
@@ -528,9 +537,15 @@ fn c4_b12_p1_reverse_peak_exact_and_one_short_from_live_buffers() {
 #[test]
 fn c3_b12_p1_checker_seed_peak_exact_and_one_short_from_live_buffers() {
     on_stack(|| {
+        let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
         let module = source_fixture();
         let mode = PrivateI2paSourceModeV1::Production;
-        let acquired = selected(&module, &mode, module.callable_topology.as_ref());
+        let acquired = selected(
+            &module,
+            &mode,
+            module.callable_topology.as_ref(),
+            &hmeta_profile,
+        );
         assert!(acquired.extents.transport.selected);
         assert!(
             acquired.extents.transport.application_calls + acquired.extents.transport.binding_uses
@@ -549,11 +564,13 @@ fn c3_b12_p1_checker_seed_peak_exact_and_one_short_from_live_buffers() {
 
 #[test]
 fn c3_b12_raw_occurrences_and_finish_preserve_buffers_without_seed_storage() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     for noise in [0, 7] {
         let (module, owner) = occurrence_origin_fixture(noise);
         assert_eq!(module.definitions.len(), 2);
         let mode = raw_mode(&module);
-        let acquired = selected(&module, &mode, None);
+        let acquired = selected(&module, &mode, None, &hmeta_profile);
         assert!(!acquired.extents.transport.selected);
         assert_eq!(acquired.extents.transport.b12_kinds, [0, 1, 2]);
         let out = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
@@ -599,9 +616,11 @@ fn c3_b12_raw_occurrences_and_finish_preserve_buffers_without_seed_storage() {
 
 #[test]
 fn c3_b12_raw_empty_and_unreachable_kind_choose_distinct_storage_routes() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (mut module, ordinals) = super::super::super::tests::acyclic_direct_chain_fixture(2);
     let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
-    let acquired = selected(&module, &mode, None);
+    let acquired = selected(&module, &mode, None, &hmeta_profile);
     assert_eq!(acquired.extents.transport.b12_kinds, [0; 3]);
     let empty = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
         Ok(())
@@ -623,7 +642,7 @@ fn c3_b12_raw_empty_and_unreachable_kind_choose_distinct_storage_routes() {
         },
         SourceAnchor::Synthetic,
     );
-    let acquired = selected(&module, &mode, None);
+    let acquired = selected(&module, &mode, None, &hmeta_profile);
     assert_eq!(acquired.extents.transport.b12_kinds, [0, 1, 0]);
     let unreachable = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
         Ok(())
@@ -809,13 +828,15 @@ fn c3_b12_p4_ordering_and_tuple_work_exact_and_one_short_keep_prior_debits() {
 
 #[test]
 fn c4_b12_zero_definition_kind_present_keeps_reverse_headers() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let mut module = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
     module
         .graph
         .add_node(MonoCatNode::CatCurrentClosure, SourceAnchor::Synthetic);
     module.callable_topology = Some(build_topology(&module).unwrap());
     let mode = raw_mode(&module);
-    let acquired = selected(&module, &mode, None);
+    let acquired = selected(&module, &mode, None, &hmeta_profile);
     assert!(module.definitions.is_empty());
     assert_ne!(acquired.extents.transport.b12_kinds, [0; 3]);
     assert!(!acquired.extents.transport.selected);
@@ -860,9 +881,11 @@ fn c4s3_totals(values: [usize; 7]) -> ScanTotals {
 
 #[test]
 fn c4s3_finish_with_totals_moves_checked_scalars_and_w_cc_before_masking() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     for (module, values, bits, weights) in c4s3_finish_subjects() {
         let mode = raw_mode(&module);
-        let acquired = selected(&module, &mode, None);
+        let acquired = selected(&module, &mode, None, &hmeta_profile);
         let out = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
             Ok(())
         })
@@ -895,6 +918,8 @@ fn c4s3_finish_with_totals_moves_checked_scalars_and_w_cc_before_masking() {
 
 #[test]
 fn c4s3_x17_finish_w_cc_sum_and_move_exact_and_one_short() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     for (module, _, _, weights) in c4s3_finish_subjects() {
         let d = module.definitions.len();
         let operation = AuthorityWorkV1::Operation;
@@ -902,7 +927,7 @@ fn c4s3_x17_finish_w_cc_sum_and_move_exact_and_one_short() {
         for (exact, accepted) in [(3 + d, 1usize), (3 + 2 * d + 7, 3)] {
             for short in [false, true] {
                 let mode = raw_mode(&module);
-                let acquired = selected(&module, &mode, None);
+                let acquired = selected(&module, &mode, None, &hmeta_profile);
                 let out = acquire(&acquired, &AuthorityObservationV1::disabled(), &mut |_| {
                     Ok(())
                 })

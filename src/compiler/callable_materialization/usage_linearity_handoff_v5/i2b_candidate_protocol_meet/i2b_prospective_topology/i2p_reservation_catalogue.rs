@@ -232,6 +232,7 @@ pub(super) struct Catalogue {
     // Existing catalogue byte scope. Census arrays and checked weights have
     // separate logical-record admission; they do not narrow this allowance.
     retained_scratch_bytes: usize,
+    meta_prefix: Option<super::hmeta_wire::RetainedMetaPrefixV1>,
 }
 
 fn arithmetic() -> Error {
@@ -503,6 +504,8 @@ fn comparison_work_bound(definition_count: usize, population: Population) -> Res
 
 #[test]
 fn i2pa_complete_reader_work_names_both_construction_passes() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::generated_owner_chain_fixture;
     let module = generated_owner_chain_fixture(true);
     let mode = PrivateI2paSourceModeV1::Fixture([(DefId::new(0), 1)].into_iter().collect());
@@ -515,6 +518,7 @@ fn i2pa_complete_reader_work_names_both_construction_passes() {
         Allowance {
             scratch_bytes: 8 * 1024 * 1024,
         },
+        &hmeta_profile,
     )
     .unwrap();
     let population = measure_population(&acquired).unwrap();
@@ -1924,6 +1928,7 @@ fn scan(
         fixture_ordinals: u64_from(acquired.extents.fixture_ordinals)?,
         population,
         retained_scratch_bytes: 0,
+        meta_prefix: None,
     })
 }
 
@@ -2174,6 +2179,7 @@ fn scan_source(
         fixture_ordinals: u64_from(acquired.extents.fixture_ordinals)?,
         population,
         retained_scratch_bytes: 0,
+        meta_prefix: None,
     })
 }
 
@@ -2320,6 +2326,8 @@ fn i2pa_complete_direct_requery_requires_bijection_not_equal_lengths() {
 
 #[test]
 fn i2pa_complete_requery_work_includes_forward_uniqueness() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     assert_eq!(
         comparison_work_bound(0, Population::default()).unwrap(),
         128 + 22
@@ -2340,6 +2348,7 @@ fn i2pa_complete_requery_work_includes_forward_uniqueness() {
         Allowance {
             scratch_bytes: 8 * 1024 * 1024,
         },
+        &hmeta_profile,
     )
     .unwrap();
     let population = measure_population(&acquired).unwrap();
@@ -2352,6 +2361,8 @@ fn i2pa_complete_requery_work_includes_forward_uniqueness() {
 
 #[test]
 fn i2pa_population_measurement_guards_growth_and_requires_exact_completion() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use super::super::super::super::tests::acyclic_direct_chain_fixture;
     let (module, ordinals) = acyclic_direct_chain_fixture(3);
     let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
@@ -2364,6 +2375,7 @@ fn i2pa_population_measurement_guards_growth_and_requires_exact_completion() {
         Allowance {
             scratch_bytes: 8 * 1024 * 1024,
         },
+        &hmeta_profile,
     )
     .unwrap();
     let measured = measure_population(&acquired).unwrap();
@@ -2419,6 +2431,8 @@ fn i2pa_weighted_closed_population_guards_use_and_arm_growth() {
 
 #[test]
 fn i2pa_repeated_traversal_occurrences_measure_each_closed_arm_list() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::occurrence_origin_fixture;
     let (module, _) = occurrence_origin_fixture(0);
     let mode = PrivateI2paSourceModeV1::Fixture(
@@ -2438,6 +2452,7 @@ fn i2pa_repeated_traversal_occurrences_measure_each_closed_arm_list() {
         Allowance {
             scratch_bytes: 8 * 1024 * 1024,
         },
+        &hmeta_profile,
     )
     .unwrap();
     let measured = measure_population(&acquired).unwrap();
@@ -2505,8 +2520,13 @@ pub(super) fn read_unchecked(
     if retained_scratch_bytes > allowance.scratch_bytes {
         return Err(Error::ScratchAllowance);
     }
+    let meta_prefix = super::hmeta_wire::RetainedMetaPrefixV1::from_catalogue_guard(
+        retained_scratch_bytes,
+        observer,
+    )?;
     let mut forward = scan_source(acquired, false, bounds, observer, allowance, 0)?;
     forward.retained_scratch_bytes = retained_scratch_bytes;
+    forward.meta_prefix = Some(meta_prefix);
     Ok(forward)
 }
 
@@ -2518,7 +2538,12 @@ pub(super) fn check(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
 ) -> Result<(), Error> {
-    acquired.check_extents(observer, catalogue.retained_scratch_bytes)?;
+    super::hmeta_wire::charge(observer, "hmeta CAT prefix custody", 1 + 2)?;
+    let prefix = catalogue
+        .meta_prefix
+        .as_ref()
+        .ok_or_else(|| super::hmeta_wire::custody_error(observer, 0x4f))?;
+    acquired.check_extents_with_prefix(observer, prefix)?;
     let bounds = source_catalogue::Bounds::query(acquired, observer)?;
     if catalogue.source_bounds != Some(bounds) {
         return Err(Error::ExtentMismatch);
@@ -2890,4 +2915,20 @@ impl Catalogue {
             max_origin_list: k,
         })
     }
+}
+
+#[cfg(all(test, loom_c4_m2_link))]
+pub(super) fn hmeta_test_prefix(catalogue: &Catalogue) -> usize {
+    catalogue
+        .meta_prefix
+        .as_ref()
+        .expect("guarded CAT prefix")
+        .bytes()
+}
+#[cfg(all(test, loom_c4_m2_link))]
+pub(super) fn hmeta_test_zero_old_scalar(catalogue: &mut Catalogue) -> usize {
+    let prefix = hmeta_test_prefix(catalogue);
+    catalogue.retained_scratch_bytes = 0;
+    assert_eq!(hmeta_test_prefix(catalogue), prefix);
+    prefix
 }

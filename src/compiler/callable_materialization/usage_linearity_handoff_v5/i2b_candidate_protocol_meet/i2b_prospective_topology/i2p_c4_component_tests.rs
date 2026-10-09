@@ -12,6 +12,8 @@ const SCRATCH: Allowance = Allowance {
 const RESOURCE: &str = "C4 L2 component operation control";
 
 fn pair() -> (Census, independent::Reconstruction) {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (mut module, _) = occurrence_origin_fixture(0);
     module.callable_topology =
         Some(crate::compiler::callable_materialization::build_topology_for_test(&module).unwrap());
@@ -24,7 +26,8 @@ fn pair() -> (Census, independent::Reconstruction) {
             .collect(),
     );
     let observer = AuthorityObservationV1::disabled();
-    let early = super::super::query_early(&module, None, &mode, &observer, SCRATCH).unwrap();
+    let early = super::super::query_early(&module, None, &mode, &observer, SCRATCH, &hmeta_profile)
+        .unwrap();
     let source = CensusSource::early(&early, &observer).unwrap();
     let produced = structural_census(&source, &observer).unwrap();
     let expected = independent::reconstruct(&module, true, SCRATCH, &observer, None).unwrap();
@@ -325,6 +328,8 @@ fn c4_admission_wrapper_overflow_keeps_full_precharge() {
 
 #[test]
 fn c4_frame_exact_and_one_short_preserve_logical_array_admission() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (module, _) = occurrence_origin_fixture(0);
     let mode = PrivateI2paSourceModeV1::Fixture(
         module
@@ -335,7 +340,8 @@ fn c4_frame_exact_and_one_short_preserve_logical_array_admission() {
             .collect(),
     );
     let observer = AuthorityObservationV1::disabled();
-    let early = super::super::query_early(&module, None, &mode, &observer, SCRATCH).unwrap();
+    let early = super::super::query_early(&module, None, &mode, &observer, SCRATCH, &hmeta_profile)
+        .unwrap();
     let mut source = CensusSource::early(&early, &observer).unwrap();
     // The fixed R-W2 source walk requests 1,2,4,8 frames. At the last growth,
     // old4 and new8 coexist. This operand is not a replayed observation total.
@@ -493,6 +499,8 @@ fn c4_checker_frame_refusal_closes_window_before_native_counter_step() {
 
 #[test]
 fn c4_early_inline_metadata_transfer_exact_and_one_short() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use crate::pcg::arena::MonoCatGraph;
     let mut module = MonoCatModule::new(MonoCatGraph::new());
     module.callable_topology = Some(build_topology(&module).unwrap());
@@ -504,13 +512,15 @@ fn c4_early_inline_metadata_transfer_exact_and_one_short() {
     let transfer = 1 + 3 + 1 + 17 + 16 + 22 + 5;
     assert_eq!((before, transfer), (34, 65));
     let (observer, trace) = operation_limit(before + transfer);
-    let acquired = super::super::query_early(&module, None, &mode, &observer, SCRATCH).unwrap();
+    let acquired =
+        super::super::query_early(&module, None, &mode, &observer, SCRATCH, &hmeta_profile)
+            .unwrap();
     assert_eq!(acquired.extents.source_records, 1);
     assert_eq!(trace.borrow().0, before + transfer);
     assert_eq!(trace.borrow().1.last(), Some(&transfer));
     let (observer, trace) = operation_limit(before + transfer - 1);
     assert!(matches!(
-        super::super::query_early(&module, None, &mode, &observer, SCRATCH),
+        super::super::query_early(&module, None, &mode, &observer, SCRATCH, &hmeta_profile),
         Err(Error::Observed(I2paErrorV1::ResourceLimitExceeded {
             resource: RESOURCE,
             limit: 98
@@ -522,6 +532,8 @@ fn c4_early_inline_metadata_transfer_exact_and_one_short() {
 
 #[test]
 fn c4_b6_static_target_census_and_constant_precharge() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::static_reference_origin_fixture;
     let (module, owner, helper) = static_reference_origin_fixture();
     assert_eq!(
@@ -537,7 +549,8 @@ fn c4_b6_static_target_census_and_constant_precharge() {
             .collect(),
     );
     let disabled = AuthorityObservationV1::disabled();
-    let early = super::super::query_early(&module, None, &mode, &disabled, SCRATCH).unwrap();
+    let early = super::super::query_early(&module, None, &mode, &disabled, SCRATCH, &hmeta_profile)
+        .unwrap();
     let source = CensusSource::early(&early, &disabled).unwrap();
     let produced = structural_census(&source, &disabled).unwrap();
     let reconstructed = independent::reconstruct(&module, true, SCRATCH, &disabled, None).unwrap();

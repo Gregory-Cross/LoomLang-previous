@@ -481,7 +481,7 @@ fn n1_source_reservation_reaches_real_pre_f_gate_and_forward_continuation() {
                 let structures = source.structures().clone();
                 let mut session = selected_entry(source, None);
                 let expected = paired_dimension_acquisition::complete::export_oracle_before_prepare_selected(
-                    session.source.module(), &session.source_mode, EntryDerivationModeV1::EntryV1,
+                    session.source.module(), &session.source_mode, EntryDerivationModeV1::EntryV1, &session.derivation_profile,
                 );
                 let trace = Rc::new(RefCell::new(paired_dimension_acquisition::complete::Trace::default()));
                 session.reservation_observation = Some(trace.clone());

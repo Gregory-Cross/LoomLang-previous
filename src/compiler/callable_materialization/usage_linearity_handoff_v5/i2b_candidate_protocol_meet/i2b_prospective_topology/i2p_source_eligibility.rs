@@ -1827,16 +1827,20 @@ fn i2pa_projection_source_component_oracle() {
         if index == 1 {
             // Same new source facts, but baseline must not acquire or consume
             // the new scaffold/depth dimensions.
+            let baseline_profile = dimension_acquisition::complete::SelectedProfile::default();
             dimension_acquisition::complete::export_oracle_before_prepare_selected(
                 source.module(),
                 &PrivateI2paSourceModeV1::Production,
                 EntryDerivationModeV1::Baseline,
+                &baseline_profile,
             );
         }
+        let entry_profile = dimension_acquisition::complete::SelectedProfile::entry();
         let reservation = dimension_acquisition::complete::export_oracle_before_prepare_selected(
             source.module(),
             &PrivateI2paSourceModeV1::Production,
             EntryDerivationModeV1::EntryV1,
+            &entry_profile,
         );
         assert!(reservation > 0);
         assert!(semantic_authority_preserved_for_test(&before, &source));

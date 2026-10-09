@@ -6,12 +6,23 @@ use crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_so
 
 #[path = "i2p_reservation_catalogue.rs"]
 mod catalogue;
+#[path = "i2p_hmeta_wire.rs"]
+pub(super) mod hmeta_wire;
 #[path = "i2p_reservation_interval.rs"]
 mod reservation_interval;
-/// S4-META-01: the unwired early semantic-shape metadata helper.
+/// S4-HMETA-WIRE: private metered caller wrapper; U03 remains held.
 #[path = "i2p_c4_semantic_shape_metadata.rs"]
 mod semantic_shape_metadata;
 pub(in super::super::super) use semantic_shape_metadata::{MetaErrorV1, MetaFieldV1};
+#[cfg(test)]
+pub(in super::super) fn baseline_probe_profile(
+    observer: &AuthorityObservationV1,
+) -> Result<SelectedProfile, I2paErrorV1> {
+    crate::compiler::callable_materialization::usage_linearity_handoff_v5::c4_source_scan::named_charge(
+        observer, "hmeta Baseline probe profile owner", AuthorityWorkV1::Operation, hmeta_wire::PROFILE_PRODUCER,
+    ).map_err(|e| observed_i2pa_error(observer, e.into()))?;
+    Ok(SelectedProfile::default())
+}
 
 #[cfg(test)]
 pub(in super::super) fn c4_relationship_actual_entry_layouts()
@@ -503,6 +514,8 @@ pub(in super::super) struct CheckedReservation<'a> {
     /// C4 Slice 3: the checked scan totals, the +1 resident record from L4
     /// until reverse F authentication returns. Never part of `census`.
     totals: Option<ScanTotals>,
+    _meta_context: hmeta_wire::CheckedMetaProfileAnchorV1<'a>,
+    _meta_association: hmeta_wire::AssociatedMetaV1<'a>,
     #[cfg(test)]
     trace: &'a Rc<RefCell<Trace>>,
 }
@@ -539,7 +552,8 @@ pub(in super::super) fn export_oracle_before_prepare(
     source: &MonoCatModule,
     mode: &PrivateI2paSourceModeV1,
 ) -> usize {
-    export_oracle_before_prepare_selected(source, mode, EntryDerivationModeV1::Baseline)
+    let profile = SelectedProfile::default();
+    export_oracle_before_prepare_selected(source, mode, EntryDerivationModeV1::Baseline, &profile)
 }
 
 #[cfg(test)]
@@ -547,6 +561,7 @@ pub(in super::super) fn export_oracle_before_prepare_selected(
     source: &MonoCatModule,
     mode: &PrivateI2paSourceModeV1,
     selected: EntryDerivationModeV1,
+    profile: &SelectedProfile,
 ) -> usize {
     let mut module = source.clone();
     let original = module.callable_topology.take();
@@ -562,6 +577,7 @@ pub(in super::super) fn export_oracle_before_prepare_selected(
         &observer,
         allowance,
         selected == EntryDerivationModeV1::EntryV1,
+        profile,
     )
     .unwrap();
     acquired.b12 =
@@ -610,11 +626,37 @@ pub(in super::super) fn prepare_early<'a>(
             FailureKind::ProfileMismatch,
         ));
     }
+    let meta_context =
+        hmeta_wire::CheckedMetaProfileAnchorV1::after_policy_checks(&policy.profile, observer)
+            .map_err(|e| error(e, policy.scratch_bytes))?;
+    prepare_early_with_context(
+        module,
+        original,
+        mode,
+        observer,
+        policy,
+        authorize_b12,
+        meta_context,
+        #[cfg(test)]
+        options,
+    )
+}
+
+fn prepare_early_with_context<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    policy: &'a Policy,
+    authorize_b12: &mut dyn FnMut(usize) -> Result<(), I2paErrorV1>,
+    meta_context: hmeta_wire::CheckedMetaProfileAnchorV1<'a>,
+    #[cfg(test)] options: &'a Options,
+) -> Result<CheckedEarlyCensus<'a>, I2paErrorV1> {
     operation(observer, 1).map_err(|e| error(e, policy.scratch_bytes))?;
     let allowance = Allowance {
         scratch_bytes: policy.scratch_bytes,
     };
-    let inputs = query_early(module, original, mode, observer, allowance)
+    let inputs = query_early_checked(module, original, mode, observer, allowance, meta_context)
         .map_err(|e| error(e, policy.scratch_bytes))?;
     let census = b12::acquire_early(
         &inputs,
@@ -640,7 +682,12 @@ pub(in super::super) fn prepare_early<'a>(
         },
     )
     .map_err(|e| error(e, policy.scratch_bytes))?;
-    operation(observer, 4).map_err(|e| error(e, policy.scratch_bytes))?;
+    hmeta_wire::charge(
+        observer,
+        "hmeta CheckedEarlyCensus publication",
+        4 + hmeta_wire::TOKEN_DELTA,
+    )
+    .map_err(|e| error(e, policy.scratch_bytes))?;
     Ok(CheckedEarlyCensus {
         inputs,
         census,
@@ -654,7 +701,12 @@ pub(in super::super) fn acquire_from_early<'a>(
     #[cfg(test)] options: &'a Options,
 ) -> Result<CheckedReservation<'a>, I2paErrorV1> {
     // Token fields3, borrowed owner tuple5, selected projection predicate2.
-    operation(observer, 10).map_err(|e| error(e, early.policy.scratch_bytes))?;
+    hmeta_wire::charge(
+        observer,
+        "hmeta CheckedEarlyCensus consumption",
+        10 + hmeta_wire::TOKEN_DELTA,
+    )
+    .map_err(|e| error(e, early.policy.scratch_bytes))?;
     let CheckedEarlyCensus {
         inputs,
         census,
@@ -672,7 +724,11 @@ pub(in super::super) fn acquire_from_early<'a>(
             observer,
             policy.selected_mode == EntryDerivationModeV1::EntryV1,
         )?;
-        operation(observer, 2)?; // ownership attachment and Some selector
+        hmeta_wire::charge(
+            observer,
+            "hmeta checked B12 attachment",
+            2 + hmeta_wire::ATTACH_DELTA,
+        )?; // ownership attachment and Some selector
         acquired.b12 = Some(census);
         #[cfg(test)]
         let mut acquired = b12::release_owner(acquired, observer, "c4 acquired release");
@@ -757,18 +813,41 @@ pub(in super::super) fn acquire_from_early<'a>(
             }
             census
         };
-        Ok((value, census, totals))
+        hmeta_wire::charge(
+            observer,
+            "hmeta extraction and whole closure transfer",
+            hmeta_wire::TRANSFER,
+        )?;
+        let meta_context = acquired
+            .meta_context
+            .take()
+            .ok_or_else(|| hmeta_wire::custody_error(observer, 0x4d))?;
+        let meta_association = acquired
+            .meta_association
+            .take()
+            .ok_or_else(|| hmeta_wire::custody_error(observer, 0x4e))?;
+        Ok((value, census, totals, meta_context, meta_association))
     })();
     #[cfg(test)]
     if let Some(h) = observer.neutral_handle() {
         h.dimension(9, &[u64::from(result.is_ok())]);
     }
-    let (value, census, totals) = result.map_err(|e| error(e, policy.scratch_bytes))?;
+    let (value, census, totals, meta_context, meta_association) =
+        result.map_err(|e| error(e, policy.scratch_bytes))?;
+    hmeta_wire::charge(
+        observer,
+        "hmeta complete reservation receiver",
+        hmeta_wire::RESERVATION + if cfg!(test) { 2 } else { 0 },
+    )
+    .map_err(|e| error(e, policy.scratch_bytes))?;
+    let profile = meta_context.profile();
     Ok(CheckedReservation {
         module,
         _original: original,
         source_mode: mode,
-        profile: &policy.profile,
+        profile,
+        _meta_context: meta_context,
+        _meta_association: meta_association,
         value,
         census: Some(census),
         totals: Some(totals),

@@ -894,6 +894,18 @@ impl Drop for Operation {
         }
     }
 }
+pub(crate) fn scalar_marker(row: &'static str, action: &'static str, amount: usize) {
+    let _ = with_state(|s| {
+        s.mark(Marker {
+            row,
+            action,
+            actual_type: "StorageAllowanceV1/requested-credit",
+            len: amount,
+            ..Marker::default()
+        })
+    });
+    // Scalar requested-credit witness; no fabricated backing pointer/generation.
+}
 pub(crate) fn debit_marker(kind: &'static str, amount: usize) {
     let _ = with_state(|s| {
         s.mark(Marker {

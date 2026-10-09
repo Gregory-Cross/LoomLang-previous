@@ -352,6 +352,8 @@ struct EarlyInputs<'a> {
     mode: &'a PrivateI2paSourceModeV1,
     allowance: Allowance,
     extents: EarlyExtents,
+    meta_context: complete::hmeta_wire::CheckedMetaProfileAnchorV1<'a>,
+    meta_association: complete::hmeta_wire::AssociatedMetaV1<'a>,
 }
 
 struct Acquired<'a> {
@@ -361,6 +363,8 @@ struct Acquired<'a> {
     allowance: Allowance,
     extents: Extents,
     b12: Option<b12::Census>,
+    meta_context: Option<complete::hmeta_wire::CheckedMetaProfileAnchorV1<'a>>,
+    meta_association: Option<complete::hmeta_wire::AssociatedMetaV1<'a>>,
 }
 
 fn topology_extents(
@@ -503,18 +507,32 @@ fn acquire<'a>(
     mode: &'a PrivateI2paSourceModeV1,
     observer: &AuthorityObservationV1,
     allowance: Allowance,
+    profile: &'a complete::SelectedProfile,
 ) -> Result<Acquired<'a>, Error> {
-    let mut acquired = acquire_selected(module, original, mode, observer, allowance, false)?;
+    let acquired = acquire_selected(module, original, mode, observer, allowance, false, profile)?;
+    attach_raw_b12(acquired, observer)
+}
+
+fn attach_raw_b12<'a>(
+    mut acquired: Acquired<'a>,
+    observer: &AuthorityObservationV1,
+) -> Result<Acquired<'a>, Error> {
+    complete::hmeta_wire::charge(
+        observer,
+        "hmeta raw B12 attachment and return",
+        complete::hmeta_wire::RAW_ATTACH,
+    )?;
     acquired.b12 = Some(b12::acquire(&acquired, observer, &mut authorize_b12_stage)?);
     Ok(acquired)
 }
 
-fn query_early<'a>(
+fn query_early_checked<'a>(
     module: &'a MonoCatModule,
     original: Option<&'a CallableTopology>,
     mode: &'a PrivateI2paSourceModeV1,
     observer: &AuthorityObservationV1,
     allowance: Allowance,
+    meta_context: complete::hmeta_wire::CheckedMetaProfileAnchorV1<'a>,
 ) -> Result<EarlyInputs<'a>, Error> {
     let (source_records, source_context, fixture_ordinals) = query_source(module, mode, observer)?;
     let old = original
@@ -529,14 +547,31 @@ fn query_early<'a>(
         observer,
     )?;
     let transport = transport::query(module, false, 0, allowance, observer)?;
+    complete::hmeta_wire::charge(
+        observer,
+        "hmeta A caller arguments",
+        complete::hmeta_wire::A_INPUTS,
+    )?;
+    let meta_association = complete::hmeta_wire::acquire_metadata(
+        &meta_context,
+        &module.callable_signatures.objects,
+        allowance.scratch_bytes,
+        observer,
+    )?;
     // Expanded inline transfer: EarlyExtents60 + outer owner references/allowance5.
     // Optional payload maxima are prepaid even when the option is absent.
-    operation(observer, 65)?;
+    complete::hmeta_wire::charge(
+        observer,
+        "hmeta whole EarlyInputs transfer",
+        65 + complete::hmeta_wire::EARLY_DELTA,
+    )?;
     Ok(EarlyInputs {
         module,
         original,
         mode,
         allowance,
+        meta_context,
+        meta_association,
         extents: EarlyExtents {
             source_records,
             source_context,
@@ -547,6 +582,18 @@ fn query_early<'a>(
         },
     })
 }
+fn query_early<'a>(
+    module: &'a MonoCatModule,
+    original: Option<&'a CallableTopology>,
+    mode: &'a PrivateI2paSourceModeV1,
+    observer: &AuthorityObservationV1,
+    allowance: Allowance,
+    profile: &'a complete::SelectedProfile,
+) -> Result<EarlyInputs<'a>, Error> {
+    let context =
+        complete::hmeta_wire::raw_context(profile, EntryDerivationModeV1::Baseline, observer)?;
+    query_early_checked(module, original, mode, observer, allowance, context)
+}
 
 /// Consume the already-bound sizing entrance. No second raw source tuple can
 /// be substituted, and unknown summary values never appear as placeholder 0s.
@@ -555,13 +602,19 @@ fn complete_early<'a>(
     observer: &AuthorityObservationV1,
     projection_enabled: bool,
 ) -> Result<Acquired<'a>, Error> {
-    operation(observer, 6)?; // owners5 and the one owned extent-product extraction
+    complete::hmeta_wire::charge(
+        observer,
+        "hmeta EarlyInputs extraction",
+        6 + complete::hmeta_wire::EXTRACT_DELTA,
+    )?; // owners5 and the one owned extent-product extraction
     let EarlyInputs {
         module,
         original,
         mode,
         allowance,
         extents,
+        meta_context,
+        meta_association,
     } = early;
     let summary = summarize_measured(
         module,
@@ -605,7 +658,11 @@ fn complete_early<'a>(
         }
     }
     // Same expanded transfer65 + two summary scalars + absent-census selector.
-    operation(observer, 68)?;
+    complete::hmeta_wire::charge(
+        observer,
+        "hmeta whole Acquired transfer",
+        68 + complete::hmeta_wire::ACQUIRED_DELTA,
+    )?;
     Ok(Acquired {
         module,
         original,
@@ -622,6 +679,8 @@ fn complete_early<'a>(
             transport: extents.transport,
         },
         b12: None,
+        meta_context: Some(meta_context),
+        meta_association: Some(meta_association),
     })
 }
 
@@ -634,9 +693,16 @@ fn acquire_selected<'a>(
     observer: &AuthorityObservationV1,
     allowance: Allowance,
     projection_enabled: bool,
+    profile: &'a complete::SelectedProfile,
 ) -> Result<Acquired<'a>, Error> {
+    let expected = if projection_enabled {
+        EntryDerivationModeV1::EntryV1
+    } else {
+        EntryDerivationModeV1::Baseline
+    };
+    let context = complete::hmeta_wire::raw_context(profile, expected, observer)?;
     complete_early(
-        query_early(module, original, mode, observer, allowance)?,
+        query_early_checked(module, original, mode, observer, allowance, context)?,
         observer,
         projection_enabled,
     )
@@ -647,6 +713,23 @@ impl Acquired<'_> {
         &self,
         observer: &AuthorityObservationV1,
         retained: usize,
+    ) -> Result<(), Error> {
+        self.check_extents_inner(observer, retained, None)
+    }
+    fn check_extents_with_prefix(
+        &self,
+        observer: &AuthorityObservationV1,
+        prefix: &complete::hmeta_wire::RetainedMetaPrefixV1,
+    ) -> Result<(), Error> {
+        complete::hmeta_wire::charge(observer, "hmeta retained prefix access", 1)?;
+        self.check_extents_inner(observer, prefix.bytes(), Some(prefix))
+    }
+
+    fn check_extents_inner(
+        &self,
+        observer: &AuthorityObservationV1,
+        retained: usize,
+        prefix: Option<&complete::hmeta_wire::RetainedMetaPrefixV1>,
     ) -> Result<(), Error> {
         let (s, c, f) = query_source(self.module, self.mode, observer)?;
         let old = self
@@ -678,7 +761,28 @@ impl Acquired<'_> {
         {
             return Err(Error::ExtentMismatch);
         }
-        Ok(())
+        complete::hmeta_wire::charge(
+            observer,
+            "hmeta R caller arguments and custody",
+            complete::hmeta_wire::R_INPUTS,
+        )?;
+        let context = self
+            .meta_context
+            .as_ref()
+            .ok_or_else(|| complete::hmeta_wire::custody_error(observer, 0x4d))?;
+        let association = self
+            .meta_association
+            .as_ref()
+            .ok_or_else(|| complete::hmeta_wire::custody_error(observer, 0x4e))?;
+        complete::hmeta_wire::requery(
+            context,
+            association,
+            &self.module.callable_signatures.objects,
+            self.allowance.scratch_bytes,
+            prefix,
+            retained,
+            observer,
+        )
     }
 
     #[cfg(test)]
@@ -724,6 +828,7 @@ pub(super) fn run_probe(
     mode: &PrivateI2paSourceModeV1,
     observer: &AuthorityObservationV1,
     probe: &Probe,
+    profile: &complete::SelectedProfile,
 ) -> Result<(), I2paErrorV1> {
     let result = (|| {
         let acquired = acquire(
@@ -734,6 +839,7 @@ pub(super) fn run_probe(
             Allowance {
                 scratch_bytes: probe.scratch_bytes,
             },
+            profile,
         )?;
         acquired.check_extents(observer, 0)?;
         *probe.output.borrow_mut() = Some(acquired.resident_base()?);
@@ -860,6 +966,8 @@ fn i2pa_projection_scaffold_counts_repeated_ports_and_zero_callable_products() {
 
 #[test]
 fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     use super::super::tests::acyclic_direct_chain_fixture;
     let (module, ordinals) = acyclic_direct_chain_fixture(2);
     let mode = PrivateI2paSourceModeV1::Fixture(ordinals.into_iter().collect());
@@ -873,6 +981,7 @@ fn n1_acquired_transport_requery_rejects_each_cached_scalar() {
             Allowance {
                 scratch_bytes: 8 * 1024 * 1024,
             },
+            &hmeta_profile,
         )
         .unwrap();
         acquired.check_extents(&observer, 0).unwrap();
@@ -1103,6 +1212,8 @@ fn i2pa_acquisition_rejects_fabricated_zero_cycle_and_bad_order() {
 
 #[test]
 fn i2pa_acquisition_source_bound_topologies_and_omission_control() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (mut module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
     let original = module.callable_topology.take().unwrap();
     module.callable_topology = Some(build_topology(&module).unwrap());
@@ -1116,6 +1227,7 @@ fn i2pa_acquisition_source_bound_topologies_and_omission_control() {
         Allowance {
             scratch_bytes: 4096,
         },
+        &hmeta_profile,
     )
     .unwrap();
     assert_eq!(acquired.extents.source_records, 15);
@@ -1257,6 +1369,8 @@ fn i2pa_acquisition_actual_selected_direct_shapes() {
 
 #[test]
 fn i2pa_acquisition_different_original_and_projection_tamper() {
+    let hmeta_profile = crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::dimension_acquisition::complete::SelectedProfile::default();
+
     let (mut module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
     let (mut other, _) = super::super::tests::cyclic_direct_fixture(4);
     let original = other.callable_topology.take().unwrap();
@@ -1271,6 +1385,7 @@ fn i2pa_acquisition_different_original_and_projection_tamper() {
         Allowance {
             scratch_bytes: 4096,
         },
+        &hmeta_profile,
     )
     .unwrap();
     assert_eq!(acquired.resident_base(), Ok(88));

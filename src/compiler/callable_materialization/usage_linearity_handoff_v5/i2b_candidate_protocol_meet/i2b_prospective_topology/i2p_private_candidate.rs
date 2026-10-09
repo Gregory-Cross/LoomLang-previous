@@ -7036,12 +7036,17 @@ impl PrivateI2paConstructionSessionV1 {
                     // checked acquisition below is the unconditional private path.
                     #[cfg(test)]
                     if let Some(probe) = acquisition.as_ref() {
+                        let hmeta_probe_profile =
+                            frozen_try!(dimension_acquisition::complete::baseline_probe_profile(
+                                &authority_observer
+                            ));
                         frozen_try!(dimension_acquisition::run_probe(
                             &module,
                             original_topology.as_ref(),
                             &source_mode,
                             &authority_observer,
                             probe,
+                            &hmeta_probe_profile,
                         ));
                     }
                     #[cfg(test)]
