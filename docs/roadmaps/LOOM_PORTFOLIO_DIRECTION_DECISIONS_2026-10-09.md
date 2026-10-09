@@ -97,6 +97,8 @@ The unselected options were “Maintenance windows” and “Let the round compa
 
 **INFERENCE — still open.** Codex A is designing the exact route (card 0163); that design needs its own review and adoption. This record selects no layout, index structure, bound, checking rule or language surface, and raises no limit.
 
+**SOURCE — 2026-10-09 amendment:** the owner's [store P0 decisions](LOOM_STORE_P0_DECISIONS_2026-10-09.md) adopt Codex A's narrow P0 store semantics and its small-probe-first profile, and set a 1,000,000,000-step interpreter budget for lab and probe runs only; the interpreter default and every compiler limit are unchanged. Their follow-up contracts, profile document and all controls remain to be done.
+
 ## What these decisions do not change
 
 - **Foundation stays the formal checked destination.** The test-only route and the demo targets do not redefine, rename or accept it.
