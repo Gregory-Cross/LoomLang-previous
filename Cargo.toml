@@ -5,7 +5,7 @@ edition = "2024"
 
 # Recognize Kani's verification-only cfg without enabling it in native builds.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(loom_c4_m2_link)', 'cfg(loom_c4_m2_unlinked)'] }
 
 [features]
 default = []

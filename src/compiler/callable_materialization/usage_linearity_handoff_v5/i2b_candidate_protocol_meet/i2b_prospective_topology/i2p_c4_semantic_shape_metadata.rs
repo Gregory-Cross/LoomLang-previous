@@ -219,6 +219,17 @@ fn funded<T>(
         1,
     )?;
     effect("meta storage extent", 1);
+    #[cfg(all(test, loom_c4_m2_link))]
+    let _m2_funded = crate::c4_m2_allocator_probe::operation(
+        if family == "meta forward storage" {
+            "meta.forward"
+        } else if std::any::type_name::<T>() == std::any::type_name::<ReverseFrame>() {
+            "meta.reverse.stack"
+        } else {
+            "meta.reverse.memo"
+        },
+        "funded",
+    );
     let bytes = cells
         .checked_mul(std::mem::size_of::<T>())
         .ok_or(MetaErrorV1::Arithmetic("storage bytes"))?;
@@ -230,6 +241,8 @@ fn funded<T>(
         storage.release(bytes);
         return Err(MetaErrorV1::Allocation);
     }
+    #[cfg(all(test, loom_c4_m2_link))]
+    crate::c4_m2_allocator_probe::vec_marker(_m2_funded.row(), "reserved", &values);
     Ok((values, bytes))
 }
 
@@ -396,7 +409,16 @@ fn forward<'a, M: Copy>(
             finalize(observer, &mut shape, kind, fields.len(), value)?;
             named_charge(observer, "meta memo write", AuthorityWorkV1::Operation, 1)?;
             effect("meta memo write", 1);
-            memo.push(value);
+            {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_effect = crate::c4_m2_allocator_probe::operation("meta.forward", "write");
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("meta.forward", "before-write", &memo);
+                let m2_value = memo.push(value);
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("meta.forward", "after-write", &memo);
+                m2_value
+            };
             named_charge(observer, "meta ordinal", AuthorityWorkV1::Operation, 1)?;
             effect("meta ordinal", 1);
             ordinal += 1;
@@ -404,7 +426,13 @@ fn forward<'a, M: Copy>(
         census(observer, &shape, nobj)?;
         Ok(shape)
     })();
-    drop(memo);
+    {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_drop = crate::c4_m2_allocator_probe::operation("meta.forward", "drop");
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("meta.forward", "before-drop", &memo);
+        drop(memo);
+    }
     storage.release(memo_bytes);
     Ok(Derived {
         source,
@@ -546,7 +574,15 @@ fn push(
     };
     named_charge(observer, "meta frame", AuthorityWorkV1::Operation, 1)?;
     effect("meta frame", 1);
-    stack.push(frame);
+    {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_push = crate::c4_m2_allocator_probe::operation("meta.reverse.stack", "push");
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("meta.reverse.stack", "before-push", stack);
+        stack.push(frame);
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("meta.reverse.stack", "after-push", stack);
+    }
     Ok(())
 }
 
@@ -566,7 +602,18 @@ fn reverse<'a, M: Copy>(
         match funded::<ReverseFrame>(observer, storage, "meta reverse storage", count) {
             Ok(stack) => stack,
             Err(error) => {
-                drop(memo);
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_drop =
+                        crate::c4_m2_allocator_probe::operation("meta.reverse.memo", "drop");
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker(
+                        "meta.reverse.memo",
+                        "before-drop",
+                        &memo,
+                    );
+                    drop(memo);
+                }
                 storage.release(memo_bytes);
                 return Err(error);
             }
@@ -581,7 +628,16 @@ fn reverse<'a, M: Copy>(
             count,
         )?;
         effect("meta memo init", count);
-        memo.resize(count, 0);
+        {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_effect = crate::c4_m2_allocator_probe::operation("meta.reverse.memo", "init");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("meta.reverse.memo", "before-init", &memo);
+            let m2_value = memo.resize(count, 0);
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("meta.reverse.memo", "after-init", &memo);
+            m2_value
+        };
         let mut tally = ReverseTally::default();
         let mut root = count;
         loop {
@@ -638,10 +694,46 @@ fn reverse<'a, M: Copy>(
                     tally.absorb(is_compound, is_product, children.len(), top.accumulator)?;
                     named_charge(observer, "meta memo write", AuthorityWorkV1::Operation, 1)?;
                     effect("meta memo write", 1);
-                    memo[top.object_ordinal] = top.accumulator;
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_effect =
+                            crate::c4_m2_allocator_probe::operation("meta.reverse.memo", "write");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "meta.reverse.memo",
+                            "before-write",
+                            &memo,
+                        );
+                        let m2_value = memo[top.object_ordinal] = top.accumulator;
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "meta.reverse.memo",
+                            "after-write",
+                            &memo,
+                        );
+                        m2_value
+                    };
                     named_charge(observer, "meta frame", AuthorityWorkV1::Operation, 1)?;
                     effect("meta frame", 1);
-                    stack.pop();
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_effect =
+                            crate::c4_m2_allocator_probe::operation("meta.reverse.stack", "pop");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "meta.reverse.stack",
+                            "before-pop",
+                            &stack,
+                        );
+                        let m2_value = stack.pop();
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "meta.reverse.stack",
+                            "after-pop",
+                            &stack,
+                        );
+                        m2_value
+                    };
                     named_charge(observer, "meta parent test", AuthorityWorkV1::Operation, 1)?;
                     effect("meta parent test", 1);
                     if let Some(parent) = stack.last_mut() {
@@ -700,9 +792,21 @@ fn reverse<'a, M: Copy>(
         }
         Ok(tally)
     })();
-    drop(stack);
+    {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_drop = crate::c4_m2_allocator_probe::operation("meta.reverse.stack", "drop");
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("meta.reverse.stack", "before-drop", &stack);
+        drop(stack);
+    }
     storage.release(stack_bytes);
-    drop(memo);
+    {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_drop = crate::c4_m2_allocator_probe::operation("meta.reverse.memo", "drop");
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("meta.reverse.memo", "before-drop", &memo);
+        drop(memo);
+    }
     storage.release(memo_bytes);
     Ok(ReverseDerived {
         source,
@@ -1765,6 +1869,244 @@ mod tests {
                 assert_eq!(capped(total, term), want, "capped {total} {term}");
                 assert_eq!(reverse_add(total, term), want, "reverse_add {total} {term}");
             }
+        }
+    }
+
+    #[cfg(loom_c4_m2_link)]
+    fn m2_observer(limit: usize) -> (AuthorityObservationV1, Rc<std::cell::Cell<[usize; 4]>>) {
+        // Fixed POD counters; the Rc/closure owners are acquired while disarmed.
+        let state = Rc::new(std::cell::Cell::new([0usize; 4]));
+        let charged = state.clone();
+        let observer = AuthorityObservationV1::new(move |work, amount| {
+            let mut a = charged.get();
+            let coordinate = if work == AuthorityWorkV1::RecordVisit {
+                1
+            } else {
+                0
+            };
+            let next =
+                a[coordinate]
+                    .checked_add(amount)
+                    .ok_or(AuthorityObservationFailureV1::Limit {
+                        resource: "M2 logical arithmetic",
+                        limit,
+                    })?;
+            if coordinate == 0 && next > limit {
+                a[2] = amount;
+                a[3] = a[0];
+                charged.set(a);
+                return Err(AuthorityObservationFailureV1::Limit {
+                    resource: "M2 Operation",
+                    limit,
+                });
+            }
+            a[coordinate] = next;
+            charged.set(a);
+            Ok(())
+        });
+        // Prewarm the old inactive probe before a recorder window. Each named
+        // control runs in a fresh process; old owning tests retain their probe.
+        let _ = probe::snapshot();
+        (observer, state)
+    }
+
+    #[cfg(loom_c4_m2_link)]
+    fn m2_kernel(
+        source: &ObjectTable,
+        limit: usize,
+        storage_limit: usize,
+    ) -> (
+        Result<SourceShapeMetadataV1, MetaErrorV1>,
+        [usize; 4],
+        crate::c4_m2_allocator_probe::Trace,
+    ) {
+        let (observer, counter) = m2_observer(limit);
+        let mut storage = StorageAllowanceV1::new(storage_limit);
+        // CAPACITY_LEDGER: this helper binds only the <=3-object controls below.
+        // Three reserves/frees: E<=6, L<=2. Each reserve/drop uses 3 markers;
+        // init uses 4, and forward write/reverse push/write/pop use <=16*N:
+        // M<=22+16*N<=70. No marker count is inferred from callback absence.
+        assert!(source.len() <= 3);
+        let marker_demand = 22usize
+            .checked_add(16usize.checked_mul(source.len()).unwrap())
+            .unwrap();
+        assert!(marker_demand <= 128);
+        let ((result, live), trace) = crate::c4_m2_allocator_probe::record(6, 128, 2, || {
+            let result = source_shape_metadata(source, MODE, &observer, &mut storage);
+            (result, storage.live())
+        });
+        assert_eq!(live, 0);
+        assert_eq!(trace.flags, 0);
+        assert_eq!(trace.live_requested, 0);
+        assert_eq!(trace.exported_generations, 0);
+        (result, counter.get(), trace)
+    }
+
+    #[cfg(loom_c4_m2_link)]
+    #[test]
+    fn c4s4_m2_link_meta_funded_exact_one_short() {
+        for limit in [3, 2] {
+            let (observer, counts) = m2_observer(limit);
+            let mut storage = StorageAllowanceV1::new(8);
+            let ((result, capacity), trace) = crate::c4_m2_allocator_probe::record(2, 8, 1, || {
+                match funded::<u64>(&observer, &mut storage, "meta forward storage", 1) {
+                    Ok((values, bytes)) => {
+                        let capacity = values.capacity();
+                        drop(values);
+                        storage.release(bytes);
+                        (Ok(()), capacity)
+                    }
+                    Err(error) => (Err(error), 0),
+                }
+            });
+            assert_eq!(trace.flags, 0);
+            assert_eq!(storage.live(), 0);
+            assert_eq!(trace.live_requested, 0);
+            if limit == 3 {
+                assert!(result.is_ok());
+                assert!(capacity >= 1);
+                assert_eq!(counts.get()[0], 3);
+                assert_eq!(trace.events.len(), 2);
+            } else {
+                assert!(matches!(result, Err(MetaErrorV1::Observed(_))));
+                assert_eq!(counts.get(), [1, 0, 2, 1]);
+                assert!(trace.events.is_empty());
+            }
+        }
+    }
+
+    #[cfg(loom_c4_m2_link)]
+    #[test]
+    fn c4s4_m2_link_meta_comparison_exact_one_short() {
+        let source = table(vec![SemanticObject::Unit]);
+        for limit in [51, 50] {
+            let (result, a, trace) =
+                m2_kernel(&source, limit, 8 + std::mem::size_of::<ReverseFrame>());
+            assert_eq!(a[1], 3);
+            assert_eq!(trace.events.len(), 6);
+            for (row, action, before_len, after_len) in [
+                ("meta.forward", "write", 0, 1),
+                ("meta.reverse.memo", "init", 0, 1),
+                ("meta.reverse.memo", "write", 1, 1),
+                ("meta.reverse.stack", "pop", 1, 0),
+            ] {
+                let before_action = match action {
+                    "init" => "before-init",
+                    "pop" => "before-pop",
+                    _ => "before-write",
+                };
+                let after_action = match action {
+                    "init" => "after-init",
+                    "pop" => "after-pop",
+                    _ => "after-write",
+                };
+                let before = trace
+                    .markers
+                    .iter()
+                    .find(|m| m.row == row && m.action == before_action)
+                    .unwrap();
+                let after = trace
+                    .markers
+                    .iter()
+                    .find(|m| {
+                        m.row == row && m.action == after_action && m.operation == before.operation
+                    })
+                    .unwrap();
+                assert_eq!((before.len, after.len), (before_len, after_len));
+                assert_ne!(before.generation, 0);
+                assert_eq!(
+                    (
+                        before.pointer,
+                        before.capacity,
+                        before.generation,
+                        before.event_cursor
+                    ),
+                    (
+                        after.pointer,
+                        after.capacity,
+                        after.generation,
+                        after.event_cursor
+                    )
+                );
+                assert!(trace.markers.iter().any(|m| m.row == row
+                    && m.action == action
+                    && m.operation == before.operation));
+                assert!(
+                    trace.markers.iter().any(|m| m.row == row
+                        && m.action == "end"
+                        && m.operation == before.operation)
+                );
+            }
+            if limit == 51 {
+                assert_eq!(result.unwrap(), shape(0, 0, 1, 1));
+                assert_eq!(a, [51, 3, 0, 0]);
+            } else {
+                assert!(matches!(result, Err(MetaErrorV1::Observed(_))));
+                assert_eq!(a, [50, 3, 1, 50]);
+            }
+        }
+    }
+
+    #[cfg(loom_c4_m2_link)]
+    #[test]
+    fn c4s4_m2_link_meta_storage_exact_one_short() {
+        let source = table(vec![SemanticObject::Unit]);
+        let g = std::mem::size_of::<ReverseFrame>();
+        assert!(g > 0);
+        let (result, _, exact) = m2_kernel(&source, 51, 8 + g);
+        assert!(result.is_ok());
+        let (result, a, short) = m2_kernel(&source, 51, 8 + g - 1);
+        assert!(matches!(result, Err(MetaErrorV1::Storage { .. })));
+        assert!(a[0] > 0);
+        assert_eq!(a[2], 0);
+        assert_eq!(exact.events.len(), 6);
+        assert_eq!(short.events.len(), 4);
+        assert!(
+            !short
+                .events
+                .iter()
+                .any(|e| e.row == "meta.reverse.stack" && e.pointer != 0)
+        );
+        println!("M2_STORAGE J=8 G={g} exact={} short={}", 8 + g, 8 + g - 1);
+    }
+
+    #[cfg(loom_c4_m2_link)]
+    #[test]
+    fn c4s4_m2_link_meta_lifetime_order() {
+        for source in [
+            table(vec![]),
+            table(vec![SemanticObject::Unit]),
+            table(vec![SemanticObject::Unit, product(&[0]), sum(&[0, 1])]),
+        ] {
+            let (result, _, trace) = m2_kernel(&source, usize::MAX, usize::MAX);
+            assert!(result.is_ok());
+            if source.is_empty() {
+                assert!(trace.events.is_empty());
+                continue;
+            }
+            use crate::c4_m2_allocator_probe::Method;
+            let f = trace
+                .events
+                .iter()
+                .position(|e| e.method == Method::Dealloc && e.row == "meta.forward")
+                .unwrap();
+            let r = trace
+                .events
+                .iter()
+                .position(|e| e.method == Method::Alloc && e.row == "meta.reverse.memo")
+                .unwrap();
+            let s = trace
+                .events
+                .iter()
+                .position(|e| e.method == Method::Dealloc && e.row == "meta.reverse.stack")
+                .unwrap();
+            let m = trace
+                .events
+                .iter()
+                .position(|e| e.method == Method::Dealloc && e.row == "meta.reverse.memo")
+                .unwrap();
+            assert!(f < r && s < m);
+            assert!(trace.peak_requested > 0);
         }
     }
 }

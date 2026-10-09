@@ -419,7 +419,25 @@ impl CensusIndex {
             .get_mut(node.index())
             .ok_or(TransportError::Invalid("missing source node"))?;
         meter.store(4)?;
-        slot.incoming.push(edge);
+        {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("transport.r2.incoming.actual", "push");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker(
+                "transport.r2.incoming.actual",
+                "before",
+                &slot.incoming,
+            );
+            let m2_value = slot.incoming.push(edge);
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker(
+                "transport.r2.incoming.actual",
+                "after",
+                &slot.incoming,
+            );
+            m2_value
+        };
         Ok(())
     }
 
@@ -658,9 +676,40 @@ fn expected_tail_transfers(
             "unary Iterate realization",
         )?;
         meter.store(1)?;
-        let mut pending = vec![*step];
+        let mut pending = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("transport.r2.pending.tail", "new");
+
+            let m2_value = vec![*step];
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker(
+                "transport.r2.pending.tail",
+                "after",
+                &m2_value,
+            );
+            m2_value
+        };
         let mut saw_transfer = false;
-        while let Some(node) = pending.pop() {
+        while let Some(node) = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("transport.r2.pending.tail", "pop");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker(
+                "transport.r2.pending.tail",
+                "before",
+                &pending,
+            );
+            let m2_value = pending.pop();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker(
+                "transport.r2.pending.tail",
+                "after",
+                &pending,
+            );
+            m2_value
+        } {
             meter.visit()?;
             let value = module
                 .graph
@@ -675,8 +724,48 @@ fn expected_tail_transfers(
                     // The condition is ordinary data computation. Only the
                     // two result positions feed the Iterate continuation.
                     meter.store(2)?;
-                    pending.push(*else_branch);
-                    pending.push(*then_branch);
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.pending.tail",
+                            "push",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.tail",
+                            "before",
+                            &pending,
+                        );
+                        let m2_value = pending.push(*else_branch);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.tail",
+                            "after",
+                            &pending,
+                        );
+                        m2_value
+                    };
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.pending.tail",
+                            "push",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.tail",
+                            "before",
+                            &pending,
+                        );
+                        let m2_value = pending.push(*then_branch);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.tail",
+                            "after",
+                            &pending,
+                        );
+                        m2_value
+                    };
                 }
                 MonoCatNode::CatCompose { outer, inner } => {
                     meter.visit()?;
@@ -716,8 +805,36 @@ fn check_present_let_rows(
         Some((Some(owner), 1)) => Ok(owner),
         _ => Err(TransportError::Invalid("binding occurrence multiplicity")),
     };
-    let mut invocations = BTreeSet::new();
-    let mut binders = BTreeSet::new();
+    let mut invocations = {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation =
+            crate::c4_m2_allocator_probe::operation("transport.r2.let_rows.invocations", "new");
+
+        let m2_value = BTreeSet::new();
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::tree_marker(
+            "transport.r2.let_rows.invocations",
+            "after",
+            &m2_value,
+            m2_value.len(),
+        );
+        m2_value
+    };
+    let mut binders = {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation =
+            crate::c4_m2_allocator_probe::operation("transport.r2.let_rows.binders", "new");
+
+        let m2_value = BTreeSet::new();
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::tree_marker(
+            "transport.r2.let_rows.binders",
+            "after",
+            &m2_value,
+            m2_value.len(),
+        );
+        m2_value
+    };
     for binding in &module.generated_let_bindings {
         meter.visit()?;
         require(
@@ -756,17 +873,74 @@ fn check_present_let_rows(
         meter.lookup(invocations.len())?;
         meter.store(1)?;
         require(
-            invocations.insert(binding.invocation),
+            {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                    "transport.r2.let_rows.invocations",
+                    "insert",
+                );
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.let_rows.invocations",
+                    "before",
+                    &invocations,
+                    invocations.len(),
+                );
+                let m2_value = invocations.insert(binding.invocation);
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.let_rows.invocations",
+                    "after",
+                    &invocations,
+                    invocations.len(),
+                );
+                m2_value
+            },
             "duplicate binding invocation row",
         )?;
         meter.lookup(binders.len())?;
         meter.store(2)?;
         require(
-            binding.binder != binding.source_owner
-                && binders.insert((binding.source_owner, binding.binder)),
+            binding.binder != binding.source_owner && {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                    "transport.r2.let_rows.binders",
+                    "insert",
+                );
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.let_rows.binders",
+                    "before",
+                    &binders,
+                    binders.len(),
+                );
+                let m2_value = binders.insert((binding.source_owner, binding.binder));
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.let_rows.binders",
+                    "after",
+                    &binders,
+                    binders.len(),
+                );
+                m2_value
+            },
             "duplicate binding binder row",
         )?;
-        let mut uses = BTreeSet::new();
+        let mut uses = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("transport.r2.let_rows.uses", "new");
+
+            let m2_value = BTreeSet::new();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::tree_marker(
+                "transport.r2.let_rows.uses",
+                "after",
+                &m2_value,
+                m2_value.len(),
+            );
+            m2_value
+        };
         for node in &binding.uses {
             meter.visit()?;
             let use_owner = exact_owner(*node, meter)?;
@@ -778,7 +952,32 @@ fn check_present_let_rows(
             // The stronger exact-parameter census is only the closed-origin gate.
             meter.lookup(uses.len())?;
             meter.store(1)?;
-            require(uses.insert(*node), "duplicate binding use row")?;
+            require(
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                        "transport.r2.let_rows.uses",
+                        "insert",
+                    );
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.let_rows.uses",
+                        "before",
+                        &uses,
+                        uses.len(),
+                    );
+                    let m2_value = uses.insert(*node);
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.let_rows.uses",
+                        "after",
+                        &uses,
+                        uses.len(),
+                    );
+                    m2_value
+                },
+                "duplicate binding use row",
+            )?;
         }
     }
     Ok(())
@@ -854,8 +1053,43 @@ fn reconstruct_inner(
             for (owner, data) in module.definitions.iter() {
                 meter.visit()?;
                 meter.store(1)?;
-                let mut pending = vec![data.root];
-                while let Some(node) = pending.pop() {
+                let mut pending = {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                        "transport.r2.pending.occurrence",
+                        "new",
+                    );
+
+                    let m2_value = vec![data.root];
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker(
+                        "transport.r2.pending.occurrence",
+                        "after",
+                        &m2_value,
+                    );
+                    m2_value
+                };
+                while let Some(node) = {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                        "transport.r2.pending.occurrence",
+                        "pop",
+                    );
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker(
+                        "transport.r2.pending.occurrence",
+                        "before",
+                        &pending,
+                    );
+                    let m2_value = pending.pop();
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker(
+                        "transport.r2.pending.occurrence",
+                        "after",
+                        &pending,
+                    );
+                    m2_value
+                } {
                     meter.visit()?;
                     census.record_occurrence(node, owner, &mut meter)?;
                     let value = module
@@ -874,7 +1108,27 @@ fn reconstruct_inner(
                             meter.visit()?;
                             census.append_incoming(child, (owner, node, ordinal), &mut meter)?;
                             meter.store(1)?;
-                            pending.push(child);
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "transport.r2.pending.occurrence",
+                                    "push",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "transport.r2.pending.occurrence",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value = pending.push(child);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "transport.r2.pending.occurrence",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
                             ordinal += 1;
                             Ok::<_, TransportError>(())
                         })();
@@ -895,7 +1149,21 @@ fn reconstruct_inner(
                     }
                 };
             completeness.check_graph(module, &census, &mut meter)?;
-            let mut stages = BTreeMap::<(DefId, usize), ResidualConstruction>::new();
+            let mut stages = {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("transport.r2.stages", "new");
+
+                let m2_value = BTreeMap::<(DefId, usize), ResidualConstruction>::new();
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.stages",
+                    "after",
+                    &m2_value,
+                    m2_value.len(),
+                );
+                m2_value
+            };
             check_present_let_rows(module, &mut completeness, &census, &mut meter)?;
             for (entry_id, entry) in &module.source_entries {
                 meter.visit()?;
@@ -931,13 +1199,49 @@ fn reconstruct_inner(
                         || entry.stages.len() == 1,
                     "unary Iterate stage",
                 )?;
-                let mut parameters = BTreeSet::new();
+                let mut parameters = {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation =
+                        crate::c4_m2_allocator_probe::operation("transport.r2.parameters", "new");
+
+                    let m2_value = BTreeSet::new();
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.parameters",
+                        "after",
+                        &m2_value,
+                        m2_value.len(),
+                    );
+                    m2_value
+                };
                 for binder in &entry.parameter_binders {
                     meter.visit()?;
                     meter.lookup(parameters.len())?;
                     meter.store(1)?;
                     require(
-                        *binder != entry.source_binder && parameters.insert(*binder),
+                        *binder != entry.source_binder && {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "transport.r2.parameters",
+                                "insert",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.parameters",
+                                "before",
+                                &parameters,
+                                parameters.len(),
+                            );
+                            let m2_value = parameters.insert(*binder);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.parameters",
+                                "after",
+                                &parameters,
+                                parameters.len(),
+                            );
+                            m2_value
+                        },
                         "duplicate declared parameter binder",
                     )?;
                 }
@@ -996,8 +1300,43 @@ fn reconstruct_inner(
                     // Selected source self references must denote the declaration.
                     // Internal CurrentClosure in unrelated helper definitions is unchanged.
                     meter.store(1)?;
-                    let mut pending = vec![helper.root];
-                    while let Some(node) = pending.pop() {
+                    let mut pending = {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.pending.helper",
+                            "new",
+                        );
+
+                        let m2_value = vec![helper.root];
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.helper",
+                            "after",
+                            &m2_value,
+                        );
+                        m2_value
+                    };
+                    while let Some(node) = {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.pending.helper",
+                            "pop",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.helper",
+                            "before",
+                            &pending,
+                        );
+                        let m2_value = pending.pop();
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "transport.r2.pending.helper",
+                            "after",
+                            &pending,
+                        );
+                        m2_value
+                    } {
                         meter.visit()?;
                         let node = module
                             .graph
@@ -1011,7 +1350,27 @@ fn reconstruct_inner(
                         node.visit_children(|child| {
                             if failure.is_none() {
                                 match meter.store(1) {
-                                    Ok(()) => pending.push(child),
+                                    Ok(()) => {
+                                        #[cfg(all(test, loom_c4_m2_link))]
+                                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                            "transport.r2.pending.helper",
+                                            "push",
+                                        );
+                                        #[cfg(all(test, loom_c4_m2_link))]
+                                        crate::c4_m2_allocator_probe::vec_marker(
+                                            "transport.r2.pending.helper",
+                                            "before",
+                                            &pending,
+                                        );
+                                        let m2_value = pending.push(child);
+                                        #[cfg(all(test, loom_c4_m2_link))]
+                                        crate::c4_m2_allocator_probe::vec_marker(
+                                            "transport.r2.pending.helper",
+                                            "after",
+                                            &pending,
+                                        );
+                                        m2_value
+                                    }
                                     Err(error) => failure = Some(error),
                                 }
                             }
@@ -1039,21 +1398,57 @@ fn reconstruct_inner(
                     }
                     meter.lookup(stages.len())?;
                     meter.store(8)?;
-                    stages.insert(
-                        (*entry_id, index),
-                        ResidualConstruction {
-                            owner,
-                            node: stage.construction,
-                            helper: stage.helper,
-                            protocol: signature,
-                            entry: *entry_id,
-                            stage: index,
-                        },
-                    );
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.stages",
+                            "insert",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "transport.r2.stages",
+                            "before",
+                            &stages,
+                            stages.len(),
+                        );
+                        let m2_value = stages.insert(
+                            (*entry_id, index),
+                            ResidualConstruction {
+                                owner,
+                                node: stage.construction,
+                                helper: stage.helper,
+                                protocol: signature,
+                                entry: *entry_id,
+                                stage: index,
+                            },
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "transport.r2.stages",
+                            "after",
+                            &stages,
+                            stages.len(),
+                        );
+                        m2_value
+                    };
                     owner = stage.helper;
                 }
             }
-            let mut expected_tails = expected_tail_transfers(module, &mut meter)?;
+            let mut expected_tails = {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("transport.r2.expected_tails", "new");
+
+                let m2_value = expected_tail_transfers(module, &mut meter)?;
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.expected_tails",
+                    "after",
+                    &m2_value,
+                    m2_value.len(),
+                );
+                m2_value
+            };
             for tail in &module.source_tail_transfers {
                 meter.visit()?;
                 meter.lookup(completeness.bound_roots.len())?;
@@ -1084,13 +1479,49 @@ fn reconstruct_inner(
                 )?;
                 meter.lookup(expected_tails.len())?;
                 require(
-                    expected_tails.remove(&tail.transfer) == Some((target, tail.actuals[0])),
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.expected_tails",
+                            "remove",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "transport.r2.expected_tails",
+                            "before",
+                            &expected_tails,
+                            expected_tails.len(),
+                        );
+                        let m2_value = expected_tails.remove(&tail.transfer);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "transport.r2.expected_tails",
+                            "after",
+                            &expected_tails,
+                            expected_tails.len(),
+                        );
+                        m2_value
+                    } == Some((target, tail.actuals[0])),
                     "tail transfer correspondence",
                 )?;
             }
             require(expected_tails.is_empty(), "complete tail transfer census")?;
             // Exact declaration references have no graph-child edge into the body.
-            let mut values = BTreeMap::<MonoCatId, ResidualConstruction>::new();
+            let mut values = {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("transport.r2.values", "new");
+
+                let m2_value = BTreeMap::<MonoCatId, ResidualConstruction>::new();
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "transport.r2.values",
+                    "after",
+                    &m2_value,
+                    m2_value.len(),
+                );
+                m2_value
+            };
             for (node, entry) in &module.source_entry_references {
                 meter.visit()?;
                 require(
@@ -1108,22 +1539,81 @@ fn reconstruct_inner(
                     .ok_or(TransportError::Invalid("reference stage"))?;
                 meter.lookup(values.len())?;
                 meter.store(8)?;
-                values.insert(*node, value);
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation =
+                        crate::c4_m2_allocator_probe::operation("transport.r2.values", "insert");
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.values",
+                        "before",
+                        &values,
+                        values.len(),
+                    );
+                    let m2_value = values.insert(*node, value);
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.values",
+                        "after",
+                        &values,
+                        values.len(),
+                    );
+                    m2_value
+                };
                 meter.lookup(checked.declared_references.len())?;
                 meter.store(2)?;
                 require(
-                    checked
-                        .declared_references
-                        .insert(*node, value.helper)
-                        .is_none(),
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_declared = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.checked.declared_references",
+                            "insert",
+                        );
+                        let m2_value = checked.declared_references.insert(*node, value.helper);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "transport.r2.checked.declared_references",
+                            "after",
+                            &checked.declared_references,
+                            checked.declared_references.len(),
+                        );
+                        m2_value
+                    }
+                    .is_none(),
                     "duplicate declared reference",
                 )?;
             }
             // Dependency order comes from actual partial-result/Let links; no retained
             // candidate set, displayed name, or equal-signature search participates.
             meter.store(module.source_applications.len() + module.generated_let_bindings.len())?;
-            let mut done_apps = vec![false; module.source_applications.len()];
-            let mut done_bindings = vec![false; module.generated_let_bindings.len()];
+            let mut done_apps = {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("transport.r2.done_apps", "new");
+
+                let m2_value = vec![false; module.source_applications.len()];
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker(
+                    "transport.r2.done_apps",
+                    "after",
+                    &m2_value,
+                );
+                m2_value
+            };
+            let mut done_bindings = {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("transport.r2.done_bindings", "new");
+
+                let m2_value = vec![false; module.generated_let_bindings.len()];
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker(
+                    "transport.r2.done_bindings",
+                    "after",
+                    &m2_value,
+                );
+                m2_value
+            };
             loop {
                 let mut progress = false;
                 for (i, application) in module.source_applications.iter().enumerate() {
@@ -1191,7 +1681,30 @@ fn reconstruct_inner(
                         meter.lookup(checked.calls.len())?;
                         meter.store(2)?;
                         require(
-                            checked.calls.insert(*call, selected.helper).is_none(),
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "transport.r2.checked.calls",
+                                    "insert",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.checked.calls",
+                                    "before",
+                                    &checked.calls,
+                                    checked.calls.len(),
+                                );
+                                let m2_value = checked.calls.insert(*call, selected.helper);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.checked.calls",
+                                    "after",
+                                    &checked.calls,
+                                    checked.calls.len(),
+                                );
+                                m2_value
+                            }
+                            .is_none(),
                             "duplicate stage invocation",
                         )?;
                         let next_stage =
@@ -1200,7 +1713,29 @@ fn reconstruct_inner(
                         if let Some(next) = stages.get(&(selected.entry, next_stage)).copied() {
                             meter.lookup(checked.results.len())?;
                             meter.store(8)?;
-                            checked.results.insert(*call, next);
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "transport.r2.checked.results",
+                                    "insert",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.checked.results",
+                                    "before",
+                                    &checked.results,
+                                    checked.results.len(),
+                                );
+                                let m2_value = checked.results.insert(*call, next);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.checked.results",
+                                    "after",
+                                    &checked.results,
+                                    checked.results.len(),
+                                );
+                                m2_value
+                            };
                             if let Some(sink) = sink.as_mut() {
                                 meter.store(9)?;
                                 sink.capture(TransportSeedV1::from_residual(
@@ -1212,7 +1747,29 @@ fn reconstruct_inner(
                             }
                             meter.lookup(values.len())?;
                             meter.store(8)?;
-                            values.insert(*call, next);
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "transport.r2.values",
+                                    "insert",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.values",
+                                    "before",
+                                    &values,
+                                    values.len(),
+                                );
+                                let m2_value = values.insert(*call, next);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.values",
+                                    "after",
+                                    &values,
+                                    values.len(),
+                                );
+                                m2_value
+                            };
                             selected = next;
                         } else {
                             known_stage = false;
@@ -1317,7 +1874,23 @@ fn reconstruct_inner(
                             )?;
                         }
                     }
-                    let mut expected_uses = BTreeSet::new();
+                    let mut expected_uses = {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "transport.r2.expected_uses",
+                            "new",
+                        );
+
+                        let m2_value = BTreeSet::new();
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "transport.r2.expected_uses",
+                            "after",
+                            &m2_value,
+                            m2_value.len(),
+                        );
+                        m2_value
+                    };
                     parameter_uses(
                         module,
                         module.definitions[*helper].root,
@@ -1334,16 +1907,81 @@ fn reconstruct_inner(
                         meter.visit()?;
                         meter.lookup(expected_uses.len())?;
                         require(
-                            expected_uses.remove(node)
-                                && exact_owner(*node, &mut meter)? == *helper,
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "transport.r2.expected_uses",
+                                    "remove",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.expected_uses",
+                                    "before",
+                                    &expected_uses,
+                                    expected_uses.len(),
+                                );
+                                let m2_value = expected_uses.remove(node);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "transport.r2.expected_uses",
+                                    "after",
+                                    &expected_uses,
+                                    expected_uses.len(),
+                                );
+                                m2_value
+                            } && exact_owner(*node, &mut meter)? == *helper,
                             "binding use correspondence",
                         )?;
                         meter.lookup(values.len())?;
                         meter.store(8)?;
-                        values.insert(*node, residual);
+                        {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "transport.r2.values",
+                                "insert",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.values",
+                                "before",
+                                &values,
+                                values.len(),
+                            );
+                            let m2_value = values.insert(*node, residual);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.values",
+                                "after",
+                                &values,
+                                values.len(),
+                            );
+                            m2_value
+                        };
                         meter.lookup(checked.uses.len())?;
                         meter.store(8)?;
-                        checked.uses.insert(*node, residual);
+                        {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "transport.r2.checked.uses",
+                                "insert",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.checked.uses",
+                                "before",
+                                &checked.uses,
+                                checked.uses.len(),
+                            );
+                            let m2_value = checked.uses.insert(*node, residual);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.checked.uses",
+                                "after",
+                                &checked.uses,
+                                checked.uses.len(),
+                            );
+                            m2_value
+                        };
                         if let Some(sink) = sink.as_mut() {
                             meter.store(9)?;
                             sink.capture(TransportSeedV1::from_residual(
@@ -1357,13 +1995,59 @@ fn reconstruct_inner(
                     meter.lookup(checked.inputs.len())?;
                     meter.store(8)?;
                     require(
-                        checked.inputs.insert(*helper, residual).is_none(),
+                        {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "transport.r2.checked.inputs",
+                                "insert",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.checked.inputs",
+                                "before",
+                                &checked.inputs,
+                                checked.inputs.len(),
+                            );
+                            let m2_value = checked.inputs.insert(*helper, residual);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.checked.inputs",
+                                "after",
+                                &checked.inputs,
+                                checked.inputs.len(),
+                            );
+                            m2_value
+                        }
+                        .is_none(),
                         "duplicate binding ingress",
                     )?;
                     meter.lookup(checked.calls.len())?;
                     meter.store(2)?;
                     require(
-                        checked.calls.insert(binding.invocation, *helper).is_none(),
+                        {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "transport.r2.checked.calls",
+                                "insert",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.checked.calls",
+                                "before",
+                                &checked.calls,
+                                checked.calls.len(),
+                            );
+                            let m2_value = checked.calls.insert(binding.invocation, *helper);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "transport.r2.checked.calls",
+                                "after",
+                                &checked.calls,
+                                checked.calls.len(),
+                            );
+                            m2_value
+                        }
+                        .is_none(),
                         "duplicate binding invocation",
                     )?;
                     done_bindings[i] = true;
@@ -2059,5 +2743,570 @@ mod c4_m2_binding_layout_tests {
         println!(
             "C4S4_M2_LAYOUT_SCOPE cfg=test; backing/capacity/allocator and cfg-not-test layout UNKNOWN; allocation probes HELD GAP-LINK"
         );
+    }
+}
+
+#[cfg(all(test, loom_c4_m2_link))]
+mod c4_m2_link_tests {
+    use super::*;
+    use crate::c4_m2_allocator_probe as m2;
+    use crate::compiler::linker::Linker;
+    use crate::compiler::mono_cat_phase::{
+        EvidenceErasedMonoCatProgram, SemanticallyTypedMonoCatProgram,
+    };
+    use crate::compiler::semantic_signature;
+    use crate::pcg::source_identity::{
+        SourceCompilationIdentityContextV1, independently_validate_module_source_authority,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    // The existing focused-tests INTERNAL_LET bytes and acquisition recipe.
+    const TEXT: &str = concat!(
+        "fn{main, {}, recur{10, 2}}\n",
+        "fn{recur, {a, n}, ",
+        "if{eq{n, 0}, a, let{q, recur{add{a, 1}}, add{1, q{sub{n, 1}}}}}}\n"
+    );
+    pub(super) fn fixture() -> SemanticallyTypedMonoCatProgram {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "loom_m2_link_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Relaxed)
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        struct Owned(std::path::PathBuf);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _owned = Owned(directory.clone());
+        let file = directory.join("program.loom");
+        std::fs::write(&file, TEXT.as_bytes()).unwrap();
+        let context = SourceCompilationIdentityContextV1::new(
+            vec!["LoomRegression".into()],
+            vec!["Main".into()],
+            Vec::new(),
+        )
+        .unwrap();
+        let parsed = Linker::new()
+            .link_unclassified_with_source_identity(file.to_str().unwrap(), context)
+            .unwrap();
+        let erased = EvidenceErasedMonoCatProgram::validate(parsed).unwrap();
+        let typed = semantic_signature::derive(erased).unwrap();
+        independently_validate_module_source_authority(typed.module()).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), TEXT.as_bytes());
+        assert!(typed.module().callable_topology.is_none());
+        assert!(
+            reconstruct_local(typed.module()).is_ok(),
+            "separate successful full-caller baseline"
+        );
+        typed
+    }
+    fn on_stack(body: impl FnOnce() + Send + 'static) {
+        let joined = std::thread::Builder::new()
+            .name("m2-transport".into())
+            .stack_size(64 * 1024 * 1024)
+            .spawn(body)
+            .unwrap()
+            .join();
+        if let Err(payload) = joined {
+            std::panic::resume_unwind(payload);
+        }
+    }
+    fn cap_add(a: usize, b: usize) -> usize {
+        a.checked_add(b)
+            .expect("GAP-CAPACITY: diagnostic sum overflow")
+    }
+    fn cap_mul(a: usize, b: usize) -> usize {
+        a.checked_mul(b)
+            .expect("GAP-CAPACITY: diagnostic product overflow")
+    }
+    fn tree_births(attempts: usize, maximum_keys: usize) -> usize {
+        // Pinned alloc B-tree insertion: an empty root needs one node;
+        // otherwise at most height + 2 nodes (path splits and a new root).
+        // A nonempty valid tree has height <= key_count - 1. Scalar keys and
+        // values here have allocation-free Ord/Clone/Drop implementations.
+        cap_mul(attempts, cap_add(maximum_keys.min(attempts), 1))
+    }
+    pub(super) fn caps(module: &MonoCatModule) -> (usize, usize, usize) {
+        // CAPACITY_LEDGER.md binds the complete caller, validator, source
+        // specialization and GNU 1.96.1 std paths. This preflight reads only
+        // the typed input; it does not run reconstruction, an observer, or an
+        // allocator recorder, and never chooses slots from a successful tape.
+        fn walk(
+            module: &MonoCatModule,
+            node: MonoCatId,
+            memo: &mut [Option<usize>],
+            active: &mut [bool],
+            depth: usize,
+        ) -> usize {
+            assert!(depth < 256, "GAP-CAPACITY: structural depth operand");
+            let i = node.index();
+            assert!(i < memo.len(), "GAP-CAPACITY: structural node operand");
+            if let Some(n) = memo[i] {
+                return n;
+            }
+            assert!(!active[i], "GAP-CAPACITY: structural cycle operand");
+            active[i] = true;
+            let value = module
+                .graph
+                .get_node(node)
+                .expect("GAP-CAPACITY: node operand");
+            let mut n = 1;
+            value.visit_children(|child| {
+                n = cap_add(n, walk(module, child, memo, active, depth + 1));
+            });
+            active[i] = false;
+            memo[i] = Some(n);
+            n
+        }
+        let nodes = module.graph.nodes.len();
+        let definitions = module.definitions.len();
+        let mut memo = vec![None; nodes];
+        let mut active = vec![false; nodes];
+        let mut visits = 0;
+        for (_, data) in module.definitions.iter() {
+            visits = cap_add(visits, walk(module, data.root, &mut memo, &mut active, 0));
+        }
+        // Each definition walk is an occurrence tree, including shared or
+        // repeated child positions. Its edges equal its visits minus one.
+        let edges = visits
+            .checked_sub(definitions)
+            .expect("GAP-CAPACITY: forest operand");
+        let binders = module.source_root_binders.len();
+        let mut roots = 0;
+        let mut lambdas = 0;
+        let mut payload_bytes = 0;
+        let mut canonical_bytes = 0;
+        for (_, origin) in module.source_definition_origins.iter() {
+            let Some(origin) = origin else { continue };
+            roots = cap_add(roots, 1);
+            let bound = origin.bound();
+            let count = bound.generated_form_census().lambda_parameters().len();
+            lambdas = cap_add(lambdas, count);
+            // Exact private payload shape: version + u64 bound-byte length +
+            // bound bytes + two u32 census counts + ordered u16 parameters.
+            // These sizes are fixed-width wire fields, not backend/ABI rates.
+            let payload = cap_add(
+                cap_add(17, bound.authority().canonical_bytes().len()),
+                cap_mul(2, count),
+            );
+            let canonical = cap_add(b"LOOM\0SOURCE_GENERATED_FORM_CENSUS\0V1".len(), payload);
+            assert!(
+                canonical <= 64 * 1024 * 1024,
+                "GAP-CAPACITY: canonical extent operand"
+            );
+            payload_bytes = cap_add(payload_bytes, payload);
+            canonical_bytes = cap_add(canonical_bytes, canonical);
+        }
+        let entries = module.source_entries.len();
+        let mut parameters = 0;
+        let mut stages = 0;
+        let mut helper_visits = 0;
+        for (_, entry) in &module.source_entries {
+            parameters = cap_add(parameters, entry.parameter_binders.len());
+            stages = cap_add(stages, entry.stages.len());
+            for stage in &entry.stages {
+                let data = module
+                    .definitions
+                    .get(stage.helper)
+                    .expect("GAP-CAPACITY: stage helper operand");
+                helper_visits = cap_add(
+                    helper_visits,
+                    walk(module, data.root, &mut memo, &mut active, 0),
+                );
+            }
+        }
+        let bindings = module.generated_let_bindings.len();
+        let mut uses = 0;
+        let mut parameter_visits = 0;
+        for binding in &module.generated_let_bindings {
+            uses = cap_add(uses, binding.uses.len());
+            // A non-Curry row refuses before parameter_uses and owns no
+            // expected-use set. This is a source branch, not a reach claim.
+            if let Some(MonoCatNode::CatCurry { func, .. }) =
+                module.graph.get_node(binding.construction)
+            {
+                let data = module
+                    .definitions
+                    .get(*func)
+                    .expect("GAP-CAPACITY: binding helper operand");
+                parameter_visits = cap_add(
+                    parameter_visits,
+                    walk(module, data.root, &mut memo, &mut active, 0),
+                );
+            }
+        }
+        let references = module.source_entry_references.len();
+        let mut calls = 0;
+        for application in &module.source_applications {
+            calls = cap_add(calls, application.stage_calls.len());
+        }
+        let tails = module.source_tail_transfers.len();
+        let values = cap_add(cap_add(references, calls), uses);
+        let checked_calls = cap_add(calls, bindings);
+        // Fifteen complete B-tree owner families. Each tuple is an independent
+        // insertion-attempt / maximum-key bound; removals and final drops
+        // release nodes, and scalar replacement creates no backing owners.
+        let trees = [
+            (binders, binders),        // completeness.bound_roots
+            (roots, roots),            // completeness.roots
+            (bindings, bindings),      // let-row invocations
+            (bindings, bindings),      // let-row binder pairs
+            (uses, uses),              // per-row listed uses
+            (parameters, parameters),  // per-entry parameter binders
+            (stages, stages),          // stage coordinates
+            (helper_visits, nodes),    // expected tail transfers
+            (values, nodes),           // residual values
+            (references, nodes),       // checked.declared_references
+            (checked_calls, nodes),    // checked.calls
+            (calls, nodes),            // checked.results
+            (uses, nodes),             // checked.uses
+            (bindings, definitions),   // checked.inputs
+            (parameter_visits, nodes), // per-binding expected uses
+        ];
+        let mut births = 0;
+        for (attempts, keys) in trees {
+            births = cap_add(births, tree_births(attempts, keys));
+        }
+        // Every birth can be freed once on success or any partial failure.
+        // Each push can request at most once; each pending/dense backing has
+        // one final free. Pay both paths without using Vec growth heuristics.
+        let mut events = cap_add(cap_mul(5, roots), cap_mul(2, births));
+        events = cap_add(events, 2); // CensusSlot slab
+        events = cap_add(events, cap_mul(2, edges)); // all incoming Vecs
+        events = cap_add(events, cap_add(visits, definitions)); // census pending
+        events = cap_add(events, cap_add(helper_visits, stages)); // stage pending
+        events = cap_add(events, cap_add(helper_visits, cap_mul(2, entries))); // tail pending
+        events = cap_add(events, 16); // six dense + two done flags
+        // Source site loads, independent of allocation absence. New/pop/push
+        // scopes produce <=4 markers. Validator emits 19+3*lambda observer
+        // callbacks and two operation markers per origin, plus root insertion.
+        let mut markers = cap_add(128, cap_add(cap_mul(4, binders), cap_mul(25, roots)));
+        markers = cap_add(markers, cap_mul(3, lambdas));
+        for n in [
+            visits,
+            definitions,
+            helper_visits,
+            stages,
+            entries,
+            parameters,
+            uses,
+            references,
+            calls,
+        ] {
+            markers = cap_add(markers, cap_mul(16, n));
+        }
+        markers = cap_add(markers, cap_mul(32, bindings));
+        markers = cap_add(markers, cap_mul(4, tails));
+        // All B-tree births are allowed to coexist (a conservative union),
+        // plus incoming backings, slab, six dense, two done, three pending,
+        // two private byte backings, and two spare vector-family positions.
+        let live = cap_add(cap_add(births, nodes), 16);
+        println!(
+            "M2_CAPACITY source=0594aea std=GNU1.96.1 N={nodes} D={definitions} V={visits} edges={edges} B={binders} R={roots} lambda={lambdas} entry={entries} P={parameters} S={stages} H={helper_visits} G={bindings} U={uses} F={references} A={calls} J={parameter_visits} T={tails} tree_births={births} payload_bytes={payload_bytes} canonical_bytes={canonical_bytes} E={events} M={markers} L={live}"
+        );
+        (events, markers, live)
+    }
+    fn same_associations(a: &CheckedSourceTransports, b: &CheckedSourceTransports) -> bool {
+        a.declared_references == b.declared_references
+            && a.calls == b.calls
+            && a.results == b.results
+            && a.inputs == b.inputs
+            && a.uses == b.uses
+    }
+    fn unarmed_trial(
+        module: &MonoCatModule,
+    ) -> (Result<CheckedSourceTransports, TransportError>, [usize; 5]) {
+        let mut work = [0usize; 5];
+        let result = reconstruct(module, &mut |kind, amount| {
+            let i = match kind {
+                TransportWork::Visit => 0,
+                TransportWork::Operation => 1,
+                TransportWork::Reserve => 2,
+            };
+            work[i] = work[i].checked_add(amount).ok_or(())?;
+            Ok(())
+        });
+        (result, work)
+    }
+    fn trial(
+        module: &MonoCatModule,
+        reserve: usize,
+        baseline: &CheckedSourceTransports,
+    ) -> (Result<bool, TransportError>, [usize; 5], m2::Trace) {
+        let (e, m, l) = caps(module);
+        let mut a = [0usize; 5];
+        let mut observer = |work, amount| {
+            let i = match work {
+                TransportWork::Visit => 0,
+                TransportWork::Operation => 1,
+                TransportWork::Reserve => 2,
+            };
+            let next = a[i].checked_add(amount).ok_or(())?;
+            if i == 2 && next > reserve {
+                a[3] = amount;
+                a[4] = a[2];
+                return Err(());
+            }
+            a[i] = next;
+            Ok(())
+        };
+        let (result, trace) = m2::record(e, m, l, || match reconstruct(module, &mut observer) {
+            Ok(checked) => {
+                let result = {
+                    let _diagnostic =
+                        m2::operation("diagnostic.transport.associations", "complete-equality");
+                    same_associations(&checked, baseline)
+                };
+                drop(checked);
+                Ok(result)
+            }
+            Err(error) => Err(error),
+        });
+        (result, a, trace)
+    }
+    fn component(
+        limit: usize,
+        local: usize,
+        missing: bool,
+    ) -> (Result<(), TransportError>, [usize; 3], usize, m2::Trace) {
+        let mut setup = |_, _| Ok(());
+        let mut index = CensusIndex::new(
+            1,
+            &mut Meter {
+                observer: &mut setup,
+                visits: 0,
+                records: 0,
+            },
+        )
+        .unwrap();
+        let mut a = [0usize; 3];
+        let mut observer = |work, amount| {
+            let i = match work {
+                TransportWork::Visit => 0,
+                TransportWork::Operation => 1,
+                TransportWork::Reserve => 2,
+            };
+            let next = a[i] + amount;
+            if i == 2 && next > limit {
+                return Err(());
+            }
+            a[i] = next;
+            Ok(())
+        };
+        let mut meter = Meter {
+            observer: &mut observer,
+            visits: 0,
+            records: local,
+        };
+        let mut session = m2::Session::new(3, 8, 2).unwrap();
+        session.seed_vec("held.transport.census.slots", &index.slots);
+        let guard = session.arm().unwrap();
+        let node = MonoCatId::new(usize::from(missing));
+        let result = index.append_incoming(node, (DefId::new(0), MonoCatId::new(0), 0), &mut meter);
+        let len = index.slots[0].incoming.len();
+        drop(index);
+        drop(guard);
+        let trace = session.into_trace();
+        (result, a, len, trace)
+    }
+    fn dense(n: usize, f: usize) -> usize {
+        if n == 0 { 0 } else { 2 * (f * n + 3) }
+    }
+    #[test]
+    fn c4s4_m2_link_incoming_exact_one_short() {
+        for (limit, accepted) in [(8, true), (7, false)] {
+            let (result, a, len, t) = component(limit, 0, false);
+            assert_eq!(t.flags, 0);
+            assert_eq!(t.live_requested, 0);
+            assert_eq!(t.carry_in_generations, 0);
+            assert_eq!(a[1], 16);
+            if accepted {
+                assert!(result.is_ok());
+                assert_eq!(a[2], 8);
+                assert_eq!(len, 1);
+            } else {
+                assert_eq!(result, Err(TransportError::ObservationInterrupted));
+                assert_eq!(a[2], 0);
+                assert_eq!(len, 0);
+            }
+        }
+        for (seed, ok) in [
+            (TRANSPORT_RESERVE_LIMIT - 8, true),
+            (TRANSPORT_RESERVE_LIMIT - 7, false),
+        ] {
+            let (result, _, len, t) = component(usize::MAX, seed, false);
+            assert_eq!(t.flags, 0);
+            if ok {
+                assert!(result.is_ok());
+                assert_eq!(len, 1);
+            } else {
+                assert_eq!(
+                    result,
+                    Err(TransportError::QuotaExceeded(TransportQuota::Reserve))
+                );
+                assert_eq!(len, 0);
+            }
+        }
+        let (result, a, len, t) = component(8, 0, true);
+        assert_eq!(result, Err(TransportError::Invalid("missing source node")));
+        assert_eq!(a, [0, 16, 0]);
+        assert_eq!(len, 0);
+        assert_eq!(t.flags, 0);
+        on_stack(|| {
+            let typed = fixture();
+            let module = typed.module();
+            let b = module.source_root_binders.len();
+            let mut r = 0usize;
+            let mut l = 0usize;
+            let mut h = 0usize;
+            let mut t = 0usize;
+            for origin in module.source_definition_origins.values().flatten() {
+                r += 1;
+                let f = origin.bound().generated_form_census();
+                l += f.let_count();
+                h += f.lambda_parameters().len();
+                t += f
+                    .lambda_parameters()
+                    .iter()
+                    .map(|v| usize::from(*v))
+                    .sum::<usize>();
+            }
+            let c = 6 * usize::from(b > 0)
+                + 4 * b
+                + dense(l, 1)
+                + dense(h, 5)
+                + dense(t, 1)
+                + 6 * usize::from(r > 0)
+                + 10 * r;
+            let n = module.graph.nodes.len();
+            let mut target = None;
+            for (i, (owner, data)) in module.definitions.iter().enumerate() {
+                let mut first = None;
+                module
+                    .graph
+                    .get_node(data.root)
+                    .unwrap()
+                    .visit_children(|child| {
+                        if first.is_none() {
+                            first = Some(child);
+                        }
+                    });
+                if let Some(child) = first {
+                    target = Some((i + 1, owner, data.root, child));
+                    break;
+                }
+            }
+            let (k, owner, root, child) = target.expect("real first structural edge");
+            let earlier = 0usize;
+            let p = c + 2 * (7 * n + 3) + 2 * k + 10 * earlier + 8;
+            assert!(p + 2 <= TRANSPORT_RESERVE_LIMIT);
+            let (baseline, baseline_work) = unarmed_trial(module);
+            let baseline = baseline.unwrap();
+            let (full, full_work, full_t) = trial(module, usize::MAX, &baseline);
+            assert!(full.unwrap());
+            assert_eq!(full_work, baseline_work);
+            assert_eq!(full_t.flags, 0);
+            assert_eq!(full_t.live_requested, 0);
+            let (exact, _, et) = trial(module, p + 2, &baseline);
+            let (short, a, st) = trial(module, p + 1, &baseline);
+            assert!(exact == Ok(true) || exact == Err(TransportError::ObservationInterrupted));
+            assert_eq!(short, Err(TransportError::ObservationInterrupted));
+            assert_eq!(&a[2..], &[p, 2, p]);
+            assert_eq!(et.flags, 0);
+            assert_eq!(st.flags, 0);
+            assert_eq!(et.live_requested, 0);
+            assert_eq!(st.live_requested, 0);
+            assert!(
+                et.markers
+                    .iter()
+                    .any(|m| m.row == "transport.r2.pending.occurrence" && m.action == "push")
+            );
+            assert!(
+                !st.markers
+                    .iter()
+                    .any(|m| m.row == "transport.r2.pending.occurrence" && m.action == "push")
+            );
+            assert!(
+                st.markers
+                    .iter()
+                    .any(|m| m.row == "transport.r2.incoming.actual"
+                        && m.action == "after"
+                        && m.len == 1)
+            );
+            println!(
+                "M2_PENDING B={b} R={r} L={l} H={h} T={t} N={n} K={k} A={earlier} C={c} P={p} G=2 edge={owner:?}:{root:?}->{child:?}"
+            );
+        });
+    }
+    #[test]
+    fn c4s4_m2_link_transport_owner_union() {
+        on_stack(|| {
+            let typed = fixture();
+            let module = typed.module();
+            let (baseline, baseline_work) = unarmed_trial(module);
+            let baseline = baseline.unwrap();
+            assert!(same_associations(&baseline, &baseline));
+            let mut changed = reconstruct_local(module).unwrap();
+            let old_lengths = [
+                changed.declared_references.len(),
+                changed.calls.len(),
+                changed.results.len(),
+                changed.inputs.len(),
+                changed.uses.len(),
+            ];
+            let key = *changed
+                .calls
+                .keys()
+                .next()
+                .expect("fixture call association");
+            let old_target = changed.calls[&key];
+            let replacement = module
+                .definitions
+                .iter()
+                .map(|(id, _)| id)
+                .find(|id| *id != old_target)
+                .expect("distinct fixture target");
+            *changed.calls.get_mut(&key).unwrap() = replacement;
+            assert_eq!(
+                old_lengths,
+                [
+                    changed.declared_references.len(),
+                    changed.calls.len(),
+                    changed.results.len(),
+                    changed.inputs.len(),
+                    changed.uses.len()
+                ]
+            );
+            assert!(!same_associations(&changed, &baseline));
+            drop(changed);
+            let (result, work, trace) = trial(module, usize::MAX, &baseline);
+            assert!(result.unwrap());
+            assert_eq!(work, baseline_work);
+            assert_eq!(trace.flags, 0);
+            assert_eq!(trace.live_requested, 0);
+            assert_eq!(trace.exported_generations, 0);
+            let source_bytes = module.clone();
+            let mut refused = module.clone();
+            refused.source_root_binders.clear();
+            let (expected, expected_work) = unarmed_trial(&refused);
+            let expected = match expected {
+                Err(error) => error,
+                Ok(_) => panic!("unarmed malformed transport unexpectedly succeeded"),
+            };
+            let (result, bad_work, bad) = trial(&refused, usize::MAX, &baseline);
+            assert_eq!(result, Err(expected));
+            assert_eq!(bad_work, expected_work);
+            assert_eq!(bad.flags, 0);
+            assert_eq!(bad.live_requested, 0);
+            assert_eq!(module.source_root_binders, source_bytes.source_root_binders);
+            independently_validate_module_source_authority(module).unwrap();
+            println!(
+                "M2_OWNER_UNION receiver_drop=observed borrowed_source=HELD diagnostic_bytes={}",
+                trace.diagnostic_bytes
+            );
+        });
     }
 }

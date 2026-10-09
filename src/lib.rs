@@ -90,3 +90,6 @@ mod release_source_architecture_tests {
         }
     }
 }
+
+#[cfg(all(test, loom_c4_m2_link))]
+mod c4_m2_allocator_probe;

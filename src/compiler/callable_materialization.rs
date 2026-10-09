@@ -1708,11 +1708,53 @@ impl CandidateFlowTree {
             FinishSum { object => object: crate::pcg::ids::SemanticObjectId, fields => fields: usize },
         );
 
-        let mut pending = vec![Frame::Visit { object, depth: 0 }];
-        let mut active = BTreeSet::new();
-        let mut results = Vec::<CandidateFlowTree>::new();
+        let mut pending = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.candidate.pending", "new");
+
+            let m2_value = vec![Frame::Visit { object, depth: 0 }];
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.candidate.pending", "after", &m2_value);
+            m2_value
+        };
+        let mut active = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.candidate.active", "new");
+
+            let m2_value = BTreeSet::new();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::tree_marker(
+                "cm.candidate.active",
+                "after",
+                &m2_value,
+                m2_value.len(),
+            );
+            m2_value
+        };
+        let mut results = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.candidate.results", "new");
+
+            let m2_value = Vec::<CandidateFlowTree>::new();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.candidate.results", "after", &m2_value);
+            m2_value
+        };
         let mut work = 0usize;
-        while let Some(frame) = pending.pop() {
+        while let Some(frame) = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.candidate.pending", "pop");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.candidate.pending", "before", &pending);
+            let m2_value = pending.pop();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.candidate.pending", "after", &pending);
+            m2_value
+        } {
             work = work.checked_add(1).ok_or(
                 CallableMaterializationError::CandidateFlowWorkBudgetExceeded {
                     budget: work_limit,
@@ -1726,96 +1768,417 @@ impl CandidateFlowTree {
                 );
             }
             match frame {
-                Frame::Visit { object, depth } => match module
-                    .callable_signatures
-                    .objects
-                    .get(object)
-                {
-                    _ if depth > MAX_FLOW_TREE_LIFECYCLE_DEPTH => {
-                        return Err(CallableMaterializationError::CandidateFlowDepthExceeded {
-                            budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
-                        });
-                    }
-                    Some(SemanticObject::Callable(protocol)) => {
-                        ensure_protocol(module, *protocol)?;
-                        results.push(Self::Callable {
-                            protocol: *protocol,
-                            knowledge: CandidateKnowledgeState::Open,
-                        });
-                    }
-                    Some(SemanticObject::Product(fields)) => {
-                        if !active.insert(object) {
-                            return Err(
-                                CallableMaterializationError::RecursiveCandidateSemanticShape {
-                                    object,
-                                },
-                            );
-                        }
-                        pending.push(Frame::FinishProduct {
-                            object,
-                            fields: fields.len(),
-                        });
-                        let child_depth = depth.checked_add(1).ok_or(
-                            CallableMaterializationError::CandidateFlowDepthExceeded {
+                Frame::Visit { object, depth } => {
+                    match module.callable_signatures.objects.get(object) {
+                        _ if depth > MAX_FLOW_TREE_LIFECYCLE_DEPTH => {
+                            return Err(CallableMaterializationError::CandidateFlowDepthExceeded {
                                 budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
-                            },
-                        )?;
-                        pending.extend(fields.iter().rev().copied().map(|object| Frame::Visit {
-                            object,
-                            depth: child_depth,
-                        }));
-                    }
-                    Some(SemanticObject::Sum(fields)) => {
-                        if !active.insert(object) {
-                            return Err(
-                                CallableMaterializationError::RecursiveCandidateSemanticShape {
-                                    object,
-                                },
-                            );
+                            });
                         }
-                        pending.push(Frame::FinishSum {
-                            object,
-                            fields: fields.len(),
-                        });
-                        let child_depth = depth.checked_add(1).ok_or(
-                            CallableMaterializationError::CandidateFlowDepthExceeded {
-                                budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
-                            },
-                        )?;
-                        pending.extend(fields.iter().rev().copied().map(|object| Frame::Visit {
-                            object,
-                            depth: child_depth,
-                        }));
+                        Some(SemanticObject::Callable(protocol)) => {
+                            ensure_protocol(module, *protocol)?;
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.results",
+                                    "push",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.results",
+                                    "before",
+                                    &results,
+                                );
+                                let m2_value = results.push(Self::Callable {
+                                    protocol: *protocol,
+                                    knowledge: CandidateKnowledgeState::Open,
+                                });
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.results",
+                                    "after",
+                                    &results,
+                                );
+                                m2_value
+                            };
+                        }
+                        Some(SemanticObject::Product(fields)) => {
+                            if !{
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.active",
+                                    "insert",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "cm.candidate.active",
+                                    "before",
+                                    &active,
+                                    active.len(),
+                                );
+                                let m2_value = active.insert(object);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "cm.candidate.active",
+                                    "after",
+                                    &active,
+                                    active.len(),
+                                );
+                                m2_value
+                            } {
+                                return Err(
+                                    CallableMaterializationError::RecursiveCandidateSemanticShape {
+                                        object,
+                                    },
+                                );
+                            }
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.pending",
+                                    "push",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value = pending.push(Frame::FinishProduct {
+                                    object,
+                                    fields: fields.len(),
+                                });
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
+                            let child_depth = depth.checked_add(1).ok_or(
+                                CallableMaterializationError::CandidateFlowDepthExceeded {
+                                    budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                                },
+                            )?;
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.pending",
+                                    "extend",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value =
+                                    pending.extend(fields.iter().rev().copied().map(|object| {
+                                        Frame::Visit {
+                                            object,
+                                            depth: child_depth,
+                                        }
+                                    }));
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
+                        }
+                        Some(SemanticObject::Sum(fields)) => {
+                            if !{
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.active",
+                                    "insert",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "cm.candidate.active",
+                                    "before",
+                                    &active,
+                                    active.len(),
+                                );
+                                let m2_value = active.insert(object);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "cm.candidate.active",
+                                    "after",
+                                    &active,
+                                    active.len(),
+                                );
+                                m2_value
+                            } {
+                                return Err(
+                                    CallableMaterializationError::RecursiveCandidateSemanticShape {
+                                        object,
+                                    },
+                                );
+                            }
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.pending",
+                                    "push",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value = pending.push(Frame::FinishSum {
+                                    object,
+                                    fields: fields.len(),
+                                });
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
+                            let child_depth = depth.checked_add(1).ok_or(
+                                CallableMaterializationError::CandidateFlowDepthExceeded {
+                                    budget: MAX_FLOW_TREE_LIFECYCLE_DEPTH,
+                                },
+                            )?;
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.pending",
+                                    "extend",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value =
+                                    pending.extend(fields.iter().rev().copied().map(|object| {
+                                        Frame::Visit {
+                                            object,
+                                            depth: child_depth,
+                                        }
+                                    }));
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.pending",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
+                        }
+                        Some(SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool) => {
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.candidate.results",
+                                    "push",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.results",
+                                    "before",
+                                    &results,
+                                );
+                                let m2_value = results.push(Self::NonCallable);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.candidate.results",
+                                    "after",
+                                    &results,
+                                );
+                                m2_value
+                            };
+                        }
+                        None => {
+                            return Err(CallableMaterializationError::MissingSemanticObject(
+                                object,
+                            ));
+                        }
                     }
-                    Some(SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool) => {
-                        results.push(Self::NonCallable);
-                    }
-                    None => {
-                        return Err(CallableMaterializationError::MissingSemanticObject(object));
-                    }
-                },
+                }
                 Frame::FinishProduct { object, fields } => {
                     let start = results.len().checked_sub(fields).ok_or(
                         CallableMaterializationError::RecursiveCandidateSemanticShape { object },
                     )?;
-                    let children = results.drain(start..).collect::<Vec<_>>();
-                    active.remove(&object);
-                    results.push(Self::Product(children.into_boxed_slice()));
+                    let children = {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "cm.candidate.finish",
+                            "drain-collect",
+                        );
+
+                        let m2_value = results.drain(start..).collect::<Vec<_>>();
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.candidate.finish",
+                            "after",
+                            &m2_value,
+                        );
+                        m2_value
+                    };
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "cm.candidate.active",
+                            "remove",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "cm.candidate.active",
+                            "before",
+                            &active,
+                            active.len(),
+                        );
+                        let m2_value = active.remove(&object);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "cm.candidate.active",
+                            "after",
+                            &active,
+                            active.len(),
+                        );
+                        m2_value
+                    };
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation =
+                            crate::c4_m2_allocator_probe::operation("cm.candidate.results", "push");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.candidate.results",
+                            "before",
+                            &results,
+                        );
+                        let m2_value = results.push(Self::Product({
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "cm.candidate.child_boxes",
+                                "into-boxed-slice",
+                            );
+
+                            let m2_value = children.into_boxed_slice();
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::slice_marker(
+                                "cm.candidate.child_boxes",
+                                "after",
+                                &m2_value,
+                            );
+                            m2_value
+                        }));
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.candidate.results",
+                            "after",
+                            &results,
+                        );
+                        m2_value
+                    };
                 }
                 Frame::FinishSum { object, fields } => {
                     let start = results.len().checked_sub(fields).ok_or(
                         CallableMaterializationError::RecursiveCandidateSemanticShape { object },
                     )?;
-                    let children = results.drain(start..).collect::<Vec<_>>();
-                    active.remove(&object);
-                    results.push(Self::Sum(children.into_boxed_slice()));
+                    let children = {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "cm.candidate.finish",
+                            "drain-collect",
+                        );
+
+                        let m2_value = results.drain(start..).collect::<Vec<_>>();
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.candidate.finish",
+                            "after",
+                            &m2_value,
+                        );
+                        m2_value
+                    };
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "cm.candidate.active",
+                            "remove",
+                        );
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "cm.candidate.active",
+                            "before",
+                            &active,
+                            active.len(),
+                        );
+                        let m2_value = active.remove(&object);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "cm.candidate.active",
+                            "after",
+                            &active,
+                            active.len(),
+                        );
+                        m2_value
+                    };
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation =
+                            crate::c4_m2_allocator_probe::operation("cm.candidate.results", "push");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.candidate.results",
+                            "before",
+                            &results,
+                        );
+                        let m2_value = results.push(Self::Sum({
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "cm.candidate.child_boxes",
+                                "into-boxed-slice",
+                            );
+
+                            let m2_value = children.into_boxed_slice();
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::slice_marker(
+                                "cm.candidate.child_boxes",
+                                "after",
+                                &m2_value,
+                            );
+                            m2_value
+                        }));
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.candidate.results",
+                            "after",
+                            &results,
+                        );
+                        m2_value
+                    };
                 }
             }
         }
         if results.len() != 1 {
             return Err(CallableMaterializationError::RecursiveCandidateSemanticShape { object });
         }
-        Ok(results.pop().expect("one validated candidate-flow result"))
+        Ok({
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.candidate.results", "pop");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.candidate.results", "before", &results);
+            let m2_value = results.pop();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.candidate.results", "after", &results);
+            m2_value
+        }
+        .expect("one validated candidate-flow result"))
     }
 
     fn closed(
@@ -1826,7 +2189,21 @@ impl CandidateFlowTree {
         budget.check_set_size(1)?;
         budget.materialize(1, || Self::Callable {
             protocol,
-            knowledge: CandidateKnowledgeState::Closed(BTreeSet::from([definition])),
+            knowledge: CandidateKnowledgeState::Closed({
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("cm.closed", "from-single-id");
+
+                let m2_value = BTreeSet::from([definition]);
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::tree_marker(
+                    "cm.closed",
+                    "after",
+                    &m2_value,
+                    m2_value.len(),
+                );
+                m2_value
+            }),
         })
     }
 
@@ -3179,10 +3556,52 @@ impl SemanticFlowTree {
             Visit { object => object: crate::pcg::ids::SemanticObjectId, depth => depth: usize },
             Finish { object => object: crate::pcg::ids::SemanticObjectId, fields => fields: usize },
         );
-        let mut pending = vec![Frame::Visit { object, depth: 0 }];
-        let mut active = BTreeSet::new();
-        let mut results = Vec::new();
-        while let Some(frame) = pending.pop() {
+        let mut pending = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.semantic.pending", "new");
+
+            let m2_value = vec![Frame::Visit { object, depth: 0 }];
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.semantic.pending", "after", &m2_value);
+            m2_value
+        };
+        let mut active = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.semantic.active", "new");
+
+            let m2_value = BTreeSet::new();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::tree_marker(
+                "cm.semantic.active",
+                "after",
+                &m2_value,
+                m2_value.len(),
+            );
+            m2_value
+        };
+        let mut results = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.semantic.results", "new");
+
+            let m2_value = Vec::new();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.semantic.results", "after", &m2_value);
+            m2_value
+        };
+        while let Some(frame) = {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.semantic.pending", "pop");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.semantic.pending", "before", &pending);
+            let m2_value = pending.pop();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.semantic.pending", "after", &pending);
+            m2_value
+        } {
             budget.step()?;
             match frame {
                 Frame::Visit { object, depth } => {
@@ -3193,28 +3612,111 @@ impl SemanticFlowTree {
                     }
                     match module.callable_signatures.objects.get(object) {
                         Some(SemanticObject::Product(fields)) => {
-                            if !active.insert(object) {
+                            if !{
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.semantic.active",
+                                    "insert",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "cm.semantic.active",
+                                    "before",
+                                    &active,
+                                    active.len(),
+                                );
+                                let m2_value = active.insert(object);
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::tree_marker(
+                                    "cm.semantic.active",
+                                    "after",
+                                    &active,
+                                    active.len(),
+                                );
+                                m2_value
+                            } {
                                 return Err(
                                     CallableMaterializationError::RecursiveCandidateSemanticShape {
                                         object,
                                     },
                                 );
                             }
-                            pending.push(Frame::Finish {
-                                object,
-                                fields: fields.len(),
-                            });
-                            pending.extend(fields.iter().rev().copied().map(|object| {
-                                Frame::Visit {
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.semantic.pending",
+                                    "push",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.semantic.pending",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value = pending.push(Frame::Finish {
                                     object,
-                                    depth: depth + 1,
-                                }
-                            }));
+                                    fields: fields.len(),
+                                });
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.semantic.pending",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
+                            {
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                    "cm.semantic.pending",
+                                    "extend",
+                                );
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.semantic.pending",
+                                    "before",
+                                    &pending,
+                                );
+                                let m2_value =
+                                    pending.extend(fields.iter().rev().copied().map(|object| {
+                                        Frame::Visit {
+                                            object,
+                                            depth: depth + 1,
+                                        }
+                                    }));
+                                #[cfg(all(test, loom_c4_m2_link))]
+                                crate::c4_m2_allocator_probe::vec_marker(
+                                    "cm.semantic.pending",
+                                    "after",
+                                    &pending,
+                                );
+                                m2_value
+                            };
                         }
-                        Some(_) => results.push(Self::Object {
-                            identity: object,
-                            fields: Box::new([]),
-                        }),
+                        Some(_) => {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "cm.semantic.results",
+                                "push",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::vec_marker(
+                                "cm.semantic.results",
+                                "before",
+                                &results,
+                            );
+                            let m2_value = results.push(Self::Object {
+                                identity: object,
+                                fields: Box::new([]),
+                            });
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::vec_marker(
+                                "cm.semantic.results",
+                                "after",
+                                &results,
+                            );
+                            m2_value
+                        }
                         None => {
                             return Err(CallableMaterializationError::MissingSemanticObject(
                                 object,
@@ -3226,22 +3728,99 @@ impl SemanticFlowTree {
                     let start = results.len().checked_sub(fields).ok_or(
                         CallableMaterializationError::RecursiveCandidateSemanticShape { object },
                     )?;
-                    active.remove(&object);
-                    let fields = results
-                        .drain(start..)
-                        .collect::<Vec<_>>()
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation =
+                            crate::c4_m2_allocator_probe::operation("cm.semantic.active", "remove");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "cm.semantic.active",
+                            "before",
+                            &active,
+                            active.len(),
+                        );
+                        let m2_value = active.remove(&object);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "cm.semantic.active",
+                            "after",
+                            &active,
+                            active.len(),
+                        );
+                        m2_value
+                    };
+                    let fields = {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                            "cm.semantic.child_boxes",
+                            "into-boxed-slice",
+                        );
+
+                        let m2_value = {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "cm.semantic.finish",
+                                "drain-collect",
+                            );
+
+                            let m2_value = results.drain(start..).collect::<Vec<_>>();
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::vec_marker(
+                                "cm.semantic.finish",
+                                "after",
+                                &m2_value,
+                            );
+                            m2_value
+                        }
                         .into_boxed_slice();
-                    results.push(Self::Object {
-                        identity: object,
-                        fields,
-                    });
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::slice_marker(
+                            "cm.semantic.child_boxes",
+                            "after",
+                            &m2_value,
+                        );
+                        m2_value
+                    };
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation =
+                            crate::c4_m2_allocator_probe::operation("cm.semantic.results", "push");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.semantic.results",
+                            "before",
+                            &results,
+                        );
+                        let m2_value = results.push(Self::Object {
+                            identity: object,
+                            fields,
+                        });
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::vec_marker(
+                            "cm.semantic.results",
+                            "after",
+                            &results,
+                        );
+                        m2_value
+                    };
                 }
             }
         }
         if results.len() != 1 {
             return Err(CallableMaterializationError::RecursiveCandidateSemanticShape { object });
         }
-        Ok(results.pop().expect("one validated semantic-flow result"))
+        Ok({
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation =
+                crate::c4_m2_allocator_probe::operation("cm.semantic.results", "pop");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.semantic.results", "before", &results);
+            let m2_value = results.pop();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::vec_marker("cm.semantic.results", "after", &results);
+            m2_value
+        }
+        .expect("one validated semantic-flow result"))
     }
 
     fn left_associated(values: Vec<Self>) -> Result<Self, CallableMaterializationError> {
@@ -3409,12 +3988,57 @@ fn build_capture_inputs_with_budget(
     constructions: &PrimaryMap<CallableConstructionId, CallableConstruction>,
     budget: &mut CaptureFlowBudget,
 ) -> Result<BTreeMap<DefId, Vec<SemanticFlowTree>>, CallableMaterializationError> {
-    let mut capture_inputs: BTreeMap<DefId, Vec<SemanticFlowTree>> = BTreeMap::new();
+    let mut capture_inputs: BTreeMap<DefId, Vec<SemanticFlowTree>> = {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation = crate::c4_m2_allocator_probe::operation("capture.map", "new");
+
+        let m2_value = BTreeMap::new();
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::tree_marker(
+            "capture.map",
+            "after",
+            &m2_value,
+            m2_value.len(),
+        );
+        m2_value
+    };
     let mut converged = false;
-    let mut changed_helpers = BTreeSet::new();
+    let mut changed_helpers = {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation = crate::c4_m2_allocator_probe::operation("capture.changed", "new");
+
+        let m2_value = BTreeSet::new();
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::tree_marker(
+            "capture.changed",
+            "after",
+            &m2_value,
+            m2_value.len(),
+        );
+        m2_value
+    };
     for _ in 0..=module.definitions.len() {
         let mut changed = false;
-        changed_helpers.clear();
+        {
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_operation = crate::c4_m2_allocator_probe::operation("capture.changed", "clear");
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::tree_marker(
+                "capture.changed",
+                "before",
+                &changed_helpers,
+                changed_helpers.len(),
+            );
+            let m2_value = changed_helpers.clear();
+            #[cfg(all(test, loom_c4_m2_link))]
+            crate::c4_m2_allocator_probe::tree_marker(
+                "capture.changed",
+                "after",
+                &changed_helpers,
+                changed_helpers.len(),
+            );
+            m2_value
+        };
         for (_, construction) in constructions.iter() {
             budget.record_work()?;
             let capture_count = construction.ordered_logical_captures.len();
@@ -3424,10 +4048,23 @@ fn build_capture_inputs_with_budget(
             let environment_inputs = if module.definitions[construction.owner_definition].kind
                 == DefinitionKind::Closure
             {
-                capture_inputs
-                    .get(&construction.owner_definition)
-                    .cloned()
-                    .unwrap_or_default()
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation =
+                        crate::c4_m2_allocator_probe::operation("capture.environment", "clone");
+
+                    let m2_value = capture_inputs
+                        .get(&construction.owner_definition)
+                        .cloned()
+                        .unwrap_or_default();
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker(
+                        "capture.environment",
+                        "after",
+                        &m2_value,
+                    );
+                    m2_value
+                }
             } else {
                 Vec::new()
             };
@@ -3443,29 +4080,50 @@ fn build_capture_inputs_with_budget(
                     .semantic(owner_protocol)
                     .map_err(|_| CallableMaterializationError::MissingProtocol(owner_protocol))?
                     .domain;
-                definition_parameter_flows(module, construction.owner_definition, domain)?
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                        "capture.lexical",
+                        "parameter-flows",
+                    );
+
+                    let m2_value =
+                        definition_parameter_flows(module, construction.owner_definition, domain)?;
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker("capture.lexical", "after", &m2_value);
+                    m2_value
+                }
             } else {
                 Vec::new()
             };
-            let captures = construction
-                .ordered_logical_captures
-                .iter()
-                .map(|capture| {
-                    let selected = match capture.source {
-                        CaptureSource::LocalLexicalBinder { lexical_ordinal } => {
-                            usize::try_from(lexical_ordinal)
-                                .ok()
-                                .and_then(|index| lexical_inputs.get(index))
-                        }
-                        CaptureSource::CurrentEnvironmentSlot { capture_ordinal } => {
-                            usize::try_from(capture_ordinal)
-                                .ok()
-                                .and_then(|index| environment_inputs.get(index))
-                        }
-                    };
-                    selected.cloned().unwrap_or(SemanticFlowTree::Unknown)
-                })
-                .collect::<Vec<_>>();
+            let captures = {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("capture.captures", "collect");
+
+                let m2_value = construction
+                    .ordered_logical_captures
+                    .iter()
+                    .map(|capture| {
+                        let selected = match capture.source {
+                            CaptureSource::LocalLexicalBinder { lexical_ordinal } => {
+                                usize::try_from(lexical_ordinal)
+                                    .ok()
+                                    .and_then(|index| lexical_inputs.get(index))
+                            }
+                            CaptureSource::CurrentEnvironmentSlot { capture_ordinal } => {
+                                usize::try_from(capture_ordinal)
+                                    .ok()
+                                    .and_then(|index| environment_inputs.get(index))
+                            }
+                        };
+                        selected.cloned().unwrap_or(SemanticFlowTree::Unknown)
+                    })
+                    .collect::<Vec<_>>();
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("capture.captures", "after", &m2_value);
+                m2_value
+            };
             match capture_inputs.get(&construction.helper_definition) {
                 Some(existing) => {
                     budget.record_work()?;
@@ -3477,16 +4135,100 @@ fn build_capture_inputs_with_budget(
                         )?;
                     if refined {
                         budget.record_work()?;
-                        capture_inputs.insert(construction.helper_definition, merged);
+                        {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation =
+                                crate::c4_m2_allocator_probe::operation("capture.map", "insert");
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "capture.map",
+                                "before",
+                                &capture_inputs,
+                                capture_inputs.len(),
+                            );
+                            let m2_value =
+                                capture_inputs.insert(construction.helper_definition, merged);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "capture.map",
+                                "after",
+                                &capture_inputs,
+                                capture_inputs.len(),
+                            );
+                            m2_value
+                        };
                         changed = true;
-                        changed_helpers.insert(construction.helper_definition);
+                        {
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                                "capture.changed",
+                                "insert",
+                            );
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "capture.changed",
+                                "before",
+                                &changed_helpers,
+                                changed_helpers.len(),
+                            );
+                            let m2_value = changed_helpers.insert(construction.helper_definition);
+                            #[cfg(all(test, loom_c4_m2_link))]
+                            crate::c4_m2_allocator_probe::tree_marker(
+                                "capture.changed",
+                                "after",
+                                &changed_helpers,
+                                changed_helpers.len(),
+                            );
+                            m2_value
+                        };
                     }
                 }
                 None => {
                     budget.record_work()?;
-                    capture_inputs.insert(construction.helper_definition, captures);
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation =
+                            crate::c4_m2_allocator_probe::operation("capture.map", "insert");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "capture.map",
+                            "before",
+                            &capture_inputs,
+                            capture_inputs.len(),
+                        );
+                        let m2_value =
+                            capture_inputs.insert(construction.helper_definition, captures);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "capture.map",
+                            "after",
+                            &capture_inputs,
+                            capture_inputs.len(),
+                        );
+                        m2_value
+                    };
                     changed = true;
-                    changed_helpers.insert(construction.helper_definition);
+                    {
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        let _m2_operation =
+                            crate::c4_m2_allocator_probe::operation("capture.changed", "insert");
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "capture.changed",
+                            "before",
+                            &changed_helpers,
+                            changed_helpers.len(),
+                        );
+                        let m2_value = changed_helpers.insert(construction.helper_definition);
+                        #[cfg(all(test, loom_c4_m2_link))]
+                        crate::c4_m2_allocator_probe::tree_marker(
+                            "capture.changed",
+                            "after",
+                            &changed_helpers,
+                            changed_helpers.len(),
+                        );
+                        m2_value
+                    };
                 }
             }
         }
@@ -3512,22 +4254,68 @@ fn merge_semantic_flows(
         return Ok(None);
     }
     let mut refined = false;
-    let mut merged = Vec::with_capacity(left.len());
+    let mut merged = {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation = crate::c4_m2_allocator_probe::operation("capture.merged", "new");
+
+        let m2_value = Vec::with_capacity(left.len());
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("capture.merged", "after", &m2_value);
+        m2_value
+    };
     for (left, right) in left.iter().zip(right.iter()) {
         match (left, right) {
             (SemanticFlowTree::Unknown, SemanticFlowTree::Unknown) => {
-                merged.push(SemanticFlowTree::Unknown)
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("capture.merged", "push");
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("capture.merged", "before", &merged);
+                let m2_value = merged.push(SemanticFlowTree::Unknown);
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("capture.merged", "after", &merged);
+                m2_value
             }
             (SemanticFlowTree::Unknown, right) => {
-                merged.push(right.clone());
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation =
+                        crate::c4_m2_allocator_probe::operation("capture.merged", "push");
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker("capture.merged", "before", &merged);
+                    let m2_value = merged.push(right.clone());
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker("capture.merged", "after", &merged);
+                    m2_value
+                };
                 refined = true;
             }
-            (left, SemanticFlowTree::Unknown) => merged.push(left.clone()),
+            (left, SemanticFlowTree::Unknown) => {
+                #[cfg(all(test, loom_c4_m2_link))]
+                let _m2_operation =
+                    crate::c4_m2_allocator_probe::operation("capture.merged", "push");
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("capture.merged", "before", &merged);
+                let m2_value = merged.push(left.clone());
+                #[cfg(all(test, loom_c4_m2_link))]
+                crate::c4_m2_allocator_probe::vec_marker("capture.merged", "after", &merged);
+                m2_value
+            }
             (left, right) => {
                 if !semantic_flow_trees_equal(module, left, right)? {
                     return Ok(None);
                 }
-                merged.push(left.clone());
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation =
+                        crate::c4_m2_allocator_probe::operation("capture.merged", "push");
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker("capture.merged", "before", &merged);
+                    let m2_value = merged.push(left.clone());
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::vec_marker("capture.merged", "after", &merged);
+                    m2_value
+                };
             }
         }
     }

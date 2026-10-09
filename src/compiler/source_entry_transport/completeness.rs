@@ -68,10 +68,29 @@ fn dense<T: Copy>(
     meter.store(add(extent, 3)?)?;
     meter.charge(TransportWork::Operation, extent)?;
     let mut slots = Vec::new();
-    slots
-        .try_reserve_exact(n)
-        .map_err(|_| TransportError::Limit)?;
-    slots.resize(n, value);
+    {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation =
+            crate::c4_m2_allocator_probe::operation("held.completeness.dense", "reserve");
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("held.completeness.dense", "before", &slots);
+        let m2_value = slots.try_reserve_exact(n);
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("held.completeness.dense", "after", &slots);
+        m2_value
+    }
+    .map_err(|_| TransportError::Limit)?;
+    {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let _m2_operation =
+            crate::c4_m2_allocator_probe::operation("held.completeness.dense", "resize");
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("held.completeness.dense", "before", &slots);
+        let m2_value = slots.resize(n, value);
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::vec_marker("held.completeness.dense", "after", &slots);
+        m2_value
+    };
     Ok(slots)
 }
 
@@ -106,9 +125,29 @@ impl Completeness {
                 "declared entry source parameter count",
             )?;
             let mut observation_failure = None;
+            #[cfg(all(test, loom_c4_m2_link))]
+            let _m2_seal = crate::c4_m2_allocator_probe::operation(
+                "held.source-seal.aggregate",
+                "validate-generated-forms",
+            );
             let seal = origin
                 .bound()
                 .validate_generated_forms_observed(&mut |work, amount| {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::debit_marker(
+                        match work {
+                            SourceIdentityObservationV1::RecordVisit => "RecordVisit",
+                            SourceIdentityObservationV1::RecordReservation => "RecordReservation",
+                            SourceIdentityObservationV1::CanonicalByteRead => "CanonicalByteRead",
+                            SourceIdentityObservationV1::CanonicalByteWrite => "CanonicalByteWrite",
+                            SourceIdentityObservationV1::TemporaryByteReservation => {
+                                "TemporaryByteReservation"
+                            }
+                            SourceIdentityObservationV1::Operation => "Operation",
+                            SourceIdentityObservationV1::Ordering => "Ordering",
+                        },
+                        amount,
+                    );
                     let work = match work {
                         SourceIdentityObservationV1::RecordVisit => TransportWork::Visit,
                         SourceIdentityObservationV1::RecordReservation => TransportWork::Reserve,
@@ -122,6 +161,8 @@ impl Completeness {
                         observation_failure = Some(error);
                     })
                 });
+            #[cfg(all(test, loom_c4_m2_link))]
+            drop(_m2_seal);
             if let Some(error) = observation_failure {
                 return Err(error);
             }
@@ -180,7 +221,30 @@ impl Completeness {
             }
             meter.store(2)?;
             require(
-                bound_roots.insert(*binder, *root).is_none(),
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                        "transport.r2.completeness.bound_roots",
+                        "insert",
+                    );
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.completeness.bound_roots",
+                        "before",
+                        &bound_roots,
+                        bound_roots.len(),
+                    );
+                    let m2_value = bound_roots.insert(*binder, *root);
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.completeness.bound_roots",
+                        "after",
+                        &bound_roots,
+                        bound_roots.len(),
+                    );
+                    m2_value
+                }
+                .is_none(),
                 "duplicate source root binder",
             )?;
         }
@@ -248,7 +312,30 @@ impl Completeness {
             meter.lookup(checked.roots.len())?;
             meter.store(5)?;
             require(
-                checked.roots.insert(definition, facts).is_none(),
+                {
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    let _m2_operation = crate::c4_m2_allocator_probe::operation(
+                        "transport.r2.completeness.roots",
+                        "insert",
+                    );
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.completeness.roots",
+                        "before",
+                        &checked.roots,
+                        checked.roots.len(),
+                    );
+                    let m2_value = checked.roots.insert(definition, facts);
+                    #[cfg(all(test, loom_c4_m2_link))]
+                    crate::c4_m2_allocator_probe::tree_marker(
+                        "transport.r2.completeness.roots",
+                        "after",
+                        &checked.roots,
+                        checked.roots.len(),
+                    );
+                    m2_value
+                }
+                .is_none(),
                 "duplicate source census owner",
             )?;
             next_let = add(next_let, facts.lets)?;
@@ -701,5 +788,74 @@ mod c4_m2_binding_layout_tests {
         println!(
             "C4S4_M2_LAYOUT_SCOPE cfg=test; backing/capacity/allocator and cfg-not-test layout UNKNOWN; allocation probes HELD GAP-LINK"
         );
+    }
+}
+
+#[cfg(all(test, loom_c4_m2_link))]
+mod c4_m2_link_tests {
+    use super::*;
+    use crate::c4_m2_allocator_probe as m2;
+    #[test]
+    fn c4s4_m2_link_dense_and_payload() {
+        let joined = std::thread::Builder::new()
+            .name("m2-completeness".into())
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let typed = super::super::c4_m2_link_tests::fixture();
+                let module = typed.module();
+                let mut allowed = |_, _| Ok(());
+                let mut meter = Meter {
+                    observer: &mut allowed,
+                    visits: 0,
+                    records: 0,
+                };
+                let checked = Completeness::prepare(module, &mut meter).unwrap();
+                let baseline = (
+                    checked.selected(),
+                    checked.bound_roots.len(),
+                    checked.roots.len(),
+                );
+                drop(checked);
+                let (e, m, l) = super::super::c4_m2_link_tests::caps(module);
+                let (got, trace) = m2::record(e, m, l, || {
+                    let mut allow = |_, _| Ok(());
+                    let mut meter = Meter {
+                        observer: &mut allow,
+                        visits: 0,
+                        records: 0,
+                    };
+                    let checked = Completeness::prepare(module, &mut meter)?;
+                    let shape = (
+                        checked.selected(),
+                        checked.bound_roots.len(),
+                        checked.roots.len(),
+                    );
+                    drop(checked);
+                    Ok::<_, TransportError>(shape)
+                });
+                assert_eq!(got.unwrap(), baseline);
+                assert_eq!(trace.flags, 0);
+                assert_eq!(trace.live_requested, 0);
+                assert!(
+                    trace
+                        .markers
+                        .iter()
+                        .any(|m| m.row == "held.source-seal.aggregate")
+                );
+                assert!(
+                    trace
+                        .markers
+                        .iter()
+                        .any(|m| m.row == "held.completeness.dense")
+                );
+                println!(
+                    "M2_COMPLETENESS remint=aggregate private_payload=HELD private_canonical=HELD"
+                );
+            })
+            .unwrap()
+            .join();
+        if let Err(payload) = joined {
+            std::panic::resume_unwind(payload);
+        }
     }
 }

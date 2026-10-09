@@ -66,22 +66,47 @@ fn grow(bytes: usize) {
 struct Counting;
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let m2 = crate::c4_m2_allocator_probe::begin(
+            crate::c4_m2_allocator_probe::Method::Alloc,
+            std::ptr::null_mut(),
+            layout,
+            0,
+        );
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             atomic_add(&ALLOCS, 1);
             grow(layout.size());
         }
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::end(m2, pointer);
         pointer
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let m2 = crate::c4_m2_allocator_probe::begin(
+            crate::c4_m2_allocator_probe::Method::Zeroed,
+            std::ptr::null_mut(),
+            layout,
+            0,
+        );
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() {
             atomic_add(&ALLOCS, 1);
             grow(layout.size());
         }
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::end(m2, pointer);
         pointer
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let m2 = crate::c4_m2_allocator_probe::begin(
+            crate::c4_m2_allocator_probe::Method::Dealloc,
+            pointer,
+            layout,
+            0,
+        );
         unsafe { System.dealloc(pointer, layout) };
         atomic_add(&FREES, 1);
         if LIVE
@@ -90,8 +115,17 @@ unsafe impl GlobalAlloc for Counting {
         {
             bad(BAD_ARITHMETIC);
         }
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::end(m2, std::ptr::null_mut());
     }
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        #[cfg(all(test, loom_c4_m2_link))]
+        let m2 = crate::c4_m2_allocator_probe::begin(
+            crate::c4_m2_allocator_probe::Method::Realloc,
+            pointer,
+            layout,
+            new_size,
+        );
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         if !moved.is_null() {
             atomic_add(&REALLOCS, 1);
@@ -106,9 +140,12 @@ unsafe impl GlobalAlloc for Counting {
                 bad(BAD_ARITHMETIC);
             }
         }
+        #[cfg(all(test, loom_c4_m2_link))]
+        crate::c4_m2_allocator_probe::end(m2, moved);
         moved
     }
 }
+#[cfg(not(all(loom_c4_m2_link, loom_c4_m2_unlinked)))]
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 

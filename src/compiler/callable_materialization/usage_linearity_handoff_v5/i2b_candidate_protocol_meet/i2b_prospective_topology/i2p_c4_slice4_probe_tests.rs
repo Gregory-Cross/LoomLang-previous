@@ -1624,3 +1624,382 @@ fn c4s4_m1_open_flattened_suffix_actual_frame() {
     }
     m1_delta_print(FrameSite::OpenFlattenedProductSuffix, measured.unwrap());
 }
+
+#[cfg(loom_c4_m2_link)]
+fn m2_component(n: usize) -> (MonoCatModule, SemanticObjectId, SemanticObjectId) {
+    let mut module = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
+    let leaf = module.callable_signatures.objects.push(SemanticObject::I64);
+    let inner = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(
+            std::iter::repeat_n(leaf, n).collect(),
+        ));
+    // Two actual child owners are simultaneously live at the outer Finish.
+    let product = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Product(smallvec::smallvec![inner, inner]));
+    let sum = module
+        .callable_signatures
+        .objects
+        .push(SemanticObject::Sum(smallvec::smallvec![inner, inner]));
+    (module, product, sum)
+}
+
+#[cfg(loom_c4_m2_link)]
+fn m2_cm_capacity(n: usize) -> (usize, usize, usize) {
+    // This is only m2_component's repeated-inner fixture, never generic N.
+    assert!(matches!(n, 0 | 1 | 5));
+    let v = 3usize.checked_add(2usize.checked_mul(n).unwrap()).unwrap();
+    let c = 3usize;
+    // pending pushes V+C; results pushes V; each vector can request once per
+    // inserted element and is freed once. Active has <=2 keys (one leaf),
+    // conservatively one birth/free per compound. Finish collect+shrink+drop
+    // <=3 per compound, including the two simultaneously retained inner boxes.
+    let e = (v + c + 1) + (v + 1) + 2 * c + 3 * c;
+    let m = 4 * (2 * v + 7 * c + 5); // all reached scopes/snapshots <=4 each
+    let l = c + 3; // child backings + pending/results/active
+    assert!(e <= 64 && m <= 512 && l <= 16);
+    println!(
+        "M2_CAPACITY CM repeated_inner={n} V={v} C={c} demand_E={e} demand_M={m} demand_L={l} offered=64/512/16"
+    );
+    (64, 512, 16)
+}
+#[cfg(loom_c4_m2_link)]
+fn m2_capture_occurrences(module: &MonoCatModule) -> usize {
+    use crate::pcg::ids::SemanticObjectId;
+    use cranelift_entity::EntityRef;
+    fn count(
+        module: &MonoCatModule,
+        id: SemanticObjectId,
+        depth: usize,
+        memo: &mut [Option<usize>],
+        visiting: &mut [bool],
+    ) -> usize {
+        assert!(
+            depth <= cm::MAX_SEMANTIC_SHAPE_DEPTH,
+            "GAP-CAPACITY: product depth"
+        );
+        let i = id.index();
+        if let Some(n) = memo[i] {
+            return n;
+        }
+        assert!(!visiting[i], "GAP-CAPACITY: cyclic product operand");
+        visiting[i] = true;
+        let mut n = 1usize;
+        if let SemanticObject::Product(fields) = &module.callable_signatures.objects[id] {
+            for child in fields {
+                // Sum every occurrence, including duplicate edges to a memoized
+                // subtree; do not replace tree multiplicity with DAG population.
+                n = n
+                    .checked_add(count(module, *child, depth + 1, memo, visiting))
+                    .unwrap();
+            }
+        }
+        visiting[i] = false;
+        memo[i] = Some(n);
+        n
+    }
+    let n = module.callable_signatures.objects.len();
+    let mut memo = vec![None; n];
+    let mut visiting = vec![false; n];
+    module
+        .callable_signatures
+        .objects
+        .iter()
+        .map(|(id, _)| count(module, id, 0, &mut memo, &mut visiting))
+        .max()
+        .unwrap_or(1)
+}
+#[cfg(loom_c4_m2_link)]
+fn m2_capture_capacity(d: usize, c: usize, k: usize, p: usize, w: usize) -> (usize, usize, usize) {
+    let add = |a: usize, b: usize| a.checked_add(b).expect("GAP-CAPACITY arithmetic");
+    let mul = |a: usize, b: usize| a.checked_mul(b).expect("GAP-CAPACITY arithmetic");
+    assert!(d > 0 && c > 0 && k > 0 && w > 0);
+    let i = add(d, 1);
+    let iterations = mul(i, c);
+    let roots = add(mul(2, p), 1);
+    // General semantic materializer: <=2W pending frames, W result pushes,
+    // W active inserts (<=W+2 nodes/request chain), W collect/shrink/drop.
+    let f = add(add(mul(2, mul(w, w)), mul(8, w)), 2);
+    // Environment/captures/merge: each has one Vec and <=K*W cloned boxes.
+    // Merge equality initializes three sequential work Vecs per pair.
+    // Two scalar B-tree inserts per construction have <=D+2 new nodes each.
+    let per = add(
+        add(
+            add(mul(f, roots), mul(6, add(mul(k, w), 1))),
+            mul(3, mul(k, add(w, 1))),
+        ),
+        add(mul(4, add(d, 2)), mul(2, add(mul(2, p), 2))),
+    );
+    // Include nonconvergence scalar collect/drop and caller equality diagnostics.
+    let diagnostics = mul(3, mul(mul(d, k), add(w, 1)));
+    let e = add(add(mul(iterations, per), mul(2, add(d, 1))), diagnostics);
+    // Source-pinned marker site loads below are independently regenerated in
+    // CAPACITY_SITE_LOADS.json. Each site runs no more often than its source
+    // loop: CI+1, CI(P+1), CI(K+1), CI(2P+1)(2W+1).
+    let m = add(
+        2,
+        add(
+            add(
+                mul(35, add(iterations, 1)),
+                mul(0, mul(iterations, add(p, 1))),
+            ),
+            add(
+                mul(19, mul(iterations, add(k, 1))),
+                mul(47, mul(mul(iterations, roots), add(mul(2, w), 1))),
+            ),
+        ),
+    );
+    // Returned map+changed set, three transient capture Vec/tree families,
+    // curried/fallback lexical roots, nested materializer, and equality work Vec.
+    let l = add(
+        add(
+            add(mul(d, add(mul(k, w), 2)), add(d, 1)),
+            mul(3, add(mul(k, w), 1)),
+        ),
+        add(add(mul(roots, w), 2), add(add(mul(2, w), 3), 1)),
+    );
+    println!(
+        "M2_CAPACITY CAPTURE D={d} I={i} C={c} K={k} P={p} W={w} demand_E={e} demand_M={m} demand_L={l} diagnostic_E={diagnostics}"
+    );
+    (e, m, l)
+}
+
+#[cfg(loom_c4_m2_link)]
+#[test]
+fn c4s4_m2_link_cm_finish_and_drop() {
+    use crate::c4_m2_allocator_probe as m2;
+    for n in [0, 1, 5] {
+        let (module, product, sum) = m2_component(n);
+        let (e, m, l) = m2_cm_capacity(n);
+        // Prewarm the existing inactive frame/G2 collectors by the real helper.
+        drop(cm::CandidateFlowTree::from_object_open(&module, product).unwrap());
+        drop(cm::SemanticFlowTree::from_object(&module, product).unwrap());
+        for object in [product, sum] {
+            let (result, trace) = m2::record(e, m, l, || {
+                let tree = cm::CandidateFlowTree::from_object_open(&module, object)?;
+                let len = match &tree {
+                    cm::CandidateFlowTree::Product(v) | cm::CandidateFlowTree::Sum(v) => v.len(),
+                    _ => 0,
+                };
+                drop(tree);
+                Ok::<_, cm::CallableMaterializationError>(len)
+            });
+            assert_eq!(result.unwrap(), 2);
+            assert_eq!(trace.flags, 0);
+            assert_eq!(trace.live_requested, 0);
+            assert_eq!(trace.exported_generations, 0);
+            assert!(trace.markers.iter().any(|m| m.row == "cm.candidate.finish"));
+        }
+        let (result, trace) = m2::record(e, m, l, || {
+            let tree = cm::SemanticFlowTree::from_object(&module, product)?;
+            let len = tree.product_fields().unwrap().len();
+            drop(tree);
+            Ok::<_, cm::CallableMaterializationError>(len)
+        });
+        assert_eq!(result.unwrap(), 2);
+        assert_eq!(trace.flags, 0);
+        assert_eq!(trace.live_requested, 0);
+        assert!(trace.markers.iter().any(|m| m.row == "cm.semantic.finish"));
+        // Actual results Vec snapshots retain capacity through draining. No
+        // IntoIter substitute or invented private B-tree node stride is used.
+        assert!(
+            trace
+                .markers
+                .iter()
+                .any(|m| m.row == "cm.semantic.results" && m.capacity.is_some_and(|c| c > m.len))
+        );
+    }
+}
+
+#[cfg(loom_c4_m2_link)]
+#[test]
+fn c4s4_m2_link_cm_on_off_preserves() {
+    use crate::c4_m2_allocator_probe as m2;
+    let (module, object, _) = m2_component(5);
+    let (e, m, l) = m2_cm_capacity(5);
+    let trial = |limit| {
+        let mut budget = cm::SemanticShapeBudget { steps: 0, limit };
+        let result = cm::SemanticFlowTree::from_object_with_budget(&module, object, &mut budget)
+            .map(|tree| {
+                let len = tree.product_fields().unwrap().len();
+                drop(tree);
+                len
+            });
+        (result, budget.steps)
+    };
+    for limit in [0, 512] {
+        let before = trial(limit);
+        let (during, trace) = m2::record(e, m, l, || trial(limit));
+        assert_eq!(during, before);
+        assert_eq!(trace.flags, 0);
+        assert_eq!(trace.live_requested, 0);
+    }
+    assert!(module.callable_topology.is_none());
+    assert_eq!(module.callable_signatures.objects.len(), 4);
+}
+
+#[cfg(loom_c4_m2_link)]
+#[test]
+fn c4s4_m2_link_capture_lifetimes() {
+    use crate::c4_m2_allocator_probe as m2;
+    on_large_stack("m2-captures", || {
+        // Actual textual source authority and unchanged topology builder. The
+        // returned raw topology is a fixture input, never a published owner.
+        let typed = acquire_temporary(MA_TEXT);
+        let module = typed.module();
+        let mut budget = cm::CaptureFlowBudget::default();
+        let topology = cm::build_topology_with_capture_budget(module, &mut budget).unwrap();
+        assert!(
+            topology
+                .constructions()
+                .values()
+                .any(|c| !c.ordered_logical_captures.is_empty())
+        );
+        let old = cm::build_capture_inputs(module, topology.constructions()).unwrap();
+        let mut steps = cm::CaptureFlowBudget::default();
+        let d = module.definitions.len();
+        let c = topology.constructions().len();
+        let k = topology
+            .constructions()
+            .values()
+            .map(|c| c.ordered_logical_captures.len())
+            .max()
+            .unwrap_or(0);
+        let p = module
+            .definitions
+            .values()
+            .map(|d| usize::from(d.user_parameter_count))
+            .max()
+            .unwrap_or(0);
+        let w = m2_capture_occurrences(module);
+        let (e, m, l) = m2_capture_capacity(d, c, k, p, w);
+        let (same, trace) = m2::record(e, m, l, || {
+            let flows =
+                cm::build_capture_inputs_with_budget(module, topology.constructions(), &mut steps)?;
+            let same = {
+                // Extra caller verification is a separate diagnostic phase.
+                // Its callbacks/generations remain in the raw whole-window tape.
+                let _diagnostic = m2::operation(
+                    "diagnostic.capture.equality",
+                    "post-build-semantic-equality",
+                );
+                let mut same = flows.len() == old.len();
+                for (owner, values) in &flows {
+                    if let Some(previous) = old.get(owner) {
+                        if values.len() != previous.len() {
+                            same = false;
+                            continue;
+                        }
+                        for (a, b) in values.iter().zip(previous) {
+                            same &= cm::semantic_flow_trees_equal(module, a, b)?;
+                        }
+                    } else {
+                        same = false;
+                    }
+                }
+                same
+            };
+            drop(flows);
+            Ok::<_, cm::CallableMaterializationError>(same)
+        });
+        assert!(same.unwrap());
+        let diagnostic = trace
+            .markers
+            .iter()
+            .find(|m| {
+                m.row == "diagnostic.capture.equality" && m.action == "post-build-semantic-equality"
+            })
+            .unwrap();
+        let diagnostic_end = trace
+            .markers
+            .iter()
+            .find(|m| {
+                m.row == diagnostic.row && m.action == "end" && m.operation == diagnostic.operation
+            })
+            .unwrap();
+        assert!(diagnostic.event_cursor <= diagnostic_end.event_cursor);
+        assert!(
+            trace.events[diagnostic.event_cursor..diagnostic_end.event_cursor]
+                .iter()
+                .all(|e| e.operation == diagnostic.operation)
+        );
+        // Full trace totals include this interval while the returned flows live.
+        // No capture-only subtotal/peak is claimed without phase/gen reconstruction.
+        assert_eq!(trace.flags, 0);
+        assert_eq!(trace.live_requested, 0);
+        assert_eq!(trace.exported_generations, 0);
+        assert!(trace.markers.iter().any(|m| m.row == "capture.captures"));
+        assert!(module.callable_topology.is_none());
+        independently_validate_module_source_authority(module).unwrap();
+        println!(
+            "M2_CAPTURE convergence_error=HELD/unreached borrowed_predecessor=HELD steps={}",
+            steps.steps
+        );
+    });
+}
+
+#[cfg(loom_c4_m2_link)]
+#[test]
+fn c4s4_m2_link_btree_actual_operators() {
+    use crate::c4_m2_allocator_probe as m2;
+    use crate::pcg::ids::DefId;
+    // Scalar IDs are concrete elements. These operator controls cannot certify
+    // any private node ABI or another specialization's emitted call path.
+    let ids: Vec<DefId> = (0..128).map(DefId::new).collect();
+    // 128 scalar keys: insert-only births <=128 per original set/map,
+    // clone <=128, split pillar height+1<=3 (B=6), append <=1+4*128
+    // births including unfinished right-border pillars. Each birth is freed
+    // once: E<=1800. Simultaneous old/new trees plus pillars: L<=387. M=4.
+    assert!(2 * (2 * 128 + 128 + 3 + 1 + 4 * 128) <= 2048);
+    assert!(3 * 128 + 3 <= 512);
+    let ((len, map_len), trace) = m2::record(2048, 128, 512, || {
+        let _operators = m2::operation(
+            "held.btree.operator.control",
+            "point-bulk-clone-split-merge-drop",
+        );
+        let mut set = BTreeSet::new();
+        for id in &ids {
+            set.insert(*id);
+        }
+        m2::tree_marker("held.btree.operator.control", "inserted", &set, set.len());
+        let mut cloned = set.clone();
+        let mut tail = cloned.split_off(&ids[64]);
+        cloned.append(&mut tail);
+        let mut map = std::collections::BTreeMap::new();
+        for id in &ids {
+            map.insert(*id, id.index());
+        }
+        for id in &ids[..64] {
+            set.remove(id);
+            map.remove(id);
+        }
+        m2::tree_marker("held.btree.operator.control", "removed", &map, map.len());
+        let result = (cloned.len(), map.len());
+        drop(map);
+        drop(tail);
+        drop(cloned);
+        drop(set);
+        result
+    });
+    assert_eq!((len, map_len), (128, 64));
+    assert_eq!(trace.flags, 0);
+    assert_eq!(trace.live_requested, 0);
+    assert_eq!(trace.exported_generations, 0);
+    assert!(trace.events.iter().any(|e| e.method == m2::Method::Alloc));
+    assert!(trace.events.iter().any(|e| e.method == m2::Method::Dealloc));
+    let (module, owner) = h5::tests::open_ordinary_indirect_origin_fixture();
+    let protocol = cm::definition_protocol(&module, owner).unwrap();
+    let mut budget = cm::CandidateMembershipBudget::new(m1_delta_limits(1, 1));
+    let (result, closed) = m2::record(2, 8, 1, || {
+        let value = cm::CandidateFlowTree::closed(protocol, owner, &mut budget)?;
+        drop(value);
+        Ok::<_, cm::CallableMaterializationError>(())
+    });
+    assert!(result.is_ok());
+    assert_eq!(closed.flags, 0);
+    assert_eq!(closed.live_requested, 0);
+    println!("M2_BTREE operator_runtime=requires_same_build_machine_paths private_nodes=HELD");
+}
