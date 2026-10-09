@@ -1012,6 +1012,13 @@ research slice when its real source-to-execution and checking connection exist.
 EI71's bounded review is now accepted separately; LoomLab deferral does not
 authorize production cutover or waive the remaining compiler prerequisites.
 
+**2026-10-09 pointer:** the owner's
+[PD-6 decision](LOOM_PORTFOLIO_DIRECTION_DECISIONS_2026-10-09.md#pd-6-loom-written-lab-code-may-run-on-the-test-only-route-disclosed)
+supersedes the deferral of LoomLab code above. Lab code written in Loom may run
+now on the test-only execution route, with its limits stated plainly; a public
+demo on that route needs a later owner decision. This does not authorize
+production cutover or waive the remaining compiler prerequisites.
+
 Specify the semantic boundary now; select physical interfaces when their first
 consumer exists. The [shared semantic definitions](../research/recovery/consumer-relative-abstractions-and-plans.md)
 own sufficiency, relational answers and update obligations. The report's
