@@ -344,6 +344,9 @@ static HMETA_WHOLE_LAYOUTS: [usize; 54] = {
 #[used]
 static HMETA_KERNEL_LAYOUTS: [usize; 8] = meta::hmeta_layout_words();
 
+#[path = "i2p_p12_object.rs"]
+mod p12_object;
+
 #[cfg(test)]
 #[path = "i2p_hmeta_wire_tests.rs"]
 mod tests;
