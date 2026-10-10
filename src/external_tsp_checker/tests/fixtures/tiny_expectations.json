@@ -1,0 +1,5966 @@
+{
+  "E7": {
+    "auxiliary_tours": [
+      {
+        "cost": 12,
+        "cycle": [
+          0,
+          1,
+          2,
+          0
+        ]
+      }
+    ],
+    "cost": 4,
+    "original_tours": [
+      {
+        "cost": 12,
+        "cycle": [
+          0,
+          1,
+          2,
+          3,
+          0
+        ]
+      },
+      {
+        "cost": 4,
+        "cycle": [
+          0,
+          1,
+          3,
+          2,
+          0
+        ]
+      },
+      {
+        "cost": 12,
+        "cycle": [
+          0,
+          2,
+          1,
+          3,
+          0
+        ]
+      }
+    ],
+    "triangle_failure": "10 > 1+1",
+    "violating_original_cycle": [
+      0,
+      1,
+      3,
+      2,
+      0
+    ]
+  },
+  "E8_enumerated_cycle_counts": {
+    "3": 1,
+    "4": 3,
+    "5": 12,
+    "6": 60,
+    "7": 360,
+    "8": 2520
+  },
+  "atoms": [
+    {
+      "auxiliary_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          5
+        ],
+        [
+          0,
+          3,
+          6
+        ],
+        [
+          1,
+          2,
+          3
+        ],
+        [
+          1,
+          3,
+          4
+        ],
+        [
+          2,
+          3,
+          1
+        ]
+      ],
+      "coefficients": [
+        2,
+        3,
+        1
+      ],
+      "cost_histogram": {
+        "12": 2,
+        "18": 1
+      },
+      "fixture": "E5",
+      "minimum_beta": 12,
+      "signatures": [
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "subsets": [
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ],
+      "tour_count": 3,
+      "tours": [
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "auxiliary_edges": [
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          0,
+          2,
+          6
+        ],
+        [
+          0,
+          3,
+          7
+        ],
+        [
+          1,
+          2,
+          3
+        ],
+        [
+          1,
+          3,
+          4
+        ],
+        [
+          2,
+          3,
+          1
+        ]
+      ],
+      "coefficients": [
+        2,
+        3,
+        1,
+        1
+      ],
+      "cost_histogram": {
+        "14": 2,
+        "20": 1
+      },
+      "fixture": "E5_duplicate",
+      "minimum_beta": 14,
+      "signatures": [
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          0,
+          1,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "subsets": [
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0
+        ]
+      ],
+      "tour_count": 3,
+      "tours": [
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 20,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "auxiliary_edges": [
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          0,
+          2,
+          6
+        ],
+        [
+          0,
+          3,
+          7
+        ],
+        [
+          1,
+          2,
+          3
+        ],
+        [
+          1,
+          3,
+          4
+        ],
+        [
+          2,
+          3,
+          1
+        ]
+      ],
+      "coefficients": [
+        2,
+        3,
+        1,
+        1
+      ],
+      "cost_histogram": {
+        "14": 2,
+        "20": 1
+      },
+      "fixture": "E5_complement",
+      "minimum_beta": 14,
+      "signatures": [
+        [
+          1,
+          1,
+          1,
+          0
+        ],
+        [
+          0,
+          1,
+          1,
+          1
+        ],
+        [
+          0,
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "subsets": [
+        [
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          1,
+          2,
+          3
+        ]
+      ],
+      "tour_count": 3,
+      "tours": [
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 20,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "auxiliary_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          1
+        ],
+        [
+          0,
+          4,
+          3
+        ],
+        [
+          0,
+          5,
+          3
+        ],
+        [
+          1,
+          2,
+          2
+        ],
+        [
+          1,
+          3,
+          3
+        ],
+        [
+          1,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          3
+        ],
+        [
+          2,
+          3,
+          3
+        ],
+        [
+          2,
+          4,
+          3
+        ],
+        [
+          2,
+          5,
+          1
+        ],
+        [
+          3,
+          4,
+          2
+        ],
+        [
+          3,
+          5,
+          2
+        ],
+        [
+          4,
+          5,
+          2
+        ]
+      ],
+      "coefficients": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "cost_histogram": {
+        "10": 9,
+        "12": 14,
+        "14": 30,
+        "16": 6,
+        "18": 1
+      },
+      "fixture": "E6",
+      "minimum_beta": 10,
+      "signatures": [
+        [
+          1,
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          1,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "subsets": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          2,
+          5
+        ]
+      ],
+      "tour_count": 60,
+      "tours": [
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            4,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            5,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            2,
+            5,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            4,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            5,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            5,
+            4,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            4,
+            2,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            2,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            4,
+            3,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            3,
+            5,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            5,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            4,
+            5,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            2,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            5,
+            2,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            1,
+            5,
+            3,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            3,
+            4,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            4,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            4,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            1,
+            4,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            1,
+            4,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            5,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            1,
+            5,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            1,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            2,
+            3,
+            1,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            4,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            5,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            4,
+            1,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            4,
+            1,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            2,
+            4,
+            3,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            4,
+            5,
+            1,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            5,
+            1,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            5,
+            1,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            5,
+            3,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            5,
+            4,
+            1,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            1,
+            2,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            1,
+            2,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            1,
+            4,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            1,
+            5,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            2,
+            1,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            2,
+            1,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            2,
+            4,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            2,
+            5,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            3,
+            4,
+            1,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            4,
+            2,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            5,
+            1,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            3,
+            5,
+            2,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            1,
+            2,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            1,
+            3,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            4,
+            2,
+            1,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            4,
+            2,
+            3,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            3,
+            1,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            4,
+            3,
+            2,
+            1,
+            5,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "fixture": "E1",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          4
+        ],
+        [
+          1,
+          2,
+          5
+        ],
+        [
+          1,
+          3,
+          6
+        ],
+        [
+          2,
+          3,
+          7
+        ]
+      ],
+      "original_optimum": 18,
+      "original_tours": [
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 16,
+          "minimum_W": 16,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 5,
+          "minimum_tree_cost": 11,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            16,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "16": 1,
+            "17": 2,
+            "18": 3,
+            "19": 2,
+            "20": 1
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 14,
+          "minimum_W": 14,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 7,
+          "minimum_tree_cost": 7,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            14,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "14": 1,
+            "15": 1,
+            "17": 1,
+            "18": 3,
+            "19": 1,
+            "21": 1,
+            "22": 1
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 14,
+          "minimum_W": 14,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 8,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            14,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "14": 1,
+            "16": 2,
+            "18": 3,
+            "20": 2,
+            "22": 1
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 15,
+          "minimum_W": 15,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 10,
+          "minimum_tree_cost": 5,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            15,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "15": 1,
+            "16": 1,
+            "17": 1,
+            "18": 3,
+            "19": 1,
+            "20": 1,
+            "21": 1
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          4
+        ],
+        [
+          1,
+          2,
+          5
+        ],
+        [
+          1,
+          3,
+          6
+        ],
+        [
+          2,
+          3,
+          7
+        ]
+      ]
+    },
+    {
+      "fixture": "E2",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          4
+        ],
+        [
+          1,
+          2,
+          5
+        ],
+        [
+          1,
+          3,
+          6
+        ],
+        [
+          2,
+          3,
+          7
+        ]
+      ],
+      "original_optimum": 18,
+      "original_tours": [
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        -2,
+        -3,
+        -4,
+        -5
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 18,
+          "minimum_W": -10,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": -6,
+          "minimum_tree_cost": -4,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            18,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-10": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 17,
+          "minimum_W": -11,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -5,
+          "minimum_tree_cost": -6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-10": 5,
+            "-11": 2,
+            "-9": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 17,
+          "minimum_W": -11,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -5,
+          "minimum_tree_cost": -6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-10": 5,
+            "-11": 2,
+            "-9": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 17,
+          "minimum_W": -11,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -5,
+          "minimum_tree_cost": -6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-10": 5,
+            "-11": 2,
+            "-9": 2
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          -3
+        ],
+        [
+          0,
+          2,
+          -3
+        ],
+        [
+          0,
+          3,
+          -3
+        ],
+        [
+          1,
+          2,
+          -2
+        ],
+        [
+          1,
+          3,
+          -2
+        ],
+        [
+          2,
+          3,
+          -2
+        ]
+      ]
+    },
+    {
+      "fixture": "E2_scale_two",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          4
+        ],
+        [
+          1,
+          2,
+          5
+        ],
+        [
+          1,
+          3,
+          6
+        ],
+        [
+          2,
+          3,
+          7
+        ]
+      ],
+      "original_optimum": 18,
+      "original_tours": [
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        -4,
+        -6,
+        -8,
+        -10
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 36,
+          "minimum_W": -20,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": -12,
+          "minimum_tree_cost": -8,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            18,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "-20": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 34,
+          "minimum_W": -22,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -10,
+          "minimum_tree_cost": -12,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "-18": 2,
+            "-20": 5,
+            "-22": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 34,
+          "minimum_W": -22,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -10,
+          "minimum_tree_cost": -12,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "-18": 2,
+            "-20": 5,
+            "-22": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 34,
+          "minimum_W": -22,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -10,
+          "minimum_tree_cost": -12,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "-18": 2,
+            "-20": 5,
+            "-22": 2
+          }
+        }
+      ],
+      "scale": 2,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          -6
+        ],
+        [
+          0,
+          2,
+          -6
+        ],
+        [
+          0,
+          3,
+          -6
+        ],
+        [
+          1,
+          2,
+          -4
+        ],
+        [
+          1,
+          3,
+          -4
+        ],
+        [
+          2,
+          3,
+          -4
+        ]
+      ]
+    },
+    {
+      "fixture": "E3",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          3
+        ],
+        [
+          1,
+          2,
+          1
+        ],
+        [
+          1,
+          3,
+          1
+        ],
+        [
+          2,
+          3,
+          9
+        ]
+      ],
+      "original_optimum": 7,
+      "original_tours": [
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 13,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 7,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 5,
+          "minimum_W": 5,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 2,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            5,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "13": 2,
+            "14": 2,
+            "15": 2,
+            "5": 1,
+            "6": 1,
+            "7": 1
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 7,
+          "minimum_W": 7,
+          "minimum_count": 3,
+          "minimum_root_pair_cost": 2,
+          "minimum_tree_cost": 5,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            7,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "13": 3,
+            "14": 3,
+            "7": 3
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 5,
+          "minimum_W": 5,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 2,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            5,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "12": 1,
+            "13": 1,
+            "14": 2,
+            "15": 2,
+            "5": 1,
+            "7": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 6,
+          "minimum_W": 6,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 4,
+          "minimum_tree_cost": 2,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            6,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "12": 1,
+            "13": 2,
+            "14": 1,
+            "15": 2,
+            "6": 1,
+            "7": 2
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          3
+        ],
+        [
+          1,
+          2,
+          1
+        ],
+        [
+          1,
+          3,
+          1
+        ],
+        [
+          2,
+          3,
+          9
+        ]
+      ]
+    },
+    {
+      "fixture": "E4",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          2,
+          1
+        ],
+        [
+          0,
+          3,
+          1
+        ],
+        [
+          1,
+          2,
+          1
+        ],
+        [
+          1,
+          3,
+          1
+        ],
+        [
+          2,
+          3,
+          1
+        ]
+      ],
+      "original_optimum": 4,
+      "original_tours": [
+        {
+          "cost": 4,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 4,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 4,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 7,
+          "minimum_W": 9,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": 4,
+          "minimum_tree_cost": 5,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                2,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            7,
+            2
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 5,
+            "11": 2,
+            "9": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 8,
+          "minimum_W": 10,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": 6,
+          "minimum_tree_cost": 4,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            4,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 7,
+          "minimum_W": 9,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": 4,
+          "minimum_tree_cost": 5,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                2,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            7,
+            2
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 5,
+            "11": 2,
+            "9": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 7,
+          "minimum_W": 9,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": 4,
+          "minimum_tree_cost": 5,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                2,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            7,
+            2
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 5,
+            "11": 2,
+            "9": 2
+          }
+        }
+      ],
+      "scale": 2,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          2
+        ],
+        [
+          1,
+          2,
+          3
+        ],
+        [
+          1,
+          3,
+          3
+        ],
+        [
+          2,
+          3,
+          2
+        ]
+      ]
+    },
+    {
+      "fixture": "E6_lambda_zero",
+      "multipliers": [],
+      "n": 6,
+      "original_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          1
+        ],
+        [
+          0,
+          4,
+          3
+        ],
+        [
+          0,
+          5,
+          3
+        ],
+        [
+          1,
+          2,
+          2
+        ],
+        [
+          1,
+          3,
+          3
+        ],
+        [
+          1,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          3
+        ],
+        [
+          2,
+          3,
+          3
+        ],
+        [
+          2,
+          4,
+          3
+        ],
+        [
+          2,
+          5,
+          1
+        ],
+        [
+          3,
+          4,
+          2
+        ],
+        [
+          3,
+          5,
+          2
+        ],
+        [
+          4,
+          5,
+          2
+        ]
+      ],
+      "original_optimum": 10,
+      "original_tours": [
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            4,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            5,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            2,
+            5,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            4,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            5,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            5,
+            4,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            4,
+            2,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            2,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            4,
+            3,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            3,
+            5,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            5,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            4,
+            5,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            2,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            5,
+            2,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            1,
+            5,
+            3,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            3,
+            4,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            4,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            4,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            1,
+            4,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            1,
+            4,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            5,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            1,
+            5,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            1,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            2,
+            3,
+            1,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            4,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            5,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            4,
+            1,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            4,
+            1,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            2,
+            4,
+            3,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            4,
+            5,
+            1,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            5,
+            1,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            5,
+            1,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            5,
+            3,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            5,
+            4,
+            1,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            1,
+            2,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            1,
+            2,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            1,
+            4,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            1,
+            5,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            2,
+            1,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            2,
+            1,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            2,
+            4,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            2,
+            5,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            3,
+            4,
+            1,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            4,
+            2,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            5,
+            1,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            3,
+            5,
+            2,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            1,
+            2,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            1,
+            3,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            4,
+            2,
+            1,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            4,
+            2,
+            3,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            3,
+            1,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            4,
+            3,
+            2,
+            1,
+            5,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "roots": [
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 9,
+          "minimum_W": 9,
+          "minimum_count": 10,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                4
+              ],
+              [
+                2,
+                5
+              ],
+              [
+                3,
+                4
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            9,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "10": 47,
+            "11": 126,
+            "12": 228,
+            "13": 296,
+            "14": 277,
+            "15": 180,
+            "16": 71,
+            "17": 14,
+            "18": 1,
+            "9": 10
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 9,
+          "minimum_W": 9,
+          "minimum_count": 10,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                2,
+                5
+              ],
+              [
+                3,
+                4
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                4
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            9,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "10": 47,
+            "11": 126,
+            "12": 228,
+            "13": 296,
+            "14": 277,
+            "15": 180,
+            "16": 71,
+            "17": 14,
+            "18": 1,
+            "9": 10
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 9,
+          "minimum_W": 9,
+          "minimum_count": 10,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                4
+              ],
+              [
+                3,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                2,
+                5
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            9,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "10": 47,
+            "11": 126,
+            "12": 228,
+            "13": 296,
+            "14": 277,
+            "15": 180,
+            "16": 71,
+            "17": 14,
+            "18": 1,
+            "9": 10
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 9,
+          "minimum_W": 9,
+          "minimum_count": 10,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                4
+              ],
+              [
+                2,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                3,
+                4
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            9,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "10": 47,
+            "11": 126,
+            "12": 228,
+            "13": 296,
+            "14": 277,
+            "15": 180,
+            "16": 71,
+            "17": 14,
+            "18": 1,
+            "9": 10
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 9,
+          "minimum_W": 9,
+          "minimum_count": 10,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                2,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                1,
+                4
+              ],
+              [
+                3,
+                4
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            9,
+            1
+          ],
+          "root": 4,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "10": 47,
+            "11": 126,
+            "12": 228,
+            "13": 296,
+            "14": 277,
+            "15": 180,
+            "16": 71,
+            "17": 14,
+            "18": 1,
+            "9": 10
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 9,
+          "minimum_W": 9,
+          "minimum_count": 10,
+          "minimum_root_pair_cost": 3,
+          "minimum_tree_cost": 6,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                4
+              ]
+            ],
+            "root_pair": [
+              [
+                2,
+                5
+              ],
+              [
+                3,
+                5
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            9,
+            1
+          ],
+          "root": 5,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "10": 47,
+            "11": 126,
+            "12": 228,
+            "13": 296,
+            "14": 277,
+            "15": 180,
+            "16": 71,
+            "17": 14,
+            "18": 1,
+            "9": 10
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          1
+        ],
+        [
+          0,
+          4,
+          3
+        ],
+        [
+          0,
+          5,
+          3
+        ],
+        [
+          1,
+          2,
+          2
+        ],
+        [
+          1,
+          3,
+          3
+        ],
+        [
+          1,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          3
+        ],
+        [
+          2,
+          3,
+          3
+        ],
+        [
+          2,
+          4,
+          3
+        ],
+        [
+          2,
+          5,
+          1
+        ],
+        [
+          3,
+          4,
+          2
+        ],
+        [
+          3,
+          5,
+          2
+        ],
+        [
+          4,
+          5,
+          2
+        ]
+      ]
+    },
+    {
+      "fixture": "E6_lambda_one",
+      "multipliers": [
+        1
+      ],
+      "n": 6,
+      "original_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          0,
+          3,
+          1
+        ],
+        [
+          0,
+          4,
+          3
+        ],
+        [
+          0,
+          5,
+          3
+        ],
+        [
+          1,
+          2,
+          2
+        ],
+        [
+          1,
+          3,
+          3
+        ],
+        [
+          1,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          3
+        ],
+        [
+          2,
+          3,
+          3
+        ],
+        [
+          2,
+          4,
+          3
+        ],
+        [
+          2,
+          5,
+          1
+        ],
+        [
+          3,
+          4,
+          2
+        ],
+        [
+          3,
+          5,
+          2
+        ],
+        [
+          4,
+          5,
+          2
+        ]
+      ],
+      "original_optimum": 10,
+      "original_tours": [
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            2,
+            4,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            2,
+            5,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            2,
+            5,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            4,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            5,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            3,
+            5,
+            4,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            4,
+            2,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            2,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            4,
+            3,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            3,
+            5,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            1,
+            4,
+            5,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            4,
+            5,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            2,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            1,
+            5,
+            2,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            1,
+            5,
+            3,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            3,
+            4,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            4,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            1,
+            5,
+            4,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            1,
+            4,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            1,
+            4,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            1,
+            5,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            1,
+            5,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            1,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            2,
+            3,
+            1,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            4,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            3,
+            5,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            4,
+            1,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            4,
+            1,
+            5,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            2,
+            4,
+            3,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            4,
+            5,
+            1,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            2,
+            5,
+            1,
+            3,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            5,
+            1,
+            4,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            2,
+            5,
+            3,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            2,
+            5,
+            4,
+            1,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            1,
+            2,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            1,
+            2,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            1,
+            4,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            1,
+            5,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            2,
+            1,
+            4,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            2,
+            1,
+            5,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            2,
+            4,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 12,
+          "cycle": [
+            0,
+            3,
+            2,
+            5,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            3,
+            4,
+            1,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            4,
+            2,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            3,
+            5,
+            1,
+            2,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 10,
+          "cycle": [
+            0,
+            3,
+            5,
+            2,
+            1,
+            4,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            1,
+            2,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            1,
+            3,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            4,
+            2,
+            1,
+            3,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            4,
+            2,
+            3,
+            1,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 14,
+          "cycle": [
+            0,
+            4,
+            3,
+            1,
+            2,
+            5,
+            0
+          ]
+        },
+        {
+          "cost": 16,
+          "cycle": [
+            0,
+            4,
+            3,
+            2,
+            1,
+            5,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "roots": [
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 10,
+          "minimum_W": 0,
+          "minimum_count": 1250,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                4
+              ],
+              [
+                1,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            10,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 1250
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 10,
+          "minimum_W": 0,
+          "minimum_count": 1250,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            10,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 1250
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 10,
+          "minimum_W": 0,
+          "minimum_count": 1250,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            10,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 1250
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 10,
+          "minimum_W": 0,
+          "minimum_count": 1250,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            10,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 1250
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 10,
+          "minimum_W": 0,
+          "minimum_count": 1250,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                0,
+                5
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                4
+              ],
+              [
+                1,
+                4
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            10,
+            1
+          ],
+          "root": 4,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 1250
+          }
+        },
+        {
+          "candidate_count": 1250,
+          "corrected_numerator": 10,
+          "minimum_W": 0,
+          "minimum_count": 1250,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ],
+              [
+                0,
+                4
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                5
+              ],
+              [
+                1,
+                5
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 125,
+          "reduced_value": [
+            10,
+            1
+          ],
+          "root": 5,
+          "root_pairs": 10,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 1250
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          3,
+          0
+        ],
+        [
+          0,
+          4,
+          0
+        ],
+        [
+          0,
+          5,
+          0
+        ],
+        [
+          1,
+          2,
+          0
+        ],
+        [
+          1,
+          3,
+          0
+        ],
+        [
+          1,
+          4,
+          0
+        ],
+        [
+          1,
+          5,
+          0
+        ],
+        [
+          2,
+          3,
+          0
+        ],
+        [
+          2,
+          4,
+          0
+        ],
+        [
+          2,
+          5,
+          0
+        ],
+        [
+          3,
+          4,
+          0
+        ],
+        [
+          3,
+          5,
+          0
+        ],
+        [
+          4,
+          5,
+          0
+        ]
+      ]
+    },
+    {
+      "fixture": "N3_boundary",
+      "multipliers": [],
+      "n": 3,
+      "original_edges": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          2
+        ],
+        [
+          1,
+          2,
+          5
+        ]
+      ],
+      "original_optimum": 7,
+      "original_tours": [
+        {
+          "cost": 7,
+          "cycle": [
+            0,
+            1,
+            2,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        4,
+        -7,
+        1
+      ],
+      "roots": [
+        {
+          "candidate_count": 1,
+          "corrected_numerator": 14,
+          "minimum_W": 10,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 6,
+          "minimum_tree_cost": 4,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 1,
+          "reduced_value": [
+            7,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 1,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 1
+          }
+        },
+        {
+          "candidate_count": 1,
+          "corrected_numerator": 14,
+          "minimum_W": 10,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 1,
+          "minimum_tree_cost": 9,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 1,
+          "reduced_value": [
+            7,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 1,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 1
+          }
+        },
+        {
+          "candidate_count": 1,
+          "corrected_numerator": 14,
+          "minimum_W": 10,
+          "minimum_count": 1,
+          "minimum_root_pair_cost": 13,
+          "minimum_tree_cost": -3,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 1,
+          "reduced_value": [
+            7,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 1,
+          "scale": 2,
+          "weight_histogram": {
+            "10": 1
+          }
+        }
+      ],
+      "scale": 2,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          -3
+        ],
+        [
+          0,
+          2,
+          9
+        ],
+        [
+          1,
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "fixture": "N4_zero",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          3,
+          0
+        ],
+        [
+          1,
+          2,
+          0
+        ],
+        [
+          1,
+          3,
+          0
+        ],
+        [
+          2,
+          3,
+          0
+        ]
+      ],
+      "original_optimum": 0,
+      "original_tours": [
+        {
+          "cost": 0,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 0,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 0,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 0,
+          "minimum_W": 0,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            0,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 0,
+          "minimum_W": 0,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            0,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 0,
+          "minimum_W": 0,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            0,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 0,
+          "minimum_W": 0,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": 0,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            0,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "0": 9
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          2,
+          0
+        ],
+        [
+          0,
+          3,
+          0
+        ],
+        [
+          1,
+          2,
+          0
+        ],
+        [
+          1,
+          3,
+          0
+        ],
+        [
+          2,
+          3,
+          0
+        ]
+      ]
+    },
+    {
+      "fixture": "E2_p_plus_one",
+      "multipliers": [],
+      "n": 4,
+      "original_edges": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          4
+        ],
+        [
+          1,
+          2,
+          5
+        ],
+        [
+          1,
+          3,
+          6
+        ],
+        [
+          2,
+          3,
+          7
+        ]
+      ],
+      "original_optimum": 18,
+      "original_tours": [
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            2,
+            3,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            1,
+            3,
+            2,
+            0
+          ]
+        },
+        {
+          "cost": 18,
+          "cycle": [
+            0,
+            2,
+            1,
+            3,
+            0
+          ]
+        }
+      ],
+      "potentials": [
+        -1,
+        -2,
+        -3,
+        -4
+      ],
+      "roots": [
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 18,
+          "minimum_W": -2,
+          "minimum_count": 9,
+          "minimum_root_pair_cost": -2,
+          "minimum_tree_cost": 0,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            18,
+            1
+          ],
+          "root": 0,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-2": 9
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 17,
+          "minimum_W": -3,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -1,
+          "minimum_tree_cost": -2,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 1,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-1": 2,
+            "-2": 5,
+            "-3": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 17,
+          "minimum_W": -3,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -1,
+          "minimum_tree_cost": -2,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                3
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                2
+              ],
+              [
+                1,
+                2
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 2,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-1": 2,
+            "-2": 5,
+            "-3": 2
+          }
+        },
+        {
+          "candidate_count": 9,
+          "corrected_numerator": 17,
+          "minimum_W": -3,
+          "minimum_count": 2,
+          "minimum_root_pair_cost": -1,
+          "minimum_tree_cost": -2,
+          "minimum_witness": {
+            "nonroot_tree": [
+              [
+                0,
+                1
+              ],
+              [
+                0,
+                2
+              ]
+            ],
+            "root_pair": [
+              [
+                0,
+                3
+              ],
+              [
+                1,
+                3
+              ]
+            ]
+          },
+          "nonroot_spanning_trees": 3,
+          "reduced_value": [
+            17,
+            1
+          ],
+          "root": 3,
+          "root_pairs": 3,
+          "scale": 1,
+          "weight_histogram": {
+            "-1": 2,
+            "-2": 5,
+            "-3": 2
+          }
+        }
+      ],
+      "scale": 1,
+      "transformed_edges": [
+        [
+          0,
+          1,
+          -1
+        ],
+        [
+          0,
+          2,
+          -1
+        ],
+        [
+          0,
+          3,
+          -1
+        ],
+        [
+          1,
+          2,
+          0
+        ],
+        [
+          1,
+          3,
+          0
+        ],
+        [
+          2,
+          3,
+          0
+        ]
+      ]
+    }
+  ],
+  "identity_note": "A uniform +1 potential shift changes all transformed weights by +2; W by +2n and correction by -2n. Equal lower values do not authorize stale-state reuse.",
+  "method": "All edge subsets of tree size, connectivity, all distinct root pairs; rooted unoriented cycles; exact Python integers and Fraction",
+  "negative_witnesses": {
+    "E3_nonminimum_pair": {
+      "W": 6,
+      "better_pair": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "pair": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          3
+        ]
+      ],
+      "tree": [
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    "E3_nonminimum_tree": {
+      "W": 13,
+      "exchange_edge": [
+        1,
+        3
+      ],
+      "exchange_weight": 1,
+      "path_max": 9,
+      "root_pair": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "tree": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "tree_path": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    }
+  },
+  "producer_imports_or_expected_result_reads": false,
+  "purpose": "Independent tiny mathematical expectation derivation; not the future checker or its controls"
+}

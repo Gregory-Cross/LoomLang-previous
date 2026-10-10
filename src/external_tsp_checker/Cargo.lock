@@ -1,0 +1,7 @@
+# Dependency-free standalone crate lock, authored without Cargo execution.
+# Not the repository root Cargo.lock.
+version = 4
+
+[[package]]
+name = "loom_external_tsp_checker"
+version = "0.1.0"
