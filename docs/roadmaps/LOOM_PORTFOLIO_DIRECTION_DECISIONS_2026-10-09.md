@@ -53,6 +53,8 @@ The unselected options were “Maintenance windows” and “Let the round compa
 
 **SOURCE — still open.** “3 weeks” is the owner's target. Whether week three is a hard stop for compiler work or an investment checkpoint is not decided. The outside reviewers recommend the checkpoint; for example, web Chat 2's answer carried at line 54046 proposes to “make the week-three checkpoint a usable research-toolchain freeze—not an artificial Foundation acceptance”. That recommendation is unreviewed input and selects nothing.
 
+**SOURCE — 2026-10-09 amendment:** the owner's [week-1 plan decisions](LOOM_PLAN12_WEEK1_DECISIONS_2026-10-09.md#d1-week-three-is-a-capped-checkpoint-not-a-hard-stop) answer this question with D1. Week three, ending about October 29, is a capped checkpoint for compiler spending, not a hard stop. Any continuation needs a named reason, a new cap and a review date; nothing extends automatically.
+
 ## PD-2. Resume the Lean import; plan around a portfolio of candidate partial solutions
 
 **SOURCE — what changes.** Lean import work resumes; the owner needs it for “what I really want to do”. The owner's organizing idea for the plan is a portfolio of candidate partial solutions, mutually exclusive or not. Evidence from one candidate may inform others, a proof that one candidate dominates another may free space for a new one, and at first a control algorithm switches between candidates in “sequential parrallel”.
