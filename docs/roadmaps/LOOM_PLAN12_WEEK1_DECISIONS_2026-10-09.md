@@ -176,6 +176,8 @@ D115's recommended option is “External verification before use”.
 - **All proposed controls stay NOT RUN,** including every control D115 proposes.
 - **No code, compiler semantics, contract, pin, limit, acceptance threshold, phase or cutover changes.** Earlier records keep their bytes, apart from the pointer below.
 
+**SOURCE — 2026-10-10 amendment:** the owner's [ten-day-round decisions](LOOM_TEN_DAY_ROUND_DECISIONS_2026-10-10.md) decide D4, D5 and D10, set the rule for D1's October 29 checkpoint, and choose the repair summary as the target prepared for D3 (TD-Q2). D6, D9 and D13 stay open.
+
 ## Pointers and index
 
 **SOURCE — edits in this change.**
