@@ -1,6 +1,13 @@
-# Proposed, manually prepared dependency-free lockfile. Cargo has not run.
+# Proposed path-only lockfile; integration Cargo resolution has not run.
 version = 4
 
 [[package]]
 name = "cw4a-reference"
+version = "0.1.0"
+dependencies = [
+ "loom_external_tsp_checker",
+]
+
+[[package]]
+name = "loom_external_tsp_checker"
 version = "0.1.0"

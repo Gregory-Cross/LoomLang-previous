@@ -1,13 +1,14 @@
 //! Bounded, proposal-only reference preparation for CW4A / W2-08.
 //!
-//! No independent verifier, receipt issuer, accepted reference mode, Loom ticket,
-//! source authority or campaign launcher is provided by this crate.
+//! The proposed typed reference adapter calls the independent checker directly.
+//! It is not a wire receiver, Loom ticket, source authority or campaign launcher.
 #![forbid(unsafe_code)]
 
 mod budget;
 mod experiment;
 mod kernel;
 mod model;
+pub mod reference_control;
 
 pub use budget::{Counters, Failure, KernelBudget, Meter, Stage};
 pub use experiment::{

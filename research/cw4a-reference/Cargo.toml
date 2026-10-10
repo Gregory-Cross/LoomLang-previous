@@ -7,5 +7,8 @@ publish = false
 # A standalone private reference component, outside Loom's production workspace.
 [workspace]
 
+[dependencies]
+loom_external_tsp_checker = { path = "../../src/external_tsp_checker" }
+
 [lib]
 path = "src/lib.rs"

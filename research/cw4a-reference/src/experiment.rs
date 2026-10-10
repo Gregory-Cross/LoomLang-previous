@@ -72,10 +72,9 @@ pub struct Holds {
     pub frozen_arm_receipts_missing: bool,
 }
 
-/// Intentionally uninhabited: the reference proposal crate cannot mint a
-/// checked observation. An accepting interface is a separate reviewed task.
-#[derive(Debug)]
-pub enum CheckedResult {}
+// Draft reports remain unverified. Only the separately checked reference
+// publication path can construct this type; no draft getter promotes a proposal.
+pub use crate::reference_control::CheckedResult;
 
 pub struct DraftReport {
     pub arm: Arm,
