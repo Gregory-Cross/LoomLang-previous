@@ -1,0 +1,6 @@
+# Proposed, manually prepared dependency-free lockfile. Cargo has not run.
+version = 4
+
+[[package]]
+name = "cw4a-reference"
+version = "0.1.0"

@@ -1,0 +1,11 @@
+[package]
+name = "cw4a-reference"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A standalone private reference component, outside Loom's production workspace.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
