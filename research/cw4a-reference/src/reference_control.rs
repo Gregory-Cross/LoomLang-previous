@@ -7,7 +7,7 @@ use loom_external_tsp_checker::{
     check_mathematics,
     meter::Meter as CheckerMeter,
     model::{
-        Claim, Contribution, Failure as CheckerFailure, MathematicalValue, Matrix,
+        AtomCertificate, Claim, Contribution, Failure as CheckerFailure, MathematicalValue, Matrix,
         OneTreeCertificate, Rational as CheckerRational, Scope, TourCertificate,
     },
 };
@@ -181,6 +181,28 @@ pub enum Publication {
     ImprovedUpper,
     ImprovedLower,
     Redundant,
+}
+
+/// An independently received inequality for this exact immutable controller.
+/// This is not a lower-bound publication, transferable wire receipt or Loom fact.
+/// The proof remains in the same private frozen request; no summary clone occurs.
+pub struct ReceivedInequality {
+    request: Rc<Pending>,
+}
+
+impl ReceivedInequality {
+    pub fn certificate(&self) -> Option<&AtomCertificate> {
+        match &self.request.claim {
+            Claim::Atom(proof) => Some(proof),
+            _ => None,
+        }
+    }
+    pub fn request_id(&self) -> u64 {
+        self.request.id
+    }
+    pub fn context(&self) -> ReferenceContext {
+        self.request.context
+    }
 }
 
 pub struct ReferenceControl {
@@ -414,6 +436,80 @@ impl ReferenceControl {
             // promoted to a new U or a forged externally registered receipt.
             upper_tour: None,
         }))
+    }
+
+    /// Stage gate required by the pilot: freeze the atom/lift claim before any
+    /// coefficient, threshold or induced-degree consumer receives it.
+    pub fn request_inequality(
+        &mut self,
+        proof: AtomCertificate,
+    ) -> Result<ReferenceRequest, ControlFailure> {
+        self.preflight()?;
+        let n = self.original.len();
+        let pairs = n
+            .checked_mul(n - 1)
+            .map(|x| x / 2)
+            .ok_or(Failure::ArithmeticOverflow(Stage::Observation))?;
+        self.adapter.charge(Stage::Observation, 1)?;
+        if proof.cuts.len() > self.profile.max_cuts_per_inequality
+            || proof.atom_members.len() > n
+            || proof.city_to_atom.len() > n
+            || proof.auxiliary_upper.len() > pairs
+        {
+            return Err(Failure::CapacityEnvelope("reference atom population").into());
+        }
+        for members in proof
+            .cuts
+            .iter()
+            .map(|c| &c.members)
+            .chain(proof.atom_members.iter())
+        {
+            self.adapter.charge(Stage::Observation, 1)?;
+            if members.len() > n {
+                return Err(Failure::CapacityEnvelope("reference atom members").into());
+            }
+        }
+        self.freeze(Claim::Atom(proof))
+    }
+
+    /// Consumes only the exact checked response and keeps bound history intact.
+    pub fn receive_inequality(
+        &mut self,
+        response: ReferenceResponse,
+    ) -> Result<ReceivedInequality, ControlFailure> {
+        self.associate(&response.request)?;
+        self.pending = None;
+        let value = response.outcome.map_err(ControlFailure::Checker)?;
+        self.adapter.charge(Stage::Observation, 1)?;
+        match (&response.request.claim, value) {
+            (Claim::Atom(proof), MathematicalValue::AtomInequality(beta))
+                if beta == proof.threshold => {}
+            _ => return Err(ControlFailure::UnexpectedResult),
+        }
+        self.adapter.charge(Stage::Observation, 1)?;
+        Ok(ReceivedInequality {
+            request: response.request,
+        })
+    }
+
+    /// Matching numeric labels are insufficient: original and owner objects,
+    /// immutable profile and context must belong to this controller.
+    pub fn validate_inequality(
+        &mut self,
+        received: &ReceivedInequality,
+    ) -> Result<(), ControlFailure> {
+        self.adapter.charge(Stage::Observation, 1)?;
+        if self.quarantined {
+            return Err(ControlFailure::Quarantined);
+        }
+        if !Rc::ptr_eq(&self.owner, &received.request.owner)
+            || !Rc::ptr_eq(&self.original, &received.request.original)
+            || self.context != received.request.context
+            || self.profile != received.request.profile
+        {
+            return Err(ControlFailure::WrongRequest);
+        }
+        Ok(())
     }
 
     fn associate(&mut self, request: &Rc<Pending>) -> Result<(), ControlFailure> {

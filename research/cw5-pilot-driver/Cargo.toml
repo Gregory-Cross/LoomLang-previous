@@ -1,0 +1,14 @@
+[package]
+name = "cw5-pilot-driver"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+cw4a-reference = { path = "../cw4a-reference" }
+loom_external_tsp_checker = { path = "../../src/external_tsp_checker" }
+
+[lints.rust]
+unsafe_code = "forbid"

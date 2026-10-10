@@ -149,7 +149,7 @@ impl Meter {
         Ok(())
     }
 
-    pub(crate) fn reserve<T>(&mut self, stage: Stage, len: usize) -> Result<Vec<T>, Failure> {
+    pub fn reserve<T>(&mut self, stage: Stage, len: usize) -> Result<Vec<T>, Failure> {
         let bytes = len
             .checked_mul(std::mem::size_of::<T>())
             .and_then(|v| u64::try_from(v).ok())
@@ -173,7 +173,7 @@ impl Meter {
         Ok(output)
     }
 
-    pub(crate) fn filled<T: Copy>(
+    pub fn filled<T: Copy>(
         &mut self,
         stage: Stage,
         len: usize,
@@ -188,7 +188,7 @@ impl Meter {
         Ok(output)
     }
 
-    pub(crate) fn copy<T: Copy>(&mut self, stage: Stage, values: &[T]) -> Result<Vec<T>, Failure> {
+    pub fn copy<T: Copy>(&mut self, stage: Stage, values: &[T]) -> Result<Vec<T>, Failure> {
         let mut output = self.reserve(stage, values.len())?;
         self.charge(
             stage,

@@ -1,0 +1,22 @@
+# Proposed path-only lockfile assembled without executing Cargo.
+# Writer must verify resolution with --locked --offline; root Cargo.lock is unchanged.
+version = 4
+
+[[package]]
+name = "cw4a-reference"
+version = "0.1.0"
+dependencies = [
+ "loom_external_tsp_checker",
+]
+
+[[package]]
+name = "cw5-pilot-driver"
+version = "0.1.0"
+dependencies = [
+ "cw4a-reference",
+ "loom_external_tsp_checker",
+]
+
+[[package]]
+name = "loom_external_tsp_checker"
+version = "0.1.0"
