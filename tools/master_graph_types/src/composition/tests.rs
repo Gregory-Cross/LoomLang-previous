@@ -2171,7 +2171,7 @@ fn r12_event_registry_is_closed_and_pinned() {
     let mut hasher = Sha256::new();
     hasher.update(&canonical);
     assert_eq!(hasher.finish(), EVENT_REGISTRY_ID);
-    assert_eq!(Event::ALL.len(), 137);
+    assert_eq!((Event::ALL.len(), canonical.len()), (174, 4_901));
 }
 
 #[test]
@@ -3216,12 +3216,13 @@ fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
         decode_refusal(&outside, &EVENT_REGISTRY_ID, &mut a),
         Err(CompositionError::DiagnosticCounter { code: 0x7F })
     );
-    // The legacy route's second registry comparison (C 32 + 32) refuses one short, before it,
-    // after the first comparison's C 64; exactly enough reaches the first code probe (C 4).
+    // The B1b route compares the current, the extraction, the entrance and the B1b identities
+    // (C 32 + 32 each, before each); its fourth comparison refuses one short after C 192, and
+    // exactly enough reaches the first code probe (C 4).
     let short = decode_refusal(
         &legacy,
         &B1B_EVENT_REGISTRY_ID,
-        &mut open(with(ample(), |limits| limits.compare = 127)),
+        &mut open(with(ample(), |limits| limits.compare = 255)),
     )
     .expect_err("one short");
     let CompositionError::Resource(short) = short else {
@@ -3237,16 +3238,16 @@ fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
         ),
         (
             CounterId::Compare.code(),
+            192,
             64,
-            64,
-            127,
+            255,
             Ok(Event::DiagnosticRegistryCompare)
         )
     );
     let exact = decode_refusal(
         &legacy,
         &B1B_EVENT_REGISTRY_ID,
-        &mut open(with(ample(), |limits| limits.compare = 128)),
+        &mut open(with(ample(), |limits| limits.compare = 256)),
     )
     .expect_err("the first code probe is next");
     let CompositionError::Resource(exact) = exact else {
@@ -3258,6 +3259,99 @@ fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
             exact.denied(),
             exact.event(&EVENT_REGISTRY_ID)
         ),
-        (128, 4, Ok(Event::DiagnosticCodeProbe))
+        (256, 4, Ok(Event::DiagnosticCodeProbe))
     );
+    // A G3 entrance diagnostic decodes under the preserved entrance registry; a reducer code under
+    // it is unknown.
+    use super::meter::G3_INPUT_EVENT_REGISTRY_ID;
+    assert_eq!(
+        decode_refusal(external.envelope(), &G3_INPUT_EVENT_REGISTRY_ID, &mut a),
+        Ok(external)
+    );
+    let reducer = Event::G3ReduceBeta.code();
+    let mut later = legacy;
+    later[25..27].copy_from_slice(&reducer.to_le_bytes());
+    assert_eq!(
+        decode_refusal(&later, &G3_INPUT_EVENT_REGISTRY_ID, &mut a),
+        Err(CompositionError::UnknownEventCode { code: reducer })
+    );
+    // A reducer diagnostic decodes under the preserved extraction registry; a receipt code under it
+    // is unknown.
+    use super::meter::G3_EXTRACT_EVENT_REGISTRY_ID;
+    assert_eq!(
+        decode_refusal(&later, &G3_EXTRACT_EVENT_REGISTRY_ID, &mut a)
+            .map(|record| record.event_code()),
+        Ok(reducer)
+    );
+    let receipt = Event::G3ReceiptHash.code();
+    let mut newest = legacy;
+    newest[25..27].copy_from_slice(&receipt.to_le_bytes());
+    assert_eq!(
+        decode_refusal(&newest, &G3_EXTRACT_EVENT_REGISTRY_ID, &mut a),
+        Err(CompositionError::UnknownEventCode { code: receipt })
+    );
+    assert_eq!(
+        decode_refusal(&newest, &EVENT_REGISTRY_ID, &mut a).map(|record| record.event_code()),
+        Ok(receipt)
+    );
+}
+
+// G3 meter support: the generation-1 registry (entrance and census) stays resolvable for its codes.
+#[test]
+fn g3_preserves_the_entrance_registry_for_its_diagnostics() {
+    use super::meter::{G3_INPUT_EVENT_REGISTRY_ID, G3_INPUT_EVENT_REGISTRY_PREFIX};
+    let mut canonical = G3_INPUT_EVENT_REGISTRY_PREFIX.to_vec();
+    let mut listed = 0;
+    for event in Event::ALL {
+        let code = event.code();
+        if event.stage().generation() > 1 {
+            assert_eq!(
+                Event::resolve(code, &G3_INPUT_EVENT_REGISTRY_ID),
+                Err(CompositionError::UnknownEventCode { code })
+            );
+            continue;
+        }
+        listed += 1;
+        assert_eq!(Event::resolve(code, &G3_INPUT_EVENT_REGISTRY_ID), Ok(event));
+        canonical.extend_from_slice(&code.to_le_bytes());
+        canonical.extend_from_slice(&event.stage().code().to_le_bytes());
+        canonical.extend_from_slice(&(event.name().len() as u64).to_le_bytes());
+        canonical.extend_from_slice(event.name().as_bytes());
+    }
+    assert_eq!((listed, canonical.len()), (137, 3_877));
+    let mut hasher = Sha256::new();
+    hasher.update(&canonical);
+    assert_eq!(hasher.finish(), G3_INPUT_EVENT_REGISTRY_ID);
+}
+
+// G3 meter support: the generation-2 registry (reducer and translation) stays resolvable for its
+// codes; the memo, replay and receipt codes are unknown under it.
+#[test]
+fn g3_preserves_the_extraction_registry_for_its_diagnostics() {
+    use super::meter::{G3_EXTRACT_EVENT_REGISTRY_ID, G3_EXTRACT_EVENT_REGISTRY_PREFIX};
+    let mut canonical = G3_EXTRACT_EVENT_REGISTRY_PREFIX.to_vec();
+    let mut listed = 0;
+    for event in Event::ALL {
+        let code = event.code();
+        if event.stage().generation() > 2 {
+            assert_eq!(
+                Event::resolve(code, &G3_EXTRACT_EVENT_REGISTRY_ID),
+                Err(CompositionError::UnknownEventCode { code })
+            );
+            continue;
+        }
+        listed += 1;
+        assert_eq!(
+            Event::resolve(code, &G3_EXTRACT_EVENT_REGISTRY_ID),
+            Ok(event)
+        );
+        canonical.extend_from_slice(&code.to_le_bytes());
+        canonical.extend_from_slice(&event.stage().code().to_le_bytes());
+        canonical.extend_from_slice(&(event.name().len() as u64).to_le_bytes());
+        canonical.extend_from_slice(event.name().as_bytes());
+    }
+    assert_eq!((listed, canonical.len()), (156, 4_427));
+    let mut hasher = Sha256::new();
+    hasher.update(&canonical);
+    assert_eq!(hasher.finish(), G3_EXTRACT_EVENT_REGISTRY_ID);
 }

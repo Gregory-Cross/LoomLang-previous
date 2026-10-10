@@ -1,28 +1,44 @@
 //! Lean G3 R1: literal extraction of the Semigroup and Monoid algebraic cores into MG-COMP-1
 //! (`docs/compiler/mastergraph-comp-1/CONTRACT.md` section 11), piece E-content.
 //!
-//! This first part supplies the metered entrance and the source census:
+//! This module supplies the metered entrance, the source census and the literal extraction:
 //! - [`source`] admits the exact capture bytes under one MG-COMP-1 [`Account`]: custody, hashing,
 //!   an encoding scan and a two-pass, schema-directed decode into exact-capacity arenas. It never calls
 //!   the unmetered G2 decoder.
 //! - [`census`] derives the block-complete declaration closure and the complete census rows,
 //!   including one role row for every Lambda and Pi binder, from those arenas.
+//! - [`reduce`] is the bounded evaluator: beta, zeta, delta of listed safe definitions and
+//!   projection-iota, under explicit environments and universe substitutions.
+//! - [`translate`] applies the receiver, telescope and universe rule, derives every selected law
+//!   twice (constructor field and projection theorem), checks both helper paths and emits the six
+//!   templates, the two structures and the two declarations through B1a.
+//! - [`memo`] is the per-request memo of law derivations, keyed by their complete scope.
+//! - [`receipt`] encodes the extraction receipt: the source and profile bindings, every census row,
+//!   the derived telescope evidence, the helper paths, the output inventory and the final
+//!   accounting observations.
+//! - [`check`] is the independent source checker. From the original bytes, the profile and the
+//!   receipt it re-decodes, re-censuses and rederives every output with its own control flow, and
+//!   only it constructs a [`check::CheckedLeanExtraction`]. [`import`] runs the whole path.
 //!
 //! Every charge names a closed G3 event of the master_graph_types registry. Shape bounds that are not
 //! MG-COMP-1 `Limits` fields come from [`G3Limits`], an external component bound with the import
 //! profile, and are checked through `Account::charge_external`.
 //!
-//! The reducer, the extraction, its independent checker, the receipt and B1a emission are a later
-//! part. Nothing here publishes a structure, a declaration or a snapshot.
+//! Nothing here publishes a structure, a declaration or a snapshot: E-publish is a separate piece.
 
 pub mod census;
+pub mod check;
+pub mod memo;
 pub mod profile;
+pub mod receipt;
+pub mod reduce;
 pub mod source;
+pub mod translate;
 
 #[cfg(test)]
 mod tests;
 
-use master_graph_types::composition::{Account, ExternalBound, Refusal};
+use master_graph_types::composition::{Account, CompositionError, ExternalBound, Refusal};
 
 /// The G3 import profile's finite shape bounds. Every field is finite and zero forbids its operation;
 /// there is no default. Fields this part does not use yet are bound now so that the table is frozen.
@@ -139,8 +155,10 @@ pub enum InputFault {
     UnsupportedExpression,
 }
 
-/// Every refusal of the G3 entrance and census.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Every refusal of the G3 entrance, census and extraction. `item` codes name a profile item:
+/// `class << 8 | field` for a selected class field (`profile::item`), `0x1000 | helper << 8 | field`
+/// for a helper argument (`profile::helper_item`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum G3Error {
     /// A priced event was refused; the account keeps this first refusal.
     Resource(Refusal),
@@ -159,6 +177,8 @@ pub enum G3Error {
     ProfileSchemaMismatch { item: u32 },
     /// A referenced constant has a name entry but no declaration record (G10).
     MissingDeclarationDependency { name: u32 },
+    /// A census derived from another source than the one being extracted (C159-2).
+    CensusSourceMismatch,
     /// A row population differs from the census count the profile requires.
     CensusPopulationMismatch {
         category: u8,
@@ -167,11 +187,130 @@ pub enum G3Error {
     },
     /// Two complete censuses differ, at this row (or at the count when one is shorter).
     CensusMismatch { row: u64 },
+    /// A listed unfoldable name is not a declared safe, non-opaque definition (`u32::MAX`: a listed
+    /// name has no record).
+    UnfoldRefused { name: u32 },
+    /// A bound variable outside its environment.
+    LooseVariable { index: u64 },
+    /// A value outside the admitted first-order fragment.
+    UnsupportedTerm { value: u32 },
+    /// A value whose inferred type is not the type it is checked against: a reduction argument, a
+    /// let value, a constructor field or parameter, or a definition body (C149-1).
+    TypeMismatch { value: u32 },
+    /// Projection-iota found a constructor of another inductive or of the wrong shape.
+    IotaMismatch { name: u32 },
+    /// A definition re-entered while it was active.
+    RecursiveUnfold { name: u32 },
+    /// A constant application with another universe-argument count than its declaration.
+    UniverseArity { name: u32 },
+    /// A universe argument or level differs from the checked carrier rule.
+    UniverseMismatch { item: u32 },
+    /// A path or argument rooted at another receiver, or at no receiver.
+    ReceiverMismatch { item: u32 },
+    /// A constructor telescope or binder that does not follow the class schema.
+    TelescopeMismatch { item: u32 },
+    /// An operation application with another argument count than its signature.
+    ArityMismatch { item: u32 },
+    /// A law field that is not a carrier-variable telescope ending in the checked equality.
+    LawShape { item: u32 },
+    /// The constructor-field and projection-theorem derivations of a law differ.
+    LawMismatch { item: u32 },
+    /// A projection whose value is not the expected field of its receiver.
+    ProjectionMismatch { item: u32 },
+    /// A projection whose advertised type is not the constructor field's type.
+    ProjectionTypeMismatch { item: u32 },
+    /// A helper whose type, constructor or arity is not the profile's.
+    HelperMismatch { item: u32 },
+    /// A helper dictionary argument of another class or field than its target field.
+    FieldOperationMismatch { item: u32 },
+    /// A helper law argument whose law is not the target field's law.
+    LawBindingMismatch { item: u32 },
+    /// A B1a formation, reconstruction or declaration refusal other than a resource refusal.
+    Emission(CompositionError),
+    /// A memo entry under the requested key's digest claims another scope (G16).
+    MemoScopeMismatch { item: u32 },
+    /// A memo made for other request limits than the extraction's (C160-1).
+    MemoLimitsMismatch,
+    /// A receipt whose framing (magic, version, counts, lengths or trailing bytes) is not the
+    /// grammar's, at this byte offset.
+    ReceiptFraming { offset: u64 },
+    /// The checker's own derivation differs from the receipt in `section` (`receipt::Section`) at
+    /// item `at`.
+    ReceiptMismatch { section: u8, at: u64 },
+    /// A receipt census row differs from the checker's own census, at this row (or at the count
+    /// when one is shorter).
+    ReceiptRowMismatch { row: u64 },
+    /// The checked bytes are not the export the receipt binds.
+    SourceAnchorMismatch,
+    /// A complete output object differs from the checker's own (`object`: 0 the sort template, then
+    /// the operation and law templates in slot order, then the structure, then the declaration).
+    OutputMismatch { output: u8, object: u8 },
+}
+
+/// The whole E-content path under one account: [`produce`], then the independent [`check::check`]
+/// against the same original bytes. The result is private; nothing is published.
+pub fn import(
+    bytes: &[u8],
+    limits: &G3Limits,
+    account: &mut Account,
+) -> Result<check::CheckedLeanExtraction, G3Error> {
+    let (extraction, receipt) = produce(bytes, limits, account)?;
+    check::check(bytes, limits, receipt, extraction, account)
+}
+
+/// The producer: admits the bytes, censuses them, extracts with this request's memo and encodes the
+/// receipt. The memo, the census and the admitted source are released before it returns, so the
+/// checker's fresh decode never overlaps them; the extraction and the receipt stay live.
+pub fn produce(
+    bytes: &[u8],
+    limits: &G3Limits,
+    account: &mut Account,
+) -> Result<(translate::Extraction, receipt::ExtractionReceipt), G3Error> {
+    let source = source::admit(bytes, limits, account)?;
+    let census = match census::derive(&source, limits, account) {
+        Ok(census) => census,
+        Err(error) => {
+            source.release(account);
+            return Err(error);
+        }
+    };
+    let mut memo = match memo::Memo::new(account, profile::MEMO_SITES, limits) {
+        Ok(memo) => memo,
+        Err(error) => {
+            census.release(account);
+            source.release(account);
+            return Err(error);
+        }
+    };
+    let extracted = translate::extract_with(&source, &census, limits, &mut memo, account);
+    memo.release(account);
+    let produced = extracted.and_then(|extraction| {
+        match receipt::encode(&source, &census, &extraction, limits, account) {
+            Ok(receipt) => Ok((extraction, receipt)),
+            Err(error) => {
+                extraction.release(account);
+                Err(error)
+            }
+        }
+    });
+    census.release(account);
+    source.release(account);
+    produced
 }
 
 impl From<Refusal> for G3Error {
     fn from(refusal: Refusal) -> Self {
         G3Error::Resource(refusal)
+    }
+}
+
+impl From<CompositionError> for G3Error {
+    fn from(error: CompositionError) -> Self {
+        match error {
+            CompositionError::Resource(refusal) => G3Error::Resource(refusal),
+            CompositionError::AllocationFailed { bytes } => G3Error::AllocationFailed { bytes },
+            other => G3Error::Emission(other),
+        }
     }
 }
 

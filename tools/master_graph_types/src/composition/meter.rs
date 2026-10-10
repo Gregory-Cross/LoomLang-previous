@@ -144,6 +144,11 @@ pub enum Stage {
     Diagnostic,
     G3Input,
     G3Census,
+    G3Reduce,
+    G3Memo,
+    G3Translate,
+    G3Replay,
+    G3Receipt,
 }
 
 impl Stage {
@@ -166,12 +171,29 @@ impl Stage {
             Stage::Diagnostic => 15,
             Stage::G3Input => 0x40,
             Stage::G3Census => 0x41,
+            Stage::G3Reduce => 0x42,
+            Stage::G3Memo => 0x43,
+            Stage::G3Translate => 0x44,
+            Stage::G3Replay => 0x45,
+            Stage::G3Receipt => 0x46,
         }
     }
 
     /// A stage added for G3; the preserved B1b registry does not list its events.
     pub const fn is_g3(self) -> bool {
-        matches!(self, Stage::G3Input | Stage::G3Census)
+        self.generation() > 0
+    }
+
+    /// The registry generation that introduced this stage: 0 for B1b, 1 for the G3 entrance and
+    /// census, 2 for the G3 reducer and translation, 3 for the memo, the source replay and the
+    /// extraction receipt.
+    pub const fn generation(self) -> u8 {
+        match self {
+            Stage::G3Input | Stage::G3Census => 1,
+            Stage::G3Reduce | Stage::G3Translate => 2,
+            Stage::G3Memo | Stage::G3Replay | Stage::G3Receipt => 3,
+            _ => 0,
+        }
     }
 }
 
@@ -315,10 +337,47 @@ pub enum Event {
     G3CensusProbe,
     G3CensusRow,
     G3CensusCompare,
+    G3ReduceTermVisit,
+    G3ReduceDeclLookup,
+    G3ReduceUniverseVisit,
+    G3ReduceEnvLookup,
+    G3ReduceDelta,
+    G3ReduceBeta,
+    G3ReduceZeta,
+    G3ReduceIota,
+    G3ReduceNodeReserve,
+    G3ReduceNodeWrite,
+    G3ReduceActiveCheck,
+    G3ReduceShape,
+    G3MemoKeySize,
+    G3MemoKeyReserve,
+    G3MemoKeyWrite,
+    G3MemoProbe,
+    G3MemoCompare,
+    G3MemoRetain,
+    G3TranslateTelescope,
+    G3TranslateFieldCheck,
+    G3TranslateHelperCheck,
+    G3TranslateLawBinder,
+    G3TranslateTerm,
+    G3TranslateReserve,
+    G3TranslateWrite,
+    G3ReplaySelect,
+    G3ReplayRowRead,
+    G3ReplayInventory,
+    G3ReplayCompare,
+    G3ReplayWrite,
+    G3ReceiptSize,
+    G3ReceiptReserve,
+    G3ReceiptEncode,
+    G3ReceiptBinding,
+    G3ReceiptHash,
+    G3ReceiptObserve,
+    G3ReceiptHandoff,
 }
 
 impl Event {
-    pub const ALL: [Event; 137] = [
+    pub const ALL: [Event; 174] = [
         Event::OpenRecord,
         Event::HeaderRead,
         Event::MagicProbe,
@@ -456,6 +515,43 @@ impl Event {
         Event::G3CensusProbe,
         Event::G3CensusRow,
         Event::G3CensusCompare,
+        Event::G3ReduceTermVisit,
+        Event::G3ReduceDeclLookup,
+        Event::G3ReduceUniverseVisit,
+        Event::G3ReduceEnvLookup,
+        Event::G3ReduceDelta,
+        Event::G3ReduceBeta,
+        Event::G3ReduceZeta,
+        Event::G3ReduceIota,
+        Event::G3ReduceNodeReserve,
+        Event::G3ReduceNodeWrite,
+        Event::G3ReduceActiveCheck,
+        Event::G3ReduceShape,
+        Event::G3MemoKeySize,
+        Event::G3MemoKeyReserve,
+        Event::G3MemoKeyWrite,
+        Event::G3MemoProbe,
+        Event::G3MemoCompare,
+        Event::G3MemoRetain,
+        Event::G3TranslateTelescope,
+        Event::G3TranslateFieldCheck,
+        Event::G3TranslateHelperCheck,
+        Event::G3TranslateLawBinder,
+        Event::G3TranslateTerm,
+        Event::G3TranslateReserve,
+        Event::G3TranslateWrite,
+        Event::G3ReplaySelect,
+        Event::G3ReplayRowRead,
+        Event::G3ReplayInventory,
+        Event::G3ReplayCompare,
+        Event::G3ReplayWrite,
+        Event::G3ReceiptSize,
+        Event::G3ReceiptReserve,
+        Event::G3ReceiptEncode,
+        Event::G3ReceiptBinding,
+        Event::G3ReceiptHash,
+        Event::G3ReceiptObserve,
+        Event::G3ReceiptHandoff,
     ];
 
     pub const fn code(self) -> u16 {
@@ -597,6 +693,43 @@ impl Event {
             Event::G3CensusProbe => 0x4106,
             Event::G3CensusRow => 0x4107,
             Event::G3CensusCompare => 0x4108,
+            Event::G3ReduceTermVisit => 0x4201,
+            Event::G3ReduceDeclLookup => 0x4202,
+            Event::G3ReduceUniverseVisit => 0x4203,
+            Event::G3ReduceEnvLookup => 0x4204,
+            Event::G3ReduceDelta => 0x4205,
+            Event::G3ReduceBeta => 0x4206,
+            Event::G3ReduceZeta => 0x4207,
+            Event::G3ReduceIota => 0x4208,
+            Event::G3ReduceNodeReserve => 0x4209,
+            Event::G3ReduceNodeWrite => 0x420A,
+            Event::G3ReduceActiveCheck => 0x420B,
+            Event::G3ReduceShape => 0x420C,
+            Event::G3MemoKeySize => 0x4301,
+            Event::G3MemoKeyReserve => 0x4302,
+            Event::G3MemoKeyWrite => 0x4303,
+            Event::G3MemoProbe => 0x4304,
+            Event::G3MemoCompare => 0x4305,
+            Event::G3MemoRetain => 0x4306,
+            Event::G3TranslateTelescope => 0x4401,
+            Event::G3TranslateFieldCheck => 0x4402,
+            Event::G3TranslateHelperCheck => 0x4403,
+            Event::G3TranslateLawBinder => 0x4404,
+            Event::G3TranslateTerm => 0x4405,
+            Event::G3TranslateReserve => 0x4406,
+            Event::G3TranslateWrite => 0x4407,
+            Event::G3ReplaySelect => 0x4501,
+            Event::G3ReplayRowRead => 0x4502,
+            Event::G3ReplayInventory => 0x4503,
+            Event::G3ReplayCompare => 0x4504,
+            Event::G3ReplayWrite => 0x4505,
+            Event::G3ReceiptSize => 0x4601,
+            Event::G3ReceiptReserve => 0x4602,
+            Event::G3ReceiptEncode => 0x4603,
+            Event::G3ReceiptBinding => 0x4604,
+            Event::G3ReceiptHash => 0x4605,
+            Event::G3ReceiptObserve => 0x4606,
+            Event::G3ReceiptHandoff => 0x4607,
         }
     }
 
@@ -739,6 +872,43 @@ impl Event {
             Event::G3CensusProbe => Stage::G3Census,
             Event::G3CensusRow => Stage::G3Census,
             Event::G3CensusCompare => Stage::G3Census,
+            Event::G3ReduceTermVisit => Stage::G3Reduce,
+            Event::G3ReduceDeclLookup => Stage::G3Reduce,
+            Event::G3ReduceUniverseVisit => Stage::G3Reduce,
+            Event::G3ReduceEnvLookup => Stage::G3Reduce,
+            Event::G3ReduceDelta => Stage::G3Reduce,
+            Event::G3ReduceBeta => Stage::G3Reduce,
+            Event::G3ReduceZeta => Stage::G3Reduce,
+            Event::G3ReduceIota => Stage::G3Reduce,
+            Event::G3ReduceNodeReserve => Stage::G3Reduce,
+            Event::G3ReduceNodeWrite => Stage::G3Reduce,
+            Event::G3ReduceActiveCheck => Stage::G3Reduce,
+            Event::G3ReduceShape => Stage::G3Reduce,
+            Event::G3MemoKeySize => Stage::G3Memo,
+            Event::G3MemoKeyReserve => Stage::G3Memo,
+            Event::G3MemoKeyWrite => Stage::G3Memo,
+            Event::G3MemoProbe => Stage::G3Memo,
+            Event::G3MemoCompare => Stage::G3Memo,
+            Event::G3MemoRetain => Stage::G3Memo,
+            Event::G3TranslateTelescope => Stage::G3Translate,
+            Event::G3TranslateFieldCheck => Stage::G3Translate,
+            Event::G3TranslateHelperCheck => Stage::G3Translate,
+            Event::G3TranslateLawBinder => Stage::G3Translate,
+            Event::G3TranslateTerm => Stage::G3Translate,
+            Event::G3TranslateReserve => Stage::G3Translate,
+            Event::G3TranslateWrite => Stage::G3Translate,
+            Event::G3ReplaySelect => Stage::G3Replay,
+            Event::G3ReplayRowRead => Stage::G3Replay,
+            Event::G3ReplayInventory => Stage::G3Replay,
+            Event::G3ReplayCompare => Stage::G3Replay,
+            Event::G3ReplayWrite => Stage::G3Replay,
+            Event::G3ReceiptSize => Stage::G3Receipt,
+            Event::G3ReceiptReserve => Stage::G3Receipt,
+            Event::G3ReceiptEncode => Stage::G3Receipt,
+            Event::G3ReceiptBinding => Stage::G3Receipt,
+            Event::G3ReceiptHash => Stage::G3Receipt,
+            Event::G3ReceiptObserve => Stage::G3Receipt,
+            Event::G3ReceiptHandoff => Stage::G3Receipt,
         }
     }
 
@@ -881,19 +1051,74 @@ impl Event {
             Event::G3CensusProbe => "G3CensusProbe",
             Event::G3CensusRow => "G3CensusRow",
             Event::G3CensusCompare => "G3CensusCompare",
+            Event::G3ReduceTermVisit => "G3ReduceTermVisit",
+            Event::G3ReduceDeclLookup => "G3ReduceDeclLookup",
+            Event::G3ReduceUniverseVisit => "G3ReduceUniverseVisit",
+            Event::G3ReduceEnvLookup => "G3ReduceEnvLookup",
+            Event::G3ReduceDelta => "G3ReduceDelta",
+            Event::G3ReduceBeta => "G3ReduceBeta",
+            Event::G3ReduceZeta => "G3ReduceZeta",
+            Event::G3ReduceIota => "G3ReduceIota",
+            Event::G3ReduceNodeReserve => "G3ReduceNodeReserve",
+            Event::G3ReduceNodeWrite => "G3ReduceNodeWrite",
+            Event::G3ReduceActiveCheck => "G3ReduceActiveCheck",
+            Event::G3ReduceShape => "G3ReduceShape",
+            Event::G3MemoKeySize => "G3MemoKeySize",
+            Event::G3MemoKeyReserve => "G3MemoKeyReserve",
+            Event::G3MemoKeyWrite => "G3MemoKeyWrite",
+            Event::G3MemoProbe => "G3MemoProbe",
+            Event::G3MemoCompare => "G3MemoCompare",
+            Event::G3MemoRetain => "G3MemoRetain",
+            Event::G3TranslateTelescope => "G3TranslateTelescope",
+            Event::G3TranslateFieldCheck => "G3TranslateFieldCheck",
+            Event::G3TranslateHelperCheck => "G3TranslateHelperCheck",
+            Event::G3TranslateLawBinder => "G3TranslateLawBinder",
+            Event::G3TranslateTerm => "G3TranslateTerm",
+            Event::G3TranslateReserve => "G3TranslateReserve",
+            Event::G3TranslateWrite => "G3TranslateWrite",
+            Event::G3ReplaySelect => "G3ReplaySelect",
+            Event::G3ReplayRowRead => "G3ReplayRowRead",
+            Event::G3ReplayInventory => "G3ReplayInventory",
+            Event::G3ReplayCompare => "G3ReplayCompare",
+            Event::G3ReplayWrite => "G3ReplayWrite",
+            Event::G3ReceiptSize => "G3ReceiptSize",
+            Event::G3ReceiptReserve => "G3ReceiptReserve",
+            Event::G3ReceiptEncode => "G3ReceiptEncode",
+            Event::G3ReceiptBinding => "G3ReceiptBinding",
+            Event::G3ReceiptHash => "G3ReceiptHash",
+            Event::G3ReceiptObserve => "G3ReceiptObserve",
+            Event::G3ReceiptHandoff => "G3ReceiptHandoff",
         }
     }
 }
 
 /// SHA-256 of the canonical registry bytes (see `registry_bytes_len` and the R12 registry test).
 pub const EVENT_REGISTRY_ID: [u8; 32] = [
-    0xd8, 0x17, 0xb6, 0x71, 0xfe, 0x56, 0x59, 0xe1, 0xe0, 0x61, 0x96, 0xb0, 0x1a, 0xcf, 0x39, 0x97,
-    0x83, 0x33, 0x67, 0xf1, 0x9f, 0xe2, 0x72, 0x7e, 0xeb, 0xd6, 0xd0, 0xe9, 0x7c, 0x98, 0x8b, 0x11,
+    0x2e, 0x7d, 0xc8, 0xc3, 0xea, 0x82, 0x87, 0x93, 0x8c, 0x5e, 0xf4, 0x0c, 0xa2, 0xb7, 0x42, 0x41,
+    0x7e, 0xef, 0x2c, 0x46, 0x31, 0x71, 0xcd, 0x23, 0xe9, 0xe2, 0xdb, 0xaa, 0x4d, 0xdb, 0x56, 0x8d,
 ];
 
 /// The canonical registry bytes whose SHA-256 is `EVENT_REGISTRY_ID`: a fixed prefix, then for each
 /// event in code order `U16 code || U16 stage || U64 name length || name`.
-pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/1\n";
+pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/3\n";
+
+/// The preserved generation-2 registry (the G3 reducer and translation): SHA-256 of
+/// `G3_EXTRACT_EVENT_REGISTRY_PREFIX` and the same rows for exactly the events of generations 0 to 2.
+pub const G3_EXTRACT_EVENT_REGISTRY_ID: [u8; 32] = [
+    0x3e, 0xc5, 0x41, 0x60, 0x4d, 0x67, 0x67, 0xe9, 0x93, 0x37, 0x8a, 0x9f, 0x7c, 0x72, 0x87, 0xc5,
+    0xc4, 0x06, 0xc1, 0x2e, 0x50, 0x53, 0x78, 0x21, 0xfe, 0xc8, 0x61, 0xd1, 0x02, 0x91, 0x17, 0x9a,
+];
+
+pub const G3_EXTRACT_EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/2\n";
+
+/// The preserved generation-1 registry (the G3 entrance and census): SHA-256 of
+/// `G3_INPUT_EVENT_REGISTRY_PREFIX` and the same rows for exactly the events of generation 0 and 1.
+pub const G3_INPUT_EVENT_REGISTRY_ID: [u8; 32] = [
+    0xd8, 0x17, 0xb6, 0x71, 0xfe, 0x56, 0x59, 0xe1, 0xe0, 0x61, 0x96, 0xb0, 0x1a, 0xcf, 0x39, 0x97,
+    0x83, 0x33, 0x67, 0xf1, 0x9f, 0xe2, 0x72, 0x7e, 0xeb, 0xd6, 0xd0, 0xe9, 0x7c, 0x98, 0x8b, 0x11,
+];
+
+pub const G3_INPUT_EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/1\n";
 
 /// The preserved B1b registry identity: SHA-256 of `B1B_EVENT_REGISTRY_PREFIX` and the same rows for
 /// exactly the events below the G3 stages, whose codes and names are unchanged.
@@ -906,18 +1131,26 @@ pub const B1B_EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1b-event-registry/1\n"
 
 impl Event {
     /// Resolves a recorded code through a named registry. This build's registry resolves every
-    /// listed code. The preserved B1b registry resolves only its own codes, so an old diagnostic
-    /// keeps its meaning and a G3 code under it is unknown. Every other registry identity, or a
-    /// code the named registry does not list, is not an attributed refusal.
+    /// listed code. A preserved registry (B1b, generation 0; the G3 entrance, generation 1; the G3
+    /// reducer and translation, generation 2) resolves only the codes of its own generations, so an
+    /// old diagnostic keeps its meaning and a later code under it is unknown. Every other registry
+    /// identity, or a code the named registry does not list, is not an attributed refusal.
     pub fn resolve(code: u16, registry: &[u8; 32]) -> Result<Event, CompositionError> {
-        let legacy = *registry == B1B_EVENT_REGISTRY_ID;
-        if *registry != EVENT_REGISTRY_ID && !legacy {
+        let generation = if *registry == EVENT_REGISTRY_ID {
+            3
+        } else if *registry == G3_EXTRACT_EVENT_REGISTRY_ID {
+            2
+        } else if *registry == G3_INPUT_EVENT_REGISTRY_ID {
+            1
+        } else if *registry == B1B_EVENT_REGISTRY_ID {
+            0
+        } else {
             return Err(CompositionError::EventRegistryMismatch);
-        }
+        };
         Event::ALL
             .iter()
             .copied()
-            .find(|event| event.code() == code && !(legacy && event.stage().is_g3()))
+            .find(|event| event.code() == code && event.stage().generation() <= generation)
             .ok_or(CompositionError::UnknownEventCode { code })
     }
 }

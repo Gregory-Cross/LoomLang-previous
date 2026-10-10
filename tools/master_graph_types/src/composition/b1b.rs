@@ -73,15 +73,16 @@ pub(crate) fn read(a: &mut Account, event: Event, n: usize) -> Result<(), Compos
     Ok(())
 }
 
-/// Reads an outside envelope only through a named registry: this build's registry, or the preserved
-/// B1b registry for an old diagnostic. It does not install the input as this account's first
-/// refusal or infer an event from a phase/counter.
+/// Reads an outside envelope only through a named registry: this build's registry (generation 3),
+/// the preserved G3 extraction registry (generation 2), the preserved G3 entrance registry
+/// (generation 1) or the preserved B1b registry (generation 0).
+/// It does not install the input as this account's first refusal or infer an event from a
+/// phase/counter.
 ///
-/// The registry is identified first (one `DiagnosticRegistryCompare` per identity tried: the current
-/// one, then the preserved B1b one). Under the current registry the counter is an account counter
-/// or shape bound (0 to 13) or a G3 external component bound (`0x80` to `0x93`) and the event any
-/// listed code; under the B1b registry the counter is 0 to 13 and the event a B1b code. Every
-/// listed code is probed (`DiagnosticCodeProbe`) under either registry.
+/// The registry is identified first, by one `DiagnosticRegistryCompare` per identity tried in that
+/// order. The counter is an account counter or shape bound (0 to 13), or, from generation 1, a G3
+/// external component bound (`0x80` to `0x93`); the event is a code of the registry's generations.
+/// Every listed code is probed (`DiagnosticCodeProbe`) under any registry.
 pub fn decode_refusal(
     bytes: &[u8],
     registry: &[u8; 32],
@@ -93,25 +94,24 @@ pub fn decode_refusal(
         });
     }
     read(a, Event::DiagnosticRead, REFUSAL_BYTES)?;
-    let current = super::wire::same_bytes(
-        a,
-        Event::DiagnosticRegistryCompare,
-        registry,
-        &super::meter::EVENT_REGISTRY_ID,
-    )?;
-    let legacy = !current
-        && super::wire::same_bytes(
-            a,
-            Event::DiagnosticRegistryCompare,
-            registry,
-            &super::meter::B1B_EVENT_REGISTRY_ID,
-        )?;
-    if !current && !legacy {
-        return Err(CompositionError::EventRegistryMismatch);
+    let mut generation = None;
+    for (identity, candidate) in [
+        (3_u8, &super::meter::EVENT_REGISTRY_ID),
+        (2, &super::meter::G3_EXTRACT_EVENT_REGISTRY_ID),
+        (1, &super::meter::G3_INPUT_EVENT_REGISTRY_ID),
+        (0, &super::meter::B1B_EVENT_REGISTRY_ID),
+    ] {
+        if super::wire::same_bytes(a, Event::DiagnosticRegistryCompare, registry, candidate)? {
+            generation = Some(identity);
+            break;
+        }
     }
+    let Some(generation) = generation else {
+        return Err(CompositionError::EventRegistryMismatch);
+    };
     let counter = bytes[0];
     let external = (0x80..0x80 + super::meter::ExternalBound::ALL.len() as u8).contains(&counter);
-    if counter > 13 && (legacy || !external) {
+    if counter > 13 && (generation == 0 || !external) {
         return Err(CompositionError::DiagnosticCounter { code: counter });
     }
     let code = u16::from_le_bytes([bytes[25], bytes[26]]);
@@ -126,7 +126,7 @@ pub fn decode_refusal(
                 ..Debit::NONE
             },
         )?;
-        listed |= event.code() == code && (current || !event.stage().is_g3());
+        listed |= event.code() == code && event.stage().generation() <= generation;
     }
     if !listed {
         return Err(CompositionError::UnknownEventCode { code });

@@ -22,11 +22,12 @@
 //! archive surplus in declaration order, the five artifact rows, six rows per declaration in
 //! declaration order, the export header, and the binder roles in expression order. [`check`]
 //! recounts any census against the profile populations; [`compare`] compares two censuses row by
-//! row. Neither trusts the producer; neither is source replay.
+//! row. Neither trusts the producer; neither is source replay. A census records the anchor of the
+//! source it was derived from (its last write), so a consumer can bind it to that same source.
 
 use std::mem::size_of;
 
-use master_graph_types::composition::{Account, Debit, Event, ExternalBound};
+use master_graph_types::composition::{Account, Debit, Event, ExternalBound, SourceAnchor};
 
 use super::profile::{
     CLASSES, EXPECTED, HELPERS, OUT_PARAM, PLUMBING, SELECTED_ROWS, SEMI_OUT_PARAM,
@@ -203,17 +204,24 @@ impl Population {
 }
 
 /// A complete census. Its rows are private to the G3 module; it releases its storage explicitly.
+/// `source` is the anchor of the admitted source it was derived from.
 #[derive(Debug)]
 pub struct Census {
     pub(super) rows: Vec<Row>,
     pub(super) footprint: u64,
     pub(super) dependency_edges: u64,
     pub(super) group_edges: u64,
+    pub(super) source: SourceAnchor,
 }
 
 impl Census {
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    /// The anchor of the source this census was derived from.
+    pub fn source(&self) -> SourceAnchor {
+        self.source
     }
 
     /// The closure's dependency and declared-group edge counts, as checked against
@@ -485,11 +493,27 @@ fn build(
         account.release(footprint);
         return Err(G3Error::EntranceInvariant);
     }
+    // The source's anchor is read and recorded with the census (its last write).
+    let anchor = layout::<SourceAnchor>();
+    if let Err(refusal) = account.charge(
+        Event::G3CensusWrite,
+        Debit {
+            work: 1,
+            read: anchor,
+            output: anchor,
+            ..Debit::NONE
+        },
+    ) {
+        drop(rows);
+        account.release(footprint);
+        return Err(refusal.into());
+    }
     Ok(Census {
         rows: rows.into_vec(),
         footprint,
         dependency_edges: work.dependency_edges,
         group_edges: work.group_edges,
+        source: source.anchor(),
     })
 }
 
