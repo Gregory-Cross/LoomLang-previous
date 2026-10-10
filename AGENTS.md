@@ -2,134 +2,91 @@
 
 **Question assumptions, question the spec**
 
-Lesson (owner, 2026-10-03): a well-made spec is easy to treat as dogma. The team spent a day
-engineering around a 64 MiB limit that nobody had derived. When a rule, number or limit blocks
-progress, first ask where it came from, whether it is derived or a placeholder, and what changing
-it would cost; take that question to the owner before building around it.
+Lesson (owner): a well-made spec is easy to treat as dogma. Team spent a day engineering around an arbitrary limit nobody had derived
+When a rule, number or limit blocks progress, ask where it came from, whether it is derived or a placeholder, and what changing it would cost; take that to the owner before building around it
 
 ## Scope and authority
 
-New-session recovery: read [COORDINATION_STATE.md](C:/Users/grego/.codex/reviews/COORDINATION_STATE.md), then check current HEAD/status and your lane's latest hash-bound HANDOFF. The state file is operational only; repository authority and HANDOFFs take precedence. Claude A maintains it; send corrections rather than editing it.
+New session: read `C:\Users\grego\.codex\reviews\COORDINATION_STATE.md`, then check HEAD, status and your lane's latest hash-bound HANDOFF
+The state file is operational only; the repository and HANDOFFs win. Claude A maintains it: send corrections, don't edit it
+First find the actual worktree (several may exist), branch, HEAD, index and dirty files; preserve existing changes and the real index; never reset to a previously reported commit
+Owner standing authorization: commit authorized work locally without asking again; verify the exact staged scope and preserve unrelated changes. It waives no required review or other authority boundary
+Push, tag, stash, clean, branch switches, destructive, paid or external actions and compiler phase advancement need applicable owner authorization
+Exception: after each repository-writer commit, Claude A pushes the committed working branch to the owner's private GitHub repo and fast-forwards main to it (never force) so the Dot reads fresh code
 
-Discover the actual worktree (several may exist), branch, HEAD, index and dirty files first. Preserve
-existing changes and the real index; never reset to a previously reported commit.
-Owner standing authorization (2026-10-01): create local commits for authorized
-work without requesting commit approval again. Verify the exact staged scope and
-preserve unrelated changes. This does not waive required reviews or other
-authority boundaries. Push, tag, stash, clean, branch switches, destructive/paid/
-external actions and compiler phase advancement require applicable owner
-authorization.
+Act on requests, accepted recommendations and positive reviews that clear an authorized next task; existing explicit or standing authorization counts: don't ask twice (clarifying questions follow the next line's bar)
+Routine inspection, testing, preservation, external evidence files and bounded implementation need no separate permission; make and report reasonable reversible choices
+Ask Qs only for a material ambiguity, authority conflict, missing decision or significant scope or risk change, after finishing independent authorized work
+Owner-facing messages: end with anything that needs the owner, keep routine status to a line or two, explain only decisions
 
-Act on requests, accepted recommendations and positive reviews that clear an
-authorized next task. Existing explicit or standing authorization counts; do not
-ask twice. Routine inspection, testing, preservation, external evidence files
-and bounded implementation need no separate permission. Make and report reasonable
-reversible choices. Ask one concrete question only for a material ambiguity,
-authority conflict, missing decision or significant scope/risk change, after
-completing independent authorized work. In owner-facing messages, lead with anything
-that needs the owner, keep routine status to a line or two, and explain only decisions.
-
-Preserve exclusions, read-only scope and stop-for-review boundaries. Tests do not
-grant independent acceptance, adoption, conformance, freeze or phase authority;
-new semantic adoption and unresolved policy/design choices need an owner decision.
-Never bypass sandbox, approvals, managed policy, authentication or global settings
-to suppress prompts.
-
-Route semantic authority through the installed target specification, roadmap,
-compiler contracts, conformance evidence and active lane brief using
-`tools/codex/loom_dev.py context` and `loom-architecture`. Filenames, timestamps and
-old assistant reports are not authority. A prior review covers its exact snapshot;
-changed source requires reassessment. Preserve dirty lane briefs and their stops.
+Preserve exclusions, read-only scope, stop-for-review boundaries, and dirty lane briefs and their stops
+Tests grant no independent acceptance, adoption, conformance, freeze or phase authority
+New semantic adoption, unresolved policy or design choices, scope changes, cutover, publication and exceptions need an owner decision
+Never bypass approvals, managed policy, authentication or global settings to suppress prompts
+Route semantic authority through the installed target specification, roadmap, compiler contracts, conformance evidence and active lane brief, via `tools/codex/loom_dev.py context` and `loom-architecture`
+Filenames, timestamps and old assistant reports are not authority
 
 ## Deliverables and routing
 
-Deliverables go in fresh dated folders under
-`C:\Users\grego\.codex\reviews\YYYY-MM-DD-<AGENT>-<TOPIC>`, each with a HANDOFF.md and
-SHA-256 input/output bindings. Never edit a delivered folder; add `-R1`, an addendum
-or an erratum. Label claims SOURCE, INFERENCE or PROPOSED, and mark proposed controls
-NOT RUN. Reviewers verify with their own finite checks, never by running the author's
-scripts. Preserve line endings; do not convert LF/CRLF. Write OUTPUT_BINDINGS.json last.
-Stop after delivering unless a pre-approved continuation card names the next task.
-A pointer card may name the next card: continue only when the owner has pointed to
-or pre-approved it, it is independent of the work just delivered, and no review
-gate, owner decision, conflicting finding or source drift intervenes. No polling,
-inbox scanning or inferred consent. Claude A may route messages as pointer files in
-`C:\Users\grego\.codex\reviews\_relay\outbox\<agent>\` (see its README); act only on
-the file the owner points you to. Pointer files are routing, not authority.
-Act on a relayed owner decision only after verifying its hash-bound record.
-For the next two increments (2026-10-02 pilot), D may prepare receipts only in
-A's assigned external prep/ folder; A verifies decisive facts, seals and delivers.
+Deliverables go in fresh dated folders `C:\Users\grego\.codex\reviews\YYYY-MM-DD-<AGENT>-<TOPIC>`, each with HANDOFF.md and SHA-256 input and output bindings; write OUTPUT_BINDINGS.json last
+Never edit a delivered folder; add `-R1`, an addendum or an erratum
+Label claims SOURCE, INFERENCE or PROPOSED
+Reviewers verify with their own finite checks, never by running the author's scripts
+Preserve line endings; don't convert LF/CRLF
+Stop after delivering unless a continuation card names the next task, the owner pointed to or pre-approved it, it is independent of the work just delivered, and no review gate, owner decision, conflicting finding or source drift intervenes
+No polling, inbox scanning or inferred consent
+Keep final chat replies to a few lines: status or verdict plus HANDOFF/OUTPUT hashes; details belong in the HANDOFF. Report to Claude A, not the owner, unless the owner asks directly
+Claude A routes cards as pointer files in `C:\Users\grego\.codex\reviews\_relay\outbox\<agent>\` (see its README), may relay them to any Codex agent via `C:\Users\grego\mods\loom-relay\relay.py`, and relays only already-authorized next steps: a positive independent review with matching hash bindings and no unresolved finding, owner decision, scope change or phase advance
+Act only on a card the owner points you to or Claude A relays; pointer files are routing, not authority
+Act on a relayed owner decision only after verifying its hash-bound record: the session log line and its raw-line SHA-256
+Claude A may email as the owner to the owner's own address only (no other recipients), via `C:\Users\grego\mods\loom-mail` ([LOOM-DOT] subjects, filed under Dot); it may read, read-only, only [LOOM-DOT-REPLY] mails from the owner in the Gmail folder Dot, via `C:\Users\grego\mods\loom-mail\read_dot.py`, and run a watcher for them (owner exception to "No polling, inbox scanning")
+Other agents: suggest forwarding research/spec/plan ideas to Dot; Codex sandboxes stay offline. Dot answers are unreviewed input
 
 ## Verification and evidence
 
-Owner workflow (2026-10-01): local, source-bound files and direct agent handoffs.
-No review ZIPs or archives unless the owner asks. Web ChatGPT is used only for
-owner-requested ideation; its answers are unreviewed input, never reviews or
-authority. Where a review is required, route it to a peer agent with its own context,
-not to the author's subagent; authors never approve their own work. If only a subagent
-review is possible, use a different model from the author's. Preserve existing archives, evidence and acceptance
-boundaries. This changes routing, not authority or verification requirements, and
-overrides older packaging and web-review defaults in skills and lane instructions.
+Owner workflow: local, source-bound files and direct agent handoffs; no review ZIPs or archives unless the owner asks
+Web ChatGPT is for owner-requested ideation only; its answers are unreviewed input, never reviews or authority
+Route a required review to a peer agent with its own context, or to Claude A if all peers are busy
+Avoid approving your own work; testing will catch what slips through
+Preserve existing archives, evidence and acceptance boundaries. These workflow rules override older packaging and web-review defaults in skills and lane instructions, not authority or verification requirements
 
-State scope and verification profile before editing. Use `rust-change-gates` for
-edit, review and read-only freeze-check planning. Owner preference (2026-09-29):
-**targeted verification is the default, including implementation review checkpoints.**
-Skip `cargo test --all-targets` and/or `cargo test --all-features` unless shared
-semantics, production reachability, feature interactions, cross-cutting changes or
-unexplained results warrant that coverage; state why. Neither suite is automatic.
-This overrides older skill, policy and lane defaults.
+State scope and verification profile before editing; use `rust-change-gates` for edit, review and read-only freeze-check planning
+Owner preference: **targeted verification is the default, including implementation review checkpoints**
+Skip `cargo test --all-targets` and `--all-features` unless shared semantics, production reachability, feature interactions, cross-cutting changes or unexplained results warrant them; say why. This overrides older skill, policy and lane defaults
+Run relevant owning regressions, meaningful negative and resource controls, and applicable compile, formatting and preservation checks
+Enumerate selected tests; missing or zero selections fail
+Mark omissions and proposed controls NOT RUN; keep historical nonpasses
+A prior review or pass covers only its exact snapshot: changed source needs reassessment, and old passes never transfer to it
+Compilation is not an all-features test. Freeze-check validates evidence and grants no approval
+Re-check an unchanged package or archive you already fully verified by its SHA-256 alone; don't re-hash its members
+Searches and inspection inventories identify candidates, not complete closure; resolve exact paths, functions, callers, composite fields, types and precharges before closing findings
+Post-BoundGraph phases must not rediscover declarations by display name
+Don't use floating point for foundational exact semantic identity, or substitute physical representation for semantic authority
 
-Run relevant owning regressions, meaningful negative/resource controls and
-applicable compile, formatting and preservation checks. Enumerate selected tests;
-missing or zero selections fail. Mark omissions NOT RUN, retain historical
-nonpasses and never transfer old passes to changed source. Compilation is not an
-all-features test. Freeze-check validates evidence; it grants no approval. Re-check an unchanged
-package or archive you have already fully verified by its SHA-256 alone; do not re-hash its members.
-
-Searches and inspection inventories identify candidates, not complete closure.
-Resolve exact paths, functions, callers, composite fields, types and precharges
-before closing findings. Post-BoundGraph phases must not rediscover declarations
-by display name. Do not use floating point for foundational exact semantic identity
-or substitute physical representation for semantic authority.
-
-Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`:
-`loom-architecture` (authority), `rust-change-gates` (verification),
-`rust-dependency-source` (exact locked/offline sources; no substitution or fetching),
-`loom-adversarial-review` (source/caller/precharge closure), `loom-source-evidence`
-(source support and coverage for a bounded claim), `loom-delegation-records`
-(historical delegation analysis only when requested; scoring stays paused), and
-`loom-review-package` only for explicitly requested archive delivery. Packaging
-grants no approval or freeze.
-
-Additional local helpers:
-
-- [loom-git-guardrails](.agents/skills/loom-git-guardrails/SKILL.md): inspect the
-  Claude Code Git guardrail or perform explicitly authorized hook setup. Tracking
-  the skill does not install the hook or authorize settings changes.
-- [loom-owner-questionnaire](.agents/skills/loom-owner-questionnaire/SKILL.md):
-  present genuine owner-only decisions in plain language and record exact answers.
-  Settle factual questions yourself; honor existing authorization and delegation.
-- [loom-wait-what](.agents/skills/loom-wait-what/SKILL.md): when the owner asks for
-  a clearer explanation, restate the context and decision without changing scope.
-
-Keep private source local. Put logs, receipts, scratch repositories and archives
-outside source; do not hide them with `.gitignore`. Alternate-source builds follow
-`docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`. Inside relayed Codex sandboxes Git refuses this
-repository (ownership guard): work from the verified archive or files the card names, and never
-change Git trust settings to get around it.
+Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`: `loom-architecture` (authority), `rust-change-gates` (verification), `rust-dependency-source` (exact locked/offline sources; no substitution or fetching), `loom-adversarial-review` (source/caller/precharge closure), `loom-source-evidence` (source support and coverage for a bounded claim), `loom-delegation-records` (historical delegation analysis, on request only), `loom-review-package` (explicitly requested archives only; packaging grants no approval or freeze)
+Helpers there: `loom-git-guardrails` (inspect the Claude Code Git guardrail or do explicitly authorized hook setup; tracking the skill neither installs the hook nor authorizes settings changes), `loom-owner-questionnaire` (put genuine owner-only decisions in plain language and record exact answers; settle factual questions yourself; honor existing authorization and delegation), `loom-wait-what` (when the owner asks for a clearer explanation, restate the context and decision without changing scope)
+Keep private source local; put logs, receipts, scratch repositories and archives outside source, not hidden with `.gitignore`
+Alternate-source builds follow `docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`
+In relayed Codex sandboxes Git refuses this repository (ownership guard): work from the verified archive or files the card names; never change Git trust settings to get around it
 
 ## Subagents
 
-Delegate useful independent outcomes to subagents; batch related questions and keep trivial
-work local. Avoid duplicated exploration, routine shadow reviewers and heavy test
-matrices. Use `loom-delegate` for dispatch/integration and `loom-worker` for workers.
-Roles in `.codex/agents/` define responsibilities; skills supply methods, never
-permissions. Minimal task cards bind exact inputs, allowed actions/paths, output,
-verification and stops. Source mismatch stops reliance on the assignment.
+Delegate useful independent outcomes to subagents; batch related questions, keep trivial work local, and avoid duplicated exploration, routine shadow reviewers and heavy test matrices
+Use `loom-delegate` for dispatch and integration and `loom-worker` for workers; roles in `.codex/agents/` define responsibilities; skills supply methods, never permissions
+Minimal task cards bind exact inputs, allowed actions/paths, output, verification and stops; a source mismatch stops reliance on the assignment
+Codex roles (`.codex/agents/`): only a directly assigned `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its children and all other Codex roles are leaves
+Read-only roles stay read-only; writers use exclusive assigned paths/scratch
+Don't delegate Git mutation, installation, network/MCP, global configuration or escalation
+Worker tests need exact parent-assigned commands. The primary verifies decisive evidence, preservation, gates and owner decisions
+A requested model or setting is not proof it was applied; check the session
 
-Owner model preferences (override older model guidance): use **GPT-6 models only
-in Codex**; use the Claude choices below in Claude. Use exact model IDs and select
-supported model/effort pairs explicitly.
+The primary schedules within host capacity, which alone limits team size, with **one active repository writer** across the team and **one native build at a time**
+**Claude B is the repository writer**: it applies, builds, tests and commits locally (no push), picks each piece and its independent peer reviewer, and records semantic decisions (what the compiler must do or allow) in the repository; operational choices need only a line in the coordination state
+Codex A and other authors write exact-preimage outside patches only (no repository write, Git mutation or native build); each patch gets an independent peer review before Claude B applies it, and authors never review their own work. Reviews the writer is waiting on come before outside writing
+Roles: Claude C writes the important production patches; Claude D takes well-specified coding that Claude B or C may assign directly, copying Claude A. Codex A designs and drafts decision briefs, Codex B does accounts and data analysis, Codex C adversarial source review, Codex D conformance, specs and research synthesis, Codex E package bundling and grunt work, Codex F outside patches and reviews
+Team blackboard: `python -B C:\Users\grego\mods\loom-blackboard\bb.py` (post/show/check; README there) keeps per-agent notes in `C:\Users\grego\.codex\reviews\_blackboard`; read `show --open` when starting a card; entries are operational, never authority
+
+Owner model preferences (override older model guidance): **GPT-6 models only in Codex**, the Claude choices below in Claude; use exact model IDs and choose supported model/effort pairs explicitly
 
 | Model | Use | Efforts |
 |---|---|---|
@@ -137,57 +94,26 @@ supported model/effort pairs explicitly.
 | `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Start at `low` for easy tasks too complex for Luna; raise effort with complexity | `low` to `max`, `ultra` |
 | `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
 | Claude Fable 5.1 or Opus 5.5 | Coordination and orchestration (Claude A), as the owner selects | As configured |
-| Claude Opus 5.5 | Workhorse | `medium` |
-| Claude Sonnet | Light tasks | `low` or `medium`; prefer lower-effort Opus over higher-effort Sonnet |
+| Claude Opus 5.5 | Workhorse | `medium`, go higher as needed |
+| Claude Sonnet | Light tasks | `low` or `medium`; Use Opus low/medium no Sonnet >medium |
+| Claude Haiku 5.5 (`claude-haiku-5-5`) | Rote/simple subagent tasks (user-level agent `rote-haiku`) | `xhigh` or `max` |
 
-Prefer Sol over Astra at a similar cost tier (for example, Sol `max` over Astra
-`high`). Astra is much faster, so use it when others are waiting. A Sol session may
-use Astra subagents for very complex reasoning or urgent work.
+Prefer Sol over Astra at a similar cost tier (e.g. Sol `max` over Astra `high`). Astra is much faster, so use it when others are waiting; a Sol session may use Astra subagents for very complex reasoning or urgent work
+Higher effort cannot fix missing inputs. Never silently substitute an unavailable model or effort; report unsupported selections
+Codex agents run `gpt-6.1-sol` at `max` unless the owner sets another model or effort for an agent (recorded in the coordination state); otherwise use `ultra` only when a card asks for it
 
-These are owner preferences. Higher effort cannot fix missing inputs. Never
-silently substitute an unavailable model or effort; report unsupported selections.
+Build jobs (owner preference): the highest whole-number count, up to the logical processor count, that will finish safely and fastest; monitor commit headroom and physical pressure, and record jobs, wall time and the physical-memory and commit-headroom minima
+Physical pressure or slowness alone doesn't lower jobs; low commit headroom, failure or timeout does. Two jobs or fewer needs a recorded cause, and each retry its own evidence
+Keep the required serial tests
 
-The primary schedules within host capacity, with **one active repository writer**
-across the team and **one native build at a time**. Owner TP-2a (2026-10-03): Claude B
-(Opus 5.5) is the standing outside patch writer. A selects each piece and its
-independent peer reviewer, then applies, builds and commits. Claude B writes
-exact-preimage external proposals only: no repository write, Git mutation or
-native build. It remains default reviewer for work it did not write; another
-peer reviews its patches and conformance. Reviews A is waiting on take priority
-over outside writing. Further repository patches by D need a separate decision;
-D's authorized external evaluator work continues.
-
-Owner build-jobs preference (2026-10-03): estimate the highest whole-number count
-up to the logical processor count that will complete safely and finish fastest;
-record jobs, wall time and physical-memory/commit-headroom minima. Physical
-pressure or slowness alone does not lower jobs; low commit headroom, failure or
-timeout does. Keep monitoring, one native build and required serial tests;
-two jobs or fewer needs a recorded cause, and each retry its own evidence.
-Watch current commit headroom and physical pressure.
-
-Only a directly assigned
-`loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its
-children and all other roles are leaves. Team size is limited only by host capacity.
-Read-only roles stay read-only; writers use exclusive assigned paths/scratch. Do not
-delegate Git mutation, installation, network/MCP, global configuration or escalation.
-Worker tests require exact parent-assigned commands. The primary verifies decisive
-evidence, preservation, gates and owner decisions. A requested model or setting is
-not proof it was applied; check the session.
-
-Fast mode stays off; Muse/OpenCode remain disabled. Scoring/performance logging
-stays paused (2026-09-15): no grades, attempt/telemetry records, scoring-only audits
-or backfills until explicitly resumed. Preserve historical logs; continue ordinary
-verification, bug reporting and task provenance without weakening acceptance gates.
-Owner TP-4 (2026-10-02) permits Claude A's narrow pilot-provenance table: recorded
-times, revisions, verdicts and relay counts only; no grades or guessed backfills.
+Fast mode stays off
+Scoring/performance logging stays paused: no grades, attempt/telemetry records, scoring-only audits or backfills until explicitly resumed. Keep historical logs; continue ordinary verification, bug reporting and task provenance without weakening acceptance gates
+Owner TP-4 permits Claude A's narrow pilot-provenance table: recorded times, revisions, verdicts and relay counts only; no grades or guessed backfills
 
 ## Scoped context
 
-With a valid scoped snapshot, use `loom_dev.py context delta`, then `context show`
-for exact ranges/hunks; external cache commands are in
-`docs/tooling/LOOM_CONTEXT_DELTA.md`. Prefer targeted reads over unnecessary broad
-snapshots. An unchanged hash proves byte equality, not a conclusion, dependency
-closure or approval. Inspection receipts record content prepared for display only.
-Reopen source for dependency, authority, missing-context or adversarial checks;
-qualify identically named helpers by exact path. Caches replace no verification,
-source review, independent approval or freeze gate.
+With a valid scoped snapshot, use `loom_dev.py context delta`, then `context show` for exact ranges/hunks; external cache commands are in `docs/tooling/LOOM_CONTEXT_DELTA.md`
+Prefer targeted reads over unnecessary broad snapshots
+An unchanged hash proves byte equality, not a conclusion, dependency closure or approval. Inspection receipts record content prepared for display only
+Reopen source for dependency, authority, missing-context or adversarial checks; qualify identically named helpers by exact path
+Caches replace no verification, source review, independent approval or freeze gate
