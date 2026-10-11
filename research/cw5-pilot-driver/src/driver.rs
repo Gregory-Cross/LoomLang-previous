@@ -162,7 +162,7 @@ struct Run<'a, H: Host> {
     admission_checker: Option<CheckObservation>,
     in_horizon_snapshot: Option<Snapshot>,
 }
-fn sample<H: Host>(profile: &Profile, host: &mut H) -> Result<HostSample, RunFailure> {
+pub(crate) fn sample<H: Host>(profile: &Profile, host: &mut H) -> Result<HostSample, RunFailure> {
     if host.clock_profile() != profile.field("clock_profile")?
         || host.collector_profile() != profile.field("observer_profile")?
     {
@@ -609,7 +609,7 @@ fn optional_spec(meter: &mut Meter) -> Result<InequalitySpec, Failure> {
     cuts.push((r, 1));
     Ok(InequalitySpec { cuts, beta: 4 })
 }
-fn not_run(id: AttemptId, cause: RunFailure) -> AttemptReport {
+pub(crate) fn not_run(id: AttemptId, cause: RunFailure) -> AttemptReport {
     AttemptReport {
         id,
         status: Status::NotRun,
@@ -646,11 +646,35 @@ pub fn require_launch(profile: &Profile) -> Result<(), RunFailure> {
 /// One complete independently owned TEST_ONLY run. Development is fail-closed
 /// until separate qualification and execution authority are bound.
 pub fn run_attempt<H: Host>(profile: &Profile, id: AttemptId, host: &mut H) -> AttemptReport {
+    run_attempt_inner(profile, id, host, None)
+}
+
+// Only the sealed, exact-profile static entry calls this private policy branch.
+// A candidate is a separately registered qualification operand, never a profile edit.
+pub(crate) fn run_static_candidate<H: Host>(
+    launch: &crate::launch::ApprovedLaunch,
+    id: AttemptId,
+    candidate: crate::qualification::StaticCandidate,
+    host: &mut H,
+) -> AttemptReport {
+    run_attempt_inner(launch.profile(), id, host, Some(candidate))
+}
+
+fn run_attempt_inner<H: Host>(
+    profile: &Profile,
+    id: AttemptId,
+    host: &mut H,
+    qualification: Option<crate::qualification::StaticCandidate>,
+) -> AttemptReport {
     if let Err(e) = profile.validate() {
         return not_run(id, e.into());
     }
-    if let Err(e) = require_launch(profile) {
-        return not_run(id, e);
+    if qualification.is_none() {
+        if let Err(e) = require_launch(profile) {
+            return not_run(id, e);
+        }
+    } else if id.arm != Arm::StaticSkip {
+        return not_run(id, RunFailure::LaunchHeld);
     }
     let mut driver_limit = profile.driver;
     driver_limit.work = match driver_limit.work.checked_sub(profile.cleanup_work) {
@@ -736,19 +760,43 @@ pub fn run_attempt<H: Host>(profile: &Profile, id: AttemptId, host: &mut H) -> A
             r.bound(&instance, &potentials, &[], &[], &[])?;
             return Ok(Status::ZeroControl);
         }
-        r.tour(
-            &instance,
-            case.seed(),
-            &profile.policy.starts,
-            profile.policy.sweeps,
-        )?;
+        let one_start = [qualification.and_then(|c| c.single_start()).unwrap_or(0)];
+        let starts = match qualification {
+            Some(crate::qualification::StaticCandidate::Seed) => &[][..],
+            Some(crate::qualification::StaticCandidate::SingleStart(_)) => &one_start[..],
+            _ => &profile.policy.starts[..],
+        };
+        let sweeps = match qualification {
+            Some(
+                crate::qualification::StaticCandidate::Seed
+                | crate::qualification::StaticCandidate::MultiStartNoTwoOpt,
+            ) => 0,
+            _ => profile.policy.sweeps,
+        };
+        if qualification != Some(crate::qualification::StaticCandidate::Seed) {
+            r.tour(&instance, case.seed(), starts, sweeps)?;
+        }
+        let conventional = if qualification.is_some_and(|c| !c.uses_conventional()) {
+            &[][..]
+        } else {
+            &profile.policy.conventional[..]
+        };
+        let conventional_multipliers = if qualification
+            == Some(crate::qualification::StaticCandidate::ConventionalSevenZero)
+        {
+            &[7i128][..]
+        } else if qualification.is_some_and(|c| !c.uses_conventional()) {
+            &[][..]
+        } else {
+            &profile.policy.conventional_multipliers[..]
+        };
         let mut received = r
             .driver
             .reserve(Stage::Acquisition, profile.policy.conventional.len() + 1)?;
         let mut prepared = r
             .kernel
             .reserve(Stage::Acquisition, profile.policy.conventional.len() + 1)?;
-        for spec in &profile.policy.conventional {
+        for spec in conventional {
             let proof = certificate(spec, n, &mut r.driver)?;
             let accepted = r.receive(proof)?;
             r.control()?.validate_inequality(&accepted)?;
@@ -760,9 +808,31 @@ pub fn run_attempt<H: Host>(profile: &Profile, id: AttemptId, host: &mut H) -> A
             &mut potentials,
             &prepared,
             &received,
-            &profile.policy.conventional_multipliers,
-            &profile.policy.baseline_steps,
+            conventional_multipliers,
+            if qualification.is_some_and(|c| !c.uses_prices()) {
+                &[]
+            } else {
+                &profile.policy.baseline_steps
+            },
         )?;
+        if let Some(candidate) = qualification {
+            if candidate.uses_continuation() {
+                r.schedule(
+                    &instance,
+                    &mut potentials,
+                    &prepared,
+                    &received,
+                    conventional_multipliers,
+                    &profile.policy.continuation_steps,
+                )?;
+            }
+            r.event("static-qualification-opportunity", None)?;
+            return Ok(if r.terminal()? {
+                Status::TerminalAtOpportunity
+            } else {
+                Status::CompleteDevelopment
+            });
+        }
         r.event("common-opportunity", None)?;
         if r.terminal()? {
             return Ok(Status::TerminalAtOpportunity);

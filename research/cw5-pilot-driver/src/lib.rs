@@ -16,4 +16,6 @@ pub mod evidence;
 #[cfg(test)]
 mod tests;
 
+pub mod launch;
+pub mod qualification;
 pub mod trace;

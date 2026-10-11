@@ -57,6 +57,7 @@ pub enum Document<'a> {
     Batch(&'a BatchReport),
     Failure(&'a BatchFailure),
     Attempt(&'a AttemptReport),
+    Qualification(&'a crate::qualification::QualificationReport),
 }
 trait Sink {
     fn put(&mut self, b: &[u8]) -> Result<(), TraceCause>;
@@ -568,6 +569,69 @@ impl<S: Sink> Encoder<'_, S> {
         }
         Ok(())
     }
+    fn qualification(&mut self, v: &crate::qualification::QualificationReport) -> T {
+        self.qualification_guard(1)?;
+        if !v.registration_complete || v.attempts.len() != crate::qualification::REGISTER.len() {
+            return Err(TraceCause::InconsistentPass);
+        }
+        for (index, (registered, attempt)) in crate::qualification::REGISTER
+            .iter()
+            .zip(&v.attempts)
+            .enumerate()
+        {
+            self.qualification_guard(1)?;
+            if attempt.id.sequence != index as u64 + 1
+                || attempt.id.case != registered.case
+                || attempt.id.group != 1
+                || attempt.id.position != index + 1
+                || attempt.id.arm != Arm::StaticSkip
+            {
+                return Err(TraceCause::InconsistentPass);
+            }
+        }
+        self.text(crate::qualification::REGISTER_ID)?;
+        self.raw(&v.profile_hash)?;
+        self.raw(&v.custody_hash)?;
+        self.counters(&v.source_binding)?;
+        // The complete register is encoded before any attempt, including losers
+        // and refused/not-run slots. No selection of only successful candidates.
+        self.size(crate::qualification::REGISTER.len())?;
+        for registered in crate::qualification::REGISTER {
+            self.u8(match registered.case {
+                crate::cases::CaseId::Line8 => 0,
+                crate::cases::CaseId::Cycles8 => 1,
+                crate::cases::CaseId::Zero3 => 2,
+            })?;
+            self.text(registered.candidate.label())?;
+            self.option(registered.candidate.single_start().as_ref(), |e, v| {
+                e.size(*v)
+            })?;
+        }
+        self.size(v.attempts.len())?;
+        for attempt in &v.attempts {
+            self.attempt(attempt)?;
+        }
+        self.counters(&v.storage)?;
+        self.size(v.retained_log_allowance)?;
+        self.boolean(v.registration_complete)?;
+        self.text(v.result)?;
+        self.text(v.all_in_cost)
+    }
+    fn qualification_guard(&mut self, amount: u64) -> T {
+        // Price the complete register/slot join on both encoding passes. The
+        // second pass reuses the existing measured-work precharge.
+        if !self.prepaid {
+            self.meter
+                .charge(Stage::Observation, amount)
+                .map_err(|cause| TraceCause::MeterDebit {
+                    prefix: self.meter.counters().work,
+                    requested: amount,
+                    limit: self.work_limit,
+                    cause,
+                })?;
+        }
+        Ok(())
+    }
     fn document(&mut self, v: &Document<'_>, profile: &Profile) -> T {
         self.raw(MAGIC)?;
         // BTreeMap order is fixed; preserve all selected inputs verbatim.
@@ -590,6 +654,10 @@ impl<S: Sink> Encoder<'_, S> {
             Document::Attempt(v) => {
                 self.u8(2)?;
                 self.attempt(v)?;
+            }
+            Document::Qualification(v) => {
+                self.u8(3)?;
+                self.qualification(v)?;
             }
         }
         self.raw(FOOTER)

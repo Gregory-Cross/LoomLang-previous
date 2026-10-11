@@ -1,59 +1,76 @@
-# CW5 pilot driver R1 ? outside source patch, NOT BUILT
+# CW5 pilot driver R4: exact Development profile and static qualification
 
-Standalone reference research crate. It is not a Loom compiler entry, SRE mode,
-LoomLab implementation, wire receiver or authorization to run a pilot.
+Standalone reference research crate. Its first executable entry performs PD-5
+static qualification. It is separate from the Loom compiler, optional SRE mode,
+LoomLab metaprogram and operational wire receiver.
 
-The library drives the three registered exposed cases, six S/U/M orders,
-independent mathematical checking, private reference receiving, checked tour
-and bound publication, and paid logical drain. All 37 slots are retained.
-Requests whose request-frozen event successfully retains Some(RequestEvidence)
-keep the complete original and claim for independent replay. A refusal before
-attachment retains its ID, failure and paid prefix, but its mathematical replay
-is INCOMPLETE_PRE_Q. TRACE_FORMAT.md defines that disposition from existing
-fields; absent evidence in an administrative row alone proves neither status.
-The exhaustive tour oracle exists only under cfg(test).
+APPROVED_DEVELOPMENT_PROFILE.txt contains all 80 selected keys: six morning owner
+selections, 62 conditionally approved and independently reviewed proposals,
+eight HELD D5 fields and four NOT_APPLICABLE_EXPOSED_DEVELOPMENT fields. Five
+post-build fields remain explicit placeholders. Fill those mechanically in a
+separate external profile; never overwrite the compiled template or rebuild
+with those filled bytes.
 
-The executable and public driver fail closed for Development with LaunchHeld.
-A string naming a qualification/card does not close the separate launch gate.
-The CLI rejects TEST_ONLY; no native artifact, qualification, approved profile
-or actual nonterminal certification is supplied by this source package.
-D5 and held-case fields retain HELD / NOT_APPLICABLE sentinels.
+The CLI reconstructs the approved profile from its compiled template and this
+process's exact executable path, full executable SHA-256, observed Rust layouts
+and seven actual argv strings. It compares the complete profile by SHA-256 and
+checks its `.custody` receipt against the same observations and fixed owner and
+review roots. Changed values, missing bindings, wrong custody and other modes
+produce typed refusals. Strings alone grant no authority. Only the sealed
+capability permits static qualification.
 
-Profiles explicitly choose trace-only-v1 versus complete-tree-v1 observation,
-and receive-on-return-v1 versus external-hard-v1 deadlines. The bundled StdHost
-records elapsed time with CPU, physical tree, transport and uncertainty missing.
-Missing measurements are NOT_OBSERVED, not zero. A cooperative deadline rejects
-late receipt on return and supplies no wall-time preemption or physical-kill
-claim. A hard profile requires an independently qualified provider; none is
-implemented here. NEEDS.md in the delivery explains the protocol interpretation
-and the scope question that precedes any development execution.
+Observation-only command after the writer's authorized build:
 
-CLI shape only, never a selected pilot command:
+    ABSOLUTE_EXECUTABLE --binding-layout
 
-    cw5-pilot-driver --profile PATH --profile-cap-bytes N --artifact-cap-bytes N
+Static-only invocation after binding:
 
-Every selected field, exact executable path/hash and argv is explicit. Argv
-boundaries use U+001F. The profile is an input, not authority. Four extra choices
-specify observation/deadline modes and trace byte/work limits; none is selected
-by the author. Numeric TEST_ONLY fixtures set no owner gates.
+    ABSOLUTE_EXECUTABLE --profile ABSOLUTE_PROFILE --profile-cap-bytes 65536 --artifact-cap-bytes 268435456
 
-Trace export borrows all retained fields, including evidence Options and named
-refusals, and uses a bounded, deterministic
-research grammar with a measured/prepaid second pass. It creates no trusted
-receipt or operational wire decoder. An insufficient byte/work cap writes
-nothing; I/O failure retains paid work and the emitted byte prefix while
-preserving the original report. Unknown output durability, physical storage,
-cold build/load/qualification/replay and full economics remain NOT_OBSERVED.
-See TRACE_FORMAT.md in the delivery. No Debug report dump is used by the CLI.
+The probe emits exact executable path/hash and two target layout rows. The
+writer supplies that frozen output to `bind_profile.py`, with a fresh absolute
+profile path. The binder emits PROFILE and PROFILE.custody and runs no
+executable. Argv boundaries use U+001F, without spelling or path normalization.
+POST_BUILD_BINDING.md and RUN_CARD_DRAFT.md in the outside delivery define the
+writer's verification and external receipt.
 
-Kernel/observer/adapter/checker/export proxies keep their distinct units and
-prefixes. Mandatory cleanup work and final log cells are reserved before entry;
-secondary cleanup failures survive a primary failure. Logical drop is separate
-from physical release. Raw checked history is separate from a conservative
-in-horizon publication checkpoint, which requires both timestamp uncertainties;
-unknown timing receives no earlier service credit. No J or PASS is computed.
+The register contains 33 entries: Zero3 terminal control and 16 policies each
+for Line8 and Cycles8. These include seed-only, all-start nearest neighbor, all
+eight individual starts with two-opt, multistart two-opt, both price schedules,
+and checked conventional certificates with multipliers 1 and 7. Multiplier 7
+is a separately registered qualification operand. The approved profile's
+conventional_multipliers remains 1. Every entry owns a fresh original,
+controller, meters, workspace, prices and proof population. Losers, refusals,
+terminal results and not-run slots all remain in the receipt.
 
-Apply only after independent peer review. Native type/borrow/link/locked build
-and all controls are NOT RUN in the authoring package. Claude B owns that work.
-No root workspace membership, root Cargo.lock edit, dependency fetch, compiler
-cutover, held-case execution or Loom receiving is authorized by this crate.
+The complete register precedes every attempt record in the export. Missing or
+relabeled slots invalidate complete export. A request-frozen event containing
+Some(RequestEvidence) carries the complete original and claim for replay. A
+refusal before attachment retains its failure and paid prefix, with mathematical
+replay INCOMPLETE_PRE_Q. Administrative rows alone prove neither disposition.
+
+Producing this receipt grants no policy-adequacy, nonterminal PD-6, PASS or
+performance claim. Codex C reviews the actual checked facts. A strong candidate
+may close a case: retain the terminal result. The public 37-slot S/U/M batch and
+generic Development run_attempt remain LaunchHeld pending their PD-6 boundary.
+
+StdHost observes elapsed time only. CPU, uncertainty, physical process-tree
+memory, transport, physical release and sink durability stay NOT_OBSERVED.
+The selected 60-second horizon and 5-second checker deadline reject late receipt
+on return, with no kill or hard-containment claim. Qualification uses the
+selected batch allowance separately from the later pilot batch.
+
+Kernel, driver, adapter, checker, source-binding and export ledgers retain their
+own units and failed prefixes. Two final event slots and cleanup work are
+reserved before entry. The logical storage envelope covers all retained logs;
+allocator overhead and peak RAM remain unobserved. Cold build/load, layout
+probe, binding, qualification, later pilot, review and export each belong once
+in the external receipt. All-in physical costs remain INCOMPLETE.
+
+Export borrows evidence and measures/precharges its second pass. Byte or work
+refusal writes nothing; I/O failure retains the paid prefix without consuming
+the report. This research trace is not a trusted operational decoder or
+authority publication. Apply after independent review. Rust type/borrow/link
+checks and all native controls are NOT RUN by this outside author. Claude B
+owns build, binding, static execution and sealing. Root Cargo.lock, dependency
+fetch, compiler cutover and held-case execution are outside this patch.
