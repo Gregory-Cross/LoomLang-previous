@@ -31,6 +31,7 @@ pub(super) struct NativeInstructionExpansion {
 pub(super) enum NativeFailureStatus {
     Constant(BackendStatusIdentity),
     DynamicCallStatus,
+    DynamicP0Status,
 }
 
 #[derive(Clone, Debug)]
@@ -372,6 +373,16 @@ pub(super) fn validate_function(
             NativeFailureStatus::Constant(identity) => {
                 validate_constant_status(native, exit.status_value, identity)?;
                 identity
+            }
+            NativeFailureStatus::DynamicP0Status => {
+                let ValueDef::Result(instruction, 0) = native.dfg.value_def(exit.status_value)
+                else {
+                    return invalid("P0-S1 status is not the first call result");
+                };
+                if native.dfg.insts[instruction].opcode() != Opcode::Call {
+                    return invalid("P0-S1 status is not produced by its runtime call");
+                }
+                BackendStatusIdentity::CallReturnedStatus
             }
             NativeFailureStatus::DynamicCallStatus => {
                 let ValueDef::Result(instruction, _) = native.dfg.value_def(exit.status_value)

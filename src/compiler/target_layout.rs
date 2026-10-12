@@ -280,6 +280,18 @@ impl SelectedTarget {
         .expect("the bootstrap host target must have a valid layout")
     }
 
+    /// Explicit private route selection; ordinary constructors remain baseline v1.
+    pub(crate) fn with_private_p0_s1_runtime(self) -> Result<Self, LayoutError> {
+        self.validate_integrity()?;
+        Self::new_with_execution_contract(
+            self.triple,
+            self.layout,
+            self.default_calling_convention,
+            RuntimeAbiIdentity::private_p0_s1_v2(),
+            self.primitive_semantics_identity,
+        )
+    }
+
     pub fn bootstrap_for_layout(layout: TargetDataLayout) -> Result<Self, LayoutError> {
         Self::new(
             TargetTriple("bootstrap-unknown".into()),

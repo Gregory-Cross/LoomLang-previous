@@ -186,6 +186,7 @@ pub(crate) struct NativeInvocationContext {
     runtime: NonNull<NativeRuntimeContext>,
     observer: Option<NonNull<NativeCleanupObserverContext>>,
     fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
+    p0_s1: Option<crate::lir::types::P0S1Store>,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -222,6 +223,7 @@ impl NativeInvocationContext {
             runtime: NonNull::from(runtime),
             observer,
             fatal_evidence,
+            p0_s1: None,
             _not_send_sync: PhantomData,
         })
     }
@@ -234,6 +236,51 @@ impl NativeInvocationContext {
 
     fn record_unexpected_cleanup(&mut self) {
         self.record_fatal_evidence(FatalEvidenceEventKind::UnexpectedCleanupInvoked, 0, 0);
+    }
+
+    pub(crate) fn select_p0_s1(
+        &mut self,
+        profile: crate::lir::types::P0S1Profile,
+        runtime_abi: &crate::compiler::runtime_contract::RuntimeAbiIdentity,
+    ) -> Result<(), crate::lir::types::P0S1Failure> {
+        if !runtime_abi.supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION) {
+            return Err(crate::lir::types::P0S1Failure::RuntimeIdentity);
+        }
+        // Owner words are exactly 2*i+1 for 0 <= i < root_records. The
+        // artifact's complete immutable census is installed before invocation.
+        // Admit the profile only when those words and the immortal addresses
+        // are disjoint, before allocating metadata or publishing any root.
+        // This covers explicit Drop and every shared cleanup release entrance.
+        let runtime = unsafe { self.runtime.as_ref() };
+        if unsafe { &*runtime.immortal_environments.get() }
+            .iter()
+            .any(|&address| address & 1 != 0 && (address >> 1) < profile.root_records as usize)
+        {
+            return Err(crate::lir::types::P0S1Failure::InvalidOwner);
+        }
+        self.p0_s1 = Some(crate::lir::types::P0S1Store::new(profile)?);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_p0_s1_after_allocation_failure(&mut self) {
+        self.p0_s1
+            .as_mut()
+            .expect("test requires selected profile")
+            .inject_after_allocation_failure();
+    }
+
+    pub(crate) fn finish_p0_s1(
+        &mut self,
+        status: i32,
+    ) -> Result<crate::lir::types::P0S1Receipt, &'static str> {
+        let store = self.p0_s1.take().ok_or("P0-S1 invocation arena missing")?;
+        let leaked_success = status == 0 && store.live_roots() != 0;
+        let receipt = store.finish();
+        if leaked_success {
+            return Err("P0-S1 successful native invocation retained a live root");
+        }
+        Ok(receipt)
     }
 
     pub(crate) fn finish(&self) -> Result<(), &'static str> {
@@ -298,6 +345,14 @@ impl NativeRuntimeContext {
 
     pub(crate) fn register_immortal(&self, address: usize) {
         unsafe { &mut *self.immortal_environments.get() }.insert(address);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn immortal_environment_addresses_for_test(&self) -> Vec<usize> {
+        unsafe { &*self.immortal_environments.get() }
+            .iter()
+            .copied()
+            .collect()
     }
 
     pub(crate) fn install_drop_glue(
@@ -633,11 +688,32 @@ pub(crate) unsafe extern "C" fn release(
     if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    unsafe { &mut *invocation }.record_unexpected_cleanup();
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
-    if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
+    // Immutable sentinels are byte-aligned and may also have odd addresses.
+    // Their artifact-owned census takes precedence over private ordinal tags.
+    let immortal = {
+        let runtime = unsafe { (&mut *invocation).runtime_mut() };
+        unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize))
+    };
+    if immortal {
+        unsafe { &mut *invocation }.record_unexpected_cleanup();
         return;
     }
+    // Validated P0 roots occupy odd ordinal tags; RC payloads are aligned.
+    // Decode only after excluding every registered immutable environment.
+    if (environment as usize) & 1 != 0 {
+        let context = unsafe { &mut *invocation };
+        let handle = crate::lir::types::P0S1Handle::decode(environment as usize)
+            .unwrap_or_else(|_| invariant_failure());
+        context
+            .p0_s1
+            .as_mut()
+            .unwrap_or_else(|| invariant_failure())
+            .release(handle)
+            .unwrap_or_else(|_| invariant_failure());
+        return;
+    }
+    unsafe { &mut *invocation }.record_unexpected_cleanup();
+    let runtime = unsafe { (&mut *invocation).runtime_mut() };
     let key = environment as usize;
     let (object, descriptor_id, reaches_zero) = {
         let objects = unsafe { &mut *runtime.objects.get() };
@@ -850,6 +926,42 @@ mod tests {
     }
 
     #[test]
+    fn private_profile_identity_refuses_before_arena_admission() {
+        use crate::compiler::runtime_contract::RuntimeAbiIdentity;
+        use crate::lir::types::{P0S1Failure, P0S1Profile};
+        let runtime = context(vec![]);
+        let before = runtime.snapshot();
+        let mut invocation = NativeInvocationContext::unobserved(&runtime);
+        let profile = P0S1Profile::single(0).unwrap();
+        for wrong in [
+            RuntimeAbiIdentity::native_jit_baseline_v1(),
+            RuntimeAbiIdentity::synthetic_mismatch(),
+        ] {
+            assert_eq!(
+                invocation.select_p0_s1(profile, &wrong),
+                Err(P0S1Failure::RuntimeIdentity)
+            );
+            assert!(invocation.p0_s1.is_none());
+            assert_eq!(runtime.snapshot(), before);
+        }
+        let mut corrupt = RuntimeAbiIdentity::private_p0_s1_v2();
+        corrupt.corrupt_canonical_for_test();
+        assert_eq!(
+            invocation.select_p0_s1(profile, &corrupt),
+            Err(P0S1Failure::RuntimeIdentity)
+        );
+        assert!(invocation.p0_s1.is_none());
+        assert_eq!(runtime.snapshot(), before);
+        invocation
+            .select_p0_s1(profile, &RuntimeAbiIdentity::private_p0_s1_v2())
+            .unwrap();
+        assert!(invocation.p0_s1.is_some());
+        let receipt = invocation.finish_p0_s1(0).unwrap();
+        assert_eq!(receipt.published_roots, 0);
+        invocation.finish().unwrap();
+    }
+
+    #[test]
     fn outer_drop_releases_one_child_ownership_and_preserves_its_root() {
         let inner_layout = ClosureLayoutId::from_u32(0);
         let outer_layout = ClosureLayoutId::from_u32(1);
@@ -1016,4 +1128,46 @@ mod tests {
         assert_eq!(state.live_objects, 0);
         assert_eq!(state.live_roots, 0);
     }
+}
+
+/// Private P0-S1-v1 status ABI. The output slot is untouched on every refusal.
+/// Status numbers keep the existing bridge; their P0 meaning belongs to the
+/// explicitly selected private profile, not a new general store protocol.
+pub(crate) unsafe extern "C" fn p0_s1_call(
+    invocation: *mut NativeInvocationContext,
+    operation: i32,
+    input: i64,
+    output: *mut i64,
+) -> i32 {
+    use crate::lir::types::{P0S1Failure, P0S1Handle};
+    if invocation.is_null() || output.is_null() {
+        invariant_failure();
+    }
+    let Some(store) = (unsafe { &mut *invocation }).p0_s1.as_mut() else {
+        return P0S1Failure::SetupBudget.status();
+    };
+    let result = match operation {
+        0 => store.new_zero(input).map(|h| h.encode() as i64),
+        1 => P0S1Handle::decode(input as usize).and_then(|h| store.length(h)),
+        3 => P0S1Handle::decode(input as usize)
+            .and_then(|h| store.length(h).map(|_| h.encode() as i64)),
+        _ => Err(P0S1Failure::InvalidOwner),
+    };
+    match result {
+        Ok(value) => {
+            unsafe { output.write(value) };
+            0
+        }
+        Err(error) => error.status(),
+    }
+}
+
+pub(crate) unsafe extern "C" fn p0_s1_drop(
+    invocation: *mut NativeInvocationContext,
+    owner: *mut u8,
+) {
+    if owner as usize & 1 == 0 {
+        invariant_failure();
+    }
+    unsafe { release(invocation, owner) };
 }

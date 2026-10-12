@@ -2,6 +2,527 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::pcg::ids::StructureId;
 use smallvec::SmallVec;
 
+/// Private P0-S1-v1 calls. The sequence is a nominal semantic object;
+/// EnvironmentRef is only its internal, non-host-exportable transport lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum P0S1Operation {
+    NewZero,
+    Length,
+    Drop,
+    Transfer,
+}
+
+/// An explicitly selected invocation profile, never a compiler/default limit.
+/// Metadata, payload requests, initialization, and terminal cleanup are separate
+/// operands so each one-short control can leave the other guards funded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct P0S1Profile {
+    pub root_records: u32,
+    pub setup_request_bytes: u64,
+    pub payload_request_bytes: u64,
+    pub initialization_words: u64,
+    pub terminal_records: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum P0S1Failure {
+    #[error("P0-S1 invalid nonnegative length")]
+    InvalidLength,
+    #[error("P0-S1 checked request/addressability overflow")]
+    RequestOverflow,
+    #[error("P0-S1 setup request is not funded")]
+    SetupBudget,
+    #[error("P0-S1 payload request is not funded")]
+    PayloadBudget,
+    #[error("P0-S1 initialization is not funded")]
+    InitializationBudget,
+    #[error("P0-S1 root record is not funded")]
+    RootBudget,
+    #[error("P0-S1 terminal cleanup is not prepaid")]
+    TerminalBudget,
+    #[error("P0-S1 handled allocation failure")]
+    Allocation,
+    #[error("P0-S1 invalid or already discharged owner")]
+    InvalidOwner,
+    #[error("P0-S1 runtime ABI identity or profile protocol mismatch")]
+    RuntimeIdentity,
+}
+
+impl P0S1Failure {
+    pub(crate) const fn status(self) -> i32 {
+        use crate::lir::status::*;
+        match self {
+            Self::InvalidLength | Self::InvalidOwner => STATUS_INVALID_BOUNDS,
+            Self::RequestOverflow => STATUS_INTEGER_OVERFLOW,
+            Self::Allocation => STATUS_OUT_OF_MEMORY,
+            Self::RuntimeIdentity
+            | Self::SetupBudget
+            | Self::PayloadBudget
+            | Self::InitializationBudget
+            | Self::RootBudget
+            | Self::TerminalBudget => STATUS_EXTERNAL_INPUT_DECODING_FAILURE,
+        }
+    }
+}
+
+/// Opaque invocation-local record ordinal. No payload address, allocation
+/// identity, or stale root dereference is exposed. Records are never recycled
+/// within an invocation and cannot cross the scalar host boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct P0S1Handle(u32);
+
+impl P0S1Handle {
+    pub(crate) fn encode(self) -> usize {
+        ((self.0 as usize) << 1) | 1
+    }
+    pub(crate) fn decode(raw: usize) -> Result<Self, P0S1Failure> {
+        if raw & 1 == 0 {
+            return Err(P0S1Failure::InvalidOwner);
+        }
+        u32::try_from(raw >> 1)
+            .map(Self)
+            .map_err(|_| P0S1Failure::InvalidOwner)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct P0S1Receipt {
+    pub published_roots: u32,
+    pub released_roots: u32,
+    pub live_roots: u32,
+    /// Successful non-null, nonempty backing acquisitions. Attempts are absent.
+    pub backing_allocations: u32,
+    /// Releases of those acquisitions, including pre-publication fault cleanup.
+    pub backing_deallocations: u32,
+    pub initialized_bytes: u64,
+    pub metadata_request_bytes: u64,
+    pub metadata_released_bytes: u64,
+}
+
+/// Per-invocation fault at a real constructor boundary. No process-global
+/// allocator override is used; unrelated tests and ordinary callers are intact.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum P0S1AllocationFault {
+    NullMetadata,
+    AfterMetadataAllocation,
+    NullBacking { constructor: u32 },
+    AfterAllocation { constructor: u32 },
+}
+
+/// Test observations of the actual metadata allocator boundary. A substituted
+/// null result records a boundary call, not an actual successful allocation.
+/// This fixed diagnostic record is never admission or cleanup authority.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct P0S1MetadataAllocationTrace {
+    pub allocator_boundary_calls: u32,
+    pub non_null_acquisitions: u32,
+    pub deallocations_before_store: u32,
+    pub requested_bytes: u64,
+    pub acquired_bytes: u64,
+    pub released_bytes_before_store: u64,
+    pub store_returned: bool,
+}
+
+/// Store-only actual allocator request/lifetime observations. This excludes
+/// fixed inline state, allocator overhead and every Interpreter allocation.
+/// It supplies no precharge, publication, ownership or cleanup authority.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct P0S1StoreAllocationTrace {
+    pub metadata_request_bytes: u64,
+    pub backing_boundary_calls: u32,
+    pub backing_requested_bytes: u64,
+    pub backing_acquired_bytes: u64,
+    pub live_payload_request_bytes: u64,
+    pub peak_live_payload_request_bytes: u64,
+}
+
+#[cfg(test)]
+impl P0S1StoreAllocationTrace {
+    pub(crate) fn arena_plus_backing_peak_request_bytes(self) -> u128 {
+        u128::from(self.metadata_request_bytes) + u128::from(self.peak_live_payload_request_bytes)
+    }
+}
+
+#[repr(C)]
+struct P0S1Root {
+    payload: *mut i64,
+    length: usize,
+    request_bytes: usize,
+    live: bool,
+}
+
+/// Fixed record arena plus individually zero-initialized backing allocations.
+/// All metadata is allocated before execution; constructor and terminal paths
+/// grow no Vec/HashMap/event log. Released records remain in this finite arena
+/// until the invocation ends, so repeated/unknown handles refuse before memory.
+pub(crate) struct P0S1Store {
+    roots: std::ptr::NonNull<P0S1Root>,
+    metadata_layout: std::alloc::Layout,
+    capacity: u32,
+    created: u32,
+    remaining_payload: u64,
+    remaining_initialization: u64,
+    live: u32,
+    released: u32,
+    published: u32,
+    backing_allocations: u32,
+    backing_deallocations: u32,
+    initialized_bytes: u64,
+    #[cfg(test)]
+    fail_after_allocation: bool,
+    #[cfg(test)]
+    fail_backing_with_null: bool,
+    #[cfg(test)]
+    allocation_fault: Option<P0S1AllocationFault>,
+    #[cfg(test)]
+    allocation_trace: P0S1StoreAllocationTrace,
+}
+
+impl P0S1Profile {
+    pub const PROTOCOL_VERSION: u32 = 1;
+    /// Versioned private setup admission extent: the arena request, fixed inline
+    /// store/profile/receipt and one status-result slot. Other native frame slots,
+    /// callable contexts and artifact/host baselines require separate accounting.
+    /// This operand is not a full physical peak or allocator-usable-size claim.
+    pub fn setup_request(root_records: u32) -> Result<u64, P0S1Failure> {
+        if root_records == 0 {
+            return Err(P0S1Failure::RootBudget);
+        }
+        let layout = std::alloc::Layout::array::<P0S1Root>(root_records as usize)
+            .map_err(|_| P0S1Failure::RequestOverflow)?;
+        u64::try_from(layout.size())
+            .ok()
+            .and_then(|bytes| {
+                bytes.checked_add(
+                    (std::mem::size_of::<Option<P0S1Store>>()
+                        + std::mem::size_of::<Self>()
+                        + std::mem::size_of::<P0S1Receipt>()
+                        + 8) as u64,
+                )
+            })
+            .ok_or(P0S1Failure::RequestOverflow)
+    }
+
+    pub fn single(length: i64) -> Result<Self, P0S1Failure> {
+        let length = usize::try_from(length).map_err(|_| P0S1Failure::InvalidLength)?;
+        let layout =
+            std::alloc::Layout::array::<i64>(length).map_err(|_| P0S1Failure::RequestOverflow)?;
+        Ok(Self {
+            root_records: 1,
+            setup_request_bytes: Self::setup_request(1)?,
+            payload_request_bytes: layout.size() as u64,
+            initialization_words: length as u64,
+            terminal_records: 1,
+        })
+    }
+}
+
+impl P0S1Store {
+    pub(crate) fn new(profile: P0S1Profile) -> Result<Self, P0S1Failure> {
+        Self::new_with_metadata_allocator(profile, |layout| {
+            std::ptr::NonNull::new(unsafe { std::alloc::alloc_zeroed(layout) }.cast())
+                .ok_or(P0S1Failure::Allocation)
+        })
+    }
+
+    fn new_with_metadata_allocator(
+        profile: P0S1Profile,
+        allocate: impl FnOnce(std::alloc::Layout) -> Result<std::ptr::NonNull<P0S1Root>, P0S1Failure>,
+    ) -> Result<Self, P0S1Failure> {
+        let required = P0S1Profile::setup_request(profile.root_records)?;
+        if profile.setup_request_bytes < required {
+            return Err(P0S1Failure::SetupBudget);
+        }
+        if profile.terminal_records < profile.root_records {
+            return Err(P0S1Failure::TerminalBudget);
+        }
+        let layout = std::alloc::Layout::array::<P0S1Root>(profile.root_records as usize)
+            .map_err(|_| P0S1Failure::RequestOverflow)?;
+        // Every field admits the all-zero bit pattern. Null is a handled
+        // failure; an allocator abort cannot return a cleanup receipt.
+        let roots = allocate(layout)?;
+        Ok(Self {
+            roots,
+            metadata_layout: layout,
+            capacity: profile.root_records,
+            created: 0,
+            remaining_payload: profile.payload_request_bytes,
+            remaining_initialization: profile.initialization_words,
+            live: 0,
+            released: 0,
+            published: 0,
+            backing_allocations: 0,
+            backing_deallocations: 0,
+            initialized_bytes: 0,
+            #[cfg(test)]
+            fail_after_allocation: false,
+            #[cfg(test)]
+            fail_backing_with_null: false,
+            #[cfg(test)]
+            allocation_fault: None,
+            #[cfg(test)]
+            allocation_trace: P0S1StoreAllocationTrace {
+                metadata_request_bytes: layout.size() as u64,
+                ..Default::default()
+            },
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_allocation_fault_for_test(
+        profile: P0S1Profile,
+        fault: Option<P0S1AllocationFault>,
+        trace: &mut P0S1MetadataAllocationTrace,
+    ) -> Result<Self, P0S1Failure> {
+        *trace = P0S1MetadataAllocationTrace::default();
+        let store = Self::new_with_metadata_allocator(profile, |layout| {
+            trace.allocator_boundary_calls += 1;
+            trace.requested_bytes = layout.size() as u64;
+            if matches!(fault, Some(P0S1AllocationFault::NullMetadata)) {
+                return Err(P0S1Failure::Allocation);
+            }
+            let roots = std::ptr::NonNull::new(
+                unsafe { std::alloc::alloc_zeroed(layout) }.cast::<P0S1Root>(),
+            )
+            .ok_or(P0S1Failure::Allocation)?;
+            trace.non_null_acquisitions += 1;
+            trace.acquired_bytes = layout.size() as u64;
+            if matches!(fault, Some(P0S1AllocationFault::AfterMetadataAllocation)) {
+                unsafe { std::alloc::dealloc(roots.as_ptr().cast(), layout) };
+                trace.deallocations_before_store += 1;
+                trace.released_bytes_before_store = layout.size() as u64;
+                return Err(P0S1Failure::Allocation);
+            }
+            Ok(roots)
+        })?;
+        trace.store_returned = true;
+        let mut store = store;
+        if matches!(
+            fault,
+            Some(
+                P0S1AllocationFault::NullBacking { .. }
+                    | P0S1AllocationFault::AfterAllocation { .. }
+            )
+        ) && let Some(fault) = fault
+        {
+            store.inject_allocation_fault(fault);
+        }
+        Ok(store)
+    }
+
+    pub(crate) fn new_zero(&mut self, length: i64) -> Result<P0S1Handle, P0S1Failure> {
+        let length = usize::try_from(length).map_err(|_| P0S1Failure::InvalidLength)?;
+        let layout =
+            std::alloc::Layout::array::<i64>(length).map_err(|_| P0S1Failure::RequestOverflow)?;
+        if self.created == self.capacity {
+            return Err(P0S1Failure::RootBudget);
+        }
+        if layout.size() as u64 > self.remaining_payload {
+            return Err(P0S1Failure::PayloadBudget);
+        }
+        if length as u64 > self.remaining_initialization {
+            return Err(P0S1Failure::InitializationBudget);
+        }
+        let handle = P0S1Handle(self.created);
+        self.created += 1; // failed attempts cannot renew finite record/request reserves
+        self.remaining_payload -= layout.size() as u64;
+        self.remaining_initialization -= length as u64;
+        #[cfg(test)]
+        match self.allocation_fault {
+            Some(P0S1AllocationFault::NullBacking { constructor }) if constructor == handle.0 => {
+                self.allocation_fault = None;
+                self.fail_backing_with_null = length != 0;
+            }
+            Some(P0S1AllocationFault::AfterAllocation { constructor })
+                if constructor == handle.0 =>
+            {
+                self.allocation_fault = None;
+                self.fail_after_allocation = length != 0;
+            }
+            _ => {}
+        }
+        // Empty backing has no allocation, but still occupies a funded record
+        // and has an explicit once-only terminal obligation.
+        let payload = if length == 0 {
+            std::ptr::null_mut()
+        } else {
+            std::ptr::NonNull::new(self.allocate_zeroed_backing(layout))
+                .ok_or(P0S1Failure::Allocation)?
+                .as_ptr()
+                .cast::<i64>()
+        };
+        if length != 0 {
+            self.backing_allocations += 1;
+            #[cfg(test)]
+            {
+                self.allocation_trace.backing_acquired_bytes += layout.size() as u64;
+                self.allocation_trace.live_payload_request_bytes += layout.size() as u64;
+                self.allocation_trace.peak_live_payload_request_bytes = self
+                    .allocation_trace
+                    .peak_live_payload_request_bytes
+                    .max(self.allocation_trace.live_payload_request_bytes);
+            }
+        }
+        self.initialized_bytes += layout.size() as u64;
+        #[cfg(test)]
+        if self.fail_after_allocation {
+            self.fail_after_allocation = false;
+            if !payload.is_null() {
+                unsafe { std::alloc::dealloc(payload.cast(), layout) };
+                self.backing_deallocations += 1;
+                self.allocation_trace.live_payload_request_bytes -= layout.size() as u64;
+            }
+            return Err(P0S1Failure::Allocation);
+        }
+        // Publication is the only commit: complete zero initialization and all
+        // reserves precede it. No fallible action follows this store.
+        unsafe {
+            self.roots.as_ptr().add(handle.0 as usize).write(P0S1Root {
+                payload,
+                length,
+                request_bytes: layout.size(),
+                live: true,
+            });
+        }
+        self.published += 1;
+        self.live += 1;
+        Ok(handle)
+    }
+
+    fn root(&self, handle: P0S1Handle) -> Result<&P0S1Root, P0S1Failure> {
+        if handle.0 >= self.created {
+            return Err(P0S1Failure::InvalidOwner);
+        }
+        let root = unsafe { &*self.roots.as_ptr().add(handle.0 as usize) };
+        if !root.live {
+            return Err(P0S1Failure::InvalidOwner);
+        }
+        Ok(root)
+    }
+
+    pub(crate) fn length(&self, handle: P0S1Handle) -> Result<i64, P0S1Failure> {
+        // The loan is confined to this call; no pointer or loan survives it.
+        i64::try_from(self.root(handle)?.length).map_err(|_| P0S1Failure::RequestOverflow)
+    }
+
+    pub(crate) fn release(&mut self, handle: P0S1Handle) -> Result<(), P0S1Failure> {
+        self.root(handle)?;
+        // The exact saved allocation witness makes valid discharge infallible,
+        // with no ordinary work/budget lookup or reconstruction failure.
+        self.release_validated(handle.0);
+        Ok(())
+    }
+
+    fn release_validated(&mut self, ordinal: u32) {
+        let root = unsafe { &mut *self.roots.as_ptr().add(ordinal as usize) };
+        if !root.payload.is_null() {
+            let layout = unsafe {
+                std::alloc::Layout::from_size_align_unchecked(
+                    root.request_bytes,
+                    std::mem::align_of::<i64>(),
+                )
+            };
+            unsafe { std::alloc::dealloc(root.payload.cast(), layout) };
+            self.backing_deallocations += 1;
+            #[cfg(test)]
+            {
+                self.allocation_trace.live_payload_request_bytes -= root.request_bytes as u64;
+            }
+        }
+        root.payload = std::ptr::null_mut();
+        root.live = false;
+        self.live -= 1;
+        self.released += 1;
+    }
+
+    pub(crate) fn live_roots(&self) -> u32 {
+        self.live
+    }
+
+    pub(crate) fn finish(mut self) -> P0S1Receipt {
+        self.discharge_all();
+        let receipt = P0S1Receipt {
+            published_roots: self.published,
+            released_roots: self.released,
+            live_roots: self.live,
+            backing_allocations: self.backing_allocations,
+            backing_deallocations: self.backing_deallocations,
+            initialized_bytes: self.initialized_bytes,
+            metadata_request_bytes: self.metadata_layout.size() as u64,
+            metadata_released_bytes: self.metadata_layout.size() as u64,
+        };
+        unsafe { std::alloc::dealloc(self.roots.as_ptr().cast(), self.metadata_layout) };
+        std::mem::forget(self);
+        receipt
+    }
+
+    #[cfg(test)]
+    pub(crate) fn initialized_words_for_test(
+        &self,
+        owner: P0S1Handle,
+    ) -> Result<&[i64], P0S1Failure> {
+        let root = self.root(owner)?;
+        if root.length == 0 {
+            return Ok(&[]);
+        }
+        Ok(unsafe { std::slice::from_raw_parts(root.payload, root.length) })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_after_allocation_failure(&mut self) {
+        self.fail_after_allocation = true;
+    }
+
+    fn allocate_zeroed_backing(&mut self, layout: std::alloc::Layout) -> *mut u8 {
+        #[cfg(test)]
+        {
+            self.allocation_trace.backing_boundary_calls += 1;
+            self.allocation_trace.backing_requested_bytes += layout.size() as u64;
+        }
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_backing_with_null) {
+            return std::ptr::null_mut();
+        }
+        unsafe { std::alloc::alloc_zeroed(layout) }
+    }
+
+    /// Substitute one null allocator result at the real constructor boundary.
+    #[cfg(test)]
+    pub(crate) fn inject_null_backing_result(&mut self) {
+        self.fail_backing_with_null = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inject_allocation_fault(&mut self, fault: P0S1AllocationFault) {
+        self.allocation_fault = Some(fault);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn allocation_trace_for_test(&self) -> P0S1StoreAllocationTrace {
+        self.allocation_trace
+    }
+
+    /// Prepaid terminal reserve covers every created record, even when normal
+    /// interpreter fuel or the constructor's remaining ordinary allowance is 0.
+    pub(crate) fn discharge_all(&mut self) {
+        for i in 0..self.created {
+            if unsafe { (*self.roots.as_ptr().add(i as usize)).live } {
+                self.release_validated(i);
+            }
+        }
+    }
+}
+
+impl Drop for P0S1Store {
+    fn drop(&mut self) {
+        self.discharge_all();
+        unsafe { std::alloc::dealloc(self.roots.as_ptr().cast(), self.metadata_layout) };
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LirType {
     I64,

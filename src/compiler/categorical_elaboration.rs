@@ -53,6 +53,10 @@ impl BoundNodeKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ElaborationError {
+    #[error(transparent)]
+    PrivateP0ProductionGate(#[from] crate::compiler::errors::PrivateP0ProductionGateError),
+    #[error("private source binding inspection failed: {message}")]
+    PrivateSourceInspection { message: String },
     #[error("bound node {node:?} is missing")]
     MissingBoundNode { node: BoundId },
 
@@ -187,6 +191,13 @@ impl BinderEnvironment {
 }
 
 pub fn elaborate(graph: &BoundGraph) -> Result<CatGraph, ElaborationError> {
+    if let Some(error) = crate::compiler::private_p0_s1::first_production_gate_error(graph)
+        .map_err(|error| ElaborationError::PrivateSourceInspection {
+            message: error.to_string(),
+        })?
+    {
+        return Err(error.into());
+    }
     let capacity = graph.node_count() * 2;
     let mut out = CatGraph::new_with_capacity(capacity);
     out.source_identity_context = graph.source_identity_context.clone();
@@ -888,7 +899,13 @@ impl<'a> ElabCtx<'a> {
             }),
 
             BoundNode::HIR(intrinsic) => {
-                let mut res = self.add_cat(intrinsic_node(&intrinsic), anchor.clone());
+                if let Some(identity) =
+                    crate::pcg::private_p0_s1::PrivateP0BindingIdentity::from_intrinsic(&intrinsic)
+                {
+                    return Err(crate::compiler::private_p0_s1::gate_error(identity, anchor, Some(node_id),
+                        crate::compiler::errors::PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat).into());
+                }
+                let mut res = self.add_cat(intrinsic_node(&intrinsic)?, anchor.clone());
 
                 if tail_context.is_some() {
                     let inl = self.add_cat(CatNode::Inl, anchor.clone());
@@ -1333,7 +1350,9 @@ impl<'a> ElabCtx<'a> {
         }
     }
 }
-pub(crate) fn intrinsic_node(intrinsic: &Intrinsic) -> CatNode {
+pub(crate) fn intrinsic_node(
+    intrinsic: &Intrinsic,
+) -> Result<CatNode, crate::compiler::errors::PrivateP0ProductionGateError> {
     let legacy = |name: &str, arity| CatNode::Primitive {
         name: name.into(),
         arity,
@@ -1364,22 +1383,25 @@ pub(crate) fn intrinsic_node(intrinsic: &Intrinsic) -> CatNode {
         Intrinsic::And => PrimitiveId::BoolAnd,
         Intrinsic::Or => PrimitiveId::BoolOr,
         Intrinsic::Not => PrimitiveId::BoolNot,
+        Intrinsic::PrivateP0(identity) => return Err(crate::compiler::private_p0_s1::gate_error(
+            *identity, SourceAnchor::Synthetic, None,
+            crate::compiler::errors::PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat)),
         // These retain their legacy names and fail only if monomorphization
         // reaches them. Elaboration does not introduce new rejection behavior.
-        Intrinsic::TupleNew => return legacy("tuple_new", 0),
-        Intrinsic::TupleGet => return legacy("tuple_get", 2),
-        Intrinsic::TupleSet => return legacy("tuple_set", 3),
-        Intrinsic::IsVariant => return legacy("is_variant", 2),
-        Intrinsic::GetField => return legacy("get_field", 2),
-        Intrinsic::Panic => return legacy("panic", 1),
-        Intrinsic::Print => return legacy("print", 1),
-        Intrinsic::Inl => return CatNode::Inl,
-        Intrinsic::Inr => return CatNode::Inr,
+        Intrinsic::TupleNew => return Ok(legacy("tuple_new", 0)),
+        Intrinsic::TupleGet => return Ok(legacy("tuple_get", 2)),
+        Intrinsic::TupleSet => return Ok(legacy("tuple_set", 3)),
+        Intrinsic::IsVariant => return Ok(legacy("is_variant", 2)),
+        Intrinsic::GetField => return Ok(legacy("get_field", 2)),
+        Intrinsic::Panic => return Ok(legacy("panic", 1)),
+        Intrinsic::Print => return Ok(legacy("print", 1)),
+        Intrinsic::Inl => return Ok(CatNode::Inl),
+        Intrinsic::Inr => return Ok(CatNode::Inr),
     };
-    CatNode::ResolvedPrimitive {
+    Ok(CatNode::ResolvedPrimitive {
         primitive,
         arity: primitive.semantic_arity(),
-    }
+    })
 }
 
 #[cfg(test)]

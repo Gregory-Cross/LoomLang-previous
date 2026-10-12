@@ -48,6 +48,24 @@ impl SumVariant {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Instruction {
+    /// Static binary selection with the complete retained logical schema and
+    /// whole source bundle. `values` contains only the selected runtime lanes;
+    /// the source bundle retains every original field as a schema witness, even
+    /// after an unselected owner is consumed. A consuming selection names its
+    /// separate original owner; live remainder obligations stay in the frame.
+    P0Project {
+        source: crate::lir::ids::ValueBundleId,
+        schema: crate::compiler::lowering_plan::RepresentationId,
+        primitive: crate::pcg::private_p0_s1::PrivateP0S1Operation,
+        field: u16,
+        values: SmallVec<[ValueId; 4]>,
+        owner: Option<ValueId>,
+    },
+    /// Versioned typed P0-S1-v1 call and exact ownership transition.
+    P0S1 {
+        operation: crate::lir::types::P0S1Operation,
+        input: ValueId,
+    },
     Poison {
         ty: LirType,
         reason: PoisonReason,

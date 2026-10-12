@@ -209,15 +209,38 @@ fn validate_representation_kind(
 
     if representation.is_zero_sized() {
         if !representation.kind.is_plain()
-            || representation.aggregate.is_some()
+            || representation
+                .aggregate
+                .as_ref()
+                .is_some_and(|aggregate| aggregate.logical_field_ranges.is_none())
             || representation.passing != PassingMode::ZeroSized
             || representation.ownership != OwnershipClass::Trivial
         {
             return Err(invalid("malformed zero-sized representation"));
         }
-        return Ok(());
+        if representation.aggregate.is_none() {
+            return Ok(());
+        }
     }
 
+    if representation.kind.is_p0_i64_sequence() {
+        let scalar = source
+            .selected_target
+            .layout()
+            .scalar(&LirType::EnvironmentRef)
+            .map_err(|e| invalid(&e.to_string()))?;
+        if scalar.size != 8
+            || representation.components.as_slice() != [LirType::EnvironmentRef]
+            || representation.aggregate.is_some()
+            || representation.passing != PassingMode::Direct
+            || representation.ownership != OwnershipClass::Managed
+            || representation.size != scalar.size
+            || representation.alignment != scalar.alignment
+        {
+            return Err(invalid("malformed private P0-S1-v1 carrier"));
+        }
+        return Ok(());
+    }
     if representation.kind.callable_signature().is_some() {
         if representation.components.as_slice() != [LirType::FunctionRef, LirType::EnvironmentRef]
             || representation.aggregate.is_some()
@@ -250,7 +273,36 @@ fn validate_representation_kind(
     }
 
     if let Some(aggregate) = &representation.aggregate {
-        if aggregate.fields.len() != representation.components.len() {
+        if let Some(field_ranges) = &aggregate.logical_field_ranges {
+            if field_ranges.len() != aggregate.fields.len() {
+                return Err(invalid("aggregate logical field/range counts differ"));
+            }
+            let mut cursor = 0usize;
+            for (&field, range) in aggregate.fields.iter().zip(field_ranges) {
+                let field = source
+                    .representations
+                    .get(field)
+                    .ok_or_else(|| invalid("missing logical field"))?;
+                let end = cursor
+                    .checked_add(field.components.len())
+                    .ok_or_else(|| invalid("aggregate logical range overflows"))?;
+                if range.start != cursor
+                    || range.end != end
+                    || representation.components.get(range.clone())
+                        != Some(field.components.as_slice())
+                {
+                    return Err(invalid(
+                        "aggregate logical fields disagree with component census",
+                    ));
+                }
+                cursor = end;
+            }
+            if cursor != representation.components.len() {
+                return Err(invalid("aggregate logical ranges do not cover components"));
+            }
+        } else if aggregate.fields.len() != representation.components.len() {
+            // Ordinary aggregate fields describe the legacy logical components;
+            // a callable field may itself have two physical components.
             return Err(invalid("aggregate fields disagree with logical components"));
         }
         for field in &aggregate.fields {
@@ -302,6 +354,12 @@ fn validate_representation_kind(
         }
 
         match representation.passing {
+            PassingMode::ZeroSized
+                if aggregate.logical_field_ranges.is_some()
+                    && aggregate.memory.is_empty()
+                    && representation.components.is_empty()
+                    && representation.size == 0
+                    && representation.alignment == 1 => {}
             PassingMode::Direct if aggregate.memory.len() == 1 => {}
             PassingMode::DirectPair if aggregate.memory.len() == 2 => {}
             PassingMode::Indirect if !aggregate.memory.is_empty() => {}
@@ -845,6 +903,23 @@ fn validate_instruction(
         instruction_id.as_u32()
     );
     match &instruction.operation {
+        BackendInstruction::P0S1 { .. } | BackendInstruction::P0Project { .. } => {
+            crate::lir::backend_legal::validate_p0_backend_instruction(
+                source,
+                function,
+                instruction,
+            )
+            .map_err(|e| NativeJitError::UnsupportedValueShape(format!("{context}: {e}")))?;
+        }
+        BackendInstruction::Retain { value }
+            if source.representations[function.values[*value].representation]
+                .kind
+                .is_p0_i64_sequence() =>
+        {
+            return Err(NativeJitError::UnsupportedValueShape(
+                "P0-S1 owner cannot be retained".into(),
+            ));
+        }
         BackendInstruction::BorrowProjection { value } => {
             let expected = value_types(source, function, *value)?;
             validate_single_result(source, function, instruction, &expected, &context)?;
@@ -862,6 +937,14 @@ fn validate_instruction(
                 );
             let input_representation = &source.representations[input.representation];
             let result_representation = &source.representations[result.representation];
+            if (input_representation.kind.is_p0_i64_sequence()
+                || result_representation.kind.is_p0_i64_sequence())
+                && input.representation != result.representation
+            {
+                return Err(NativeJitError::UnsupportedValueShape(
+                    "P0-S1 nominal carrier cannot be erased by a backend alias".into(),
+                ));
+            }
             let exact_borrowed_storage_carrier = permits_borrowed_storage_carrier(
                 &source.representations,
                 source.borrowed_environment_representation,

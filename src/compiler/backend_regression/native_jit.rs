@@ -175,6 +175,25 @@ fn callable_entry(
     Loom::lir::ids::LirFunctionId,
     Loom::lir::interpreter::EnvironmentHandle,
 ) {
+    if let Some(source) = &module.private_p0_s1 {
+        let initializer = *source.roots().first().expect("private fixture initializer");
+        let mut interpreter = Interpreter::validate(module).unwrap();
+        let mut profile = Loom::lir::types::P0S1Profile::single(0).unwrap();
+        profile.setup_request_bytes = interpreter
+            .p0_s1_setup_request(initializer, profile.root_records)
+            .unwrap();
+        let initialized = interpreter
+            .initialize_p0_s1_root(initializer, profile)
+            .unwrap();
+        let [
+            RuntimeValue::Function(entry),
+            RuntimeValue::Environment(environment),
+        ] = initialized.as_slice()
+        else {
+            panic!("private fixture initializer did not return a callable pair")
+        };
+        return (*entry, *environment);
+    }
     let initializer = module
         .functions
         .iter()
@@ -8612,3 +8631,2105 @@ fn runtime_dictionary_choice_preserves_additive_and_multiplicative_model_identit
 #[cfg(test)]
 #[path = "ei80_native_jit_tests.rs"]
 mod ei80;
+
+// These owning controls parse real Loom source. They use only the existing test
+// backend route; they confer no EffectAudited/UsageLinearity or target authority.
+struct P0S1SourceFile(std::path::PathBuf);
+impl P0S1SourceFile {
+    fn new(source: &str) -> Self {
+        use std::io::Write;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nonce = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "loom-p0-s1-{}-{time}-{nonce}.loom",
+            std::process::id()
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(source.as_bytes()).unwrap();
+        Self(path)
+    }
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+impl Drop for P0S1SourceFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+const P0_S1_LENGTH_SOURCE: &str =
+    "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_length{b},p0_drop{b}},0}}}";
+const P0_S1_PAIR_SOURCE: &str =
+    "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_field{{b,{11,13}},1},p0_drop{b}},0}}}";
+const P0_S1_TAKE_SOURCE: &str =
+    "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_drop{p0_take{{11,b},1}},37},1}}}";
+const P0_S1_FAILURE_SOURCE: &str = "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_drop{p0_zero{sub{0,1}}},p0_field{{p0_drop{b},37},1}},1}}}";
+
+fn p0_s1_source_module(source: &str) -> LirModule {
+    let file = P0S1SourceFile::new(source);
+    let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+        .with_private_p0_s1_runtime()
+        .unwrap();
+    Linker::new()
+        .link_for_target(file.path(), target)
+        .expect("real P0-S1 source must reach the experimental backend route")
+}
+
+fn p0_s1_interpreter(
+    module: &LirModule,
+    limits: Loom::lir::interpreter::InterpreterLimits,
+) -> Result<(Interpreter<'_>, Loom::lir::ids::LirFunctionId, RuntimeValue), String> {
+    let initializer = module
+        .functions
+        .iter()
+        .find(|(_, f)| {
+            matches!(f.origin, FunctionOrigin::Source(_)) && f.abi_signature.params.is_empty()
+        })
+        .map(|(id, _)| id)
+        .expect("source initializer");
+    let mut interpreter = Interpreter::validate_with_limits(module, limits)?;
+    let values = interpreter.call(initializer, &[])?;
+    let RuntimeValue::Environment(environment) = values[0] else {
+        return Err("source initializer did not return callable context".into());
+    };
+    let RuntimeValue::Function(entry) = interpreter.heap.environments[environment].captures[0]
+    else {
+        return Err("source callable has no function reference".into());
+    };
+    Ok((interpreter, entry, RuntimeValue::Environment(environment)))
+}
+
+fn p0_s1_native(mut module: LirModule) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+    let target = module.selected_target.clone();
+    let ordinary = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    // The core-only v2 artifact fixture has no retained private source family.
+    // Prepare that ordinary source under its exact baseline host identity, then
+    // restore the full v2 target before ownership/backend/artifact validation.
+    let ordinary_preparation = module.private_p0_s1.is_none()
+        && target == ordinary.clone().with_private_p0_s1_runtime().unwrap();
+    if ordinary_preparation {
+        module.selected_target = ordinary;
+    }
+    let (entry, _) = callable_entry(&module);
+    if ordinary_preparation {
+        module.selected_target = target.clone();
+    }
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    (native_jit::compile(legal).unwrap(), entry)
+}
+
+fn p0_s1_closed(receipt: Loom::lir::types::P0S1Receipt, published: u32) {
+    assert_eq!(
+        (
+            receipt.published_roots,
+            receipt.released_roots,
+            receipt.live_roots
+        ),
+        (published, published, 0)
+    );
+    assert_eq!(receipt.backing_allocations, receipt.backing_deallocations);
+    assert!(receipt.metadata_request_bytes > 0);
+    assert_eq!(
+        receipt.metadata_request_bytes,
+        receipt.metadata_released_bytes
+    );
+}
+
+#[test]
+fn p0_s1_real_source_length_and_drop_interpreter_native() {
+    let module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    for n in [0, 1, 4, 5] {
+        let p = Loom::lir::types::P0S1Profile::single(n).unwrap();
+        let values = interpreter
+            .execute_with_p0_s1_profile(entry, &[environment.clone(), RuntimeValue::I64(n)], p)
+            .unwrap();
+        assert_eq!(values[0].as_i64().unwrap(), n);
+        p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), 1);
+    }
+    let (artifact, native_entry) = p0_s1_native(module);
+    for n in [0, 1, 4, 5] {
+        let mut output = [NativeScalar::I64(-771)];
+        let (outcome, receipt) = artifact
+            .invoke_into_with_p0_s1_profile(
+                native_entry,
+                &[NativeScalar::I64(n)],
+                &mut output,
+                Loom::lir::types::P0S1Profile::single(n).unwrap(),
+            )
+            .unwrap();
+        assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+        assert_eq!(output, [NativeScalar::I64(n)]);
+        p0_s1_closed(receipt, 1);
+        assert_eq!(receipt.backing_allocations, u32::from(n != 0));
+    }
+}
+
+#[test]
+fn p0_s1_real_source_whole_right_pair_preserves_left_owner() {
+    let module = p0_s1_source_module(P0_S1_PAIR_SOURCE);
+    assert!(
+        module
+            .functions
+            .values()
+            .any(|f| f.instructions.values().any(|i| matches!(
+                &i.operation,
+                Instruction::P0Project {
+                    field: 1,
+                    owner: None,
+                    ..
+                }
+            ) && i.results.len() == 2))
+    );
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    let p = Loom::lir::types::P0S1Profile::single(5).unwrap();
+    let result = interpreter
+        .execute_with_p0_s1_profile(entry, &[environment.clone(), RuntimeValue::I64(5)], p)
+        .unwrap();
+    assert_eq!(
+        result
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [11, 13]
+    );
+    p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), 1);
+    let (artifact, entry) = p0_s1_native(module);
+    let mut output = [NativeScalar::I64(-771); 2];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, p)
+        .unwrap();
+    assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+    assert_eq!(output, [NativeScalar::I64(11), NativeScalar::I64(13)]);
+    p0_s1_closed(receipt, 1);
+}
+
+#[test]
+fn p0_s1_real_source_take_transfers_once_and_preserves_scalar_remainder() {
+    let module = p0_s1_source_module(P0_S1_TAKE_SOURCE);
+    assert!(module.functions.values().any(|f| {
+        f.instructions
+            .values()
+            .any(|i| matches!(i.operation, Instruction::P0Project { owner: Some(_), .. }))
+    }));
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    let p = Loom::lir::types::P0S1Profile::single(5).unwrap();
+    let values = interpreter
+        .execute_with_p0_s1_profile(entry, &[environment.clone(), RuntimeValue::I64(5)], p)
+        .unwrap();
+    assert_eq!(values[0].as_i64().unwrap(), 37);
+    p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), 1);
+    let (artifact, entry) = p0_s1_native(module);
+    let mut output = [NativeScalar::I64(-771)];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, p)
+        .unwrap();
+    assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+    assert_eq!(output, [NativeScalar::I64(37)]);
+    p0_s1_closed(receipt, 1);
+}
+
+#[test]
+fn p0_s1_real_source_refusal_keeps_output_and_releases_prior_owner() {
+    let module = p0_s1_source_module(P0_S1_FAILURE_SOURCE);
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    let p = Loom::lir::types::P0S1Profile {
+        root_records: 2,
+        setup_request_bytes: Loom::lir::types::P0S1Profile::setup_request(2).unwrap(),
+        payload_request_bytes: 80,
+        initialization_words: 10,
+        terminal_records: 2,
+    };
+    assert!(
+        interpreter
+            .execute_with_p0_s1_profile(entry, &[environment.clone(), RuntimeValue::I64(5)], p)
+            .is_err()
+    );
+    p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), 1);
+    let (artifact, entry) = p0_s1_native(module);
+    let mut output = [NativeScalar::I64(-771)];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, p)
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ExecutionOutcome::Trapped(NativeTrapCode::InvalidBounds)
+    ));
+    assert_eq!(output, [NativeScalar::I64(-771)]);
+    p0_s1_closed(receipt, 1);
+}
+
+#[test]
+fn p0_s1_real_source_fuel_cut_uses_terminal_reserve() {
+    let module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    let mut cut_after_publication = false;
+    let mut reached_success = false;
+    for fuel in 1..=256 {
+        let setup = p0_s1_interpreter(
+            &module,
+            Loom::lir::interpreter::InterpreterLimits {
+                max_call_depth: 1024,
+                max_steps: fuel,
+            },
+        );
+        let (mut interpreter, entry, environment) = match setup {
+            Ok(setup) => setup,
+            Err(error) => {
+                assert!(error.contains("StepLimit"));
+                continue;
+            }
+        };
+        let outcome = interpreter.execute_with_p0_s1_profile(
+            entry,
+            &[environment, RuntimeValue::I64(5)],
+            Loom::lir::types::P0S1Profile::single(5).unwrap(),
+        );
+        let receipt = interpreter.p0_s1_receipt().unwrap();
+        assert_eq!(receipt.live_roots, 0);
+        assert_eq!(receipt.backing_allocations, receipt.backing_deallocations);
+        assert_eq!(
+            receipt.metadata_request_bytes,
+            receipt.metadata_released_bytes
+        );
+        if outcome.is_err() && receipt.published_roots == 1 {
+            cut_after_publication = true;
+            assert_eq!(receipt.released_roots, 1);
+        }
+        if let Ok(values) = outcome {
+            assert_eq!(values[0].as_i64().unwrap(), 5);
+            reached_success = true;
+            break;
+        }
+    }
+    assert!(cut_after_publication && reached_success);
+}
+
+#[test]
+fn p0_s1_real_source_literals_and_shadowed_numeral_are_distinct() {
+    for (source, expected) in [
+        (
+            "fn{main,{n},p0_field{{11,13},0}}",
+            Loom::pcg::private_p0_s1::PrivateP0S1Operation::BorrowField0,
+        ),
+        (
+            "fn{main,{n},p0_field{{11,13},1}}",
+            Loom::pcg::private_p0_s1::PrivateP0S1Operation::BorrowField1,
+        ),
+    ] {
+        let file = P0S1SourceFile::new(source);
+        let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+            vec!["codex".into(), "s1".into(), "literal-control".into()],
+            vec!["main".into()],
+            vec![],
+        )
+        .unwrap();
+        let program = Linker::new()
+            .link_p0_s1_monomorphic_with_source_identity(file.path(), context)
+            .unwrap();
+        assert!(program.module().graph.nodes.values().any(
+            |n| matches!(n, Loom::pcg::private_p0_s1::PrivateP0MonoNode::P0 { operation, arity: 1 } if *operation == expected)
+        ));
+    }
+    for source in [
+        "fn{main,{n},p0_field{{11,13},n}}",
+        "fn{main,{n},p0_field{{11,13},-1}}",
+        "fn{main,{n},p0_field{{11,13},2}}",
+        "fn{main,{0},p0_field{{11,13},0}}",
+    ] {
+        let file = P0S1SourceFile::new(source);
+        assert!(
+            Linker::new().link_p0_s1_bound(file.path()).is_err(),
+            "selector unexpectedly accepted: {source}"
+        );
+    }
+}
+
+#[test]
+fn p0_s1_real_source_generated_curry_census_and_ordinary_first_stop() {
+    let file = P0S1SourceFile::new(P0_S1_LENGTH_SOURCE);
+    let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+        vec!["codex".into(), "s1".into(), "curry-control".into()],
+        vec!["main".into()],
+        vec![],
+    )
+    .unwrap();
+    let program = Linker::new()
+        .link_p0_s1_monomorphic_with_source_identity(file.path(), context)
+        .unwrap();
+    let curry_count = program
+        .module()
+        .graph
+        .nodes
+        .values()
+        .filter(|node| {
+            matches!(
+                node,
+                Loom::pcg::private_p0_s1::PrivateP0MonoNode::Curry { .. }
+            )
+        })
+        .count();
+    assert!(
+        curry_count >= 2,
+        "main and let must retain real generated Curry nodes"
+    );
+    program.validate().unwrap();
+    let error = Linker::new()
+        .link_unclassified(file.path())
+        .err()
+        .expect("ordinary source must refuse private operations before Cat");
+    let gate = error
+        .downcast_ref::<Loom::compiler::errors::PrivateP0ProductionGateError>()
+        .expect("ordinary first stop must be the typed private per-use gate");
+    assert_eq!(gate.reason, Loom::compiler::errors::PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat);
+    assert!(gate.operation.is_some());
+    assert!(gate.bound_origin.is_some());
+}
+
+#[test]
+fn p0_s1_real_source_overlap_and_owner_copy_are_refused() {
+    let source = "fn{main,{n},let{b,p0_zero{n},p0_drop{p0_take{{b,b},0}}}}";
+    let file = P0S1SourceFile::new(source);
+    let _early_source_refusal = Linker::new()
+        .link(file.path())
+        .err()
+        .expect("overlapping selected owner/remainder must refuse");
+    // Source may refuse the duplicate before the LIR overlap diagnostic. Keep
+    // that rejection, and target the exact overlap guard with a typed witness.
+    let mut overlap = p0_s1_source_module(P0_S1_TAKE_SOURCE);
+    Loom::lir::validator::LirValidator::validate(&overlap).unwrap();
+    let (function, project) = overlap
+        .functions
+        .iter()
+        .find_map(|(fid, f)| {
+            f.instructions
+                .iter()
+                .find(|(_, i)| matches!(i.operation, Instruction::P0Project { owner: Some(_), .. }))
+                .map(|(iid, _)| (fid, iid))
+        })
+        .unwrap();
+    let f = &overlap.functions[function];
+    let Instruction::P0Project { values, .. } = &f.instructions[project].operation else {
+        unreachable!()
+    };
+    let selected = values[1];
+    let representation = f.values[selected].representation;
+    let mut table = overlap.representations.to_builder();
+    let schema = table
+        .push_p0_logical_aggregate(
+            smallvec::smallvec![LirType::EnvironmentRef, LirType::EnvironmentRef],
+            &[representation, representation],
+            Loom::lir::module::OwnershipClass::Managed,
+            overlap.selected_target.layout(),
+        )
+        .unwrap();
+    overlap.representations = table.freeze().unwrap();
+    let f = &mut overlap.functions[function];
+    let Instruction::P0Project {
+        source,
+        schema: instruction_schema,
+        values,
+        ..
+    } = &mut f.instructions[project].operation
+    else {
+        unreachable!()
+    };
+    *instruction_schema = schema;
+    values[0] = selected;
+    let bundle = &mut f.ownership_provenance.bundles[*source];
+    bundle.representation = schema;
+    bundle.values = values.clone();
+    bundle.field_atoms = values.iter().map(|v| f.values[*v].ownership_atom).collect();
+    let error = Loom::lir::validator::LirValidator::validate(&overlap).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("overlaps the retained remainder"),
+        "{error:#}"
+    );
+    let mut module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    let f = module
+        .functions
+        .values_mut()
+        .find(|f| {
+            f.instructions.values().any(|i| {
+                matches!(
+                    i.operation,
+                    Instruction::P0S1 {
+                        operation: Loom::lir::types::P0S1Operation::Drop,
+                        ..
+                    }
+                )
+            })
+        })
+        .unwrap();
+    let (drop_id, owner) = f
+        .instructions
+        .iter()
+        .find_map(|(id, i)| match i.operation {
+            Instruction::P0S1 {
+                operation: Loom::lir::types::P0S1Operation::Drop,
+                input,
+            } => Some((id, input)),
+            _ => None,
+        })
+        .unwrap();
+    let block = f
+        .blocks
+        .iter()
+        .find(|(_, b)| b.instructions.contains(&drop_id))
+        .map(|(id, _)| id)
+        .unwrap();
+    let representation = f.values[owner].representation;
+    let position = f.blocks[block]
+        .instructions
+        .iter()
+        .position(|id| *id == drop_id)
+        .unwrap();
+    let mut builder = LirFunctionBuilder::new(f);
+    let retained = builder.append_instruction(
+        block,
+        Instruction::Retain { value: owner },
+        &[representation],
+        &[LirType::EnvironmentRef],
+        SourceAnchor::default(),
+    )[0];
+    builder.set_value_ownership(
+        retained,
+        ValueOwnership::Owned {
+            origin: Loom::lir::function::OwnedOrigin::Retain,
+        },
+    );
+    let atom = builder
+        .function_mut()
+        .ownership_provenance
+        .create_owned_atom(
+            representation,
+            Loom::lir::provenance::OwnershipAtomSource::Retain,
+        );
+    builder.function_mut().values[retained].ownership_atom = Some(atom).into();
+    let retain = builder.function_mut().blocks[block]
+        .instructions
+        .pop()
+        .unwrap();
+    builder.function_mut().blocks[block]
+        .instructions
+        .insert(position, retain);
+    let error = Loom::lir::validator::LirValidator::validate(&module).unwrap_err();
+    assert!(format!("{error:#}").contains("unique owner cannot be retained"));
+}
+
+#[test]
+fn p0_s1_real_source_exact_and_one_short_native_accounts() {
+    let (artifact, entry) = p0_s1_native(p0_s1_source_module(P0_S1_LENGTH_SOURCE));
+    let p = Loom::lir::types::P0S1Profile::single(5).unwrap();
+    for short in [
+        Loom::lir::types::P0S1Profile {
+            payload_request_bytes: p.payload_request_bytes - 1,
+            ..p
+        },
+        Loom::lir::types::P0S1Profile {
+            initialization_words: p.initialization_words - 1,
+            ..p
+        },
+    ] {
+        let mut output = [NativeScalar::I64(-771)];
+        let (outcome, receipt) = artifact
+            .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, short)
+            .unwrap();
+        assert!(matches!(outcome, ExecutionOutcome::Trapped(_)));
+        assert_eq!(output, [NativeScalar::I64(-771)]);
+        p0_s1_closed(receipt, 0);
+        assert_eq!(receipt.backing_allocations, 0);
+    }
+    for short in [
+        Loom::lir::types::P0S1Profile {
+            setup_request_bytes: p.setup_request_bytes - 1,
+            ..p
+        },
+        Loom::lir::types::P0S1Profile {
+            terminal_records: p.terminal_records - 1,
+            ..p
+        },
+    ] {
+        let mut output = [NativeScalar::I64(-771)];
+        assert!(
+            artifact
+                .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, short)
+                .is_err()
+        );
+        assert_eq!(output, [NativeScalar::I64(-771)]);
+    }
+}
+
+#[test]
+fn p0_s1_real_source_partial_allocation_fault_is_handled() {
+    let (artifact, entry) = p0_s1_native(p0_s1_source_module(P0_S1_LENGTH_SOURCE));
+    let mut output = [NativeScalar::I64(-771)];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_allocation_fault(
+            entry,
+            &[NativeScalar::I64(5)],
+            &mut output,
+            Loom::lir::types::P0S1Profile::single(5).unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ExecutionOutcome::Trapped(NativeTrapCode::OutOfMemory)
+    ));
+    assert_eq!(output, [NativeScalar::I64(-771)]);
+    p0_s1_closed(receipt, 0);
+    assert_eq!(
+        (
+            receipt.backing_allocations,
+            receipt.backing_deallocations,
+            receipt.initialized_bytes
+        ),
+        (1, 1, 40)
+    );
+}
+
+#[test]
+fn p0_s1_real_source_root_quota_does_not_recycle_after_drop() {
+    // Main is the first declared root; binding reserves clean's forward reference.
+    // R6 selected clean's initializer, so its measured 5/one-root result did not
+    // establish CSE. Bind the root ordinal and its actual initializer/helper link.
+    let source = "fn{main,{n},add{clean{n},clean{sub{n,1}}}}\nfn{clean,{n},let{b,p0_zero{n},p0_field{{p0_length{b},p0_drop{b}},0}}}";
+    let module = p0_s1_source_module(source);
+    let main_root = DefId::from_u32(0);
+    let (initializer, function) = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            function.origin == FunctionOrigin::Source(main_root)
+                && function.abi_signature.params.is_empty()
+        })
+        .expect("first declared main root has its exact source initializer");
+    let first_initializer = module
+        .functions
+        .iter()
+        .find(|(_, function)| {
+            matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty()
+        })
+        .map(|(id, _)| id)
+        .unwrap();
+    assert_eq!(first_initializer, initializer);
+    let (expected_entry, _) = callable_entry(&module);
+    assert!(function.instructions.values().any(|instruction| matches!(
+        instruction.operation, Instruction::FunctionRef { function } if function == expected_entry)));
+    assert!(matches!(
+        module.functions[expected_entry].origin,
+        FunctionOrigin::ClosureHelper { .. }
+    ));
+    assert!(
+        module.functions[expected_entry]
+            .instructions
+            .values()
+            .any(|instruction| matches!(instruction.operation, Instruction::IAddChecked { .. }))
+    );
+    assert!(
+        module.functions[expected_entry]
+            .instructions
+            .values()
+            .any(|instruction| matches!(instruction.operation, Instruction::ISubChecked { .. }))
+    );
+    let (artifact, entry) = p0_s1_native(module);
+    assert_eq!(entry, expected_entry);
+    let p = Loom::lir::types::P0S1Profile {
+        root_records: 2,
+        setup_request_bytes: Loom::lir::types::P0S1Profile::setup_request(2).unwrap(),
+        payload_request_bytes: 80,
+        initialization_words: 10,
+        terminal_records: 2,
+    };
+    let mut output = [NativeScalar::I64(-771)];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, p)
+        .unwrap();
+    assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+    assert_eq!(output, [NativeScalar::I64(9)]);
+    p0_s1_closed(receipt, 2);
+    assert_eq!(receipt.initialized_bytes, 72);
+    output[0] = NativeScalar::I64(-771);
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(
+            entry,
+            &[NativeScalar::I64(5)],
+            &mut output,
+            Loom::lir::types::P0S1Profile {
+                root_records: 1,
+                ..p
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        ExecutionOutcome::Trapped(NativeTrapCode::ExternalInputDecodingFailure)
+    );
+    assert_eq!(output, [NativeScalar::I64(-771)]);
+    p0_s1_closed(receipt, 1);
+}
+
+#[cfg(test)]
+mod p0_s1_account_tests {
+    use Loom::lir::types::{P0S1Failure, P0S1Profile, P0S1Store};
+
+    #[test]
+    fn new_zero_initializes_and_releases_real_backing() {
+        for length in [0i64, 1, 4, 5] {
+            let profile = P0S1Profile::single(length).unwrap();
+            let mut store = P0S1Store::new(profile).unwrap();
+            let owner = store.new_zero(length).unwrap();
+            assert_eq!(
+                store.initialized_words_for_test(owner).unwrap(),
+                vec![0; length as usize]
+            );
+            assert_eq!(store.length(owner).unwrap(), length);
+            store.release(owner).unwrap();
+            assert_eq!(store.length(owner), Err(P0S1Failure::InvalidOwner));
+            let receipt = store.finish();
+            assert_eq!(
+                (
+                    receipt.published_roots,
+                    receipt.released_roots,
+                    receipt.live_roots
+                ),
+                (1, 1, 0)
+            );
+            assert_eq!(
+                (
+                    receipt.backing_allocations,
+                    receipt.backing_deallocations,
+                    receipt.initialized_bytes
+                ),
+                (
+                    u32::from(length != 0),
+                    u32::from(length != 0),
+                    length as u64 * 8
+                )
+            );
+            assert!(receipt.metadata_request_bytes > 0);
+            assert_eq!(
+                receipt.metadata_request_bytes,
+                receipt.metadata_released_bytes
+            );
+        }
+    }
+
+    #[test]
+    fn empty_still_funds_root_and_terminal_metadata() {
+        let p = P0S1Profile::single(0).unwrap();
+        assert!(p.setup_request_bytes > 0);
+        assert_eq!(
+            (
+                p.payload_request_bytes,
+                p.initialization_words,
+                p.terminal_records
+            ),
+            (0, 0, 1)
+        );
+        let mut store = P0S1Store::new(p).unwrap();
+        let owner = store.new_zero(0).unwrap();
+        assert_eq!(store.length(owner).unwrap(), 0);
+        assert!(store.initialized_words_for_test(owner).unwrap().is_empty());
+        store.release(owner).unwrap();
+        let receipt = store.finish();
+        assert_eq!(
+            (receipt.backing_allocations, receipt.backing_deallocations),
+            (0, 0)
+        );
+        assert_eq!((receipt.published_roots, receipt.released_roots), (1, 1));
+        assert!(receipt.metadata_released_bytes > 0);
+    }
+
+    #[test]
+    fn setup_exact_and_one_short() {
+        let exact = P0S1Profile::single(5).unwrap();
+        assert!(P0S1Store::new(exact).is_ok());
+        let short = P0S1Profile {
+            setup_request_bytes: exact.setup_request_bytes - 1,
+            ..exact
+        };
+        assert!(matches!(
+            P0S1Store::new(short),
+            Err(P0S1Failure::SetupBudget)
+        ));
+    }
+
+    #[test]
+    fn payload_exact_and_one_short() {
+        let p = P0S1Profile::single(5).unwrap();
+        let mut exact = P0S1Store::new(p).unwrap();
+        exact.new_zero(5).unwrap();
+        let mut short = P0S1Store::new(P0S1Profile {
+            payload_request_bytes: p.payload_request_bytes - 1,
+            ..p
+        })
+        .unwrap();
+        assert_eq!(short.new_zero(5), Err(P0S1Failure::PayloadBudget));
+        assert_eq!(short.finish().published_roots, 0);
+        assert_eq!(exact.finish().released_roots, 1);
+    }
+
+    #[test]
+    fn initialization_exact_and_one_short() {
+        let p = P0S1Profile::single(5).unwrap();
+        let mut exact = P0S1Store::new(p).unwrap();
+        exact.new_zero(5).unwrap();
+        let mut short = P0S1Store::new(P0S1Profile {
+            initialization_words: 4,
+            ..p
+        })
+        .unwrap();
+        assert_eq!(short.new_zero(5), Err(P0S1Failure::InitializationBudget));
+        assert_eq!(short.finish().backing_allocations, 0);
+        assert_eq!(exact.finish().initialized_bytes, 40);
+    }
+
+    #[test]
+    fn terminal_exact_and_one_short() {
+        let p = P0S1Profile::single(5).unwrap();
+        assert!(P0S1Store::new(p).is_ok());
+        assert!(matches!(
+            P0S1Store::new(P0S1Profile {
+                terminal_records: 0,
+                ..p
+            }),
+            Err(P0S1Failure::TerminalBudget)
+        ));
+    }
+
+    #[test]
+    fn roots_exact_and_one_short_leave_other_operands_funded() {
+        let p = P0S1Profile {
+            root_records: 2,
+            setup_request_bytes: P0S1Profile::setup_request(2).unwrap(),
+            payload_request_bytes: 80,
+            initialization_words: 10,
+            terminal_records: 2,
+        };
+        let mut exact = P0S1Store::new(p).unwrap();
+        exact.new_zero(5).unwrap();
+        exact.new_zero(5).unwrap();
+        assert_eq!(exact.finish().released_roots, 2);
+        let mut short = P0S1Store::new(P0S1Profile {
+            root_records: 1,
+            ..p
+        })
+        .unwrap();
+        short.new_zero(5).unwrap();
+        assert_eq!(short.new_zero(5), Err(P0S1Failure::RootBudget));
+        assert_eq!(short.finish().released_roots, 1);
+    }
+
+    #[test]
+    fn negative_and_addressability_overflow_publish_no_owner() {
+        let p = P0S1Profile {
+            payload_request_bytes: u64::MAX,
+            initialization_words: u64::MAX,
+            ..P0S1Profile::single(0).unwrap()
+        };
+        let mut store = P0S1Store::new(p).unwrap();
+        assert_eq!(store.new_zero(-1), Err(P0S1Failure::InvalidLength));
+        assert_eq!(store.new_zero(i64::MAX), Err(P0S1Failure::RequestOverflow));
+        let receipt = store.finish();
+        assert_eq!(
+            (
+                receipt.published_roots,
+                receipt.backing_allocations,
+                receipt.released_roots
+            ),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn handled_after_allocation_failure_deallocates_before_publication() {
+        let mut store = P0S1Store::new(P0S1Profile::single(5).unwrap()).unwrap();
+        store.inject_after_allocation_failure();
+        assert_eq!(store.new_zero(5), Err(P0S1Failure::Allocation));
+        let receipt = store.finish();
+        assert_eq!(
+            (
+                receipt.published_roots,
+                receipt.released_roots,
+                receipt.live_roots
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (
+                receipt.backing_allocations,
+                receipt.backing_deallocations,
+                receipt.initialized_bytes
+            ),
+            (1, 1, 40)
+        );
+        assert_eq!(
+            receipt.metadata_request_bytes,
+            receipt.metadata_released_bytes
+        );
+    }
+}
+
+#[test]
+fn p0_s1_legacy_string_store_identity_refuses_before_typing() {
+    let mut graph = Loom::pcg::arena::CatGraph::new();
+    let root = graph.add_node(
+        Loom::pcg::cat_node::CatNode::Primitive {
+            name: "p0_zero".into(),
+            arity: 1,
+        },
+        SourceAnchor::default(),
+    );
+    graph.mark_as_root(root);
+    assert!(
+        Loom::compiler::monomorphization::Monomorphizer::new()
+            .monomorphize(&graph, StructureGraph::new())
+            .is_err()
+    );
+}
+
+#[test]
+fn p0_s1_real_source_actual_captured_owner_stops_at_c1() {
+    let source = "fn{main,{n},let{b,p0_zero{n},let{x,p0_length{b},p0_field{{x,p0_drop{b}},0}}}}";
+    let file = P0S1SourceFile::new(source);
+    let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+        vec!["codex".into(), "s1".into(), "r10-refusal".into()],
+        vec!["main".into()],
+        vec![],
+    )
+    .unwrap();
+    let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+        .with_private_p0_s1_runtime()
+        .unwrap();
+    let error = Linker::new()
+        .link_p0_s1_transport_for_target(file.path(), context, target)
+        .err()
+        .expect("actual captured P0 owner must refuse");
+    assert!(format!("{error:#}").contains("unsupported captured owner"));
+}
+
+#[test]
+fn p0_s1_real_source_nominal_sequence_is_not_integer_arithmetic() {
+    let source = "fn{main,{n},add{p0_zero{n},1}}";
+    let file = P0S1SourceFile::new(source);
+    let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+        vec!["codex".into(), "s1".into(), "r10-refusal".into()],
+        vec!["main".into()],
+        vec![],
+    )
+    .unwrap();
+    let error = Linker::new()
+        .link_p0_s1_solved_with_source_identity(file.path(), context)
+        .err()
+        .expect("nominal sequence must not unify with I64");
+    let diagnostic = format!("{error:#}");
+    assert!(
+        diagnostic.contains("incompatible semantic types"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("P0I64Sequence") && diagnostic.contains("I64"),
+        "{diagnostic}"
+    );
+    let positive = P0S1SourceFile::new("fn{main,{n},add{n,1}}");
+    let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+        vec![
+            "codex".into(),
+            "s1".into(),
+            "r12-positive-arithmetic".into(),
+        ],
+        vec!["main".into()],
+        vec![],
+    )
+    .unwrap();
+    Linker::new()
+        .link_p0_s1_solved_with_source_identity(positive.path(), context)
+        .unwrap();
+}
+
+#[test]
+fn p0_s1_real_source_managed_projection_loan_ends_before_drop() {
+    let source =
+        "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_length{p0_field{{b,37},0}},p0_drop{b}},0}}}";
+    let module = p0_s1_source_module(source);
+    assert!(
+        module
+            .functions
+            .values()
+            .any(|f| f.instructions.values().any(|i| matches!(
+                &i.operation,
+                Instruction::P0Project {
+                    field: 0,
+                    owner: None,
+                    ..
+                }
+            ) && i
+                .results
+                .iter()
+                .any(|v| matches!(f.values[*v].ownership, ValueOwnership::Borrowed { .. }))))
+    );
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    let profile = Loom::lir::types::P0S1Profile::single(4).unwrap();
+    let values = interpreter
+        .execute_with_p0_s1_profile(entry, &[environment, RuntimeValue::I64(4)], profile)
+        .unwrap();
+    assert_eq!(values[0].as_i64().unwrap(), 4);
+    p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), 1);
+    let (artifact, entry) = p0_s1_native(module);
+    let mut output = [NativeScalar::I64(-771)];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(4)], &mut output, profile)
+        .unwrap();
+    assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+    assert_eq!(output, [NativeScalar::I64(4)]);
+    p0_s1_closed(receipt, 1);
+}
+
+#[test]
+fn p0_s1_real_source_builtin_shadowing_retains_user_identity() {
+    let file = P0S1SourceFile::new("fn{p0_zero,{n},add{n,1}}\nfn{main,{n},p0_zero{n}}");
+    let program = Linker::new().link_unclassified(file.path()).unwrap();
+    assert!(program.module().graph.nodes.values().any(|node| matches!(
+        node,
+        MonoCatNode::CatPrimitive {
+            primitive: Loom::pcg::primitive::PrimitiveId::I64AddChecked,
+            ..
+        }
+    )));
+    let module = Linker::new().link(file.path()).unwrap();
+    assert_eq!(
+        module.selected_target.runtime_abi_identity(),
+        &Loom::compiler::runtime_contract::RuntimeAbiIdentity::native_jit_baseline_v1()
+    );
+    assert!(
+        !module
+            .representations
+            .entries
+            .values()
+            .any(|representation| representation.kind.is_p0_i64_sequence())
+    );
+}
+
+#[test]
+fn p0_s1_real_source_complete_projection_witness_rejects_tampering() {
+    for mutation in 0..3 {
+        let mut module = p0_s1_source_module(P0_S1_PAIR_SOURCE);
+        let instruction = module
+            .functions
+            .values_mut()
+            .flat_map(|f| f.instructions.values_mut())
+            .find(|i| {
+                matches!(
+                    i.operation,
+                    Instruction::P0Project {
+                        field: 1,
+                        owner: None,
+                        ..
+                    }
+                ) && i.results.len() == 2
+            })
+            .unwrap();
+        let Instruction::P0Project {
+            field,
+            owner,
+            values,
+            ..
+        } = &mut instruction.operation
+        else {
+            unreachable!()
+        };
+        let expected = match mutation {
+            0 => {
+                *field = 0;
+                "selector identity disagrees"
+            }
+            1 => {
+                *owner = Some(values[0]);
+                "selector identity disagrees"
+            }
+            _ => {
+                values.remove(0);
+                "source bundle/schema census differs"
+            }
+        };
+        let error = Loom::lir::validator::LirValidator::validate(&module).unwrap_err();
+        assert!(format!("{error:#}").contains(expected));
+    }
+}
+
+#[test]
+fn p0_s1_real_source_owner_result_has_no_scalar_host_export() {
+    let module = p0_s1_source_module("fn{main,{n},p0_zero{n}}");
+    let (artifact, entry) = p0_s1_native(module);
+    let mut output = [NativeScalar::I64(-771)];
+    assert!(
+        artifact
+            .invoke_into_with_p0_s1_profile(
+                entry,
+                &[NativeScalar::I64(4)],
+                &mut output,
+                Loom::lir::types::P0S1Profile::single(4).unwrap()
+            )
+            .is_err()
+    );
+    assert_eq!(output, [NativeScalar::I64(-771)]);
+}
+
+#[test]
+fn p0_s1_real_source_unselected_profile_refuses_without_output() {
+    let (artifact, entry) = p0_s1_native(p0_s1_source_module(P0_S1_LENGTH_SOURCE));
+    let before = artifact.runtime_state();
+    let mut output = [NativeScalar::I64(-771)];
+    let error = artifact
+        .invoke_into(entry, &[NativeScalar::I64(4)], &mut output)
+        .unwrap_err();
+    assert!(
+        matches!(error, native_jit::NativeJitError::InvalidInvocation(ref message)
+        if message == "private runtime ABI requires an explicit P0 profile before invocation")
+    );
+    assert_eq!(output, [NativeScalar::I64(-771)]);
+    assert_eq!(artifact.runtime_state(), before);
+}
+
+#[test]
+fn p0_s1_account_invalid_and_discharged_handles_refuse_before_backing() {
+    use Loom::lir::types::{P0S1Failure, P0S1Handle, P0S1Profile, P0S1Store};
+    assert_eq!(P0S1Handle::decode(0), Err(P0S1Failure::InvalidOwner));
+    assert_eq!(P0S1Handle::decode(2), Err(P0S1Failure::InvalidOwner));
+    let mut store = P0S1Store::new(P0S1Profile::single(4).unwrap()).unwrap();
+    let unknown = P0S1Handle::decode(3).unwrap();
+    assert_eq!(store.length(unknown), Err(P0S1Failure::InvalidOwner));
+    assert_eq!(store.release(unknown), Err(P0S1Failure::InvalidOwner));
+    let owner = store.new_zero(4).unwrap();
+    store.release(owner).unwrap();
+    assert_eq!(store.release(owner), Err(P0S1Failure::InvalidOwner));
+    let receipt = store.finish();
+    assert_eq!(
+        (
+            receipt.published_roots,
+            receipt.released_roots,
+            receipt.backing_allocations,
+            receipt.backing_deallocations
+        ),
+        (1, 1, 1, 1)
+    );
+}
+
+#[test]
+fn p0_s1_real_source_native_preflight_rejects_source_binding_tampering() {
+    for mutation in 0..3 {
+        let module = p0_s1_source_module(P0_S1_PAIR_SOURCE);
+        let target = module.selected_target.clone();
+        let mut legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let (function_id, instruction_id) = legal
+            .functions
+            .iter()
+            .find_map(|(fid, f)| {
+                f.instructions
+                    .iter()
+                    .find(|(_, i)| {
+                        matches!(
+                            &i.operation,
+                            Loom::lir::backend_legal::BackendInstruction::P0Project {
+                                field: 1,
+                                owner: None,
+                                ..
+                            }
+                        ) && i.results.len() == 2
+                    })
+                    .map(|(iid, _)| (fid, iid))
+            })
+            .unwrap();
+        let instruction = &mut legal.functions[function_id].instructions[instruction_id];
+        let Loom::lir::backend_legal::BackendInstruction::P0Project {
+            source,
+            whole_values,
+            values,
+            owner,
+            ..
+        } = &mut instruction.operation
+        else {
+            unreachable!()
+        };
+        let expected = match mutation {
+            0 => {
+                whole_values.swap(1, 2);
+                values.swap(0, 1);
+                "source/value/atom binding differs"
+            }
+            1 => {
+                *source = Loom::lir::ids::ValueBundleId::from_u32(u32::MAX - 1);
+                "source bundle missing"
+            }
+            _ => {
+                *owner = Some(whole_values[0]);
+                "selector witness disagrees"
+            }
+        };
+        let function = &legal.functions[function_id];
+        let instruction = &function.instructions[instruction_id];
+        let error = Loom::lir::backend_legal::validate_p0_backend_instruction(
+            &legal,
+            function,
+            instruction,
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(expected));
+        assert!(native_jit::compile(legal).is_err());
+    }
+}
+
+#[test]
+fn p0_s1_real_source_depth_refusal_uses_terminal_reserve() {
+    let module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    let limits = Loom::lir::interpreter::InterpreterLimits {
+        max_call_depth: 1,
+        ..Loom::lir::interpreter::InterpreterLimits::default()
+    };
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(&module, limits).unwrap();
+    let error = interpreter
+        .execute_with_p0_s1_profile(
+            entry,
+            &[environment, RuntimeValue::I64(4)],
+            Loom::lir::types::P0S1Profile::single(4).unwrap(),
+        )
+        .unwrap_err();
+    assert!(error.contains("InterpreterRecursionLimit"));
+    let receipt = interpreter.p0_s1_receipt().unwrap();
+    // The constructor precedes the generated let helper's refused entry.
+    // Terminal scope owns all committed internal roots; no host root is imported.
+    p0_s1_closed(receipt, 1);
+    assert_eq!(
+        (receipt.backing_allocations, receipt.backing_deallocations),
+        (1, 1)
+    );
+}
+
+#[test]
+fn p0_s1_r5_nominal_parameters_and_internal_nodes_reach_ssa() {
+    let module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    assert!(
+        module
+            .functions
+            .values()
+            .any(|f| f.abi_signature.params.iter().any(|p| {
+                module.representations.entries[p.representation]
+                    .kind
+                    .is_p0_i64_sequence()
+                    && p.ownership == ParameterOwnership::Consumed
+            }))
+    );
+    for expected in [
+        Loom::lir::types::P0S1Operation::NewZero,
+        Loom::lir::types::P0S1Operation::Length,
+        Loom::lir::types::P0S1Operation::Drop,
+    ] {
+        assert!(module.functions.values().flat_map(|f| f.instructions.values()).any(|i| {
+            matches!(i.operation, Instruction::P0S1 { operation, .. } if operation == expected)
+        }));
+    }
+    Loom::lir::validator::LirValidator::validate(&module).unwrap();
+}
+
+#[test]
+fn p0_s1_r5_raw_pointer_has_no_nominal_authority() {
+    let mut structures = StructureGraph::new();
+    let pointer = structures
+        .nodes
+        .push(ConcreteStructure::Scalar(ScalarStructure::Pointer));
+    let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    let mut table =
+        Loom::lir::module::RepresentationTableBuilder::bootstrap(target.layout()).unwrap();
+    let before = table.entries.len();
+    assert!(matches!(
+        RepresentationClassifier::classify_vector_element(
+            pointer,
+            &structures,
+            &mut table,
+            target.layout()
+        ),
+        Err(Loom::compiler::errors::ClassificationError::UnsupportedScalar)
+    ));
+    assert_eq!(table.entries.len(), before);
+}
+
+fn p0_s1_r5_run_product(source: &str, expected: &[i64], roots: u32) {
+    let module = p0_s1_source_module(source);
+    let profile = Loom::lir::types::P0S1Profile {
+        root_records: roots,
+        setup_request_bytes: Loom::lir::types::P0S1Profile::setup_request(roots).unwrap(),
+        payload_request_bytes: u64::from(roots) * 40,
+        initialization_words: u64::from(roots) * 5,
+        terminal_records: roots,
+    };
+    let (mut interpreter, entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    let values = interpreter
+        .execute_with_p0_s1_profile(entry, &[environment, RuntimeValue::I64(5)], profile)
+        .unwrap();
+    assert_eq!(
+        values
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), roots);
+    let (artifact, entry) = p0_s1_native(module);
+    let mut output = vec![NativeScalar::I64(-771); expected.len()];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(5)], &mut output, profile)
+        .unwrap();
+    assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+    assert_eq!(
+        output,
+        expected
+            .iter()
+            .map(|x| NativeScalar::I64(*x))
+            .collect::<Vec<_>>()
+    );
+    p0_s1_closed(receipt, roots);
+}
+
+#[test]
+fn p0_s1_r5_unit_left_and_right_are_whole_empty_fields() {
+    for source in [
+        "fn{main,{n},p0_field{{p0_drop{p0_zero{n}},37},1}}",
+        "fn{main,{n},p0_field{{37,p0_drop{p0_zero{n}}},0}}",
+    ] {
+        p0_s1_r5_run_product(source, &[37], 1);
+    }
+}
+
+#[test]
+fn p0_s1_r5_all_zero_product_retains_both_logical_fields() {
+    for field in [0, 1] {
+        let source =
+            "fn{main,{n},p0_field{{p0_drop{p0_zero{n}},p0_drop{p0_zero{sub{n,1}}}},FIELD}}"
+                .replace("FIELD", &field.to_string());
+        let module = p0_s1_source_module(&source);
+        assert!(module.representations.entries.values().any(|r| {
+            r.aggregate.as_ref().is_some_and(|a| {
+                a.fields.len() == 2
+                    && a.logical_field_ranges
+                        .as_ref()
+                        .is_some_and(|ranges| ranges.as_slice() == [0..0, 0..0])
+            })
+        }));
+        p0_s1_r5_run_product(&source, &[], 2);
+    }
+}
+
+#[test]
+fn p0_s1_r5_whole_left_pair_preserves_right_owner() {
+    p0_s1_r5_run_product(
+        "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_field{{{11,13},b},0},p0_drop{b}},0}}}",
+        &[11, 13],
+        1,
+    );
+}
+
+#[test]
+fn p0_s1_r5_logical_range_mutation_is_refused_before_publication() {
+    let module = p0_s1_source_module(P0_S1_PAIR_SOURCE);
+    let schema = module
+        .representations
+        .entries
+        .iter()
+        .find_map(|(id, r)| {
+            r.aggregate
+                .as_ref()
+                .is_some_and(|a| {
+                    a.logical_field_ranges
+                        .as_ref()
+                        .is_some_and(|ranges| ranges.as_slice() == [0..1, 1..3])
+                })
+                .then_some(id)
+        })
+        .expect("real source must retain the asymmetric whole-field schema");
+    for mutation in 0..3 {
+        let mut table = module.representations.to_builder();
+        let ranges = table.entries[schema]
+            .aggregate
+            .as_mut()
+            .unwrap()
+            .logical_field_ranges
+            .as_mut()
+            .unwrap();
+        match mutation {
+            0 => ranges[1].start = 0,
+            1 => ranges[1].end = 2,
+            _ => {
+                ranges.pop();
+            }
+        }
+        let error = table.freeze().unwrap_err();
+        assert!(error.to_string().contains("logical field"));
+    }
+}
+
+#[test]
+fn p0_s1_r5_null_backing_result_counts_no_successful_acquisition() {
+    use Loom::lir::types::{P0S1Failure, P0S1Profile, P0S1Store};
+    for (payload, expected_denial) in [
+        (40, P0S1Failure::PayloadBudget),
+        (80, P0S1Failure::InitializationBudget),
+    ] {
+        let profile = P0S1Profile {
+            root_records: 2,
+            setup_request_bytes: P0S1Profile::setup_request(2).unwrap(),
+            payload_request_bytes: payload,
+            initialization_words: 5,
+            terminal_records: 2,
+        };
+        let mut store = P0S1Store::new(profile).unwrap();
+        store.inject_null_backing_result();
+        assert_eq!(store.new_zero(5), Err(P0S1Failure::Allocation));
+        assert_eq!(store.live_roots(), 0);
+        assert_eq!(store.new_zero(1), Err(expected_denial));
+        let empty = store.new_zero(0).unwrap();
+        assert_eq!(store.new_zero(0), Err(P0S1Failure::RootBudget));
+        store.release(empty).unwrap();
+        let receipt = store.finish();
+        assert_eq!(
+            (
+                receipt.backing_allocations,
+                receipt.backing_deallocations,
+                receipt.initialized_bytes
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (
+                receipt.published_roots,
+                receipt.released_roots,
+                receipt.live_roots
+            ),
+            (1, 1, 0)
+        );
+        assert_eq!(
+            receipt.metadata_request_bytes,
+            receipt.metadata_released_bytes
+        );
+        assert!(receipt.metadata_request_bytes > 0);
+    }
+}
+
+#[test]
+fn p0_s1_r5_two_statics_use_immortal_cleanup_without_a_p0_profile() {
+    // The consumed callable must be a dynamic owner, as in wrap_consume.loom;
+    // a static twice closure cannot satisfy that ownership convention.
+    const SOURCE: &str = "fn{main,{x},apply{wrap_consume{make_adder{x}},x}}\nfn{apply,{f,arg},f{arg}}\nfn{wrap_consume,{f},fn{outer,{y},f{y}}}\nfn{make_adder,{x},fn{inner,{y},add{x,y}}}";
+    for mode in 0..3 {
+        // This is an ordinary core-only closure cleanup control. Select its
+        // baseline authority at source entry, before any LIR/artifact exists.
+        let file = P0S1SourceFile::new(SOURCE);
+        let module = Linker::new()
+            .link_for_target(
+                file.path(),
+                Loom::compiler::target_layout::SelectedTarget::bootstrap_host(),
+            )
+            .unwrap();
+        assert_eq!(
+            module.selected_target.runtime_abi_identity(),
+            &Loom::compiler::runtime_contract::RuntimeAbiIdentity::native_jit_baseline_v1()
+        );
+        let initializer = module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name == "main" && f.abi_signature.params.is_empty())
+            .map(|(id, _)| id)
+            .unwrap();
+        let target = module.selected_target.clone();
+        let mut legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        assert_eq!(legal.static_environments.len(), 1);
+        let second = legal
+            .static_environments
+            .push(Loom::lir::backend_legal::StaticEnvironment { payload_size: 0 });
+        let mut changed = 0;
+        for instruction in legal
+            .functions
+            .values_mut()
+            .flat_map(|f| f.instructions.values_mut())
+        {
+            if let BackendInstruction::ImmortalStaticEnvironment { static_environment } =
+                &mut instruction.operation
+            {
+                *static_environment = second;
+                changed += 1;
+            }
+        }
+        assert!(changed > 0);
+        legal.validate_for_target(&target).unwrap();
+        let static_site = legal
+            .functions
+            .iter()
+            .find_map(|(function, f)| {
+                f.instructions.iter().find_map(|(instruction, i)| {
+                    matches!(
+                        i.operation,
+                        BackendInstruction::ImmortalStaticEnvironment { .. }
+                    )
+                    .then_some((function, instruction))
+                })
+            })
+            .unwrap();
+        let set_static = |legal: &mut Loom::lir::backend_legal::BackendLegalLirModule, id| {
+            let BackendInstruction::ImmortalStaticEnvironment { static_environment } =
+                &mut legal.functions[static_site.0].instructions[static_site.1].operation
+            else {
+                unreachable!()
+            };
+            *static_environment = id;
+        };
+        set_static(&mut legal, Loom::lir::ids::StaticEnvironmentId::from_u32(2));
+        let error = legal.validate_for_target(&target).unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("immortal environment reference has no artifact-owned singleton")
+        );
+        set_static(&mut legal, second);
+        legal.validate_for_target(&target).unwrap();
+        let artifact = native_jit::compile(legal).unwrap();
+        let addresses = artifact.immortal_environment_addresses_for_test();
+        assert_eq!(addresses.len(), 2);
+        assert_eq!(
+            addresses
+                .iter()
+                .filter(|address| **address & 1 != 0)
+                .count(),
+            1
+        );
+        // Exercise the actual imported release callback for both emitted
+        // addresses, including the odd one, in an invocation with no P0 store.
+        let before_release = artifact.runtime_state();
+        artifact.release_immortal_environments_for_test();
+        assert_eq!(artifact.runtime_state(), before_release);
+        let main = match artifact.create_closure(initializer, &[]).unwrap() {
+            NativeClosureOutcome::Returned(main) => main,
+            NativeClosureOutcome::Trapped(trap) => panic!("initializer trapped: {trap:?}"),
+        };
+        match mode {
+            0 => assert_eq!(
+                main.invoke(&[NativeScalar::I64(5)]).unwrap(),
+                ExecutionOutcome::Returned(vec![NativeScalar::I64(10)])
+            ),
+            1 => {
+                artifact.fail_next_allocation();
+                assert_eq!(
+                    main.invoke(&[NativeScalar::I64(5)]).unwrap(),
+                    ExecutionOutcome::Trapped(NativeTrapCode::OutOfMemory)
+                );
+            }
+            _ => {
+                artifact.set_debug_recursion_limit(Some(1));
+                assert_eq!(
+                    main.invoke(&[NativeScalar::I64(5)]).unwrap(),
+                    ExecutionOutcome::Trapped(NativeTrapCode::RecursionLimit)
+                );
+                artifact.set_debug_recursion_limit(None);
+            }
+        }
+        drop(main);
+        assert_eq!(artifact.runtime_state().live_objects, 0);
+        assert_eq!(artifact.runtime_state().live_roots, 0);
+    }
+}
+
+#[test]
+fn p0_s1_r6_overlapping_immortal_owner_domain_refuses_profile_admission() {
+    use Loom::lir::types::{P0S1Failure, P0S1Profile};
+    // C191-1's exact example, plus the first owner word. The profile covers
+    // possible owner words, so refusal does not depend on allocation order.
+    for (address, capacity) in [(0x10001usize, 32769u32), (1, 1)] {
+        let (artifact, entry) = p0_s1_native(p0_s1_source_module(P0_S1_LENGTH_SOURCE));
+        artifact.register_immortal_environment_for_test(address);
+        let profile = P0S1Profile {
+            root_records: capacity,
+            setup_request_bytes: P0S1Profile::setup_request(capacity).unwrap(),
+            payload_request_bytes: 0,
+            initialization_words: 0,
+            terminal_records: capacity,
+        };
+        let before = artifact.runtime_state();
+        let mut output = [NativeScalar::I64(-771)];
+        let error = artifact
+            .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(0)], &mut output, profile)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid or already discharged owner")
+        );
+        assert_eq!(output, [NativeScalar::I64(-771)]);
+        assert_eq!(artifact.runtime_state(), before);
+        for p0_first in [false, true] {
+            assert_eq!(
+                artifact.p0_s1_mixed_releases_for_test(profile, p0_first),
+                Err(P0S1Failure::InvalidOwner)
+            );
+        }
+    }
+}
+
+#[test]
+fn p0_s1_r6_disjoint_mixed_release_entrances_close_at_exact_domain_edge() {
+    use Loom::lir::types::P0S1Profile;
+    let (artifact, entry) = p0_s1_native(p0_s1_source_module(P0_S1_LENGTH_SOURCE));
+    // The odd sentinel's ordinal is the first excluded word at capacity 32768.
+    // The even sentinel cannot be any P0 owner word.
+    artifact.register_immortal_environment_for_test(0x10001);
+    artifact.register_immortal_environment_for_test(0x10000);
+    let profile = P0S1Profile {
+        root_records: 32768,
+        setup_request_bytes: P0S1Profile::setup_request(32768).unwrap(),
+        payload_request_bytes: 0,
+        initialization_words: 0,
+        terminal_records: 32768,
+    };
+    for p0_first in [false, true] {
+        let before = artifact.runtime_state();
+        let receipt = artifact
+            .p0_s1_mixed_releases_for_test(profile, p0_first)
+            .unwrap();
+        p0_s1_closed(receipt, 1);
+        assert_eq!(receipt.backing_allocations, 0);
+        assert_eq!(artifact.runtime_state(), before);
+    }
+    let mut output = [NativeScalar::I64(-771)];
+    let (outcome, receipt) = artifact
+        .invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(0)], &mut output, profile)
+        .unwrap();
+    assert_eq!(
+        outcome,
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(0)])
+    );
+    assert_eq!(output, [NativeScalar::I64(0)]);
+    p0_s1_closed(receipt, 1);
+}
+
+#[test]
+fn p0_s1_r6_odd_immortal_cleanup_without_profile_keeps_caller_output() {
+    let (artifact, entry) = p0_s1_native(p0_s1_source_module(P0_S1_LENGTH_SOURCE));
+    artifact.register_immortal_environment_for_test(0x10001);
+    let before = artifact.runtime_state();
+    artifact.release_immortal_environments_for_test();
+    assert_eq!(artifact.runtime_state(), before);
+    let mut output = [NativeScalar::I64(-771)];
+    let error = artifact
+        .invoke_into(entry, &[NativeScalar::I64(0)], &mut output)
+        .unwrap_err();
+    assert!(
+        matches!(error, native_jit::NativeJitError::InvalidInvocation(ref message)
+        if message == "private runtime ABI requires an explicit P0 profile before invocation")
+    );
+    assert_eq!(output, [NativeScalar::I64(-771)]);
+    let after = artifact.runtime_state();
+    assert_eq!(after.live_objects, before.live_objects);
+    assert_eq!(after.live_roots, before.live_roots);
+}
+
+#[test]
+fn p0_s1_r7_real_binding_private_membership_and_typed_gate_frontier() {
+    use Loom::compiler::errors::{PrivateP0ProductionGateError, PrivateP0ProductionGateReason};
+    use Loom::pcg::private_p0_s1::{PrivateP0BindingIdentity, PrivateP0S1Operation as P};
+    for (source, operation) in [
+        ("fn{main,{n},p0_zero{n}}", P::NewZero),
+        ("fn{main,{n},p0_length{n}}", P::Length),
+        ("fn{main,{n},p0_drop{n}}", P::Drop),
+        ("fn{main,{n},p0_field{{n,1},0}}", P::BorrowField0),
+        ("fn{main,{n},p0_field{{n,1},1}}", P::BorrowField1),
+        ("fn{main,{n},p0_take{{n,1},0}}", P::TakeField0),
+        ("fn{main,{n},p0_take{{n,1},1}}", P::TakeField1),
+    ] {
+        let file = P0S1SourceFile::new(source);
+        let bound = Linker::new().link_p0_s1_bound(file.path()).unwrap();
+        assert_eq!(bound.uses().len(), 1);
+        assert_eq!(
+            bound.uses()[0].identity,
+            PrivateP0BindingIdentity::Resolved(operation)
+        );
+        let error =
+            Loom::compiler::private_p0_s1::check_production_bound(bound.bound()).unwrap_err();
+        let typed = error
+            .downcast_ref::<PrivateP0ProductionGateError>()
+            .expect("typed pre-Cat gate");
+        assert_eq!(
+            typed.reason,
+            PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat
+        );
+        assert_eq!(typed.operation, Some(operation));
+        assert_eq!(typed.bound_origin, Some(bound.uses()[0].bound_origin));
+    }
+}
+
+#[test]
+fn p0_s1_r7_binding_gate_keeps_unused_use_and_lexical_shadowing() {
+    let file = P0S1SourceFile::new("fn{unused,{n},p0_zero{n}}\nfn{main,{n},n}");
+    let bound = Linker::new().link_p0_s1_bound(file.path()).unwrap();
+    assert_eq!(bound.uses().len(), 1);
+    assert!(Loom::compiler::private_p0_s1::check_production_bound(bound.bound()).is_err());
+    let file = P0S1SourceFile::new("fn{p0_zero,{n},add{n,1}}\nfn{main,{n},p0_zero{n}}");
+    let bound = Linker::new().link_p0_s1_bound(file.path()).unwrap();
+    assert!(bound.uses().is_empty());
+    Loom::compiler::private_p0_s1::check_production_bound(bound.bound()).unwrap();
+}
+
+#[test]
+fn p0_s1_r7_private_runtime_identity_refuses_baseline_at_logical_and_backend_boundaries() {
+    let mut module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    assert!(
+        module
+            .selected_target
+            .runtime_abi_identity()
+            .supports_private_p0_s1(Loom::lir::types::P0S1Profile::PROTOCOL_VERSION)
+    );
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let mut wrong_legal = legal;
+    wrong_legal.selected_target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
+    let wrong_target = wrong_legal.selected_target.clone();
+    let error = wrong_legal.validate_for_target(&wrong_target).unwrap_err();
+    assert!(format!("{error:#}").contains("exact private runtime ABI identity"));
+    assert!(native_jit::compile(wrong_legal).is_err());
+
+    module = p0_s1_source_module(P0_S1_LENGTH_SOURCE);
+    module.selected_target = wrong_target;
+    let error = Loom::lir::validator::LirValidator::validate(&module).unwrap_err();
+    assert!(format!("{error:#}").contains("exact private runtime ABI identity"));
+}
+
+#[test]
+fn p0_s1_r7_baseline_artifact_refuses_private_profile_before_state_or_output_change() {
+    let file = P0S1SourceFile::new("fn{main,{n},add{n,0}}");
+    let module = Linker::new().link(file.path()).unwrap();
+    let (mut interpreter, interpreted_entry, environment) = p0_s1_interpreter(
+        &module,
+        Loom::lir::interpreter::InterpreterLimits::default(),
+    )
+    .unwrap();
+    let arguments = [environment, RuntimeValue::I64(5)];
+    assert!(interpreter.p0_s1_receipt().is_none());
+    let error = interpreter
+        .execute_with_p0_s1_profile(
+            interpreted_entry,
+            &arguments,
+            Loom::lir::types::P0S1Profile::single(0).unwrap(),
+        )
+        .unwrap_err();
+    assert!(error.contains("exact private runtime ABI identity"));
+    assert!(interpreter.p0_s1_receipt().is_none());
+    assert_eq!(
+        interpreter.call(interpreted_entry, &arguments).unwrap()[0]
+            .as_i64()
+            .unwrap(),
+        5
+    );
+    drop(interpreter);
+    let (artifact, entry) = p0_s1_native(module);
+    assert_eq!(
+        artifact.target().runtime_abi_identity(),
+        &Loom::compiler::runtime_contract::RuntimeAbiIdentity::native_jit_baseline_v1()
+    );
+    let before = artifact.runtime_state();
+    let mut output = [NativeScalar::I64(0x1777)];
+    let error = artifact
+        .invoke_into_with_p0_s1_profile(
+            entry,
+            &[NativeScalar::I64(5)],
+            &mut output,
+            Loom::lir::types::P0S1Profile::single(0).unwrap(),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        native_jit::NativeJitError::InvalidInvocation(_)
+    ));
+    assert_eq!(output, [NativeScalar::I64(0x1777)]);
+    assert_eq!(artifact.runtime_state(), before);
+    assert_eq!(
+        artifact.invoke(entry, &[NativeScalar::I64(5)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(5)])
+    );
+}
+
+#[test]
+fn p0_s1_r8_ordinary_gate_refuses_resolved_unused_and_bare_uses() {
+    use Loom::compiler::errors::{PrivateP0ProductionGateError, PrivateP0ProductionGateReason};
+    use Loom::pcg::private_p0_s1::{PrivateP0BindingIdentity as B, PrivateP0S1Operation as P};
+    for (source, identity) in [
+        ("fn{main,{n},p0_zero{n}}", B::Resolved(P::NewZero)),
+        ("fn{main,{n},p0_length{n}}", B::Resolved(P::Length)),
+        ("fn{main,{n},p0_drop{n}}", B::Resolved(P::Drop)),
+        (
+            "fn{main,{n},p0_field{{n,1},0}}",
+            B::Resolved(P::BorrowField0),
+        ),
+        (
+            "fn{main,{n},p0_field{{n,1},1}}",
+            B::Resolved(P::BorrowField1),
+        ),
+        ("fn{main,{n},p0_take{{n,1},0}}", B::Resolved(P::TakeField0)),
+        ("fn{main,{n},p0_take{{n,1},1}}", B::Resolved(P::TakeField1)),
+        (
+            "fn{unused,{n},p0_zero{n}}\nfn{main,{n},add{n,1}}",
+            B::Resolved(P::NewZero),
+        ),
+        ("fn{main,{},p0_field}", B::UnspecializedField),
+        ("fn{main,{},p0_take}", B::UnspecializedTake),
+    ] {
+        let file = P0S1SourceFile::new(source);
+        let error = Linker::new()
+            .link_unclassified(file.path())
+            .err()
+            .expect("ordinary route refuses the retained private source identity");
+        let gate = error
+            .downcast_ref::<PrivateP0ProductionGateError>()
+            .expect("typed per-use gate, before any production Cat/Mono creation");
+        assert_eq!(
+            gate.reason,
+            PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat
+        );
+        assert_eq!(gate.binding_identity, identity);
+        assert!(gate.bound_origin.is_some());
+    }
+}
+
+#[test]
+fn p0_s1_r8_direct_elaboration_and_legacy_cat_are_typed_refusals() {
+    use Loom::compiler::categorical_elaboration::{ElaborationError, elaborate};
+    use Loom::compiler::errors::{PrivateP0ProductionGateError, PrivateP0ProductionGateReason};
+    let file = P0S1SourceFile::new("fn{main,{n},p0_zero{n}}");
+    let bound = Linker::new().link_p0_s1_bound(file.path()).unwrap();
+    let error = elaborate(bound.bound())
+        .err()
+        .expect("direct entry cannot bypass the source gate");
+    assert!(matches!(
+        error,
+        ElaborationError::PrivateP0ProductionGate(_)
+    ));
+    let mut graph = Loom::pcg::arena::CatGraph::new();
+    let id = graph.add_node(
+        Loom::pcg::cat_node::CatNode::Primitive {
+            name: "p0_zero".into(),
+            arity: 1,
+        },
+        Loom::pcg::arena::SourceAnchor::Synthetic,
+    );
+    graph.mark_as_root(id);
+    let error = Loom::compiler::monomorphization::Monomorphizer::new()
+        .monomorphize(&graph, Loom::structure_graph::StructureGraph::new())
+        .err()
+        .expect("legacy raw Cat cannot introduce a private member into production Mono");
+    let gate = error
+        .downcast_ref::<PrivateP0ProductionGateError>()
+        .unwrap();
+    assert_eq!(
+        gate.reason,
+        PrivateP0ProductionGateReason::LegacyPrivatePrimitiveWithoutBoundIdentity
+    );
+    assert!(gate.bound_origin.is_none());
+}
+
+#[test]
+fn p0_s1_r8_old_only_and_shadowed_sources_keep_baseline_native_contract() {
+    for source in [
+        "fn{main,{n},add{n,1}}",
+        "fn{main,{n},p0_zero{n}}\nfn{p0_zero,{n},add{n,1}}",
+        "fn{main,{n},p0_length{n}}\nfn{p0_length,{n},add{n,1}}",
+        "fn{main,{n},p0_drop{n}}\nfn{p0_drop,{n},add{n,1}}",
+        "fn{main,{n},p0_field{n}}\nfn{p0_field,{n},add{n,1}}",
+        "fn{main,{n},p0_take{n}}\nfn{p0_take,{n},add{n,1}}",
+    ] {
+        let file = P0S1SourceFile::new(source);
+        let module = Linker::new().link(file.path()).unwrap();
+        assert_eq!(
+            module.selected_target.runtime_abi_identity(),
+            &Loom::compiler::runtime_contract::RuntimeAbiIdentity::native_jit_baseline_v1()
+        );
+        assert!(
+            !module
+                .representations
+                .entries
+                .values()
+                .any(|r| r.kind.is_p0_i64_sequence())
+        );
+        let (artifact, entry) = p0_s1_native(module);
+        assert_eq!(
+            artifact.invoke(entry, &[NativeScalar::I64(5)]).unwrap(),
+            ExecutionOutcome::Returned(vec![NativeScalar::I64(6)])
+        );
+    }
+}
+
+#[test]
+fn p0_s1_r8_private_cat_preserves_real_generated_curry_and_operations() {
+    use Loom::pcg::private_p0_s1::{PrivateP0CatNode, PrivateP0S1Operation as P};
+    let file = P0S1SourceFile::new(P0_S1_LENGTH_SOURCE);
+    let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+        vec!["codex".into(), "s1".into(), "r8".into()],
+        vec!["main".into()],
+        vec![],
+    )
+    .unwrap();
+    let program = Linker::new()
+        .link_p0_s1_categorical_with_source_identity(file.path(), context)
+        .unwrap();
+    let graph = program.graph();
+    assert!(
+        graph
+            .nodes
+            .values()
+            .filter(|node| matches!(node, PrivateP0CatNode::Curry { .. }))
+            .count()
+            >= 2
+    );
+    assert!(!graph.generated_let_bindings.is_empty());
+    assert!(!graph.source_entries.is_empty());
+    for operation in [P::NewZero, P::Length, P::Drop, P::BorrowField0] {
+        assert!(graph.nodes.values().any(|node| matches!(node,
+            PrivateP0CatNode::P0 { operation: actual, arity: 1 } if *actual == operation)));
+    }
+    assert!(!program.source().uses().is_empty());
+    assert!(!program.flow_bound().roots.is_empty());
+    graph
+        .validate_private_occurrences(program.source())
+        .unwrap();
+    for (id, node) in graph.nodes.iter() {
+        if let PrivateP0CatNode::P0 { operation, .. } = node {
+            let origin = graph.private_bound_origins[id].expect("actual retained Bound occurrence");
+            let use_ = program
+                .source()
+                .uses()
+                .iter()
+                .find(|use_| use_.bound_origin == origin)
+                .unwrap();
+            assert_eq!(
+                use_.identity,
+                Loom::pcg::private_p0_s1::PrivateP0BindingIdentity::Resolved(*operation)
+            );
+            assert_eq!(graph.provenance.get(id), Some(&use_.source_anchor));
+        }
+    }
+    let operation = graph
+        .nodes
+        .iter()
+        .find(|(_, node)| matches!(node, PrivateP0CatNode::P0 { .. }))
+        .unwrap()
+        .0;
+    let mut missing = graph.clone();
+    missing.private_bound_origins[operation] = None;
+    assert!(
+        missing
+            .validate_private_occurrences(program.source())
+            .is_err()
+    );
+    let mut foreign = graph.clone();
+    foreign.private_bound_origins[operation] = Some(Loom::pcg::ids::BoundId::from_u32(999999));
+    assert!(
+        foreign
+            .validate_private_occurrences(program.source())
+            .is_err()
+    );
+    let other = graph
+        .nodes
+        .iter()
+        .find(|(id, node)| {
+            graph.private_bound_origins[*id] != graph.private_bound_origins[operation]
+                && matches!(node, PrivateP0CatNode::P0 { .. })
+        })
+        .unwrap()
+        .0;
+    let mut substituted = graph.clone();
+    substituted.private_bound_origins[operation] = graph.private_bound_origins[other];
+    assert!(
+        substituted
+            .validate_private_occurrences(program.source())
+            .is_err()
+    );
+    let mut changed_anchor = graph.clone();
+    assert_ne!(
+        graph.provenance[operation],
+        Loom::pcg::arena::SourceAnchor::Synthetic
+    );
+    changed_anchor.provenance[operation] = Loom::pcg::arena::SourceAnchor::Synthetic;
+    assert!(
+        changed_anchor
+            .validate_private_occurrences(program.source())
+            .is_err()
+    );
+    let error = Linker::new().link_unclassified(file.path()).err().unwrap();
+    assert!(
+        error
+            .downcast_ref::<Loom::compiler::errors::PrivateP0ProductionGateError>()
+            .is_some()
+    );
+}
+
+#[test]
+fn p0_s1_r8_imported_unused_private_use_is_gated() {
+    use Loom::compiler::errors::{PrivateP0ProductionGateError, PrivateP0ProductionGateReason};
+    use Loom::pcg::private_p0_s1::{PrivateP0BindingIdentity as B, PrivateP0S1Operation as P};
+    use std::io::Write;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let stem = format!("s1r8dep{}_{}", std::process::id(), nonce);
+    let dependency = P0S1SourceFile(std::env::temp_dir().join(format!("{stem}.loom")));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&dependency.0)
+        .unwrap();
+    file.write_all(b"fn{unused_private,{n},p0_zero{n}}")
+        .unwrap();
+    drop(file);
+    let entry = P0S1SourceFile::new(&format!("import {stem}\nfn{{main,{{n}},add{{n,1}}}}"));
+    let resolver = Loom::compiler::ModuleResolver::with_search_paths(vec![
+        entry.0.parent().unwrap().to_path_buf(),
+    ]);
+    let error = Linker::with_resolver(resolver)
+        .link_unclassified(entry.path())
+        .err()
+        .expect("whole-module retained imported private use must be gated even when unused");
+    let gate = error
+        .downcast_ref::<PrivateP0ProductionGateError>()
+        .expect("the dependency's real bound identity reaches the typed gate");
+    assert_eq!(
+        gate.reason,
+        PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat
+    );
+    assert_eq!(gate.binding_identity, B::Resolved(P::NewZero));
+    assert!(gate.bound_origin.is_some());
+}
+
+#[test]
+fn p0_s1_r8_literal_and_comment_spellings_are_not_private_uses() {
+    for source in [
+        "// p0_zero p0_field p0_take\nfn{main,{n},add{n,1}}",
+        "/* p0_length p0_drop */\nfn{main,{n},add{n,1}}",
+        "fn{main,{},\"p0_zero p0_field p0_take\"}",
+    ] {
+        let file = P0S1SourceFile::new(source);
+        let private_bound = Linker::new().link_p0_s1_bound(file.path()).unwrap();
+        assert!(private_bound.uses().is_empty());
+        assert!(
+            Loom::compiler::private_p0_s1::first_production_gate_error(private_bound.bound())
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn p0_s1_r12_v2_artifact_refuses_unprofiled_scalar_and_packed_entries() {
+    // A core-only source artifact isolates the real v2 invocation boundary.
+    // This is not evidence that the owning private frontend route is complete.
+    let (artifact, entry) = p0_s1_native(p0_s1_source_module("fn{main,{n},add{n,0}}"));
+    assert!(
+        artifact
+            .target()
+            .runtime_abi_identity()
+            .supports_private_p0_s1(Loom::lir::types::P0S1Profile::PROTOCOL_VERSION)
+    );
+    let before = artifact.runtime_state();
+    let reason = |error| {
+        assert!(
+            matches!(error, native_jit::NativeJitError::InvalidInvocation(ref message)
+        if message == "private runtime ABI requires an explicit P0 profile before invocation")
+        )
+    };
+    let mut output = [NativeScalar::I64(-712)];
+    reason(
+        artifact
+            .invoke_into(entry, &[NativeScalar::I64(5)], &mut output)
+            .err()
+            .expect("unprofiled scalar entry"),
+    );
+    assert_eq!(output, [NativeScalar::I64(-712)]);
+    assert_eq!(artifact.runtime_state(), before);
+    reason(
+        artifact
+            .invoke(entry, &[NativeScalar::I64(5)])
+            .err()
+            .expect("unprofiled allocating scalar entry"),
+    );
+    assert_eq!(artifact.runtime_state(), before);
+    reason(
+        artifact
+            .invoke_with_arguments(
+                entry,
+                &[native_jit::NativeArgument::Scalar(NativeScalar::I64(5))],
+            )
+            .err()
+            .expect("unprofiled packed entry"),
+    );
+    assert_eq!(artifact.runtime_state(), before);
+    reason(
+        artifact
+            .create_closure(entry, &[NativeScalar::I64(5)])
+            .err()
+            .expect("unprofiled closure entry"),
+    );
+    assert_eq!(artifact.runtime_state(), before);
+    reason(
+        artifact
+            .create_closure_with_arguments(
+                entry,
+                &[native_jit::NativeArgument::Scalar(NativeScalar::I64(5))],
+            )
+            .err()
+            .expect("unprofiled packed closure entry"),
+    );
+    assert_eq!(artifact.runtime_state(), before);
+}

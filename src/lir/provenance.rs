@@ -9,7 +9,7 @@ use cranelift_entity::{PrimaryMap, SecondaryMap};
 use smallvec::SmallVec;
 use std::collections::HashMap;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValueBundleRecord {
     pub values: SmallVec<[ValueId; 4]>,
     pub representation: RepresentationId,
@@ -272,7 +272,7 @@ pub struct CleanupPlan {
     pub actions: SmallVec<[CleanupAction; 8]>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CleanupPlanTable {
     pub entries: PrimaryMap<CleanupPlanId, CleanupPlan>,
     interner: HashMap<Vec<CleanupAction>, CleanupPlanId>,
@@ -364,7 +364,7 @@ impl OwnershipFrame {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipProvenance {
     pub bundles: PrimaryMap<ValueBundleId, ValueBundleRecord>,
     pub atoms: PrimaryMap<OwnershipAtomId, OwnershipAtom>,

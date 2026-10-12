@@ -78,6 +78,24 @@ impl LirPrinter {
                         };
 
                         let op_str = match &inst_data.operation {
+                            Instruction::P0S1 { operation, input } => {
+                                format!("p0_s1.{operation:?} %val{}", input.as_u32())
+                            }
+                            Instruction::P0Project {
+                                source,
+                                schema,
+                                primitive,
+                                field,
+                                values,
+                                owner,
+                            } => format!(
+                                "p0_s1.{primitive:?} bundle{} schema{} field{} values{:?} owner{:?}",
+                                source.as_u32(),
+                                schema.as_u32(),
+                                field,
+                                values,
+                                owner
+                            ),
                             Instruction::Poison { ty, reason } => match reason {
                                 crate::lir::inst::PoisonReason::InactiveSumPayload {
                                     variant,

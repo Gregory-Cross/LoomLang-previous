@@ -104,6 +104,7 @@ impl<'artifact> NativeObservedInvocationSession<'artifact> {
         invocation_ordinal: u64,
         trace_capacity: usize,
     ) -> NativeJitResult<Self> {
+        artifact.validate_invocation_profile(false)?;
         if artifact.inner.observation_mode != NativeObservationMode::CleanupTrace {
             return Err(NativeJitError::CleanupObservation(
                 "observed session requires an observed artifact".into(),
@@ -569,8 +570,75 @@ impl JitArtifact {
         self.inner.backend_authority.selected_target()
     }
 
+    /// Compare the actual artifact authority before invocation preparation,
+    /// ownership transfer, observer allocation, or native execution.
+    fn validate_invocation_profile(&self, has_profile: bool) -> NativeJitResult<()> {
+        let private = self
+            .target()
+            .runtime_abi_identity()
+            .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION);
+        match (private, has_profile) {
+            (true, false) => Err(NativeJitError::InvalidInvocation(
+                "private runtime ABI requires an explicit P0 profile before invocation".into(),
+            )),
+            (false, true) => Err(NativeJitError::InvalidInvocation(
+                "P0 profile requires the exact private runtime ABI identity".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     pub fn runtime_state(&self) -> NativeRuntimeState {
         self.inner.runtime.snapshot()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn immortal_environment_addresses_for_test(&self) -> Vec<usize> {
+        self.inner.runtime.immortal_environment_addresses_for_test()
+    }
+
+    /// Deterministic numeric-domain control; the sentinel is never dereferenced.
+    #[cfg(test)]
+    pub(crate) fn register_immortal_environment_for_test(&self, address: usize) {
+        self.inner.runtime.register_immortal(address);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_immortal_environments_for_test(&self) {
+        let mut invocation = NativeInvocationContext::unobserved(&self.inner.runtime);
+        for address in self.immortal_environment_addresses_for_test() {
+            unsafe { super::runtime::release(&mut *invocation, address as *mut u8) };
+        }
+    }
+
+    /// Exercise both P0 release entrances and immortal release in one context.
+    #[cfg(test)]
+    pub(crate) fn p0_s1_mixed_releases_for_test(
+        &self,
+        profile: crate::lir::types::P0S1Profile,
+        p0_first: bool,
+    ) -> Result<crate::lir::types::P0S1Receipt, crate::lir::types::P0S1Failure> {
+        let addresses = self.immortal_environment_addresses_for_test();
+        let mut invocation = NativeInvocationContext::unobserved(&self.inner.runtime);
+        invocation.select_p0_s1(profile, self.target().runtime_abi_identity())?;
+        let mut word = 0i64;
+        let status = unsafe { super::runtime::p0_s1_call(&mut *invocation, 0, 0, &mut word) };
+        assert_eq!(status, 0, "funded empty constructor must publish one owner");
+        let owner = word as usize as *mut u8;
+        if p0_first {
+            unsafe { super::runtime::release(&mut *invocation, owner) };
+        }
+        for address in addresses {
+            unsafe { super::runtime::release(&mut *invocation, address as *mut u8) };
+        }
+        if !p0_first {
+            unsafe { super::runtime::p0_s1_drop(&mut *invocation, owner) };
+        }
+        let receipt = invocation
+            .finish_p0_s1(0)
+            .expect("mixed discharge must close");
+        invocation.finish().expect("mixed invocation must close");
+        Ok(receipt)
     }
 
     pub fn fail_next_allocation(&self) {
@@ -634,6 +702,21 @@ impl JitArtifact {
         self.target()
             .validate_integrity()
             .map_err(|error| NativeArtifactAuthorityError::InvalidTarget(error.to_string()))?;
+        let runtime_abi = self.target().runtime_abi_identity();
+        if !runtime_abi.is_supported_native_jit() {
+            return Err(NativeArtifactAuthorityError::InvalidTarget(
+                "unsupported runtime ABI identity".into(),
+            ));
+        }
+        let private =
+            runtime_abi.supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION);
+        if self.inner._declarations.p0_s1_call.is_some() != private
+            || self.inner._declarations.p0_s1_drop.is_some() != private
+        {
+            return Err(NativeArtifactAuthorityError::InvalidTarget(
+                "private runtime declarations disagree with retained identity".into(),
+            ));
+        }
 
         let logical = self.logical_ownership_report();
         let backend = self.backend_cleanup_report();
@@ -741,6 +824,7 @@ impl JitArtifact {
         function: LirFunctionId,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<ExecutionOutcome> {
+        self.validate_invocation_profile(false)?;
         let export = self
             .inner
             .exports
@@ -766,6 +850,7 @@ impl JitArtifact {
         arguments: &[NativeScalar],
         invocation: &mut NativeInvocationContext,
     ) -> NativeJitResult<ExecutionOutcome> {
+        self.validate_invocation_profile(false)?;
         let export = self
             .inner
             .exports
@@ -814,6 +899,7 @@ impl JitArtifact {
         sink: &mut NativeFatalEvidenceSink,
         expected_layout: u32,
     ) -> NativeJitResult<ExecutionOutcome> {
+        self.validate_invocation_profile(false)?;
         let export = self
             .inner
             .exports
@@ -865,6 +951,7 @@ impl JitArtifact {
         function: LirFunctionId,
         arguments: &[NativeArgument<'_>],
     ) -> NativeJitResult<ExecutionOutcome> {
+        self.validate_invocation_profile(false)?;
         let _call_lifetime = Arc::clone(&self.inner);
         let export = self
             .inner
@@ -902,6 +989,62 @@ impl JitArtifact {
         arguments: &[NativeScalar],
         output_values: &mut [NativeScalar],
     ) -> NativeJitResult<ExecutionOutcome> {
+        self.invoke_scalar_into(
+            function,
+            arguments,
+            output_values,
+            None,
+            #[cfg(test)]
+            false,
+        )
+        .map(|(outcome, _)| outcome)
+    }
+
+    /// Selects the private P0-S1-v1 profile for one scalar invocation.
+    /// Caller outputs publish only after status and terminal discharge checks.
+    pub fn invoke_into_with_p0_s1_profile(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+        output_values: &mut [NativeScalar],
+        profile: crate::lir::types::P0S1Profile,
+    ) -> NativeJitResult<(ExecutionOutcome, crate::lir::types::P0S1Receipt)> {
+        let (outcome, receipt) = self.invoke_scalar_into(
+            function,
+            arguments,
+            output_values,
+            Some(profile),
+            #[cfg(test)]
+            false,
+        )?;
+        Ok((
+            outcome,
+            receipt.expect("explicit profile has a terminal receipt"),
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invoke_into_with_p0_s1_allocation_fault(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+        output_values: &mut [NativeScalar],
+        profile: crate::lir::types::P0S1Profile,
+    ) -> NativeJitResult<(ExecutionOutcome, crate::lir::types::P0S1Receipt)> {
+        let (outcome, receipt) =
+            self.invoke_scalar_into(function, arguments, output_values, Some(profile), true)?;
+        Ok((outcome, receipt.unwrap()))
+    }
+
+    fn invoke_scalar_into(
+        &self,
+        function: LirFunctionId,
+        arguments: &[NativeScalar],
+        output_values: &mut [NativeScalar],
+        profile: Option<crate::lir::types::P0S1Profile>,
+        #[cfg(test)] after_allocation_fault: bool,
+    ) -> NativeJitResult<(ExecutionOutcome, Option<crate::lir::types::P0S1Receipt>)> {
+        self.validate_invocation_profile(profile.is_some())?;
         let _call_lifetime = Arc::clone(&self.inner);
         let export = self
             .inner
@@ -935,9 +1078,31 @@ impl JitArtifact {
             input.write(component.ty, component.offset, *argument)?;
         }
         let mut output = AlignedBuffer::new(&export.results)?;
-        let status = call_export(&self.inner.runtime, export, &mut output, &input);
+        let (status, receipt) = if let Some(profile) = profile {
+            let mut invocation = NativeInvocationContext::unobserved(&self.inner.runtime);
+            invocation
+                .select_p0_s1(profile, self.target().runtime_abi_identity())
+                .map_err(|e| NativeJitError::InvalidInvocation(e.to_string()))?;
+            #[cfg(test)]
+            if after_allocation_fault {
+                invocation.inject_p0_s1_after_allocation_failure();
+            }
+            let status = call_export_with_context(&mut invocation, export, &mut output, &input);
+            let receipt = invocation
+                .finish_p0_s1(status)
+                .map_err(|e| NativeJitError::InvalidInvocation(e.into()))?;
+            invocation
+                .finish()
+                .map_err(|e| NativeJitError::InvalidInvocation(e.into()))?;
+            (status, Some(receipt))
+        } else {
+            (
+                call_export(&self.inner.runtime, export, &mut output, &input),
+                None,
+            )
+        };
         if status != 0 {
-            return Ok(ExecutionOutcome::Trapped(decode_status(status)));
+            return Ok((ExecutionOutcome::Trapped(decode_status(status)), receipt));
         }
         let values = export
             .results
@@ -948,7 +1113,7 @@ impl JitArtifact {
         for (destination, value) in output_values.iter_mut().zip(&values) {
             *destination = *value;
         }
-        Ok(ExecutionOutcome::Returned(values))
+        Ok((ExecutionOutcome::Returned(values), receipt))
     }
 
     /// Invoke a factory/export whose sole logical result is a callable pair.
@@ -959,6 +1124,7 @@ impl JitArtifact {
         function: LirFunctionId,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        self.validate_invocation_profile(false)?;
         let export = self
             .inner
             .exports
@@ -1011,6 +1177,7 @@ impl JitArtifact {
         function: LirFunctionId,
         arguments: &[NativeArgument<'_>],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        self.validate_invocation_profile(false)?;
         let _call_lifetime = Arc::clone(&self.inner);
         let export = self
             .inner
@@ -1045,6 +1212,7 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<ExecutionOutcome> {
+        self.validate_invocation_profile(false)?;
         let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
         validate_scalar_components(&export.results)?;
         if status != 0 {
@@ -1064,6 +1232,7 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        self.validate_invocation_profile(false)?;
         closure.ensure_usable()?;
         if !Arc::ptr_eq(&self.inner, &closure.artifact) {
             return Err(NativeJitError::InvalidInvocation(
@@ -1096,6 +1265,7 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeArgument<'_>],
     ) -> NativeJitResult<NativeClosureOutcome> {
+        self.validate_invocation_profile(false)?;
         closure.ensure_usable()?;
         if !Arc::ptr_eq(&self.inner, &closure.artifact) {
             return Err(NativeJitError::InvalidInvocation(
@@ -1129,6 +1299,7 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeArgument<'_>],
     ) -> NativeJitResult<(NativeExport, AlignedBuffer, i32)> {
+        self.validate_invocation_profile(false)?;
         closure.ensure_usable()?;
         if !Arc::ptr_eq(&self.inner, &closure.artifact) {
             return Err(NativeJitError::InvalidInvocation(
@@ -1173,6 +1344,7 @@ impl JitArtifact {
         closure: &NativeClosureHandle,
         arguments: &[NativeScalar],
     ) -> NativeJitResult<(NativeExport, AlignedBuffer, i32)> {
+        self.validate_invocation_profile(false)?;
         closure.ensure_usable()?;
         if !Arc::ptr_eq(&self.inner, &closure.artifact) {
             return Err(NativeJitError::InvalidInvocation(

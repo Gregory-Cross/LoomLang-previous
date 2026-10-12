@@ -35,6 +35,17 @@ impl Monomorphizer {
         cat_graph: &CatGraph,
         structures: StructureGraph,
     ) -> Result<MonomorphizedMonoCatProgram> {
+        // A legacy raw Cat graph can bypass source binding. Refuse only its
+        // explicitly stored reserved primitive names, before creating MonoCat.
+        // This never looks up a declaration by display name.
+        for (id, node) in cat_graph.nodes.iter() {
+            if let CatNode::Primitive { name, .. } = node {
+                crate::compiler::private_p0_s1::check_legacy_primitive(
+                    name,
+                    cat_graph.provenance[id].clone(),
+                )?;
+            }
+        }
         self.node_map.clear();
         self.root_definitions.clear();
         self.worklist.clear();

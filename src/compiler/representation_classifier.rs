@@ -581,6 +581,7 @@ pub enum ClassificationState {
 }
 
 pub struct RepresentationClassifier {
+    p0_logical_products: std::collections::HashSet<SemanticObjectId>,
     states: HashMap<StructureId, ClassificationState>,
     components: SecondaryMap<StructureId, Option<Vec<(LirType, RepresentationId)>>>,
     representations_by_key: HashMap<RepresentationKey, RepresentationId>,
@@ -593,6 +594,7 @@ pub struct RepresentationClassifier {
 impl RepresentationClassifier {
     pub fn new() -> Self {
         Self {
+            p0_logical_products: std::collections::HashSet::new(),
             states: HashMap::new(),
             components: SecondaryMap::new(),
             representations_by_key: HashMap::new(),
@@ -615,6 +617,12 @@ impl RepresentationClassifier {
         representations: &mut RepresentationTableBuilder,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, ClassificationError> {
+        if !structures.validate_p0_i64_sequence_materializations() {
+            return Err(LayoutError::InvalidAggregateShape(
+                "P0 nominal materialization differs from its retained concrete occurrence",
+            )
+            .into());
+        }
         if DataLayoutIdentity::for_layout(target) != *representations.target_identity() {
             return Err(ClassificationError::Layout(
                 LayoutError::CorruptTargetIdentity,
@@ -684,7 +692,16 @@ impl RepresentationClassifier {
         preliminary_closure_planning: PreliminaryClosurePlanning,
         optimization_reports: EGraphOptimizationReports,
     ) -> Result<LowerableMonoCatModule, ClassificationError> {
+        if !structures.validate_p0_i64_sequence_materializations() {
+            return Err(LayoutError::InvalidAggregateShape(
+                "P0 nominal materialization differs from its retained concrete occurrence",
+            )
+            .into());
+        }
         let mut classifier = Self::new();
+        // Production semantic classification contains only the six core objects.
+        // Private signature/whole-field classification is a separate pending adapter.
+
         let mut function_abis = SecondaryMap::new();
         let mut structure_representations = SecondaryMap::new();
         let mut sums = SecondaryMap::new();
@@ -1010,6 +1027,7 @@ impl RepresentationClassifier {
                 representations.builtins.machine_i64,
                 None,
             ),
+
             SemanticObject::Bool => (
                 vec![(LirType::Bool, representations.builtins.boolean)],
                 representations.builtins.boolean,
@@ -1052,10 +1070,21 @@ impl RepresentationClassifier {
                         target,
                     )?);
                 }
-                let component_representations = components
-                    .iter()
-                    .map(|(_, representation)| *representation)
-                    .collect::<Vec<_>>();
+                let logical_fields = self.p0_logical_products.contains(&object);
+                let component_representations = if logical_fields {
+                    fields
+                        .iter()
+                        .map(|field| {
+                            self.semantic_representations[*field]
+                                .ok_or(ClassificationError::MissingSemanticObject(*field))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    components
+                        .iter()
+                        .map(|(_, representation)| *representation)
+                        .collect::<Vec<_>>()
+                };
                 let representation = if component_representations.is_empty() {
                     representations.builtins.zero_sized
                 } else if let Some(existing) =
@@ -1069,6 +1098,8 @@ impl RepresentationClassifier {
                                 .is_some_and(|aggregate| {
                                     aggregate.fields.as_slice()
                                         == component_representations.as_slice()
+                                        && aggregate.logical_field_ranges.is_some()
+                                            == logical_fields
                                 })
                                 .then_some(id)
                         })
@@ -1077,12 +1108,21 @@ impl RepresentationClassifier {
                 } else {
                     let ownership =
                         aggregate_ownership(&component_representations, representations);
-                    representations.push_aggregate(
-                        components.iter().map(|(ty, _)| *ty).collect(),
-                        &component_representations,
-                        ownership,
-                        target,
-                    )?
+                    if logical_fields {
+                        representations.push_p0_logical_aggregate(
+                            components.iter().map(|(ty, _)| *ty).collect(),
+                            &component_representations,
+                            ownership,
+                            target,
+                        )?
+                    } else {
+                        representations.push_aggregate(
+                            components.iter().map(|(ty, _)| *ty).collect(),
+                            &component_representations,
+                            ownership,
+                            target,
+                        )?
+                    }
                 };
                 (components, representation, None)
             }
@@ -1181,6 +1221,27 @@ impl RepresentationClassifier {
                         (LirType::I64, representations.builtins.machine_i64)
                     }
                     ScalarStructure::Bool => (LirType::Bool, representations.builtins.boolean),
+                    ScalarStructure::Pointer
+                        if structures.is_p0_i64_sequence_materialization(id) =>
+                    {
+                        let scalar = target.scalar(&LirType::EnvironmentRef)?;
+                        let existing = representations
+                            .entries
+                            .iter()
+                            .find_map(|(id, r)| r.kind.is_p0_i64_sequence().then_some(id));
+                        let representation = existing.unwrap_or_else(|| {
+                            representations.entries.push(Representation {
+                                kind: RepresentationKind::P0_I64_SEQUENCE,
+                                components: smallvec::smallvec![LirType::EnvironmentRef],
+                                aggregate: None,
+                                size: scalar.size,
+                                alignment: scalar.alignment,
+                                passing: PassingMode::Direct,
+                                ownership: OwnershipClass::Managed,
+                            })
+                        });
+                        (LirType::EnvironmentRef, representation)
+                    }
                     _ => return Err(ClassificationError::UnsupportedScalar),
                 };
                 (vec![(ty, representation)], representation)

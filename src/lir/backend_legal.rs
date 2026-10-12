@@ -255,6 +255,10 @@ pub struct BackendLegalFunction {
     /// use-def shape.
     pub declared_edge_plans: Vec<BackendDeclaredEdgePlan>,
     pub entry_block: Option<BackendBlockId>,
+    // Cold compiler evidence, separate from the invocation's finite root arena.
+    // Retained only for functions that actually consume the private P0 seam.
+    p0_s1_source_provenance: Option<crate::lir::provenance::OwnershipProvenance>,
+    p0_s1_source_values: HashMap<crate::lir::ids::ValueId, BackendValueId>,
 }
 
 impl BackendLegalFunction {
@@ -285,7 +289,37 @@ impl BackendLegalFunction {
             entry_ownership: FunctionEntryOwnershipPlan::default(),
             declared_edge_plans: Vec::new(),
             entry_block: None,
+            p0_s1_source_provenance: source
+                .instructions
+                .values()
+                .any(|i| {
+                    matches!(
+                        i.operation,
+                        crate::lir::inst::Instruction::P0Project { .. }
+                            | crate::lir::inst::Instruction::P0S1 { .. }
+                    )
+                })
+                .then(|| source.ownership_provenance.clone()),
+            p0_s1_source_values: HashMap::new(),
         })
+    }
+
+    pub(crate) fn retain_p0_s1_source_value(
+        &mut self,
+        source: crate::lir::ids::ValueId,
+        value: BackendValueId,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.p0_s1_source_provenance.is_some(),
+            "P0-S1 source authority missing"
+        );
+        if let Some(previous) = self.p0_s1_source_values.insert(source, value) {
+            anyhow::ensure!(
+                previous == value,
+                "P0-S1 source value remapped during legalization"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -1034,6 +1068,19 @@ pub enum BackendValueDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendInstruction {
+    P0Project {
+        source: crate::lir::ids::ValueBundleId,
+        schema: RepresentationId,
+        primitive: crate::pcg::private_p0_s1::PrivateP0S1Operation,
+        field: u16,
+        whole_values: SmallVec<[BackendValueId; 4]>,
+        values: SmallVec<[BackendValueId; 4]>,
+        owner: Option<BackendValueId>,
+    },
+    P0S1 {
+        operation: crate::lir::types::P0S1Operation,
+        input: BackendValueId,
+    },
     Poison {
         ty: LirType,
         reason: PoisonReason,
@@ -1355,6 +1402,30 @@ impl BackendLegalValidator {
         module.selected_target.validate_integrity()?;
         target.validate_integrity()?;
         anyhow::ensure!(
+            target.runtime_abi_identity().is_supported_native_jit(),
+            "backend-legal LIR has an unsupported native runtime ABI identity"
+        );
+        let has_p0 = module.representations.values().any(|r| {
+            r.kind.is_p0_i64_sequence()
+                || r.aggregate
+                    .as_ref()
+                    .is_some_and(|aggregate| aggregate.logical_field_ranges.is_some())
+        }) || module.functions.values().any(|f| {
+            f.instructions.values().any(|i| {
+                matches!(
+                    &i.operation,
+                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0Project { .. }
+                )
+            })
+        });
+        anyhow::ensure!(
+            !has_p0
+                || target
+                    .runtime_abi_identity()
+                    .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION),
+            "P0 backend-legal LIR requires the exact private runtime ABI identity"
+        );
+        anyhow::ensure!(
             module.selected_target == *target,
             "backend-legal selected target does not match emission target"
         );
@@ -1540,6 +1611,16 @@ impl BackendLegalValidator {
                 }
 
                 match &instruction.operation {
+                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0Project { .. } => {
+                        validate_p0_backend_instruction(module, function, instruction)?
+                    }
+                    BackendInstruction::Retain { value }
+                        if module.representations[function.values[*value].representation]
+                            .kind
+                            .is_p0_i64_sequence() =>
+                    {
+                        anyhow::bail!("P0-S1 owner cannot be retained or copied")
+                    }
                     BackendInstruction::AllocateEnvironment { descriptor } => {
                         let raw = instruction.results[0];
                         let BackendValueKind::RawHeapEnvironment {
@@ -2339,6 +2420,12 @@ fn module_layout_fields(
 
 pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendValueId> {
     match instruction {
+        BackendInstruction::P0S1 { input, .. } => vec![*input],
+        BackendInstruction::P0Project { values, owner, .. } => values
+            .iter()
+            .copied()
+            .chain(owner.iter().copied())
+            .collect(),
         BackendInstruction::Poison { .. }
         | BackendInstruction::IConst { .. }
         | BackendInstruction::FunctionRef { .. }
@@ -2467,4 +2554,341 @@ fn backend_successor_arguments(
         | BackendTerminator::Trap { .. }
         | BackendTerminator::Unreachable => Vec::new(),
     }
+}
+
+/// Private P0 metadata is retained through storage legalization and checked
+/// independently of emitted pointer/register shape.
+pub(crate) fn validate_p0_backend_instruction(
+    module: &BackendLegalLirModule,
+    function: &BackendLegalFunction,
+    instruction: &BackendInstructionData,
+) -> anyhow::Result<()> {
+    use crate::lir::provenance::{
+        BorrowOrigin, BorrowRoot, OwnershipAtomOrigin, OwnershipAtomSource,
+    };
+    use crate::lir::types::P0S1Operation as P;
+    let source_provenance = function
+        .p0_s1_source_provenance
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("P0-S1 source provenance missing"))?;
+    let root_of = |value: BackendValueId| -> anyhow::Result<OwnershipAtomId> {
+        let atom = function.values[value]
+            .ownership_atom
+            .expand()
+            .ok_or_else(|| anyhow::anyhow!("P0-S1 backend operand has no atom"))?;
+        let origin = source_provenance
+            .atoms
+            .get(atom)
+            .ok_or_else(|| anyhow::anyhow!("P0-S1 backend atom has no source authority"))?
+            .origin;
+        match origin {
+            OwnershipAtomOrigin::Owned { .. } => Ok(atom),
+            OwnershipAtomOrigin::Borrowed { region } => match source_provenance
+                .regions
+                .get(region)
+                .ok_or_else(|| anyhow::anyhow!("P0-S1 backend region missing"))?
+                .root
+            {
+                BorrowRoot::OwnedAtom(root) => Ok(root),
+                _ => anyhow::bail!("P0-S1 backend owner has lexical/shared authority"),
+            },
+            _ => anyhow::bail!("P0-S1 backend owner has immortal authority"),
+        }
+    };
+    let sequence = |value: BackendValueId| {
+        module.representations[function.values[value].representation]
+            .kind
+            .is_p0_i64_sequence()
+    };
+    let produced = |value: BackendValueId| {
+        matches!(
+            function.values[value].ownership,
+            ValueOwnership::Owned {
+                origin: crate::lir::function::OwnedOrigin::CallResult
+            }
+        ) && function.values[value]
+            .ownership_atom
+            .expand()
+            .is_some_and(|atom| {
+                source_provenance.atoms.get(atom).is_some_and(|record| {
+                    record.representation == Some(function.values[value].representation)
+                        && matches!(
+                            record.origin,
+                            OwnershipAtomOrigin::Owned {
+                                source: OwnershipAtomSource::CallResult,
+                                ..
+                            }
+                        )
+                })
+            })
+    };
+    match &instruction.operation {
+        BackendInstruction::P0S1 { operation, input } => {
+            anyhow::ensure!(
+                instruction.results.len() == if *operation == P::Drop { 0 } else { 1 },
+                "P0-S1 result arity mismatch"
+            );
+            if *operation == P::NewZero {
+                anyhow::ensure!(
+                    matches!(
+                        function.values[*input].kind,
+                        BackendValueKind::Scalar(LirType::I64)
+                    ),
+                    "P0-S1 constructor length is not I64"
+                );
+            } else {
+                anyhow::ensure!(sequence(*input), "P0-S1 operation lacks nominal input");
+            }
+            match operation {
+                P::NewZero | P::Transfer => anyhow::ensure!(
+                    sequence(instruction.results[0]) && produced(instruction.results[0]),
+                    "P0-S1 producer has no distinct owner"
+                ),
+                P::Length => anyhow::ensure!(
+                    matches!(
+                        function.values[instruction.results[0]].kind,
+                        BackendValueKind::Scalar(LirType::I64)
+                    ) && function.values[instruction.results[0]].ownership
+                        == ValueOwnership::Trivial,
+                    "P0-S1 length is not a trivial scalar"
+                ),
+                P::Drop => {}
+            }
+            if matches!(operation, P::Drop | P::Transfer) {
+                anyhow::ensure!(
+                    matches!(
+                        function.values[*input].ownership,
+                        ValueOwnership::Owned { .. }
+                    ),
+                    "P0-S1 consuming call is not owning"
+                );
+                anyhow::ensure!(
+                    function.values[*input].ownership_atom.expand() == Some(root_of(*input)?),
+                    "P0-S1 consuming call lacks its exact owning atom"
+                );
+                if *operation == P::Transfer {
+                    anyhow::ensure!(
+                        function.values[*input].ownership_atom
+                            != function.values[instruction.results[0]].ownership_atom,
+                        "P0-S1 transfer reused its owner atom"
+                    );
+                }
+            }
+        }
+        BackendInstruction::P0Project {
+            source,
+            schema,
+            primitive,
+            field,
+            whole_values,
+            values,
+            owner,
+        } => {
+            use crate::pcg::private_p0_s1::PrivateP0S1Operation as Q;
+            let (ordinal, taking) = match primitive {
+                Q::BorrowField0 => (0, false),
+                Q::BorrowField1 => (1, false),
+                Q::TakeField0 => (0, true),
+                Q::TakeField1 => (1, true),
+                _ => anyhow::bail!("P0-S1 unresolved backend selector"),
+            };
+            anyhow::ensure!(
+                *field == ordinal && owner.is_some() == taking,
+                "P0-S1 selector witness disagrees"
+            );
+            let bundle = source_provenance
+                .bundles
+                .get(*source)
+                .ok_or_else(|| anyhow::anyhow!("P0-S1 backend source bundle missing"))?;
+            anyhow::ensure!(
+                bundle.representation == *schema
+                    && bundle.values.len() == whole_values.len()
+                    && bundle
+                        .values
+                        .iter()
+                        .zip(whole_values)
+                        .all(|(source, value)| function.p0_s1_source_values.get(source)
+                            == Some(value))
+                    && bundle
+                        .field_atoms
+                        .iter()
+                        .zip(whole_values)
+                        .all(|(atom, value)| *atom == function.values[*value].ownership_atom)
+                    && bundle.field_atoms.len() == whole_values.len(),
+                "P0-S1 backend source/value/atom binding differs"
+            );
+            let r = &module.representations[*schema];
+            let a = r
+                .aggregate
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("P0-S1 backend schema missing"))?;
+            anyhow::ensure!(
+                a.fields.len() == 2 && r.components.len() == whole_values.len(),
+                "P0-S1 backend binary census differs"
+            );
+            for &field_representation in &a.fields {
+                if let Some(pair) = &module.representations[field_representation].aggregate {
+                    anyhow::ensure!(
+                        pair.fields.len() == 2
+                            && pair.fields.iter().all(|r| {
+                                let r = &module.representations[*r];
+                                r.aggregate.is_none()
+                                    && matches!(
+                                        r.components.as_slice(),
+                                        [LirType::I64] | [LirType::Bool]
+                                    )
+                            }),
+                        "P0-S1 admits only a scalar pair as a multi-register field"
+                    );
+                }
+            }
+            let left = module.representations[a.fields[0]].components.len();
+            let right = module.representations[a.fields[1]].components.len();
+            let ranges = a.logical_field_ranges.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("P0-S1 backend schema has no checked logical field ranges")
+            })?;
+            anyhow::ensure!(
+                ranges.as_slice() == [0..left, left..left + right],
+                "P0-S1 backend retained logical ranges differ from whole fields"
+            );
+            let start = ranges[*field as usize].start;
+            let count = module.representations[a.fields[*field as usize]]
+                .components
+                .len();
+            anyhow::ensure!(
+                count <= 1 || !values.iter().any(|v| sequence(*v)),
+                "P0-S1 nested managed selected field is unsupported"
+            );
+            anyhow::ensure!(
+                count <= 2 && whole_values.get(start..start + count) == Some(values.as_slice()),
+                "P0-S1 backend selection is not the complete logical field"
+            );
+            fn check(
+                module: &BackendLegalLirModule,
+                function: &BackendLegalFunction,
+                id: RepresentationId,
+                values: &[BackendValueId],
+                cursor: &mut usize,
+            ) -> anyhow::Result<()> {
+                let r = &module.representations[id];
+                if let Some(a) = &r.aggregate {
+                    for &field in &a.fields {
+                        anyhow::ensure!(
+                            field.as_u32() < id.as_u32(),
+                            "P0-S1 cyclic logical schema"
+                        );
+                        check(module, function, field, values, cursor)?;
+                    }
+                } else if !r.is_zero_sized() {
+                    anyhow::ensure!(
+                        r.kind.is_p0_i64_sequence()
+                            || (r.kind.is_plain()
+                                && matches!(
+                                    r.components.as_slice(),
+                                    [LirType::I64] | [LirType::Bool]
+                                )),
+                        "P0-S1 unsupported logical field"
+                    );
+                    let v = *values
+                        .get(*cursor)
+                        .ok_or_else(|| anyhow::anyhow!("P0-S1 backend field absent"))?;
+                    anyhow::ensure!(
+                        function.values[v].representation == id,
+                        "P0-S1 backend carrier identity was flattened away"
+                    );
+                    *cursor += 1;
+                }
+                Ok(())
+            }
+            let mut cursor = 0;
+            check(module, function, *schema, whole_values, &mut cursor)?;
+            anyhow::ensure!(
+                cursor == whole_values.len() && instruction.results.len() == values.len(),
+                "P0-S1 complete field result census differs"
+            );
+            for (&input, &result) in values.iter().zip(&instruction.results) {
+                anyhow::ensure!(
+                    function.values[input].representation == function.values[result].representation,
+                    "P0-S1 selected field changed carrier"
+                );
+            }
+            if let Some(owner) = owner {
+                anyhow::ensure!(
+                    values.len() == 1
+                        && sequence(*owner)
+                        && sequence(values[0])
+                        && produced(instruction.results[0])
+                        && matches!(
+                            function.values[*owner].ownership,
+                            ValueOwnership::Owned { .. }
+                        )
+                        && function.values[*owner].ownership_atom
+                            != function.values[instruction.results[0]].ownership_atom,
+                    "P0-S1 taking selection lacks its distinct owner"
+                );
+                let root = root_of(*owner)?;
+                anyhow::ensure!(
+                    function.values[*owner].ownership_atom.expand() == Some(root)
+                        && root_of(values[0])? == root,
+                    "P0-S1 backend selected owner is not the exact source root"
+                );
+                for (index, &value) in whole_values.iter().enumerate() {
+                    if !(start..start + count).contains(&index) && sequence(value) {
+                        anyhow::ensure!(
+                            root_of(value)? != root,
+                            "P0-S1 backend selected owner overlaps the remainder"
+                        );
+                    }
+                }
+            } else {
+                for (offset, (&input, &result)) in
+                    values.iter().zip(&instruction.results).enumerate()
+                {
+                    if sequence(result) {
+                        let atom =
+                            function.values[result]
+                                .ownership_atom
+                                .expand()
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("P0-S1 backend projection loan missing")
+                                })?;
+                        let OwnershipAtomOrigin::Borrowed { region } = source_provenance
+                            .atoms
+                            .get(atom)
+                            .ok_or_else(|| anyhow::anyhow!("P0-S1 backend loan atom missing"))?
+                            .origin
+                        else {
+                            anyhow::bail!("P0-S1 backend projection did not retain a loan");
+                        };
+                        let loan = source_provenance
+                            .regions
+                            .get(region)
+                            .ok_or_else(|| anyhow::anyhow!("P0-S1 backend loan region missing"))?;
+                        anyhow::ensure!(
+                            loan.root == BorrowRoot::OwnedAtom(root_of(input)?)
+                                && loan.origin
+                                    == (BorrowOrigin::Projection {
+                                        source: *source,
+                                        component: (start + offset) as u16
+                                    }),
+                            "P0-S1 backend projection loan lost its source field"
+                        );
+                    }
+                    anyhow::ensure!(
+                        if sequence(result) {
+                            matches!(
+                                function.values[result].ownership,
+                                ValueOwnership::Borrowed { .. }
+                            )
+                        } else {
+                            function.values[result].ownership == ValueOwnership::Trivial
+                        },
+                        "P0-S1 non-owning projection changed ownership"
+                    );
+                }
+            }
+        }
+        _ => anyhow::bail!("P0-S1 backend check has the wrong instruction"),
+    }
+    Ok(())
 }

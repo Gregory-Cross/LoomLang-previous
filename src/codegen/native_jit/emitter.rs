@@ -710,6 +710,14 @@ fn compile_with_hooks(
     jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
     jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
     jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
+    if source
+        .selected_target
+        .runtime_abi_identity()
+        .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+    {
+        jit_builder.symbol("loom_p0_s1_v1_call", runtime::p0_s1_call as *const u8);
+        jit_builder.symbol("loom_p0_s1_v1_drop", runtime::p0_s1_drop as *const u8);
+    }
     jit_builder.symbol(
         "loom_rc_record_transfer_field",
         runtime::record_transfer_field as *const u8,
@@ -2068,6 +2076,75 @@ fn emit_instruction(
     witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
+        BackendInstruction::P0S1 { operation, input } => {
+            use crate::lir::types::P0S1Operation as P;
+            if *operation == P::Drop {
+                let callee = module.declare_func_in_func(
+                    declarations.p0_s1_drop.ok_or_else(|| {
+                        NativeJitError::NativeEmissionValidation(
+                            "P0 drop import lacks private runtime authority".into(),
+                        )
+                    })?,
+                    builder.func,
+                );
+                let owner = scalar(values, *input)?;
+                builder.ins().call(callee, &[runtime_context, owner]);
+                SmallVec::new()
+            } else {
+                let code = match operation {
+                    P::NewZero => 0,
+                    P::Length => 1,
+                    P::Transfer => 3,
+                    P::Drop => unreachable!(),
+                };
+                let argument = scalar(values, *input)?;
+                let authority = instruction_failure_authority(cleanup_authority, instruction_id)?;
+                smallvec::smallvec![emit_p0_s1_status_call(
+                    builder,
+                    function,
+                    values,
+                    module,
+                    declarations,
+                    runtime_context,
+                    code,
+                    argument,
+                    trap_exit,
+                    authority,
+                    cleanup_landing_pads,
+                    witness
+                )?]
+            }
+        }
+        BackendInstruction::P0Project {
+            values: selected,
+            owner,
+            ..
+        } => {
+            if let Some(owner) = owner {
+                let authority = instruction_failure_authority(cleanup_authority, instruction_id)?;
+                let argument = scalar(values, *owner)?;
+                smallvec::smallvec![emit_p0_s1_status_call(
+                    builder,
+                    function,
+                    values,
+                    module,
+                    declarations,
+                    runtime_context,
+                    3,
+                    argument,
+                    trap_exit,
+                    authority,
+                    cleanup_landing_pads,
+                    witness
+                )?]
+            } else {
+                let mut produced = SmallVec::new();
+                for value in selected {
+                    produced.extend_from_slice(direct(values, *value)?);
+                }
+                produced
+            }
+        }
         BackendInstruction::BorrowProjection { value } => direct(values, *value)?.into(),
         BackendInstruction::ConsumeAggregate {
             values: aggregate_values,
@@ -3103,6 +3180,21 @@ fn update_environment_results(
         return Ok(());
     };
     let state = match &instruction.operation {
+        BackendInstruction::P0S1 {
+            operation:
+                crate::lir::types::P0S1Operation::NewZero | crate::lir::types::P0S1Operation::Transfer,
+            ..
+        } => Some(NativeEnvironmentState::PublishedExternal),
+        BackendInstruction::P0Project { owner: Some(_), .. } => {
+            Some(NativeEnvironmentState::PublishedExternal)
+        }
+        BackendInstruction::P0Project {
+            values: selected,
+            owner: None,
+            ..
+        } if selected.len() == 1 && values.environment_states[selected[0]].is_some() => {
+            values.environment_states[selected[0]]
+        }
         BackendInstruction::AllocateEnvironment { .. } => Some(NativeEnvironmentState::RawHeap),
         BackendInstruction::AllocateHeapDictionary { .. } => Some(NativeEnvironmentState::RawHeap),
         BackendInstruction::BeginStackEnvironment { slot, .. } => {
@@ -5287,4 +5379,79 @@ mod tests {
             );
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_p0_s1_status_call(
+    builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
+    module: &mut JITModule,
+    declarations: &NativeDeclarations,
+    runtime_context: Value,
+    operation: i64,
+    input: Value,
+    trap_exit: Block,
+    authority: &BackendFailureBinding,
+    cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
+) -> NativeJitResult<Value> {
+    let BackendFailureSite::Instruction { instruction, .. } = authority.backend_site else {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "P0-S1 call has terminal authority".into(),
+        ));
+    };
+    if authority.statuses.as_ref()
+        != [crate::lir::status::BackendStatusIdentity::CallReturnedStatus]
+    {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "P0-S1 call has wrong status authority".into(),
+        ));
+    }
+    let slot =
+        builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+    let pointer = module.target_config().pointer_type();
+    let output = builder.ins().stack_addr(pointer, slot, 0);
+    let code = builder.ins().iconst(types::I32, operation);
+    let callee = module.declare_func_in_func(
+        declarations.p0_s1_call.ok_or_else(|| {
+            NativeJitError::NativeEmissionValidation(
+                "P0 call import lacks private runtime authority".into(),
+            )
+        })?,
+        builder.func,
+    );
+    let call = builder
+        .ins()
+        .call(callee, &[runtime_context, code, input, output]);
+    let status = builder.inst_results(call)[0];
+    let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+    let success = builder.create_block();
+    witness.synthetic(
+        success,
+        NativeSyntheticBlockOrigin::SuccessContinuation { instruction },
+    );
+    let (failure, arguments) = cleanup_landing_pads.target(
+        builder,
+        function,
+        values,
+        authority.cleanup.as_ref(),
+        trap_exit,
+        status,
+    )?;
+    let branch = builder
+        .ins()
+        .brif(failed, failure, &arguments, success, &[]);
+    witness.failure_exits.push(NativeFailureExitWitness {
+        backend_site: authority.backend_site,
+        status: NativeFailureStatus::DynamicP0Status,
+        status_value: status,
+        branch,
+        failure_block: failure,
+        cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+    });
+    builder.switch_to_block(success);
+    Ok(builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), output, 0))
 }

@@ -138,6 +138,34 @@ impl LirFunction {
         }
     }
 
+    /// The private producer preserves its distinct monomorphic definition ID.
+    /// It does not issue an ordinary DefId or a physical-signature stand-in.
+    pub(crate) fn new_private_p0_s1(
+        definition: crate::pcg::private_p0_s1::PrivateP0MonoDefId,
+        name: String,
+        abi_signature: AbiSignature,
+        provenance: SourceAnchor,
+        closure_entry: bool,
+    ) -> Self {
+        Self {
+            origin: FunctionOrigin::PrivateP0S1(PrivateP0S1FunctionOrigin { definition }),
+            calling_convention: if closure_entry {
+                LirCallingConvention::ClosureEntry
+            } else {
+                LirCallingConvention::LoomInternal
+            },
+            name,
+            semantic_signature: None,
+            abi_signature,
+            provenance,
+            blocks: PrimaryMap::new(),
+            instructions: PrimaryMap::new(),
+            values: PrimaryMap::new(),
+            ownership_provenance: crate::lir::provenance::OwnershipProvenance::new(),
+            entry_block: None,
+        }
+    }
+
     pub fn source_def_id(&self) -> Option<DefId> {
         match self.origin {
             FunctionOrigin::Source(definition) => Some(definition),
@@ -145,13 +173,29 @@ impl LirFunction {
             FunctionOrigin::DropGlue { .. }
             | FunctionOrigin::SumDropGlue { .. }
             | FunctionOrigin::DictionaryDropGlue { .. }
-            | FunctionOrigin::RuntimeShim => None,
+            | FunctionOrigin::RuntimeShim
+            | FunctionOrigin::PrivateP0S1(_) => None,
         }
+    }
+}
+
+/// Opaque custody of the actual private source definition. Public LIR can carry
+/// and compare the origin, but cannot construct it from an ordinal or mint an
+/// ordinary DefId. The private producer remains the sole constructor above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrivateP0S1FunctionOrigin {
+    definition: crate::pcg::private_p0_s1::PrivateP0MonoDefId,
+}
+
+impl PrivateP0S1FunctionOrigin {
+    pub(crate) fn definition(self) -> crate::pcg::private_p0_s1::PrivateP0MonoDefId {
+        self.definition
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FunctionOrigin {
+    PrivateP0S1(PrivateP0S1FunctionOrigin),
     Source(DefId),
     ClosureHelper {
         helper: DefId,

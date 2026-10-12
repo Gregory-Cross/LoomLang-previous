@@ -1,6 +1,7 @@
 use crate::pcg::arena::{BoundGraph, SurfaceGraph};
 use crate::pcg::bound_node::BoundNode;
 use crate::pcg::ids::{BoundId, SurfaceId};
+use crate::pcg::private_p0_s1::{PrivateP0BindingIdentity, PrivateP0S1Operation};
 use crate::pcg::source_entry::GeneratedFormCoordinateV1;
 use crate::pcg::source_identity::{BoundRootDeclarationAuthorityV1, SourceIdentityError};
 use crate::pcg::surface_node::SurfaceNode;
@@ -73,6 +74,21 @@ pub(crate) fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
         "tuple_new" => Some(Intrinsic::TupleNew),
         "tuple_get" => Some(Intrinsic::TupleGet),
         "tuple_set" => Some(Intrinsic::TupleSet),
+        "p0_zero" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::NewZero,
+        ))),
+        "p0_length" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::Length,
+        ))),
+        "p0_drop" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::Drop,
+        ))),
+        "p0_field" => Some(Intrinsic::PrivateP0(
+            PrivateP0BindingIdentity::UnspecializedField,
+        )),
+        "p0_take" => Some(Intrinsic::PrivateP0(
+            PrivateP0BindingIdentity::UnspecializedTake,
+        )),
         "inl" => Some(Intrinsic::Inl),
         "inr" => Some(Intrinsic::Inr),
         _ => None,
@@ -80,6 +96,54 @@ pub(crate) fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
 }
 
 impl BindingResolver {
+    fn specialize_p0_selector(
+        poly: &mut BoundGraph,
+        head: BoundId,
+        body: SmallVec<[BoundId; 4]>,
+        anchor: crate::pcg::arena::SourceAnchor,
+    ) -> Result<(BoundId, SmallVec<[BoundId; 4]>)> {
+        let take = match poly.get_node(head) {
+            Some(BoundNode::HIR(Intrinsic::PrivateP0(
+                PrivateP0BindingIdentity::UnspecializedField,
+            ))) => false,
+            Some(BoundNode::HIR(Intrinsic::PrivateP0(
+                PrivateP0BindingIdentity::UnspecializedTake,
+            ))) => true,
+            _ => return Ok((head, body)),
+        };
+        if body.len() != 2 {
+            return Err(anyhow!(
+                "P0-S1 selector requires product and genuine ordinal literal"
+            ));
+        }
+        let ordinal = match poly.get_node(body[1]) {
+            Some(BoundNode::Literal(s)) if s == "0" => 0,
+            Some(BoundNode::Literal(s)) if s == "1" => 1,
+            _ => {
+                return Err(anyhow!(
+                    "P0-S1 selector ordinal must resolve to literal 0 or 1 before BoundGraph; variable/dynamic/negative ordinals refuse"
+                ));
+            }
+        };
+        let intrinsic = match (take, ordinal) {
+            (false, 0) => Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+                PrivateP0S1Operation::BorrowField0,
+            )),
+            (false, 1) => Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+                PrivateP0S1Operation::BorrowField1,
+            )),
+            (true, 0) => Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+                PrivateP0S1Operation::TakeField0,
+            )),
+            (true, 1) => Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+                PrivateP0S1Operation::TakeField1,
+            )),
+            _ => unreachable!("ordinal checked above"),
+        };
+        let specialized = poly.add_node(BoundNode::HIR(intrinsic), anchor);
+        Ok((specialized, smallvec::smallvec![body[0]]))
+    }
+
     pub fn resolve(surface_graph: &SurfaceGraph) -> Result<BoundGraph> {
         let mut poly_graph = BoundGraph::new_with_capacity(surface_graph.nodes.len());
         poly_graph.source_identity_context = surface_graph.source_identity_context.clone();
@@ -302,7 +366,12 @@ impl BindingResolver {
                     return Ok(poly.add_node(BoundNode::Literal("".to_string()), anchor));
                 }
 
-                if let Some(intrinsic) = resolve_intrinsic(name) {
+                // Only new P0 spellings use lexical declaration priority;
+                // arithmetic's historical binding behavior stays unchanged.
+                let p0 = matches!(resolve_intrinsic(name), Some(Intrinsic::PrivateP0(_)));
+                if (!p0 || env.get(name).is_none())
+                    && let Some(intrinsic) = resolve_intrinsic(name)
+                {
                     return Ok(poly.add_node(BoundNode::HIR(intrinsic), anchor));
                 }
 
@@ -544,6 +613,8 @@ impl BindingResolver {
                     )?);
                 }
 
+                let (head_poly, body_poly) =
+                    Self::specialize_p0_selector(poly, head_poly, body_poly, anchor.clone())?;
                 Ok(poly.add_node(
                     BoundNode::Structure {
                         head: head_poly,

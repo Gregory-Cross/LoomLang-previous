@@ -9,6 +9,8 @@ pub mod module;
 pub mod mono_cat_node;
 pub mod phases;
 pub mod primitive;
+
+pub mod private_p0_s1;
 pub(crate) mod source_entry;
 pub mod source_identity;
 pub mod surface_node;

@@ -994,10 +994,14 @@ impl LirValidator {
         )
     }
 
-    fn exact_callable_protocol(
-        module: &LirModule,
-        signature: AbiSignatureId,
-    ) -> Result<CallableEntrySignatureId> {
+    fn exact_callable_protocol(module: &LirModule, signature: AbiSignatureId) -> Result<()> {
+        if let Some(source) = &module.private_p0_s1 {
+            anyhow::ensure!(
+                source.has_signature(signature),
+                "private indirect call lacks its owned complete callable authority"
+            );
+            return Ok(());
+        }
         use crate::pcg::callable_signature::CallableSignatureState;
 
         let protocols = module
@@ -1057,7 +1061,7 @@ impl LirValidator {
             }
             .into());
         }
-        Ok(*protocol)
+        Ok(())
     }
 
     fn validate_function_ref(
@@ -1204,7 +1208,47 @@ impl LirValidator {
     pub(crate) fn validate_with_report(
         module: &LirModule,
     ) -> Result<crate::lir::ownership_validator::OwnershipValidationReport> {
+        use crate::lir::inst::Instruction;
         module.selected_target.validate_integrity()?;
+        let has_private_source = module.functions.values().any(|function| {
+            matches!(
+                function.origin,
+                crate::lir::function::FunctionOrigin::PrivateP0S1(_)
+            )
+        });
+        anyhow::ensure!(
+            has_private_source == module.private_p0_s1.is_some(),
+            "private executable source authority is missing or detached"
+        );
+        if let Some(source) = &module.private_p0_s1 {
+            source.validate_module(module)?;
+        }
+
+        let has_p0 = module.representations.entries.values().any(|r| {
+            r.kind.is_p0_i64_sequence()
+                || r.aggregate
+                    .as_ref()
+                    .is_some_and(|aggregate| aggregate.logical_field_ranges.is_some())
+        }) || module.functions.values().any(|f| {
+            f.instructions.values().any(|i| {
+                matches!(
+                    &i.operation,
+                    Instruction::P0S1 { .. } | Instruction::P0Project { .. }
+                )
+            })
+        });
+        anyhow::ensure!(
+            !has_p0
+                || module
+                    .selected_target
+                    .runtime_abi_identity()
+                    .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION),
+            "P0 logical LIR requires the exact private runtime ABI identity"
+        );
+        anyhow::ensure!(
+            !has_p0 || module.private_p0_s1.is_some(),
+            "P0 logical LIR requires the retained private family"
+        );
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_dictionary_representations(module)?;
@@ -1230,6 +1274,39 @@ impl LirValidator {
                 if let crate::lir::inst::Instruction::MakeEnvironment { plan, captures } =
                     &instruction.operation
                 {
+                    if captures.iter().any(|v| {
+                        module.representations.entries[func.values[*v].representation]
+                            .kind
+                            .is_p0_i64_sequence()
+                    }) {
+                        return Err(anyhow!(
+                            "P0-S1 unsupported captured owner requires C1 transport"
+                        ));
+                    }
+                    if let Some(source) = &module.private_p0_s1 {
+                        let closure = source.closure(*plan).ok_or_else(|| {
+                            anyhow!("private MakeEnvironment has no source construction plan")
+                        })?;
+                        anyhow::ensure!(
+                            captures.len() == closure.scalar_representations.len() + 1,
+                            "private capture acquisition arity changed"
+                        );
+                        anyhow::ensure!(
+                            func.values[captures[0]].lir_type == LirType::FunctionRef,
+                            "private capture code is not an actual function reference"
+                        );
+                        for (&value, &representation) in
+                            captures[1..].iter().zip(&closure.scalar_representations)
+                        {
+                            anyhow::ensure!(
+                                func.values[value].representation == representation
+                                    && func.values[value].ownership
+                                        == crate::lir::function::ValueOwnership::Trivial,
+                                "private capture acquisition is not a complete copied scalar"
+                            );
+                        }
+                        continue;
+                    }
                     let closure_plan =
                         module.closure_planning.plans.get(*plan).ok_or_else(|| {
                             anyhow!("MakeEnvironment references missing plan {plan:?}")
@@ -1683,6 +1760,15 @@ impl LirValidator {
             operand_index += 1;
         };
         match instruction {
+            Instruction::P0S1 { input, .. } => emit(*input, "P0-S1 operand"),
+            Instruction::P0Project { values, owner, .. } => {
+                for &value in values {
+                    emit(value, "P0-S1 selected runtime operand");
+                }
+                if let Some(owner) = owner {
+                    emit(*owner, "P0-S1 exact selected owner");
+                }
+            }
             Instruction::Poison { .. }
             | Instruction::IConst { .. }
             | Instruction::FunctionRef { .. }
@@ -2417,6 +2503,54 @@ impl LirValidator {
                 .and_then(dictionary_schema)
         };
         match &instruction.operation {
+            Instruction::P0Project { .. } => {
+                validate_p0_project(module, func, instruction)?;
+            }
+            Instruction::P0S1 { operation, input } => {
+                use crate::lir::types::P0S1Operation as P;
+                let input_data = &func.values[*input];
+                let sequence = |v: crate::lir::ids::ValueId| {
+                    let d = &func.values[v];
+                    d.lir_type == LirType::EnvironmentRef
+                        && module.representations.entries[d.representation]
+                            .kind
+                            .is_p0_i64_sequence()
+                };
+                let count = if *operation == P::Drop { 0 } else { 1 };
+                if instruction.results.len() != count {
+                    return Err(anyhow!("P0-S1 exact result arity mismatch"));
+                }
+                if *operation == P::NewZero {
+                    if input_data.lir_type != LirType::I64
+                        || input_data.representation != module.representations.builtins.machine_i64
+                    {
+                        return Err(anyhow!("P0-S1 length input is not the exact I64 carrier"));
+                    }
+                } else if !sequence(*input) {
+                    return Err(anyhow!("P0-S1 operand has the wrong nominal carrier"));
+                }
+                if matches!(operation, P::NewZero | P::Transfer) {
+                    let result = instruction.results[0];
+                    if !sequence(result)
+                        || !matches!(
+                            func.values[result].ownership,
+                            crate::lir::function::ValueOwnership::Owned {
+                                origin: crate::lir::function::OwnedOrigin::CallResult
+                            }
+                        )
+                    {
+                        return Err(anyhow!("P0-S1 producer lacks its typed produced owner"));
+                    }
+                } else if *operation == P::Length {
+                    let result = &func.values[instruction.results[0]];
+                    if result.lir_type != LirType::I64
+                        || result.representation != module.representations.builtins.machine_i64
+                        || result.ownership != crate::lir::function::ValueOwnership::Trivial
+                    {
+                        return Err(anyhow!("P0-S1 read-loan result must be a trivial scalar"));
+                    }
+                }
+            }
             Instruction::StaticDictionaryRef { dictionary } => {
                 let declared = module
                     .static_dictionaries
@@ -2469,7 +2603,30 @@ impl LirValidator {
                 }
             }
             Instruction::BorrowProjection { value } | Instruction::Retain { value } => {
+                if matches!(instruction.operation, Instruction::Retain { .. })
+                    && module.representations.entries[func.values[*value].representation]
+                        .kind
+                        .is_p0_i64_sequence()
+                {
+                    return Err(anyhow!(
+                        "P0-S1 unique owner cannot be retained or implicitly cloned"
+                    ));
+                }
                 if let Some(&result) = instruction.results.first() {
+                    let input_rep = func.values[*value].representation;
+                    let output_rep = func.values[result].representation;
+                    if (module.representations.entries[input_rep]
+                        .kind
+                        .is_p0_i64_sequence()
+                        || module.representations.entries[output_rep]
+                            .kind
+                            .is_p0_i64_sequence())
+                        && input_rep != output_rep
+                    {
+                        return Err(anyhow!(
+                            "P0-S1 nominal carrier cannot be erased by a borrow/retain alias"
+                        ));
+                    }
                     let source_schema = dictionary_schema(*value);
                     let result_schema = dictionary_schema(result);
                     if source_schema.is_some() || result_schema.is_some() {
@@ -4793,4 +4950,286 @@ mod tests {
                 .contains("malformed callable representation")
         );
     }
+}
+
+/// Recomputes the whole logical witness, including zero-width and multi-register
+/// fields. Consumers use the validated range, never a register ordinal supplied
+/// by source syntax. This profile refuses callable/opaque/mixed managed fields.
+pub(crate) fn p0_project_range(
+    module: &LirModule,
+    schema: RepresentationId,
+    field: u16,
+) -> Result<std::ops::Range<usize>> {
+    fn width(module: &LirModule, id: RepresentationId) -> Result<usize> {
+        let r = module
+            .representations
+            .entries
+            .get(id)
+            .ok_or_else(|| anyhow!("P0-S1 missing schema"))?;
+        if let Some(a) = &r.aggregate {
+            if a.fields.len() != 2
+                || a.fields.iter().any(|f| {
+                    let child = &module.representations.entries[*f];
+                    child.aggregate.is_some()
+                        || !matches!(
+                            child.components.as_slice(),
+                            [LirType::I64] | [LirType::Bool]
+                        )
+                })
+            {
+                return Err(anyhow!(
+                    "P0-S1 admits only a scalar pair as a multi-register field"
+                ));
+            }
+            if a.fields.iter().any(|f| f.as_u32() >= id.as_u32()) {
+                return Err(anyhow!("P0-S1 cyclic logical schema"));
+            }
+            let count = a.fields.iter().try_fold(0usize, |n, f| {
+                n.checked_add(width(module, *f)?)
+                    .ok_or_else(|| anyhow!("P0-S1 schema width overflow"))
+            })?;
+            if count != r.components.len() {
+                return Err(anyhow!("P0-S1 schema lost field association"));
+            }
+            Ok(count)
+        } else if r.is_zero_sized() {
+            Ok(0)
+        } else if r.kind.is_p0_i64_sequence()
+            && r.components.as_slice() == [LirType::EnvironmentRef]
+        {
+            Ok(1)
+        } else if r.kind == crate::lir::module::RepresentationKind::PLAIN
+            && matches!(r.components.as_slice(), [LirType::I64] | [LirType::Bool])
+        {
+            Ok(1)
+        } else {
+            Err(anyhow!("P0-S1 unsupported logical field carrier"))
+        }
+    }
+    let a = module
+        .representations
+        .entries
+        .get(schema)
+        .and_then(|r| r.aggregate.as_ref())
+        .ok_or_else(|| anyhow!("P0-S1 source is not a retained binary schema"))?;
+    if a.fields.len() != 2 || field > 1 {
+        return Err(anyhow!("P0-S1 exact binary field mismatch"));
+    }
+    let left = width(module, a.fields[0])?;
+    let right = width(module, a.fields[1])?;
+    let end = left
+        .checked_add(right)
+        .ok_or_else(|| anyhow!("P0-S1 schema width overflow"))?;
+    let ranges = a
+        .logical_field_ranges
+        .as_ref()
+        .ok_or_else(|| anyhow!("P0-S1 source has no checked logical field ranges"))?;
+    if ranges.as_slice() != [0..left, left..end] {
+        return Err(anyhow!(
+            "P0-S1 retained logical ranges differ from whole fields"
+        ));
+    }
+    let count = if field == 0 { left } else { right };
+    if count > 2 {
+        return Err(anyhow!("P0-S1 selected field exceeds first profile"));
+    }
+    Ok(ranges[field as usize].clone())
+}
+
+fn validate_p0_project(
+    module: &LirModule,
+    function: &LirFunction,
+    instruction: &crate::lir::inst::InstructionData,
+) -> Result<()> {
+    use crate::lir::function::{OwnedOrigin, ValueOwnership};
+    use crate::lir::provenance::{BorrowOrigin, BorrowRoot, OwnershipAtomOrigin};
+    use crate::pcg::private_p0_s1::PrivateP0S1Operation as P;
+    let crate::lir::inst::Instruction::P0Project {
+        source,
+        schema,
+        primitive,
+        field,
+        values,
+        owner,
+    } = &instruction.operation
+    else {
+        return Err(anyhow!("P0-S1 projection witness missing"));
+    };
+    let (expected_field, taking) = match primitive {
+        P::BorrowField0 => (0, false),
+        P::BorrowField1 => (1, false),
+        P::TakeField0 => (0, true),
+        P::TakeField1 => (1, true),
+        _ => return Err(anyhow!("P0-S1 selector has no resolved builtin identity")),
+    };
+    if *field != expected_field || taking != owner.is_some() {
+        return Err(anyhow!("P0-S1 selector identity disagrees with witness"));
+    }
+    let bundle = function
+        .ownership_provenance
+        .bundles
+        .get(*source)
+        .ok_or_else(|| anyhow!("P0-S1 complete source bundle missing"))?;
+    let representation = module
+        .representations
+        .entries
+        .get(*schema)
+        .ok_or_else(|| anyhow!("P0-S1 source schema missing"))?;
+    if bundle.representation != *schema || representation.components.len() != bundle.values.len() {
+        return Err(anyhow!("P0-S1 source bundle/schema census differs"));
+    }
+    fn check_fields(
+        module: &LirModule,
+        function: &LirFunction,
+        id: RepresentationId,
+        values: &[ValueId],
+        cursor: &mut usize,
+    ) -> Result<()> {
+        let r = &module.representations.entries[id];
+        if let Some(a) = &r.aggregate {
+            for &f in &a.fields {
+                if f.as_u32() >= id.as_u32() {
+                    return Err(anyhow!("P0-S1 cyclic schema"));
+                }
+                check_fields(module, function, f, values, cursor)?;
+            }
+        } else if !r.is_zero_sized() {
+            let value = *values
+                .get(*cursor)
+                .ok_or_else(|| anyhow!("P0-S1 logical field absent"))?;
+            let data = function
+                .values
+                .get(value)
+                .ok_or_else(|| anyhow!("P0-S1 complete source witness value missing"))?;
+            if data.representation != id {
+                return Err(anyhow!("P0-S1 nominal field identity differs"));
+            }
+            *cursor += 1;
+        }
+        Ok(())
+    }
+    // Complete source fields are descriptive provenance, not runtime uses of
+    // already consumed, unselected owners. Geometry and field atoms still close.
+    let whole_values = &bundle.values;
+    let mut cursor = 0;
+    check_fields(module, function, *schema, whole_values, &mut cursor)?;
+    if cursor != whole_values.len()
+        || bundle.field_atoms.as_slice()
+            != whole_values
+                .iter()
+                .map(|v| function.values[*v].ownership_atom)
+                .collect::<Vec<_>>()
+                .as_slice()
+    {
+        return Err(anyhow!("P0-S1 complete source field-atom census differs"));
+    }
+    let range = p0_project_range(module, *schema, *field)?;
+    let selected = &whole_values[range.clone()];
+    if values.as_slice() != selected {
+        return Err(anyhow!(
+            "P0-S1 selected runtime operands differ from source witness"
+        ));
+    }
+    if selected.len() > 1
+        && selected.iter().any(|v| {
+            module.representations.entries[function.values[*v].representation]
+                .kind
+                .is_p0_i64_sequence()
+        })
+    {
+        return Err(anyhow!(
+            "P0-S1 nested managed selected field is unsupported"
+        ));
+    }
+    if instruction.results.len() != selected.len() {
+        return Err(anyhow!("P0-S1 whole-field result arity differs"));
+    }
+    let root_of = |value: ValueId| -> Result<crate::lir::ids::OwnershipAtomId> {
+        let atom = function.values[value]
+            .ownership_atom
+            .expand()
+            .ok_or_else(|| anyhow!("P0-S1 missing root atom"))?;
+        match function.ownership_provenance.atoms[atom].origin {
+            OwnershipAtomOrigin::Owned { .. } => Ok(atom),
+            OwnershipAtomOrigin::Borrowed { region } => {
+                match function.ownership_provenance.regions[region].root {
+                    BorrowRoot::OwnedAtom(root) => Ok(root),
+                    _ => Err(anyhow!("P0-S1 lexical/shared root cannot be taken")),
+                }
+            }
+            _ => Err(anyhow!("P0-S1 immortal root cannot be taken")),
+        }
+    };
+    if let Some(owner) = owner {
+        if selected.len() != 1
+            || !module.representations.entries[function.values[selected[0]].representation]
+                .kind
+                .is_p0_i64_sequence()
+            || !matches!(
+                function.values[*owner].ownership,
+                ValueOwnership::Owned { .. }
+            )
+            || root_of(selected[0])? != root_of(*owner)?
+        {
+            return Err(anyhow!("P0-S1 selected field has no exact exclusive owner"));
+        }
+        for (index, &value) in whole_values.iter().enumerate() {
+            if !range.contains(&index)
+                && function.values[value].ownership_atom.expand().is_some()
+                && root_of(value)? == root_of(*owner)?
+            {
+                return Err(anyhow!(
+                    "P0-S1 selected owner overlaps the retained remainder"
+                ));
+            }
+        }
+    }
+    for (offset, (&input, &result)) in selected.iter().zip(&instruction.results).enumerate() {
+        let i = &function.values[input];
+        let o = &function.values[result];
+        if i.representation != o.representation || i.lir_type != o.lir_type {
+            return Err(anyhow!("P0-S1 projection changed a complete field carrier"));
+        }
+        if taking {
+            if !matches!(
+                o.ownership,
+                ValueOwnership::Owned {
+                    origin: OwnedOrigin::CallResult
+                }
+            ) || o.ownership_atom == function.values[owner.unwrap()].ownership_atom
+            {
+                return Err(anyhow!(
+                    "P0-S1 transfer did not produce a distinct owner atom"
+                ));
+            }
+        } else if module.representations.entries[i.representation]
+            .kind
+            .is_p0_i64_sequence()
+        {
+            let atom = o
+                .ownership_atom
+                .expand()
+                .ok_or_else(|| anyhow!("P0-S1 projection borrow missing"))?;
+            let OwnershipAtomOrigin::Borrowed { region } =
+                function.ownership_provenance.atoms[atom].origin
+            else {
+                return Err(anyhow!("P0-S1 non-owning projection created an owner"));
+            };
+            let borrow = &function.ownership_provenance.regions[region];
+            if borrow.root != BorrowRoot::OwnedAtom(root_of(input)?)
+                || borrow.origin
+                    != (BorrowOrigin::Projection {
+                        source: *source,
+                        component: (range.start + offset) as u16,
+                    })
+            {
+                return Err(anyhow!(
+                    "P0-S1 projection borrow lost its exact source component"
+                ));
+            }
+        } else if o.ownership != ValueOwnership::Trivial {
+            return Err(anyhow!("P0-S1 scalar field acquired ownership"));
+        }
+    }
+    Ok(())
 }

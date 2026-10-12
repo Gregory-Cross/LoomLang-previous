@@ -22,6 +22,8 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_publish: FuncId,
     pub(crate) rc_retain: FuncId,
     pub(crate) rc_release: FuncId,
+    pub(crate) p0_s1_call: Option<FuncId>,
+    pub(crate) p0_s1_drop: Option<FuncId>,
     pub(crate) rc_record_transfer_field: FuncId,
     pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
@@ -34,6 +36,15 @@ impl NativeDeclarations {
         source: &BackendLegalLirModule,
         module: &mut impl Module,
     ) -> NativeJitResult<Self> {
+        if !source
+            .selected_target
+            .runtime_abi_identity()
+            .is_supported_native_jit()
+        {
+            return Err(NativeJitError::TargetMismatch(
+                "unsupported runtime identity at declarations".into(),
+            ));
+        }
         let pointer = module.target_config().pointer_type();
         let mut allocate_signature = module.make_signature();
         allocate_signature.params.push(AbiParam::new(pointer));
@@ -55,6 +66,34 @@ impl NativeDeclarations {
             module.declare_function("loom_rc_retain", Linkage::Import, &environment_signature)?;
         let rc_release =
             module.declare_function("loom_rc_release", Linkage::Import, &environment_signature)?;
+        let (p0_s1_call, p0_s1_drop) = if source
+            .selected_target
+            .runtime_abi_identity()
+            .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+        {
+            let mut p0_signature = module.make_signature();
+            p0_signature.params.extend([
+                AbiParam::new(pointer),
+                AbiParam::new(types::I32),
+                AbiParam::new(types::I64),
+                AbiParam::new(pointer),
+            ]);
+            p0_signature.returns.push(AbiParam::new(types::I32));
+            (
+                Some(module.declare_function(
+                    "loom_p0_s1_v1_call",
+                    Linkage::Import,
+                    &p0_signature,
+                )?),
+                Some(module.declare_function(
+                    "loom_p0_s1_v1_drop",
+                    Linkage::Import,
+                    &environment_signature,
+                )?),
+            )
+        } else {
+            (None, None)
+        };
         let mut release_field_signature = module.make_signature();
         release_field_signature.params.push(AbiParam::new(pointer));
         release_field_signature.params.push(AbiParam::new(pointer));
@@ -105,6 +144,8 @@ impl NativeDeclarations {
             rc_publish,
             rc_retain,
             rc_release,
+            p0_s1_call,
+            p0_s1_drop,
             rc_record_transfer_field,
             rc_record_release_field,
             rc_record_invoke,
@@ -144,7 +185,16 @@ impl NativeDeclarations {
                 Some(module.declare_function(&name, Linkage::Local, &native_abi.signature)?);
             declarations.abis[function_id] = Some(native_abi);
 
-            if exportable(function.origin) {
+            let p0_internal_boundary = function.abi_signature.params.iter().any(|p| {
+                source.representations[p.representation]
+                    .kind
+                    .is_p0_i64_sequence()
+            }) || function.abi_signature.returns.iter().any(|p| {
+                source.representations[p.representation]
+                    .kind
+                    .is_p0_i64_sequence()
+            });
+            if exportable(function.origin) && !p0_internal_boundary {
                 let export_name = format!(
                     "loom_export_{}_{}",
                     function_id.as_u32(),
@@ -156,7 +206,9 @@ impl NativeDeclarations {
                     &abi::export_signature(module),
                 )?);
             }
-            if matches!(function.origin, FunctionOrigin::ClosureHelper { .. }) {
+            if matches!(function.origin, FunctionOrigin::ClosureHelper { .. })
+                && !p0_internal_boundary
+            {
                 let invoke_name = format!(
                     "loom_invoke_closure_{}_{}",
                     function_id.as_u32(),
@@ -208,6 +260,31 @@ impl NativeDeclarations {
         }
         abort.params.push(AbiParam::new(types::I32));
 
+        let mut p0 = module.make_signature();
+        p0.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I32),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+        ]);
+        p0.returns.push(AbiParam::new(types::I32));
+        let private_expected = [
+            (self.p0_s1_call, "loom_p0_s1_v1_call", &p0),
+            (self.p0_s1_drop, "loom_p0_s1_v1_drop", &environment),
+        ];
+        for (function, name, signature) in private_expected {
+            if let Some(function) = function {
+                let declaration = module.declarations().get_function_decl(function);
+                if declaration.linkage != Linkage::Import
+                    || declaration.name.as_deref() != Some(name)
+                    || &declaration.signature != signature
+                {
+                    return Err(NativeJitError::NativeEmissionValidation(format!(
+                        "private runtime import {name} has the wrong linkage or selected-target ABI"
+                    )));
+                }
+            }
+        }
         let expected = [
             (self.rc_allocate, "loom_rc_allocate", &allocate),
             (

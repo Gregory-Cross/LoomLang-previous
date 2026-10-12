@@ -952,3 +952,57 @@ mod g2_geometry_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod p0_s1_failure_bytes_tests {
+    use super::*;
+
+    #[test]
+    fn old_failure_bytes_and_unknown_flag_are_preserved() {
+        use RecoverableFailureIdentity as F;
+        let index = DefinitionMayFailureIndex {
+            known_cases: vec![
+                F::IntegerOverflow,
+                F::IntegerDivisionByZero,
+                F::InvalidBounds,
+                F::AllocationFailure,
+            ]
+            .into_boxed_slice(),
+            contains_unknown: true,
+        };
+        assert_eq!(failure_bytes(&index).as_ref(), &[1, 2, 3, 4]);
+        assert!(index.contains_unknown);
+        assert_eq!(index.known_cases.len(), 4);
+    }
+
+    #[test]
+    fn unsupported_failure_is_propagated_without_a_fabricated_byte() {
+        // R4's fifth production failure case has been removed. Refusal now
+        // occurs at the typed source gate, before this four-case EA serializer.
+        use crate::pcg::private_p0_s1::{PrivateP0BindingIdentity, PrivateP0S1Operation};
+        let mut bound = crate::pcg::arena::BoundGraph::new();
+        let id = bound.add_node(
+            crate::pcg::bound_node::BoundNode::HIR(crate::pcg::types::Intrinsic::PrivateP0(
+                PrivateP0BindingIdentity::Resolved(PrivateP0S1Operation::NewZero),
+            )),
+            crate::pcg::arena::SourceAnchor::Synthetic,
+        );
+        bound.mark_as_root(id);
+        let error = crate::compiler::private_p0_s1::check_production_bound(&bound).unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<crate::compiler::errors::PrivateP0ProductionGateError>()
+                .is_some()
+        );
+        let index = DefinitionMayFailureIndex {
+            known_cases: vec![
+                RecoverableFailureIdentity::IntegerOverflow,
+                RecoverableFailureIdentity::AllocationFailure,
+            ]
+            .into_boxed_slice(),
+            contains_unknown: false,
+        };
+        assert_eq!(failure_bytes(&index).as_ref(), &[1, 4]);
+        assert!(!index.contains_unknown);
+    }
+}

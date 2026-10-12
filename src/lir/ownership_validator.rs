@@ -124,8 +124,15 @@ impl ValidatedExceptionalTerminal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ValidatedPreExecutionCleanupSite {
+    pub(crate) site: FailureSite,
+    pub(crate) actions: Vec<CleanupAction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FunctionOwnershipValidationReport {
     function: LirFunctionId,
+    pre_execution_sites: Vec<ValidatedPreExecutionCleanupSite>,
     normal_terminals: Vec<ValidatedNormalTerminal>,
     failure_sites: Vec<ValidatedFailureCleanupSite>,
     exceptional_terminals: Vec<ValidatedExceptionalTerminal>,
@@ -136,6 +143,7 @@ impl FunctionOwnershipValidationReport {
     fn new(function: LirFunctionId) -> Self {
         Self {
             function,
+            pre_execution_sites: Vec::new(),
             normal_terminals: Vec::new(),
             failure_sites: Vec::new(),
             exceptional_terminals: Vec::new(),
@@ -148,6 +156,10 @@ impl FunctionOwnershipValidationReport {
 
     pub(crate) fn normal_terminals(&self) -> &[ValidatedNormalTerminal] {
         &self.normal_terminals
+    }
+
+    pub(crate) fn pre_execution_sites(&self) -> &[ValidatedPreExecutionCleanupSite] {
+        &self.pre_execution_sites
     }
 
     pub(crate) fn failure_sites(&self) -> &[ValidatedFailureCleanupSite] {
@@ -1847,6 +1859,14 @@ impl OwnershipValidator {
                 }
 
                 match &instruction.operation {
+                    Instruction::P0Project { owner: Some(value), .. } => {
+                        require_owned(function, *value)?;
+                        consume(*value, &mut consumed, &mut block_sinks)?;
+                    }
+                    Instruction::P0S1 { operation, input: value } if matches!(operation, crate::lir::types::P0S1Operation::Drop | crate::lir::types::P0S1Operation::Transfer) => {
+                        require_owned(function, *value)?;
+                        consume(*value, &mut consumed, &mut block_sinks)?;
+                    }
                     Instruction::StoreDictionaryMethod {
                         environment,
                         ownership,
@@ -2186,6 +2206,10 @@ impl OwnershipValidator {
                         consume(*value, &mut consumed, &mut block_sinks)?;
                     }
                     Instruction::MakeEnvironment { plan, captures } => {
+                        if let Some(source) = &module.private_p0_s1 {
+                            let closure = source.closure(*plan).ok_or_else(|| anyhow!("private closure acquisition plan missing"))?;
+                            anyhow::ensure!(captures.len() == closure.scalar_representations.len() + 1, "private scalar acquisition arity changed");
+                        } else {
                         let closure_plan = &module.closure_planning.plans[*plan];
                         for (index, capture) in closure_plan
                             .captures
@@ -2211,6 +2235,7 @@ impl OwnershipValidator {
                                 require_owned(function, value)?;
                                 consume(value, &mut consumed, &mut block_sinks)?;
                             }
+                        }
                         }
                     }
                     Instruction::LoadDictionaryMethod { dictionary, .. } => {
@@ -2723,6 +2748,9 @@ impl OwnershipValidator {
                         )
                         .is_err()
                         || (data.lir_type == crate::lir::types::LirType::EnvironmentRef
+                            && !module.representations.entries[data.representation]
+                                .kind
+                                .is_p0_i64_sequence()
                             && data.environment_origin != Some(EnvironmentOrigin::RcHeap))
                     {
                         return Err(LirOwnershipContractError::CallResultAtomMismatch {
@@ -2872,6 +2900,9 @@ impl OwnershipValidator {
                         .into());
                     }
                     if data.lir_type == crate::lir::types::LirType::EnvironmentRef
+                        && !module.representations.entries[data.representation]
+                            .kind
+                            .is_p0_i64_sequence()
                         && data.environment_origin != Some(EnvironmentOrigin::RcHeap)
                     {
                         return Err(LirOwnershipContractError::ReturnOwnershipMismatch {
@@ -4644,6 +4675,20 @@ fn register_stack_environment_results(
 
 fn instruction_failure_atomicity(operation: &Instruction) -> FailureAtomicity {
     match operation {
+        Instruction::P0Project { owner, .. } => {
+            if owner.is_some() {
+                FailureAtomicity::BeforeEffects
+            } else {
+                FailureAtomicity::Infallible
+            }
+        }
+        Instruction::P0S1 { operation, .. } => {
+            if *operation == crate::lir::types::P0S1Operation::Drop {
+                FailureAtomicity::Infallible
+            } else {
+                FailureAtomicity::BeforeEffects
+            }
+        }
         Instruction::IAddChecked { .. }
         | Instruction::ISubChecked { .. }
         | Instruction::IMulChecked { .. }
@@ -5104,6 +5149,47 @@ fn apply_instruction_ownership(
     }
 
     let publish_results = match &data.operation {
+        Instruction::P0Project { owner, .. } => {
+            if let Some(value) = owner {
+                require_owned(function, *value)?;
+                let atom = function.values[*value]
+                    .ownership_atom
+                    .expand()
+                    .ok_or_else(|| anyhow!("P0-S1 selected owner atom missing"))?;
+                output.consume(instruction, atom)?;
+                require_owned_atom_source(
+                    function,
+                    data.results[0],
+                    OwnershipAtomSource::CallResult,
+                )?;
+            }
+            true
+        }
+        Instruction::P0S1 {
+            operation,
+            input: value,
+        } => {
+            use crate::lir::types::P0S1Operation as P;
+            if matches!(operation, P::Drop | P::Transfer) {
+                require_owned(function, *value)?;
+                let atom = function.values[*value]
+                    .ownership_atom
+                    .expand()
+                    .ok_or_else(|| anyhow!("P0-S1 consuming operand has no owner atom"))?;
+                output.consume(instruction, atom)?;
+            }
+            if matches!(operation, P::NewZero | P::Transfer) {
+                let result = data.results[0];
+                require_owned_atom_source(function, result, OwnershipAtomSource::CallResult)?;
+                if *operation == P::Transfer
+                    && function.values[result].ownership_atom
+                        == function.values[*value].ownership_atom
+                {
+                    return Err(anyhow!("P0-S1 transfer reused the dead source owner atom"));
+                }
+            }
+            *operation != P::Drop
+        }
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
         | Instruction::IAddChecked { .. }
@@ -5335,42 +5421,66 @@ fn apply_instruction_ownership(
             false
         }
         Instruction::MakeEnvironment { plan, captures } => {
-            let closure =
-                module.closure_planning.plans.get(*plan).ok_or_else(|| {
+            if let Some(source) = &module.private_p0_s1 {
+                let closure = source
+                    .closure(*plan)
+                    .ok_or_else(|| anyhow!("private closure lifetime plan missing"))?;
+                anyhow::ensure!(
+                    captures.len() == closure.scalar_representations.len() + 1
+                        && data.results.len() == 1,
+                    "private scalar closure acquisition width changed"
+                );
+                if closure.storage == crate::compiler::closure_plan::EnvironmentStorageClass::Static
+                {
+                    anyhow::ensure!(
+                        function.values[data.results[0]].ownership == ValueOwnership::Static,
+                        "private static context acquired a dynamic owner"
+                    );
+                } else {
+                    require_owned_atom_source(
+                        function,
+                        data.results[0],
+                        OwnershipAtomSource::HeapEnvironment(*plan),
+                    )?;
+                }
+                true
+            } else {
+                let closure = module.closure_planning.plans.get(*plan).ok_or_else(|| {
                     anyhow!("environment ownership transition has no closure plan")
                 })?;
-            let mut moved = Vec::new();
-            for (index, capture) in closure
-                .captures
-                .iter()
-                .filter(|capture| !capture.components.is_empty())
-                .enumerate()
-            {
-                if capture
-                    .components
+                let mut moved = Vec::new();
+                for (index, capture) in closure
+                    .captures
                     .iter()
-                    .any(|component| component.ownership == FieldOwnership::Owned)
-                    && let Some(atom) = owned_value_atom(function, captures[index + 1])?
+                    .filter(|capture| !capture.components.is_empty())
+                    .enumerate()
                 {
-                    if !moved.contains(&atom) {
-                        moved.push(atom);
+                    if capture
+                        .components
+                        .iter()
+                        .any(|component| component.ownership == FieldOwnership::Owned)
+                        && let Some(atom) = owned_value_atom(function, captures[index + 1])?
+                    {
+                        if !moved.contains(&atom) {
+                            moved.push(atom);
+                        }
                     }
                 }
-            }
-            let replacements = distinct_owned_atoms(function, &data.results)?
-                .into_iter()
-                .map(CleanupObligation::OwnedAtom)
-                .collect::<Vec<_>>();
-            replace_cleanup_obligations(
-                instruction,
-                &mut output,
-                &moved
+                let replacements = distinct_owned_atoms(function, &data.results)?
                     .into_iter()
                     .map(CleanupObligation::OwnedAtom)
-                    .collect::<Vec<_>>(),
-                &replacements,
-            )?;
-            false
+                    .collect::<Vec<_>>();
+                replace_cleanup_obligations(
+                    instruction,
+                    &mut output,
+                    &moved
+                        .into_iter()
+                        .map(CleanupObligation::OwnedAtom)
+                        .collect::<Vec<_>>(),
+                    &replacements,
+                )?;
+                false
+            }
         }
         Instruction::CallStatic { .. } => {
             transfer_consumed_call_arguments(
@@ -6048,6 +6158,17 @@ fn validate_canonical_cfg_ownership(
             }
         }
         for &instruction in &block.instructions {
+            if module.private_p0_s1.is_some() {
+                report
+                    .pre_execution_sites
+                    .push(ValidatedPreExecutionCleanupSite {
+                        site: FailureSite::Instruction {
+                            block: block_id,
+                            instruction,
+                        },
+                        actions: frame.cleanup_actions(),
+                    });
+            }
             if let Some(site) =
                 derive_failure_cleanup_site(module, function, block_id, instruction, &frame)?
             {
@@ -6059,6 +6180,14 @@ fn validate_canonical_cfg_ownership(
             .terminator
             .as_ref()
             .ok_or_else(|| anyhow!("ownership block has no terminator"))?;
+        if module.private_p0_s1.is_some() {
+            report
+                .pre_execution_sites
+                .push(ValidatedPreExecutionCleanupSite {
+                    site: FailureSite::Terminator { block: block_id },
+                    actions: frame.cleanup_actions(),
+                });
+        }
         match &terminator.operation {
             Terminator::Return { values } => {
                 for &value in values {
@@ -6183,6 +6312,12 @@ fn consume_call_arguments(
 
 pub(crate) fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
     match instruction {
+        Instruction::P0S1 { input, .. } => vec![*input],
+        Instruction::P0Project { values, owner, .. } => values
+            .iter()
+            .copied()
+            .chain(owner.iter().copied())
+            .collect(),
         Instruction::Poison { .. }
         | Instruction::IConst { .. }
         | Instruction::FunctionRef { .. }

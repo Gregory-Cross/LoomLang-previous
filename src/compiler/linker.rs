@@ -198,12 +198,198 @@ impl Linker {
         Self::finish_unclassified(unified_pcg)
     }
 
+    /// Real source/import/binding stage entry, ending before private Cat.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_bound(
+        mut self,
+        entry_file: &str,
+    ) -> Result<crate::pcg::private_p0_s1::PrivateP0S1BoundProgram> {
+        let entry_path = PathBuf::from(entry_file).canonicalize()?;
+        let unified = self.compile_module(&entry_path)?;
+        let desugared = crate::compiler::hir_transform::desugar_match(&unified)?;
+        let bound = crate::pcg::phases::binding::BindingResolver::resolve(&desugared)?;
+        Ok(crate::pcg::private_p0_s1::PrivateP0S1BoundProgram::from_bound(bound)?)
+    }
+
+    /// Explicit source-authority private binding entry; no context is synthesized.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_bound_with_source_identity(
+        mut self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+    ) -> Result<crate::pcg::private_p0_s1::PrivateP0S1BoundProgram> {
+        context.validate()?;
+        let entry_path = PathBuf::from(entry_file).canonicalize()?;
+        let entry_unit = context.entry_unit().clone();
+        let unified =
+            self.compile_module_with_source_identity(&entry_path, &context, &entry_unit)?;
+        let desugared = crate::compiler::hir_transform::desugar_match(&unified)?;
+        let bound = crate::pcg::phases::binding::BindingResolver::resolve(&desugared)?;
+        Ok(crate::pcg::private_p0_s1::PrivateP0S1BoundProgram::from_bound(bound)?)
+    }
+
+    /// Explicit private categorical stage entry. Later private transitions
+    /// consume this carrier; this method itself publishes only private Cat.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_categorical(
+        self,
+        entry_file: &str,
+    ) -> Result<crate::compiler::private_p0_s1::categorical_graph::PrivateP0CategoricalProgram>
+    {
+        let source = self.link_p0_s1_bound(entry_file)?;
+        crate::compiler::private_p0_s1::categorical_graph::PrivateP0CategoricalProgram::from_source(
+            source,
+        )
+    }
+
+    /// Private categorical entry with explicit logical source custody.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_categorical_with_source_identity(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+    ) -> Result<crate::compiler::private_p0_s1::categorical_graph::PrivateP0CategoricalProgram>
+    {
+        let source = self.link_p0_s1_bound_with_source_identity(entry_file, context)?;
+        crate::compiler::private_p0_s1::categorical_graph::PrivateP0CategoricalProgram::from_source(
+            source,
+        )
+    }
+
+    /// Private source -> genuine private Mono. The caller supplies the complete
+    /// logical context; physical filenames do not mint declaration identities.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_monomorphic_with_source_identity(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+    ) -> Result<crate::compiler::private_p0_s1::monomorphic_graph::PrivateMonomorphizedProgram>
+    {
+        let categorical = self.link_p0_s1_categorical_with_source_identity(entry_file, context)?;
+        crate::compiler::private_p0_s1::monomorphic_graph::PrivateMonomorphizedProgram::from_categorical(categorical)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_solved_with_source_identity(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+    ) -> Result<crate::compiler::private_p0_s1::semantic::PrivateSolvedProgram> {
+        let mono = self.link_p0_s1_monomorphic_with_source_identity(entry_file, context)?;
+        crate::compiler::private_p0_s1::semantic::PrivateSolvedProgram::derive(mono)
+    }
+
+    /// First private physical/target boundary. It intentionally returns no LIR
+    /// until private ownership, representation and lowering are implemented.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_materialized_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+    ) -> Result<crate::compiler::private_p0_s1::runtime_binding::PrivateRuntimeBoundProgram> {
+        let solved = self.link_p0_s1_solved_with_source_identity(entry_file, context)?;
+        crate::compiler::private_p0_s1::runtime_binding::PrivateRuntimeBoundProgram::bind(
+            solved, target,
+        )
+    }
+
+    /// Genuine private callable/capture/SSA transport. Generated Curry remains
+    /// explicit; this does not yet return LIR or a whole-program ownership proof.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_transport_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+    ) -> Result<crate::compiler::private_p0_s1::transport::PrivateTransportProgram> {
+        let program = self.link_p0_s1_materialized_for_target(entry_file, context, target)?;
+        crate::compiler::private_p0_s1::transport::PrivateTransportProgram::lower(program)
+    }
+
+    /// Source-bound sequence custody analysis. Physical closure ownership and
+    /// executable LIR remain separate consumers; this is not a production token.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_sequence_ownership_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+        limits: crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits,
+    ) -> Result<crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceOwnershipProgram>
+    {
+        let source = self.link_p0_s1_transport_for_target(entry_file, context, target)?;
+        crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceOwnershipProgram::analyze(
+            source, limits,
+        )
+    }
+
+    /// Target payload schemas for exact, non-owning source capture fields.
+    /// Storage class, RC lifetime and executable LIR are still separate work.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_capture_layout_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+        limits: crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits,
+    ) -> Result<crate::compiler::private_p0_s1::capture_layout::PrivateCaptureLayoutProgram> {
+        let source =
+            self.link_p0_s1_sequence_ownership_for_target(entry_file, context, target, limits)?;
+        crate::compiler::private_p0_s1::capture_layout::PrivateCaptureLayoutProgram::plan(source)
+    }
+
+    /// Bind physical scalar capture sources to actual helper schemas. This
+    /// supplies read operands, not emitted loads or a closure lifetime proof.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_capture_reads_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+        limits: crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits,
+    ) -> Result<crate::compiler::private_p0_s1::capture_reads::PrivateCaptureReadProgram> {
+        let source =
+            self.link_p0_s1_capture_layout_for_target(entry_file, context, target, limits)?;
+        crate::compiler::private_p0_s1::capture_reads::PrivateCaptureReadProgram::bind(source)
+    }
+
+    /// Materialize source-bound shared LIR ABI types. Executable functions and
+    /// the real logical/ownership validation boundary remain separate work.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_lir_abi_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+        limits: crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits,
+    ) -> Result<crate::compiler::private_p0_s1::lir_abi::PrivateLirAbiProgram> {
+        let source =
+            self.link_p0_s1_capture_reads_for_target(entry_file, context, target, limits)?;
+        crate::compiler::private_p0_s1::lir_abi::PrivateLirAbiProgram::materialize(source)
+    }
+
+    /// Private source route into actual shared LIR. This does not enter the
+    /// ordinary production pipeline or issue native storage authority.
+    #[cfg(test)]
+    pub(crate) fn link_p0_s1_executable_lir_for_target(
+        self,
+        entry_file: &str,
+        context: SourceCompilationIdentityContextV1,
+        target: crate::compiler::target_layout::SelectedTarget,
+        limits: crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits,
+    ) -> Result<crate::lir::module::LirModule> {
+        let source = self.link_p0_s1_lir_abi_for_target(entry_file, context, target, limits)?;
+        crate::compiler::private_p0_s1::executable_lir::lower(source)
+    }
+
     fn finish_unclassified(unified_pcg: SurfaceGraph) -> Result<MonomorphizedMonoCatProgram> {
         // Phase 1.5: Pure Functional HIR Transforms (Match Desugaring)
         let unified_pcg = crate::compiler::hir_transform::desugar_match(&unified_pcg)?;
 
         // Phase 2-4: Static Analysis & Lexical Binding
         let poly_pcg = crate::pcg::phases::binding::BindingResolver::resolve(&unified_pcg)?;
+        crate::compiler::private_p0_s1::check_production_bound(&poly_pcg)?;
 
         // Phase 5: Flow, Escape Analysis & TCO (pure functional: f(G) -> G')
         let poly_pcg = crate::pcg::phases::flow::FlowAnalysis::analyze(&poly_pcg)

@@ -392,6 +392,9 @@ impl SSALowerer<'_> {
             builder.set_value_ownership(val, ownership);
             if parameter.ownership == ParameterOwnership::Consumed
                 && parameter.ty == LirType::EnvironmentRef
+                && !output.representations.entries[parameter.representation]
+                    .kind
+                    .is_p0_i64_sequence()
             {
                 builder.set_environment_origin(val, Some(EnvironmentOrigin::RcHeap));
             }
@@ -1107,6 +1110,301 @@ struct FunctionLoweringContext<'a, 'm> {
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn logical_binary_projection(
+        &mut self,
+        block: BlockId,
+        input: &ValueBundle,
+        field: usize,
+    ) -> Result<Option<ValueBundle>, LoweringError> {
+        let Some(aggregate) = &self.mono.representations.entries[input.representation].aggregate
+        else {
+            return Ok(None);
+        };
+        let Some(ranges) = &aggregate.logical_field_ranges else {
+            return Ok(None);
+        };
+        if aggregate.fields.len() != 2 {
+            return Ok(None);
+        }
+        if ranges.len() != 2 || ranges[1].end != input.values.len() || field > 1 {
+            return Err(LoweringError::Internal(
+                "logical binary projection width mismatch".into(),
+            ));
+        }
+        let repr = aggregate.fields[field];
+        let values = input.values[ranges[field].clone()]
+            .iter()
+            .copied()
+            .collect();
+        Ok(Some(self.project_bundle(
+            block,
+            input,
+            values,
+            repr,
+            field as u16,
+        )))
+    }
+
+    fn p0_owner(&self, value: ValueId) -> Result<ValueId, LoweringError> {
+        let function = self.builder.function();
+        let atom = function.values[value]
+            .ownership_atom
+            .expand()
+            .ok_or_else(|| {
+                LoweringError::Internal("P0-S1 operand has no typed ownership root".into())
+            })?;
+        let root = match function.ownership_provenance.atoms[atom].origin {
+            OwnershipAtomOrigin::Owned { .. } => atom,
+            OwnershipAtomOrigin::Borrowed { region } => {
+                match function.ownership_provenance.regions[region].root {
+                    BorrowRoot::OwnedAtom(root) => root,
+                    _ => {
+                        return Err(LoweringError::Internal(
+                            "P0-S1 owning access cannot consume a shared/lexical root".into(),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err(LoweringError::Internal(
+                    "P0-S1 owner is not an immortal value".into(),
+                ));
+            }
+        };
+        function
+            .values
+            .iter()
+            .find_map(|(id, data)| {
+                (data.ownership_atom.expand() == Some(root)
+                    && matches!(data.ownership, ValueOwnership::Owned { .. })
+                    && self.mono.representations.entries[data.representation]
+                        .kind
+                        .is_p0_i64_sequence())
+                .then_some(id)
+            })
+            .ok_or_else(|| {
+                LoweringError::Internal("P0-S1 exact original owner is unavailable".into())
+            })
+    }
+
+    fn p0_produced(&mut self, value: ValueId) {
+        let representation = self.builder.function().values[value].representation;
+        let atom = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(representation, OwnershipAtomSource::CallResult);
+        self.builder.set_value_ownership(
+            value,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::CallResult,
+            },
+        );
+        self.builder.set_environment_origin(value, None);
+        self.builder.function_mut().values[value].ownership_atom = Some(atom).into();
+    }
+
+    fn p0_project(
+        &mut self,
+        morphism: MonoCatId,
+        primitive: crate::pcg::private_p0_s1::PrivateP0S1Operation,
+        input: ValueBundle,
+        block: BlockId,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        use crate::pcg::private_p0_s1::PrivateP0S1Operation as P;
+        let field = if matches!(primitive, P::BorrowField0 | P::TakeField0) {
+            0
+        } else {
+            1
+        };
+        let take = matches!(primitive, P::TakeField0 | P::TakeField1);
+        let signature = self.mono.module.node_semantic_signatures[morphism].ok_or_else(|| {
+            LoweringError::Internal("P0-S1 selection has no exact semantic signature".into())
+        })?;
+        let schema = self.mono._semantic_representations[signature.source].ok_or_else(|| {
+            LoweringError::Internal("P0-S1 selection schema is unavailable".into())
+        })?;
+        let aggregate = self.mono.representations.entries[schema]
+            .aggregate
+            .as_ref()
+            .ok_or_else(|| {
+                LoweringError::Internal("P0-S1 selection requires a retained binary product".into())
+            })?;
+        if aggregate.fields.len() != 2 {
+            return Err(LoweringError::Internal(
+                "P0-S1 admits exactly binary selection".into(),
+            ));
+        }
+        for &field_representation in &aggregate.fields {
+            if let Some(pair) = &self.mono.representations.entries[field_representation].aggregate {
+                if pair.fields.len() != 2
+                    || pair.fields.iter().any(|r| {
+                        let r = &self.mono.representations.entries[*r];
+                        r.aggregate.is_some()
+                            || !matches!(r.components.as_slice(), [LirType::I64] | [LirType::Bool])
+                    })
+                {
+                    return Err(LoweringError::UnsupportedP0Edge {
+                        operation: "nested/wide field",
+                        provenance,
+                    });
+                }
+            }
+        }
+        let ranges = aggregate.logical_field_ranges.as_ref().ok_or_else(|| {
+            LoweringError::Internal("P0-S1 selection has no checked logical field ranges".into())
+        })?;
+        if ranges.len() != 2 || ranges[1].end != input.values.len() {
+            return Err(LoweringError::Internal(
+                "P0-S1 logical schema/physical component census differs".into(),
+            ));
+        }
+        let selected_representation = aggregate.fields[field as usize];
+        let selected_range = &ranges[field as usize];
+        let (start, length) = (selected_range.start, selected_range.len());
+        let selected: SmallVec<[ValueId; 4]> = input.values[start..start + length]
+            .iter()
+            .copied()
+            .collect();
+        let specs = self.representation_bundle_specs(selected_representation)?;
+        // This first profile admits a scalar pair as a multi-component logical
+        // field, and one nominal owner as a consuming field. Wider/nested
+        // managed selections require a separately supported remainder protocol.
+        if specs.len() > 2
+            || (specs.len() == 2 && specs.iter().any(|(_, ty)| *ty == LirType::EnvironmentRef))
+        {
+            return Err(LoweringError::Internal(
+                "P0-S1 wider or nested managed field is unsupported".into(),
+            ));
+        }
+        let owner = if take {
+            if selected.len() != 1
+                || !self.mono.representations.entries[selected_representation]
+                    .kind
+                    .is_p0_i64_sequence()
+            {
+                return Err(LoweringError::Internal(
+                    "P0-S1 taking selection requires exactly one nominal sequence owner".into(),
+                ));
+            }
+            Some(self.p0_owner(selected[0])?)
+        } else {
+            None
+        };
+        let source = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .record_bundle_with_field_atoms(
+                input.values.clone(),
+                schema,
+                input.ownership_atom.expand(),
+                input.field_atoms.clone(),
+            );
+        let representations = specs.iter().map(|(r, _)| *r).collect::<Vec<_>>();
+        let types = specs.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+        let results = self.builder.append_instruction(
+            block,
+            Instruction::P0Project {
+                source,
+                schema,
+                primitive,
+                field,
+                values: selected.clone(),
+                owner,
+            },
+            &representations,
+            &types,
+            provenance,
+        );
+        for (&result, &original) in results.iter().zip(&selected) {
+            if take {
+                self.p0_produced(result);
+            } else if self.mono.representations.entries
+                [self.builder.function().values[original].representation]
+                .kind
+                .is_p0_i64_sequence()
+            {
+                let owning = self.p0_owner(original)?;
+                let atom = self.builder.function().values[owning]
+                    .ownership_atom
+                    .expand()
+                    .unwrap();
+                let borrowed = self
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_projection_borrowed_atom(
+                        selected_representation,
+                        BorrowRoot::OwnedAtom(atom),
+                        None,
+                        source,
+                        start as u16,
+                    );
+                self.builder.function_mut().values[result].ownership_atom = Some(borrowed).into();
+                self.builder.set_value_ownership(
+                    result,
+                    ValueOwnership::Borrowed {
+                        source: crate::lir::types::BorrowSource::Projection,
+                    },
+                );
+            }
+        }
+        let value = self.new_bundle(results.into_iter().collect(), selected_representation);
+        Ok(FlowResult::Continues { block, value })
+    }
+
+    fn p0_runtime_call(
+        &mut self,
+        morphism: MonoCatId,
+        operation: crate::lir::types::P0S1Operation,
+        input: ValueBundle,
+        block: BlockId,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        use crate::lir::types::P0S1Operation as P;
+        let [operand] = input.values.as_slice() else {
+            return Err(LoweringError::Internal(
+                "P0-S1 exact unary input is missing".into(),
+            ));
+        };
+        let operand = if operation == P::Drop {
+            self.p0_owner(*operand)?
+        } else {
+            *operand
+        };
+        let result_representation = if operation == P::Drop {
+            self.mono.representations.builtins.zero_sized
+        } else if operation == P::Length {
+            self.mono.representations.builtins.machine_i64
+        } else {
+            let signature =
+                self.mono.module.node_semantic_signatures[morphism].ok_or_else(|| {
+                    LoweringError::Internal("P0-S1 constructor semantic signature missing".into())
+                })?;
+            self.mono._semantic_representations[signature.target].ok_or_else(|| {
+                LoweringError::Internal("P0-S1 constructor representation missing".into())
+            })?
+        };
+        let specs = self.representation_bundle_specs(result_representation)?;
+        let results = self.builder.append_instruction(
+            block,
+            Instruction::P0S1 {
+                operation,
+                input: operand,
+            },
+            &specs.iter().map(|(r, _)| *r).collect::<Vec<_>>(),
+            &specs.iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+            provenance,
+        );
+        if operation == P::NewZero {
+            self.p0_produced(results[0]);
+        }
+        let value = self.new_bundle(results.into_iter().collect(), result_representation);
+        Ok(FlowResult::Continues { block, value })
+    }
+
     fn try_total_pair_destructure(
         &mut self,
         block: BlockId,
@@ -1282,17 +1580,26 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             return Ok(vec![(representation, LirType::EnvironmentRef)]);
         }
         if let Some(aggregate) = &metadata.aggregate {
-            if aggregate.fields.len() != metadata.components.len() {
-                return Err(LoweringError::Internal(
-                    "aggregate logical field/type arity mismatch".into(),
-                ));
+            // Preserve the committed ordinary aggregate contract. Recursive
+            // logical field expansion belongs only to the explicit private form.
+            if aggregate.logical_field_ranges.is_none() {
+                if aggregate.fields.len() != metadata.components.len() {
+                    return Err(LoweringError::Internal(
+                        "aggregate logical field/type arity mismatch".into(),
+                    ));
+                }
+                return Ok(aggregate
+                    .fields
+                    .iter()
+                    .copied()
+                    .zip(metadata.components.iter().copied())
+                    .collect());
             }
-            return Ok(aggregate
-                .fields
-                .iter()
-                .copied()
-                .zip(metadata.components.iter().copied())
-                .collect());
+            let mut specs = Vec::new();
+            for field in &aggregate.fields {
+                specs.extend(self.representation_bundle_specs(*field)?);
+            }
+            return Ok(specs);
         }
         let [ty] = metadata.components.as_slice() else {
             return Err(LoweringError::Internal(format!(
@@ -2767,7 +3074,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             .nodes
             .get(morphism)
             .ok_or_else(|| LoweringError::MissingMorphism(morphism))?;
-        let provenance = SourceAnchor::default();
+        let provenance = self.mono.module.graph.provenance[morphism].clone();
 
         match node {
             MonoCatNode::CatFix { func } | MonoCatNode::CatCurry { func, .. } => {
@@ -2791,6 +3098,16 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 for (capture, action) in closure_plan.captures.iter().zip(actions) {
                     let capture_representation =
                         &self.mono.representations.entries[capture.source_representation];
+                    if !matches!(
+                        action,
+                        crate::compiler::ownership::CaptureOwnershipAction::None
+                    ) && capture_representation.kind.is_p0_i64_sequence()
+                    {
+                        return Err(LoweringError::UnsupportedP0Edge {
+                            operation: "captured owner",
+                            provenance: provenance.clone(),
+                        });
+                    }
                     let component_count = capture_representation.components.len();
                     if component_count == 0 {
                         continue;
@@ -2811,6 +3128,19 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                             input.values.len()
                         ))
                     })?;
+                    if !matches!(
+                        action,
+                        crate::compiler::ownership::CaptureOwnershipAction::None
+                    ) && self.mono.representations.entries
+                        [self.builder.function().values[source].representation]
+                        .kind
+                        .is_p0_i64_sequence()
+                    {
+                        return Err(LoweringError::UnsupportedP0Edge {
+                            operation: "captured owner",
+                            provenance: provenance.clone(),
+                        });
+                    }
                     match action {
                         crate::compiler::ownership::CaptureOwnershipAction::None => {}
                         crate::compiler::ownership::CaptureOwnershipAction::Copy
@@ -3328,6 +3658,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 arity: _,
             } => {
                 use crate::pcg::primitive::PrimitiveId;
+
                 let rep_id = self.mono.representations.builtins.machine_i64;
                 let unary = input.values.first().copied();
                 let binary = input
@@ -3561,6 +3892,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 })
             }
             MonoCatNode::CatFst => {
+                if let Some(value) = self.logical_binary_projection(block, &input, 0)? {
+                    return Ok(FlowResult::Continues { block, value });
+                }
                 if input.values.len() == 1 && self.has_hidden_environment() {
                     let (rep_id, ty) = self.helper_capture_scalar(1)?;
                     let res = self.builder.append_instruction(
@@ -3601,6 +3935,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 }
             }
             MonoCatNode::CatSnd => {
+                if let Some(value) = self.logical_binary_projection(block, &input, 1)? {
+                    return Ok(FlowResult::Continues { block, value });
+                }
                 if input.values.len() == 1 && self.has_hidden_environment() {
                     let (rep_id, ty) = self.helper_capture_scalar(2)?;
                     let res = self.builder.append_instruction(
@@ -4212,7 +4549,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             .nodes
             .get(morphism)
             .ok_or_else(|| LoweringError::MissingMorphism(morphism))?;
-        let provenance = SourceAnchor::default();
+        let provenance = self.mono.module.graph.provenance[morphism].clone();
 
         match node {
             MonoCatNode::CatInl => {
@@ -4595,6 +4932,13 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 self.builder.function().values[source].ownership,
                 ValueOwnership::Borrowed { .. }
             ) {
+                continue;
+            }
+            if self.mono.representations.entries[expected_param.representation]
+                .kind
+                .is_p0_i64_sequence()
+            {
+                marshalled[index] = self.p0_owner(source)?;
                 continue;
             }
             let retained = self.builder.append_instruction(

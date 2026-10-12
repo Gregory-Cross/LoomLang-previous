@@ -5,8 +5,33 @@ use crate::pcg::arena::SourceAnchor;
 use crate::pcg::ids::StructureId;
 use crate::pcg::ids::{DefId, MonoCatId};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrivateP0ProductionGateReason {
+    PrivateP0OperationUnavailableBeforeCat,
+    LegacyPrivatePrimitiveWithoutBoundIdentity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "private P0 source operation is unavailable on the production route before Cat: {binding_identity:?} at {source_anchor:?}"
+)]
+pub struct PrivateP0ProductionGateError {
+    pub(crate) reason: PrivateP0ProductionGateReason,
+    pub(crate) operation: Option<crate::pcg::private_p0_s1::PrivateP0S1Operation>,
+    pub(crate) binding_identity: crate::pcg::private_p0_s1::PrivateP0BindingIdentity,
+    pub(crate) source_anchor: SourceAnchor,
+    pub(crate) bound_origin: Option<crate::pcg::ids::BoundId>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LoweringError {
+    #[error(
+        "private P0-S1-v1 unsupported {operation}; C1 ownership transport requires separate authority"
+    )]
+    UnsupportedP0Edge {
+        operation: &'static str,
+        provenance: SourceAnchor,
+    },
     #[error("definition {0:?} has no ABI signature")]
     MissingAbiSignature(DefId),
 

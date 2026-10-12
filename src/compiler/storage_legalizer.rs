@@ -101,6 +101,11 @@ pub fn legalize_storage(
     {
         return Err(LegalizationError::TargetMismatch);
     }
+    if validated.module().private_p0_s1.is_some() {
+        return Err(LegalizationError::Internal(
+            "private executable LIR has no S1b backend storage authority".into(),
+        ));
+    }
     let input = validated.open_for_storage_legalization(StorageLegalizationAccess { _private: () });
     let StorageLegalizationInput {
         module: source,
@@ -447,6 +452,14 @@ fn backend_instruction_status_slice(
     operation: &BackendInstruction,
 ) -> Option<&'static [BackendStatusIdentity]> {
     let statuses: &'static [BackendStatusIdentity] = match operation {
+        BackendInstruction::P0Project { owner: Some(_), .. } => {
+            &[BackendStatusIdentity::CallReturnedStatus]
+        }
+        BackendInstruction::P0S1 { operation, .. }
+            if *operation != crate::lir::types::P0S1Operation::Drop =>
+        {
+            &[BackendStatusIdentity::CallReturnedStatus]
+        }
         BackendInstruction::IAddChecked { .. }
         | BackendInstruction::ISubChecked { .. }
         | BackendInstruction::IMulChecked { .. }
@@ -1516,6 +1529,17 @@ fn finalize_backend_provenance(
             }
 
             match operation {
+                BackendInstruction::P0S1 {
+                    operation:
+                        crate::lir::types::P0S1Operation::Drop
+                        | crate::lir::types::P0S1Operation::Transfer,
+                    input: value,
+                }
+                | BackendInstruction::P0Project {
+                    owner: Some(value), ..
+                } => {
+                    consume_backend_value(function, &mut frame, value)?;
+                }
                 BackendInstruction::StoreOwnedCapture { value, .. }
                 | BackendInstruction::Release { value } => {
                     consume_backend_value(function, &mut frame, value)?;
@@ -1970,6 +1994,56 @@ fn translate_instruction(
     };
 
     match &data.operation {
+        Instruction::P0S1 { operation, input } => direct(
+            BackendInstruction::P0S1 {
+                operation: *operation,
+                input: get(*input, maps)?,
+            },
+            output,
+            maps,
+        )?,
+        Instruction::P0Project {
+            source: bundle,
+            schema,
+            primitive,
+            field,
+            values,
+            owner,
+        } => {
+            let witness = source
+                .ownership_provenance
+                .bundles
+                .get(*bundle)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("P0-S1 complete source bundle missing".into())
+                })?;
+            let whole_values = witness
+                .values
+                .iter()
+                .map(|v| get(*v, maps))
+                .collect::<Result<SmallVec<[_; 4]>, _>>()?;
+            for (&source_value, &backend_value) in witness.values.iter().zip(&whole_values) {
+                output
+                    .retain_p0_s1_source_value(source_value, backend_value)
+                    .map_err(|e| LegalizationError::Internal(e.to_string()))?;
+            }
+            direct(
+                BackendInstruction::P0Project {
+                    source: *bundle,
+                    schema: *schema,
+                    primitive: *primitive,
+                    field: *field,
+                    whole_values,
+                    values: values
+                        .iter()
+                        .map(|v| get(*v, maps))
+                        .collect::<Result<SmallVec<_>, _>>()?,
+                    owner: owner.map(|v| get(v, maps)).transpose()?,
+                },
+                output,
+                maps,
+            )?;
+        }
         Instruction::Poison { ty, reason } => direct(
             BackendInstruction::Poison {
                 ty: *ty,
@@ -3188,6 +3262,17 @@ fn value_kind(
     role: Option<&AbiParameterRole>,
 ) -> Result<BackendValueKind, LegalizationError> {
     let data = &function.values[value];
+    if module.representations.entries[data.representation]
+        .kind
+        .is_p0_i64_sequence()
+    {
+        if data.lir_type != LirType::EnvironmentRef {
+            return Err(LegalizationError::Internal(
+                "P0-S1 transport is not EnvironmentRef".into(),
+            ));
+        }
+        return Ok(BackendValueKind::PublishedEnvironment { origin: None });
+    }
     if let Some(schema) = module.representations.entries[data.representation]
         .kind
         .dictionary_schema()

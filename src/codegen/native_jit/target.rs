@@ -50,6 +50,11 @@ pub(crate) fn host_isa(target: &SelectedTarget) -> NativeJitResult<ValidatedNati
     target
         .validate_integrity()
         .map_err(|error| NativeJitError::TargetMismatch(error.to_string()))?;
+    if !target.runtime_abi_identity().is_supported_native_jit() {
+        return Err(NativeJitError::TargetMismatch(
+            "unsupported native runtime ABI identity".into(),
+        ));
+    }
     let mut flags = settings::builder();
     flags
         .set("opt_level", "none")

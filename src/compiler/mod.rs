@@ -52,6 +52,8 @@ pub mod pipeline;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod planning_cache;
 pub mod primitive_semantics;
+
+pub(crate) mod private_p0_s1;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod reassociation;
 pub mod representation_classifier;

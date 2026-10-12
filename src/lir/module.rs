@@ -11,6 +11,9 @@ use cranelift_entity::{EntityRef, PrimaryMap};
 use smallvec::SmallVec;
 
 pub struct LirModule {
+    /// Owned private source authority; only the private producer can construct it.
+    pub(crate) private_p0_s1:
+        Option<Box<crate::compiler::private_p0_s1::executable_lir::PrivateExecutableSource>>,
     pub selected_target: SelectedTarget,
     pub closure_planning: crate::compiler::closure_plan::ClosurePlanning,
     pub binder_representations: crate::compiler::closure_plan::BinderRepresentationTable,
@@ -67,6 +70,7 @@ impl LirModule {
             .and_then(RepresentationTableBuilder::freeze)
             .expect("the built-in target data layout must be valid");
         Self {
+            private_p0_s1: None,
             selected_target,
             closure_planning: crate::compiler::closure_plan::ClosurePlanning::new(),
             binder_representations: crate::compiler::closure_plan::BinderRepresentationTable::new(),
@@ -187,6 +191,9 @@ pub struct Representation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AggregateRepresentation {
     pub fields: SmallVec<[RepresentationId; 4]>,
+    /// S1 whole logical fields, including empty fields and nested scalar pairs.
+    /// None retains the ordinary flat-component aggregate contract.
+    pub logical_field_ranges: Option<SmallVec<[std::ops::Range<usize>; 4]>>,
     pub memory: Vec<RepresentationMemoryComponent>,
 }
 
@@ -220,6 +227,11 @@ impl RepresentationKind {
     const ID_MASK: u32 = !Self::TAG_MASK;
 
     pub const PLAIN: Self = Self(0);
+    /// Private P0-S1-v1 marker, disjoint from existing declared protocol tags.
+    pub const P0_I64_SEQUENCE: Self = Self(1);
+    pub const fn is_p0_i64_sequence(self) -> bool {
+        self.0 == 1
+    }
 
     pub fn callable(
         signature: crate::pcg::ids::CallableEntrySignatureId,
@@ -590,8 +602,39 @@ impl RepresentationTable {
         let invalid = |message: &str| {
             LayoutError::InvalidAggregateLayout(format!("representation {id:?}: {message}"))
         };
-        if aggregate.fields.len() != representation.components.len()
-            || representation.alignment == 0
+        if let Some(field_ranges) = &aggregate.logical_field_ranges {
+            if field_ranges.len() != aggregate.fields.len() {
+                return Err(invalid("logical field/range counts differ"));
+            }
+            let mut cursor = 0usize;
+            for (&field, range) in aggregate.fields.iter().zip(field_ranges) {
+                let field = self
+                    .entries
+                    .get(field)
+                    .ok_or_else(|| invalid("logical field representation is missing"))?;
+                let end = cursor
+                    .checked_add(field.components.len())
+                    .ok_or(LayoutError::SizeOverflow)?;
+                if range.start != cursor
+                    || range.end != end
+                    || representation.components.get(range.clone())
+                        != Some(field.components.as_slice())
+                {
+                    return Err(invalid(
+                        "logical field range differs from its complete components",
+                    ));
+                }
+                cursor = end;
+            }
+            if cursor != representation.components.len() {
+                return Err(invalid(
+                    "logical ranges do not cover the complete aggregate",
+                ));
+            }
+        } else if aggregate.fields.len() != representation.components.len() {
+            return Err(invalid("invalid field shape, alignment, or tail padding"));
+        }
+        if representation.alignment == 0
             || !representation.alignment.is_power_of_two()
             || representation.alignment > target.maximum_aggregate_alignment
             || representation.size % representation.alignment != 0
@@ -812,12 +855,70 @@ impl RepresentationTable {
         expected_ownership: OwnershipClass,
         target: &TargetDataLayout,
     ) -> Result<RepresentationId, LayoutError> {
+        self.push_aggregate_with_fields(
+            components,
+            component_representations,
+            None,
+            expected_ownership,
+            target,
+        )
+    }
+
+    pub(crate) fn push_p0_logical_aggregate(
+        &mut self,
+        components: SmallVec<[LirType; 4]>,
+        fields: &[RepresentationId],
+        expected_ownership: OwnershipClass,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
+        let mut ranges = SmallVec::new();
+        let mut cursor = 0usize;
+        for &field in fields {
+            let representation =
+                self.entries
+                    .get(field)
+                    .ok_or(LayoutError::InvalidAggregateShape(
+                        "logical field representation is missing",
+                    ))?;
+            let end = cursor
+                .checked_add(representation.components.len())
+                .ok_or(LayoutError::SizeOverflow)?;
+            if components.get(cursor..end) != Some(representation.components.as_slice()) {
+                return Err(LayoutError::InvalidAggregateShape(
+                    "logical field does not match its complete component range",
+                ));
+            }
+            ranges.push(cursor..end);
+            cursor = end;
+        }
+        if cursor != components.len() {
+            return Err(LayoutError::InvalidAggregateShape(
+                "logical fields do not cover the aggregate",
+            ));
+        }
+        self.push_aggregate_with_fields(
+            components,
+            fields,
+            Some(ranges),
+            expected_ownership,
+            target,
+        )
+    }
+
+    fn push_aggregate_with_fields(
+        &mut self,
+        components: SmallVec<[LirType; 4]>,
+        component_representations: &[RepresentationId],
+        logical_field_ranges: Option<SmallVec<[std::ops::Range<usize>; 4]>>,
+        expected_ownership: OwnershipClass,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, LayoutError> {
         self.validate_target(target)?;
         let target = &self.target_layout;
-        if components.is_empty() {
+        if components.is_empty() && logical_field_ranges.is_none() {
             return Ok(self.builtins.zero_sized);
         }
-        if components.len() != component_representations.len() {
+        if logical_field_ranges.is_none() && components.len() != component_representations.len() {
             return Err(LayoutError::InvalidAggregateShape(
                 "logical component and representation counts differ",
             ));
@@ -846,7 +947,9 @@ impl RepresentationTable {
             }
             let ordinal = u16::try_from(ordinal)
                 .map_err(|_| LayoutError::InvalidAggregateShape("too many aggregate fields"))?;
-            let memory = if representation.kind.callable_signature().is_some() {
+            let memory = if representation.is_zero_sized() && logical_field_ranges.is_some() {
+                Vec::new()
+            } else if representation.kind.callable_signature().is_some() {
                 let function = target.scalar(&LirType::FunctionRef)?;
                 let environment = target.scalar(&LirType::EnvironmentRef)?;
                 let environment_offset = align_up(function.size, environment.alignment)?;
@@ -880,7 +983,15 @@ impl RepresentationTable {
                 vec![RepresentationMemoryComponent {
                     path: smallvec::smallvec![ordinal],
                     representation: component,
-                    ty: components[ordinal as usize],
+                    ty: if logical_field_ranges.is_some() {
+                        *representation.components.first().ok_or(
+                            LayoutError::InvalidAggregateShape(
+                                "material logical field has no scalar component",
+                            ),
+                        )?
+                    } else {
+                        components[ordinal as usize]
+                    },
                     offset: 0,
                     alignment: representation.alignment,
                 }]
@@ -937,6 +1048,7 @@ impl RepresentationTable {
             components,
             aggregate: Some(AggregateRepresentation {
                 fields: component_representations.iter().copied().collect(),
+                logical_field_ranges,
                 memory,
             }),
             size,
@@ -1209,12 +1321,36 @@ impl RepresentationTable {
         }
         if representation.is_zero_sized() {
             if representation.passing != PassingMode::ZeroSized
-                || representation.aggregate.is_some()
                 || representation.ownership != OwnershipClass::Trivial
             {
                 return Err(LayoutError::InvalidAggregateLayout(format!(
                     "representation {id:?}: malformed zero-sized representation"
                 )));
+            }
+            if let Some(aggregate) = &representation.aggregate {
+                if representation.kind != RepresentationKind::PLAIN
+                    || aggregate.logical_field_ranges.is_none()
+                {
+                    return Err(LayoutError::InvalidAggregateLayout(
+                        "zero-sized aggregate has no checked logical schema".into(),
+                    ));
+                }
+                return self.validate_aggregate_bound(id);
+            }
+            return Ok(());
+        }
+        if representation.kind.is_p0_i64_sequence() {
+            let scalar = self.target_layout.scalar(&LirType::EnvironmentRef)?;
+            if representation.components.as_slice() != [LirType::EnvironmentRef]
+                || representation.aggregate.is_some()
+                || representation.passing != PassingMode::Direct
+                || representation.ownership != OwnershipClass::Managed
+                || representation.size != scalar.size
+                || representation.alignment != scalar.alignment
+            {
+                return Err(LayoutError::InvalidAggregateLayout(
+                    "malformed nominal P0-S1 sequence".into(),
+                ));
             }
             return Ok(());
         }

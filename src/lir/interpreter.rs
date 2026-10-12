@@ -107,6 +107,7 @@ pub enum RuntimeValue {
     Poison(PoisonReason),
     Function(crate::lir::ids::LirFunctionId),
     Environment(EnvironmentHandle),
+    P0Sequence(crate::lir::types::P0S1Handle),
     Unit,
     StaticDictionary(crate::lir::ids::StaticDictionaryId),
 }
@@ -212,6 +213,12 @@ fn binary_i64_operands(
     ))
 }
 
+#[derive(Clone, Copy)]
+struct PrivateInterpreterReserve {
+    environments: usize,
+    capture_values: usize,
+}
+
 pub struct Interpreter<'a> {
     module: &'a LirModule,
     ownership_report: OwnershipValidationReport,
@@ -225,6 +232,19 @@ pub struct Interpreter<'a> {
     call_depth: u32,
     steps: u64,
     limits: InterpreterLimits,
+    p0_s1: Option<crate::lir::types::P0S1Store>,
+    p0_s1_receipt: Option<crate::lir::types::P0S1Receipt>,
+    #[cfg(test)]
+    p0_s1_initialization_receipt: Option<crate::lir::types::P0S1Receipt>,
+    p0_s1_reserve: Option<PrivateInterpreterReserve>,
+    #[cfg(test)]
+    p0_s1_allocation_fault: Option<crate::lir::types::P0S1AllocationFault>,
+    #[cfg(test)]
+    p0_s1_observed_zero_words: u64,
+    #[cfg(test)]
+    p0_s1_metadata_allocation_trace: crate::lir::types::P0S1MetadataAllocationTrace,
+    #[cfg(test)]
+    p0_s1_store_allocation_trace: Option<crate::lir::types::P0S1StoreAllocationTrace>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +290,19 @@ impl<'a> Interpreter<'a> {
             call_depth: 0,
             steps: 0,
             limits,
+            p0_s1: None,
+            p0_s1_receipt: None,
+            #[cfg(test)]
+            p0_s1_initialization_receipt: None,
+            p0_s1_reserve: None,
+            #[cfg(test)]
+            p0_s1_allocation_fault: None,
+            #[cfg(test)]
+            p0_s1_observed_zero_words: 0,
+            #[cfg(test)]
+            p0_s1_metadata_allocation_trace: Default::default(),
+            #[cfg(test)]
+            p0_s1_store_allocation_trace: None,
         })
     }
 
@@ -278,6 +311,19 @@ impl<'a> Interpreter<'a> {
         func_id: LirFunctionId,
         args: &[RuntimeValue],
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        // A private module, including its store-free initializers/helpers, must
+        // enter through explicit profile admission. This precedes frame, step,
+        // call-depth, event, root-token and environment mutation.
+        if self.p0_s1.is_none()
+            && (self.module.private_p0_s1.is_some()
+                || self
+                    .module
+                    .selected_target
+                    .runtime_abi_identity()
+                    .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION))
+        {
+            return Err("P0-S1 profile was not selected at private module entry".into());
+        }
         if self.call_depth >= self.limits.max_call_depth {
             return Err(format!(
                 "InterpreterRecursionLimit: maximum call depth {} exceeded",
@@ -323,6 +369,380 @@ impl<'a> Interpreter<'a> {
         args: &[RuntimeValue],
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
         self.call(func_id, args)
+    }
+
+    /// Selects the private P0-S1-v1 profile for one scalar invocation. There are
+    /// no imported or exported sequence roots. Its arena is terminal cleanup
+    /// authority; the diagnostic owned-values census is never used as authority.
+    pub fn execute_with_p0_s1_profile(
+        &mut self,
+        func_id: LirFunctionId,
+        args: &[RuntimeValue],
+        profile: crate::lir::types::P0S1Profile,
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        self.check_p0_s1_profile_admission()?;
+        let function = self
+            .module
+            .functions
+            .get(func_id)
+            .ok_or_else(|| "P0-S1 entry missing".to_string())?;
+        use crate::lir::types::{AbiParameterRole, LirType, ParameterOwnership, ResultOwnership};
+        if args.len() != function.abi_signature.params.len()
+            || function.abi_signature.returns.iter().any(|p| {
+                !matches!(p.ty, LirType::I64 | LirType::Bool)
+                    || p.ownership != ResultOwnership::Trivial
+            })
+        {
+            return Err(
+                "P0-S1 invocation requires scalar results and exact parameter arity".into(),
+            );
+        }
+        for (parameter, argument) in function.abi_signature.params.iter().zip(args) {
+            if parameter.role == AbiParameterRole::HiddenEnvironment {
+                // Existing callable context is borrowed, never a store import.
+                // It must belong to this interpreter and name this very helper.
+                let RuntimeValue::Environment(handle) = argument else {
+                    return Err("P0-S1 helper context missing".into());
+                };
+                let environment = self
+                    .heap
+                    .environments
+                    .get(*handle)
+                    .ok_or_else(|| "P0-S1 helper context is foreign".to_string())?;
+                if parameter.ty != LirType::EnvironmentRef
+                    || parameter.ownership != ParameterOwnership::Borrowed
+                    || !environment.alive
+                    || !matches!(environment.captures.first(), Some(RuntimeValue::Function(entry)) if *entry == func_id)
+                    || environment
+                        .captures
+                        .iter()
+                        .any(|v| matches!(v, RuntimeValue::P0Sequence(_)))
+                {
+                    return Err(
+                        "P0-S1 helper context is not the exact borrowed callable prefix".into(),
+                    );
+                }
+            } else if !matches!(parameter.ty, LirType::I64 | LirType::Bool)
+                || parameter.ownership != ParameterOwnership::Trivial
+                || !matches!(argument, RuntimeValue::I64(_))
+            {
+                return Err("P0-S1 user boundary requires only trivial scalar lanes".into());
+            }
+        }
+        self.run_p0_s1_profile(func_id, args, profile)
+    }
+
+    fn check_p0_s1_profile_admission(&self) -> Result<(), String> {
+        if !self
+            .module
+            .selected_target
+            .runtime_abi_identity()
+            .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+        {
+            return Err("P0-S1 profile requires the exact private runtime ABI identity".into());
+        }
+        if self.module.private_p0_s1.is_none() {
+            return Err("P0-S1 profile requires the retained private family".into());
+        }
+        if self.call_depth != 0 || self.p0_s1.is_some() {
+            return Err("P0-S1 profile is already active".into());
+        }
+        Ok(())
+    }
+
+    /// Initializes only a retained private source root, under an explicit setup
+    /// profile. The callable context remains an external owner for the later
+    /// scalar invocation; no sequence may cross this preparation boundary.
+    #[cfg(test)]
+    pub(crate) fn initialize_p0_s1_root(
+        &mut self,
+        func_id: LirFunctionId,
+        profile: crate::lir::types::P0S1Profile,
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        self.check_p0_s1_profile_admission()?;
+        let source = self.module.private_p0_s1.as_ref().unwrap();
+        let function = self
+            .module
+            .functions
+            .get(func_id)
+            .ok_or_else(|| "P0-S1 source initializer missing".to_string())?;
+        use crate::lir::types::LirType;
+        if !source.roots().contains(&func_id)
+            || !function.abi_signature.params.is_empty()
+            || function.abi_signature.returns.len() != 2
+            || function.abi_signature.returns[0].ty != LirType::FunctionRef
+            || function.abi_signature.returns[1].ty != LirType::EnvironmentRef
+        {
+            return Err("P0-S1 preparation requires an exact retained callable source root".into());
+        }
+        let previous = self.p0_s1_receipt;
+        let previous_frame = self.next_frame;
+        #[cfg(test)]
+        let previous_traces = (
+            self.p0_s1_observed_zero_words,
+            self.p0_s1_metadata_allocation_trace,
+            self.p0_s1_store_allocation_trace,
+        );
+        let result = self.run_p0_s1_profile(func_id, &[], profile);
+        if self.next_frame != previous_frame {
+            self.p0_s1_initialization_receipt = self.p0_s1_receipt;
+        }
+        self.p0_s1_receipt = previous;
+        #[cfg(test)]
+        {
+            self.p0_s1_observed_zero_words = previous_traces.0;
+            self.p0_s1_metadata_allocation_trace = previous_traces.1;
+            self.p0_s1_store_allocation_trace = previous_traces.2;
+        }
+        result
+    }
+
+    /// Explicit caller sizing for this Interpreter and immutable private entry.
+    /// This funds requested storage, not allocator usable size or the full
+    /// Interpreter baseline/peak. Source-bound analysis scratch is baseline work.
+    pub(crate) fn p0_s1_setup_request(
+        &self,
+        entry: LirFunctionId,
+        roots: u32,
+    ) -> Result<u64, String> {
+        let (_, environments, events, plans, captures) = self.p0_s1_reservation(entry)?;
+        fn bytes<T>(count: usize) -> Result<u64, String> {
+            let layout = std::alloc::Layout::array::<T>(count)
+                .map_err(|_| "P0-S1 checked Interpreter reserve overflow".to_string())?;
+            u64::try_from(layout.size())
+                .map_err(|_| "P0-S1 checked Interpreter reserve overflow".to_string())
+        }
+        let mut required =
+            crate::lir::types::P0S1Profile::setup_request(roots).map_err(|e| e.to_string())?;
+        for amount in [
+            bytes::<EnvironmentObject>(environments)?,
+            bytes::<OwnershipEvent>(events)?,
+            bytes::<Option<EnvironmentHandle>>(plans)?,
+            bytes::<RuntimeValue>(captures)?,
+            bytes::<EnvironmentHandle>(
+                self.live_root_tokens
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| "P0-S1 checked root-token reserve overflow".to_string())?,
+            )?,
+        ] {
+            required = required
+                .checked_add(amount)
+                .ok_or_else(|| "P0-S1 checked Interpreter setup extent overflow".to_string())?;
+        }
+        Ok(required)
+    }
+
+    fn p0_s1_reservation(
+        &self,
+        entry: LirFunctionId,
+    ) -> Result<(PrivateInterpreterReserve, usize, usize, usize, usize), String> {
+        let source = self
+            .module
+            .private_p0_s1
+            .as_ref()
+            .ok_or_else(|| "P0-S1 reserve requires the retained private family".to_string())?;
+        let bound = source
+            .interpreter_bound(entry)
+            .map_err(|e| format!("{e:#}"))?;
+        let environments = self
+            .heap
+            .environments
+            .len()
+            .checked_add(bound.environments)
+            .ok_or_else(|| "P0-S1 environment-table reserve overflow".to_string())?;
+        u32::try_from(environments)
+            .map_err(|_| "P0-S1 environment-handle extent overflow".to_string())?;
+        // Private source emits copy-only environments without retain instructions:
+        // allocation + release + DropBegin + destruction is four events. Existing
+        // external RC owners receive three final-release slots, also before entry.
+        let releases = self
+            .heap
+            .environments
+            .values()
+            .filter(|environment| {
+                environment.alive && environment.storage == EnvironmentStorage::RcHeap
+            })
+            .count();
+        let events = bound
+            .environments
+            .checked_mul(4)
+            .and_then(|n| releases.checked_mul(3).and_then(|r| n.checked_add(r)))
+            .and_then(|n| self.ownership_events.len().checked_add(n))
+            .ok_or_else(|| "P0-S1 event reserve overflow".to_string())?;
+        let plans = source
+            .environment_plan_slots()
+            .map_err(|e| format!("{e:#}"))?
+            .max(4);
+        Ok((
+            PrivateInterpreterReserve {
+                environments: bound.environments,
+                capture_values: bound.capture_values,
+            },
+            environments,
+            events,
+            plans,
+            bound.capture_values,
+        ))
+    }
+
+    fn reserve_p0_s1_storage(
+        &mut self,
+        entry: LirFunctionId,
+    ) -> Result<PrivateInterpreterReserve, String> {
+        let (bound, _, events, plans, _) = self.p0_s1_reservation(entry)?;
+        // Precharged whole requested extents include old/new overlap; old tables
+        // remain in the separately named external Interpreter baseline. Reserve
+        // exact future insertions once, not an amortized growth during cleanup.
+        self.heap
+            .environments
+            .try_reserve_exact(bound.environments)
+            .map_err(|_| "P0-S1 environment-table allocation failed".to_string())?;
+        self.ownership_events
+            .try_reserve_exact(events - self.ownership_events.len())
+            .map_err(|_| "P0-S1 event-reserve allocation failed".to_string())?;
+        self.live_root_tokens
+            .try_reserve_exact(1)
+            .map_err(|_| "P0-S1 root-token allocation failed".to_string())?;
+        let mut table = SecondaryMap::try_with_capacity(plans)
+            .map_err(|_| "P0-S1 static-context allocation failed".to_string())?;
+        table.resize(plans);
+        for (plan, handle) in self.static_environments.iter() {
+            table[plan] = *handle;
+        }
+        self.static_environments = table;
+        Ok(bound)
+    }
+
+    fn run_p0_s1_profile(
+        &mut self,
+        func_id: LirFunctionId,
+        args: &[RuntimeValue],
+        profile: crate::lir::types::P0S1Profile,
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        // Complete profile admission before replacing the last invocation's
+        // receipt/traces. Source-bound analysis scratch remains baseline work.
+        // Buffer/arena allocation faults describe a new admitted attempt; their
+        // full request/peak/diagnostic account remains separately reviewable.
+        let required = self.p0_s1_setup_request(func_id, profile.root_records)?;
+        if profile.setup_request_bytes < required {
+            return Err(crate::lir::types::P0S1Failure::SetupBudget.to_string());
+        }
+        if profile.terminal_records < profile.root_records {
+            return Err(crate::lir::types::P0S1Failure::TerminalBudget.to_string());
+        }
+        let reserve = self.reserve_p0_s1_storage(func_id)?;
+        self.p0_s1_receipt = None;
+        #[cfg(test)]
+        {
+            self.p0_s1_observed_zero_words = 0;
+            self.p0_s1_metadata_allocation_trace = Default::default();
+            self.p0_s1_store_allocation_trace = None;
+        }
+        #[cfg(not(test))]
+        let store = crate::lir::types::P0S1Store::new(profile).map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        let store = crate::lir::types::P0S1Store::new_with_allocation_fault_for_test(
+            profile,
+            self.p0_s1_allocation_fault.take(),
+            &mut self.p0_s1_metadata_allocation_trace,
+        )
+        .map_err(|e| e.to_string())?;
+        self.p0_s1_reserve = Some(reserve);
+        self.p0_s1 = Some(store);
+        let mut result = self.call(func_id, args);
+        self.p0_s1_reserve = None;
+        let store = self.p0_s1.take().expect("invocation owns its P0-S1 arena");
+        if result.is_ok() && store.live_roots() != 0 {
+            result = Err("P0-S1 successful invocation retained an undisposed root".into());
+        }
+        #[cfg(test)]
+        let store = {
+            let mut store = store;
+            // The already owned finite arena discharges first; the diagnostic
+            // snapshot is not used to select or reconstruct any release.
+            store.discharge_all();
+            self.p0_s1_store_allocation_trace = Some(store.allocation_trace_for_test());
+            store
+        };
+        self.p0_s1_receipt = Some(store.finish());
+        result
+    }
+
+    // Diagnostic reads only: neither helper reserves, funds, publishes nor
+    // acquires a private object or execution authority.
+    #[cfg(test)]
+    pub(crate) fn p0_s1_event_reservation_for_test(
+        &self,
+        entry: LirFunctionId,
+    ) -> Result<usize, String> {
+        self.p0_s1_reservation(entry)
+            .map(|(_, _, events, _, _)| events)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn p0_s1_check_event_capacity_for_test(
+        &self,
+        additional: usize,
+    ) -> Result<(), String> {
+        Self::ensure_ownership_event_capacity(
+            &self.ownership_events,
+            self.module.private_p0_s1.is_some(),
+            additional,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn p0_s1_entry_state_for_test(&self) -> (u64, u32, u32, usize, usize, usize) {
+        (
+            self.steps,
+            self.next_frame,
+            self.call_depth,
+            self.heap.environments.len(),
+            self.ownership_events.len(),
+            self.live_root_tokens.len(),
+        )
+    }
+
+    pub fn p0_s1_receipt(&self) -> Option<crate::lir::types::P0S1Receipt> {
+        self.p0_s1_receipt
+    }
+
+    #[cfg(test)]
+    pub(crate) fn execute_with_p0_s1_allocation_fault_for_test(
+        &mut self,
+        func_id: LirFunctionId,
+        args: &[RuntimeValue],
+        profile: crate::lir::types::P0S1Profile,
+        fault: crate::lir::types::P0S1AllocationFault,
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        if self.p0_s1_allocation_fault.is_some() {
+            return Err("P0-S1 allocation fault is already selected".into());
+        }
+        self.p0_s1_allocation_fault = Some(fault);
+        let result = self.execute_with_p0_s1_profile(func_id, args, profile);
+        // A refusal before arena construction must not arm a later invocation.
+        self.p0_s1_allocation_fault = None;
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn p0_s1_observed_zero_words_for_test(&self) -> u64 {
+        self.p0_s1_observed_zero_words
+    }
+
+    #[cfg(test)]
+    pub(crate) fn p0_s1_metadata_allocation_trace_for_test(
+        &self,
+    ) -> crate::lir::types::P0S1MetadataAllocationTrace {
+        self.p0_s1_metadata_allocation_trace
+    }
+
+    #[cfg(test)]
+    pub(crate) fn p0_s1_store_allocation_trace_for_test(
+        &self,
+    ) -> Option<crate::lir::types::P0S1StoreAllocationTrace> {
+        self.p0_s1_store_allocation_trace
     }
 
     fn call_frame(
@@ -373,15 +793,47 @@ impl<'a> Interpreter<'a> {
         }
 
         let result = self.execute_block(function, entry_block, &mut frame);
+        // A scalar P0 invocation has no pre-entry sequence disposition to
+        // restore. Only the root frame ends this arena on terminal failure;
+        // nested exact failure-site cleanups run first. No ordinary fuel is used.
+        if result.is_err()
+            && self.call_depth == 1
+            && let Some(store) = self.p0_s1.as_mut()
+        {
+            store.discharge_all();
+        }
         for (_, handle) in frame.stack_environments.iter() {
             if let Some(handle) = handle {
-                self.expire_stack_environment(*handle);
+                self.expire_stack_environment(*handle)?;
             }
         }
         result
     }
 
-    fn expire_stack_environment(&mut self, handle: EnvironmentHandle) {
+    // A private event vector is prepaid before entry. Never let a push grow
+    // it, including final host root disposal after the private call returns.
+    fn ensure_ownership_event_capacity(
+        events: &Vec<OwnershipEvent>,
+        private: bool,
+        additional: usize,
+    ) -> Result<(), String> {
+        if private && additional > events.capacity() - events.len() {
+            return Err("P0-S1 ownership event reserve exhausted".into());
+        }
+        Ok(())
+    }
+
+    fn push_ownership_event(
+        events: &mut Vec<OwnershipEvent>,
+        event: OwnershipEvent,
+        private: bool,
+    ) -> Result<(), String> {
+        Self::ensure_ownership_event_capacity(events, private, 1)?;
+        events.push(event);
+        Ok(())
+    }
+
+    fn expire_stack_environment(&mut self, handle: EnvironmentHandle) -> Result<(), String> {
         if let Some(environment) = self.heap.environments.get_mut(handle)
             && matches!(environment.storage, EnvironmentStorage::Stack { .. })
             && environment.alive
@@ -390,10 +842,19 @@ impl<'a> Interpreter<'a> {
                 EnvironmentStorage::Stack { slot, .. } => (environment.site, slot),
                 _ => unreachable!(),
             };
+            Self::ensure_ownership_event_capacity(
+                &self.ownership_events,
+                self.module.private_p0_s1.is_some(),
+                1,
+            )?;
             environment.alive = false;
-            self.ownership_events
-                .push(OwnershipEvent::StackEnvironmentInvalidated { site, slot });
+            Self::push_ownership_event(
+                &mut self.ownership_events,
+                OwnershipEvent::StackEnvironmentInvalidated { site, slot },
+                self.module.private_p0_s1.is_some(),
+            )?;
         }
+        Ok(())
     }
 
     pub fn release_root(&mut self, value: &RuntimeValue) -> Result<(), String> {
@@ -405,6 +866,12 @@ impl<'a> Interpreter<'a> {
             .iter()
             .position(|candidate| candidate == handle)
             .ok_or_else(|| format!("environment {handle:?} is not a live root token"))?;
+        if self.module.private_p0_s1.is_some() {
+            // A refused release must retain the caller's root token and RC state.
+            self.release_handle(*handle)?;
+            self.live_root_tokens.remove(position);
+            return Ok(());
+        }
         self.live_root_tokens.remove(position);
         self.release_handle(*handle)
     }
@@ -471,6 +938,69 @@ impl<'a> Interpreter<'a> {
     }
 
     fn release_handle(&mut self, handle: EnvironmentHandle) -> Result<(), String> {
+        if let Some(source) = &self.module.private_p0_s1 {
+            let environment = self
+                .heap
+                .environments
+                .get_mut(handle)
+                .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
+            match environment.storage {
+                EnvironmentStorage::Static => return Ok(()),
+                EnvironmentStorage::Stack { .. } => {
+                    return Err("borrowed stack environments cannot be released".into());
+                }
+                EnvironmentStorage::RcHeap => {}
+            }
+            // The owned source plan, already replayed at validation, authorizes
+            // copied scalar/Unit payloads. A physical layout alone does not.
+            let closure = source
+                .copy_only_rc_layout(environment.layout)
+                .ok_or_else(|| {
+                    "private RC release has no copy-only source authority".to_string()
+                })?;
+            if !environment.alive || environment.strong_count == 0 {
+                return Err("Environment released after destruction".into());
+            }
+            if environment.captures.len() != closure.scalar_representations.len() + 1
+                || !matches!(environment.captures.first(), Some(RuntimeValue::Function(code)) if *code == closure.function)
+                || environment
+                    .captures
+                    .iter()
+                    .skip(1)
+                    .any(|v| !matches!(v, RuntimeValue::I64(_)))
+            {
+                return Err("private RC release payload differs from its source plan".into());
+            }
+            // Check the complete release event batch before changing RC state.
+            Self::ensure_ownership_event_capacity(
+                &self.ownership_events,
+                true,
+                if environment.strong_count == 1 { 3 } else { 1 },
+            )?;
+            environment.strong_count -= 1;
+            Self::push_ownership_event(
+                &mut self.ownership_events,
+                OwnershipEvent::Released { object: handle },
+                self.module.private_p0_s1.is_some(),
+            )?;
+            if environment.strong_count == 0 {
+                environment.alive = false;
+                // Transfer and drop the actual Vec; no cleanup clone or retained
+                // capture buffer remains in this destroyed diagnostic record.
+                drop(std::mem::take(&mut environment.captures));
+                Self::push_ownership_event(
+                    &mut self.ownership_events,
+                    OwnershipEvent::DropBegin { object: handle },
+                    self.module.private_p0_s1.is_some(),
+                )?;
+                Self::push_ownership_event(
+                    &mut self.ownership_events,
+                    OwnershipEvent::EnvironmentDestroyed { object: handle },
+                    self.module.private_p0_s1.is_some(),
+                )?;
+            }
+            return Ok(());
+        }
         let (layout, captures, reached_zero) = {
             let environment = self
                 .heap
@@ -488,8 +1018,11 @@ impl<'a> Interpreter<'a> {
                 return Err("Environment released after destruction".to_string());
             }
             environment.strong_count -= 1;
-            self.ownership_events
-                .push(OwnershipEvent::Released { object: handle });
+            Self::push_ownership_event(
+                &mut self.ownership_events,
+                OwnershipEvent::Released { object: handle },
+                self.module.private_p0_s1.is_some(),
+            )?;
             let reached_zero = environment.strong_count == 0;
             if reached_zero {
                 environment.alive = false;
@@ -502,8 +1035,11 @@ impl<'a> Interpreter<'a> {
         };
 
         if reached_zero {
-            self.ownership_events
-                .push(OwnershipEvent::DropBegin { object: handle });
+            Self::push_ownership_event(
+                &mut self.ownership_events,
+                OwnershipEvent::DropBegin { object: handle },
+                self.module.private_p0_s1.is_some(),
+            )?;
             let actions = self
                 .module
                 .closure_planning
@@ -532,17 +1068,24 @@ impl<'a> Interpreter<'a> {
                                 field.as_u32()
                             ));
                         };
-                        self.ownership_events.push(OwnershipEvent::ReleaseField {
-                            parent: handle,
-                            field,
-                            child: *captured,
-                        });
+                        Self::push_ownership_event(
+                            &mut self.ownership_events,
+                            OwnershipEvent::ReleaseField {
+                                parent: handle,
+                                field,
+                                child: *captured,
+                            },
+                            self.module.private_p0_s1.is_some(),
+                        )?;
                         self.release_handle(*captured)?;
                     }
                 }
             }
-            self.ownership_events
-                .push(OwnershipEvent::EnvironmentDestroyed { object: handle });
+            Self::push_ownership_event(
+                &mut self.ownership_events,
+                OwnershipEvent::EnvironmentDestroyed { object: handle },
+                self.module.private_p0_s1.is_some(),
+            )?;
         }
         Ok(())
     }
@@ -579,6 +1122,14 @@ impl<'a> Interpreter<'a> {
         instruction: InstId,
         frame: &mut InterpreterFrame,
     ) -> Result<(), String> {
+        if self.module.private_p0_s1.is_some() {
+            return self.execute_private_cleanup(
+                function,
+                FailureSite::Instruction { block, instruction },
+                false,
+                frame,
+            );
+        }
         let report = self
             .ownership_report
             .function(frame.function)
@@ -594,6 +1145,109 @@ impl<'a> Interpreter<'a> {
             return Ok(());
         };
         let actions = cleanup.actions().to_vec();
+        self.execute_validated_cleanup_actions(function, actions, frame)
+    }
+
+    fn cleanup_before_execution(
+        &mut self,
+        function: &LirFunction,
+        site: FailureSite,
+        frame: &mut InterpreterFrame,
+    ) -> Result<(), String> {
+        self.execute_private_cleanup(function, site, true, frame)
+    }
+
+    fn execute_private_cleanup(
+        &mut self,
+        function: &LirFunction,
+        site: FailureSite,
+        before_execution: bool,
+        frame: &mut InterpreterFrame,
+    ) -> Result<(), String> {
+        // Validate the complete immutable plan before mutating any owner. Copy
+        // one scalar action at a time, instead of allocating a terminal Vec.
+        let (row_index, count) = {
+            let report = self
+                .ownership_report
+                .function(frame.function)
+                .ok_or_else(|| "private cleanup has no ownership report".to_string())?;
+            let (index, actions): (usize, &[CleanupAction]) = if before_execution {
+                let (index, row) = report
+                    .pre_execution_sites()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, row)| row.site == site)
+                    .ok_or_else(|| {
+                        "private budget boundary has no exact pre-execution cleanup".to_string()
+                    })?;
+                (index, row.actions.as_slice())
+            } else {
+                let Some((index, row)) = report
+                    .failure_sites()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, row)| row.site() == site)
+                else {
+                    // An infallible-instruction contract error has no handled
+                    // failure plan, just as in the ordinary interpreter.
+                    return Ok(());
+                };
+                (index, row.actions())
+            };
+            if actions
+                .iter()
+                .any(|action| !matches!(action, CleanupAction::ReleaseAtom(_)))
+            {
+                return Err("private copy-only cleanup contains an unsupported action".into());
+            }
+            (index, actions.len())
+        };
+        for index in 0..count {
+            let report = self.ownership_report.function(frame.function).unwrap();
+            let action = if before_execution {
+                report.pre_execution_sites()[row_index].actions[index]
+            } else {
+                report.failure_sites()[row_index].actions()[index]
+            };
+            let CleanupAction::ReleaseAtom(atom) = action else {
+                unreachable!();
+            };
+            let value = frame.owned_values[atom]
+                .ok_or_else(|| format!("cleanup atom {atom:?} has no exact runtime binding"))?;
+            if function.values[value].ownership_atom.expand() != Some(atom)
+                || !matches!(
+                    function.values[value].ownership,
+                    crate::lir::function::ValueOwnership::Owned { .. }
+                )
+            {
+                return Err(format!("cleanup atom {atom:?} disagrees with {value:?}"));
+            }
+            match frame.values[value].clone() {
+                Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
+                Some(RuntimeValue::P0Sequence(handle)) => self
+                    .p0_s1
+                    .as_mut()
+                    .ok_or_else(|| "P0-S1 cleanup has no invocation arena".to_string())?
+                    .release(handle)
+                    .map_err(|e| e.to_string())?,
+                _ => {
+                    return Err(format!(
+                        "cleanup atom {atom:?} has no live typed owner operand"
+                    ));
+                }
+            }
+            frame.values[value] = None;
+            frame.owned_values[atom] = None;
+        }
+        Ok(())
+    }
+
+    fn execute_validated_cleanup_actions(
+        &mut self,
+        function: &LirFunction,
+        actions: Vec<CleanupAction>,
+        frame: &mut InterpreterFrame,
+    ) -> Result<(), String> {
         // Raw storage and dictionary instructions are not implemented by the
         // logical interpreter. Refuse their cleanup rather than dropping it.
         if let Some(action) = actions.iter().find(|action| {
@@ -620,13 +1274,20 @@ impl<'a> Interpreter<'a> {
                     {
                         return Err(format!("cleanup atom {atom:?} disagrees with {value:?}"));
                     }
-                    let Some(RuntimeValue::Environment(handle)) = frame.values[value].clone()
-                    else {
-                        return Err(format!(
-                            "cleanup atom {atom:?} has no live environment operand"
-                        ));
-                    };
-                    self.release_handle(handle)?;
+                    match frame.values[value].clone() {
+                        Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
+                        Some(RuntimeValue::P0Sequence(handle)) => self
+                            .p0_s1
+                            .as_mut()
+                            .ok_or_else(|| "P0-S1 cleanup has no invocation arena".to_string())?
+                            .release(handle)
+                            .map_err(|e| e.to_string())?,
+                        _ => {
+                            return Err(format!(
+                                "cleanup atom {atom:?} has no live typed owner operand"
+                            ));
+                        }
+                    }
                     frame.values[value] = None;
                     frame.owned_values[atom] = None;
                 }
@@ -637,7 +1298,7 @@ impl<'a> Interpreter<'a> {
                     if !self.heap.environments[handle].alive {
                         return Err(format!("cleanup stack slot {slot:?} already expired"));
                     }
-                    self.expire_stack_environment(handle);
+                    self.expire_stack_environment(handle)?;
                     frame.stack_environments[slot] = None;
                 }
                 _ => unreachable!("unsupported cleanup actions refused before execution"),
@@ -663,7 +1324,41 @@ impl<'a> Interpreter<'a> {
             // Execute instructions. A recoverable error unwinds the exact
             // validated failure frame before propagating to the caller.
             for &inst_id in &block.instructions {
-                self.consume_step()?;
+                if let Err(error) = self.consume_step() {
+                    if self.module.private_p0_s1.is_some() {
+                        self.cleanup_before_execution(
+                            function,
+                            FailureSite::Instruction {
+                                block: current_block,
+                                instruction: inst_id,
+                            },
+                            frame,
+                        )?;
+                    }
+                    return Err(error);
+                }
+                // Depth refusal occurs before the callee accepts consuming
+                // arguments. Use the validated caller frame before commitment.
+                if self.module.private_p0_s1.is_some()
+                    && matches!(
+                        function.instructions[inst_id].operation,
+                        Instruction::CallStatic { .. } | Instruction::CallIndirect { .. }
+                    )
+                    && self.call_depth >= self.limits.max_call_depth
+                {
+                    self.cleanup_before_execution(
+                        function,
+                        FailureSite::Instruction {
+                            block: current_block,
+                            instruction: inst_id,
+                        },
+                        frame,
+                    )?;
+                    return Err(format!(
+                        "InterpreterRecursionLimit: maximum call depth {} exceeded",
+                        self.limits.max_call_depth
+                    ));
+                }
                 if let Err(error) = self.execute_instruction(function, inst_id, frame) {
                     self.cleanup_failed_instruction(function, current_block, inst_id, frame)
                         .map_err(|cleanup| {
@@ -681,7 +1376,18 @@ impl<'a> Interpreter<'a> {
                 .clone()
                 .ok_or_else(|| "Block has no terminator".to_string())?;
 
-            self.consume_step()?;
+            if let Err(error) = self.consume_step() {
+                if self.module.private_p0_s1.is_some() {
+                    self.cleanup_before_execution(
+                        function,
+                        FailureSite::Terminator {
+                            block: current_block,
+                        },
+                        frame,
+                    )?;
+                }
+                return Err(error);
+            }
             match &term_data.operation {
                 Terminator::Return { values } => {
                     let mut rets = SmallVec::new();
@@ -848,6 +1554,89 @@ impl<'a> Interpreter<'a> {
             .ok_or_else(|| "Instruction not found".to_string())?;
 
         match &inst_data.operation {
+            Instruction::P0Project { values, owner, .. } => {
+                if let Some(owner) = owner {
+                    let Some(RuntimeValue::P0Sequence(handle)) = frame.values[*owner].clone()
+                    else {
+                        return Err("P0-S1 taking selection has no runtime owner".into());
+                    };
+                    self.p0_s1
+                        .as_ref()
+                        .ok_or_else(|| "P0-S1 profile was not selected".to_string())?
+                        .length(handle)
+                        .map_err(|e| e.to_string())?;
+                }
+                for (&input, &result) in values.iter().zip(&inst_data.results) {
+                    frame.values[result] = Some(
+                        frame.values[input]
+                            .clone()
+                            .ok_or_else(|| "P0-S1 whole-field operand missing".to_string())?,
+                    );
+                }
+                if let Some(owner) = owner {
+                    if let Some(atom) = function.values[*owner].ownership_atom.expand() {
+                        frame.owned_values[atom] = None;
+                    }
+                    frame.values[*owner] = None;
+                }
+            }
+            Instruction::P0S1 { operation, input } => {
+                use crate::lir::types::P0S1Operation as P;
+                if *operation == P::NewZero {
+                    let length = unary_i64_operand(frame, *input)?;
+                    // Initialization is charged to this explicitly selected
+                    // profile. The ordinary instruction step remains unchanged.
+                    let handle = self
+                        .p0_s1
+                        .as_mut()
+                        .ok_or_else(|| "P0-S1 profile was not selected".to_string())?
+                        .new_zero(length)
+                        .map_err(|e| format!("P0-S1 status {}: {e}", e.status()))?;
+                    #[cfg(test)]
+                    {
+                        // Observe the real backing cells, without allocating a
+                        // mirror buffer or adding publication/cleanup authority.
+                        let words = self
+                            .p0_s1
+                            .as_ref()
+                            .unwrap()
+                            .initialized_words_for_test(handle)
+                            .map_err(|e| e.to_string())?;
+                        assert!(words.iter().all(|word| *word == 0));
+                        self.p0_s1_observed_zero_words += words.len() as u64;
+                    }
+                    frame.values[inst_data.results[0]] = Some(RuntimeValue::P0Sequence(handle));
+                } else {
+                    let Some(RuntimeValue::P0Sequence(handle)) = frame.values[*input].clone()
+                    else {
+                        return Err("P0-S1 runtime carrier mismatch".into());
+                    };
+                    let store = self
+                        .p0_s1
+                        .as_mut()
+                        .ok_or_else(|| "P0-S1 profile was not selected".to_string())?;
+                    match operation {
+                        P::Length => {
+                            frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(
+                                store.length(handle).map_err(|e| e.to_string())?,
+                            ))
+                        }
+                        P::Transfer => {
+                            store.length(handle).map_err(|e| e.to_string())?;
+                            frame.values[inst_data.results[0]] =
+                                Some(RuntimeValue::P0Sequence(handle));
+                        }
+                        P::Drop => store.release(handle).map_err(|e| e.to_string())?,
+                        P::NewZero => unreachable!(),
+                    }
+                    if matches!(operation, P::Drop | P::Transfer) {
+                        if let Some(atom) = function.values[*input].ownership_atom.expand() {
+                            frame.owned_values[atom] = None;
+                        }
+                        frame.values[*input] = None;
+                    }
+                }
+            }
             Instruction::Poison { reason, .. } => {
                 let res = inst_data.results[0];
                 frame.values[res] = Some(RuntimeValue::Poison(reason.clone()));
@@ -1136,6 +1925,26 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::MakeEnvironment { plan, captures } => {
                 let mut env = Vec::new();
+                if self.module.private_p0_s1.is_some() {
+                    // Allocation plus its three terminal events must fit before
+                    // capture allocation or a newly owned environment is published.
+                    Self::ensure_ownership_event_capacity(&self.ownership_events, true, 4)?;
+                    let reserve = self
+                        .p0_s1_reserve
+                        .as_mut()
+                        .ok_or_else(|| "P0-S1 private environment reserve missing".to_string())?;
+                    if reserve.environments == 0 || reserve.capture_values < captures.len() {
+                        return Err(
+                            "P0-S1 private acquisition exceeds its admitted source bound".into(),
+                        );
+                    }
+                    // Cumulative capture requests are part of the entry setup
+                    // debit. No old Vec capacity is assumed free or recycled.
+                    reserve.environments -= 1;
+                    reserve.capture_values -= captures.len();
+                    env.try_reserve_exact(captures.len())
+                        .map_err(|_| "P0-S1 capture allocation failed".to_string())?;
+                }
                 for vid in captures {
                     env.push(
                         frame.values[*vid]
@@ -1144,6 +1953,59 @@ impl<'a> Interpreter<'a> {
                     );
                 }
 
+                if let Some(source) = &self.module.private_p0_s1 {
+                    let closure = source
+                        .closure(*plan)
+                        .ok_or_else(|| "private closure source plan missing".to_string())?;
+                    if env.len() != closure.scalar_representations.len() + 1
+                        || !matches!(env.first(), Some(RuntimeValue::Function(code)) if *code == closure.function)
+                    {
+                        return Err("private closure code/capture acquisition differs".into());
+                    }
+                    let handle = if closure.storage == EnvironmentStorageClass::Static {
+                        if let Some(handle) = self
+                            .static_environments
+                            .get(*plan)
+                            .and_then(|handle| *handle)
+                        {
+                            if self.heap.environments[handle].captures != env {
+                                return Err("private static context changed its actual code".into());
+                            }
+                            handle
+                        } else {
+                            let handle = self.heap.environments.push(EnvironmentObject {
+                                site: closure.site,
+                                layout: closure.layout,
+                                storage: EnvironmentStorage::Static,
+                                captures: env,
+                                strong_count: u32::MAX,
+                                alive: true,
+                            });
+                            self.static_environments[*plan] = Some(handle);
+                            handle
+                        }
+                    } else {
+                        let handle = self.heap.environments.push(EnvironmentObject {
+                            site: closure.site,
+                            layout: closure.layout,
+                            storage: EnvironmentStorage::RcHeap,
+                            captures: env,
+                            strong_count: 1,
+                            alive: true,
+                        });
+                        Self::push_ownership_event(
+                            &mut self.ownership_events,
+                            OwnershipEvent::HeapEnvironmentAllocated {
+                                site: closure.site,
+                                object: handle,
+                            },
+                            self.module.private_p0_s1.is_some(),
+                        )?;
+                        handle
+                    };
+                    frame.values[inst_data.results[0]] = Some(RuntimeValue::Environment(handle));
+                    return Ok(());
+                }
                 let closure_plan = self
                     .module
                     .closure_planning
@@ -1258,11 +2120,14 @@ impl<'a> Interpreter<'a> {
                             frame.stack_environments[slot] = Some(handle);
                             handle
                         };
-                        self.ownership_events
-                            .push(OwnershipEvent::StackEnvironmentInitialized {
+                        Self::push_ownership_event(
+                            &mut self.ownership_events,
+                            OwnershipEvent::StackEnvironmentInitialized {
                                 site: closure_plan.site,
                                 slot,
-                            });
+                            },
+                            self.module.private_p0_s1.is_some(),
+                        )?;
                         handle
                     }
                     EnvironmentStorageClass::RcHeap => {
@@ -1274,11 +2139,14 @@ impl<'a> Interpreter<'a> {
                             strong_count: 1,
                             alive: true,
                         });
-                        self.ownership_events
-                            .push(OwnershipEvent::HeapEnvironmentAllocated {
+                        Self::push_ownership_event(
+                            &mut self.ownership_events,
+                            OwnershipEvent::HeapEnvironmentAllocated {
                                 site: closure_plan.site,
                                 object: handle,
-                            });
+                            },
+                            self.module.private_p0_s1.is_some(),
+                        )?;
                         for (capture_index, capture) in closure_plan
                             .captures
                             .iter()
@@ -1290,11 +2158,14 @@ impl<'a> Interpreter<'a> {
                             }) {
                                 let operand = captures[capture_index + 1];
                                 frame.values[operand] = None;
-                                self.ownership_events
-                                    .push(OwnershipEvent::CaptureTransferred {
+                                Self::push_ownership_event(
+                                    &mut self.ownership_events,
+                                    OwnershipEvent::CaptureTransferred {
                                         object: handle,
                                         field: component.field,
-                                    });
+                                    },
+                                    self.module.private_p0_s1.is_some(),
+                                )?;
                             }
                         }
                         handle
@@ -1447,25 +2318,43 @@ impl<'a> Interpreter<'a> {
                 if environment.storage != EnvironmentStorage::RcHeap {
                     return Err("Retain cannot extend a stack environment lifetime".into());
                 }
+                Self::ensure_ownership_event_capacity(
+                    &self.ownership_events,
+                    self.module.private_p0_s1.is_some(),
+                    1,
+                )?;
                 environment.strong_count = environment
                     .strong_count
                     .checked_add(1)
                     .ok_or_else(|| "Environment retain count overflow".to_string())?;
-                self.ownership_events
-                    .push(OwnershipEvent::Retained { object: handle });
+                Self::push_ownership_event(
+                    &mut self.ownership_events,
+                    OwnershipEvent::Retained { object: handle },
+                    self.module.private_p0_s1.is_some(),
+                )?;
                 if inst_data.results.len() != 1 {
                     return Err("Retain must produce exactly one ownership alias".into());
                 }
                 frame.values[inst_data.results[0]] = Some(RuntimeValue::Environment(handle));
             }
             Instruction::Release { value } => {
-                let RuntimeValue::Environment(handle) = frame.values[*value]
+                match frame.values[*value]
                     .clone()
                     .ok_or_else(|| "Uninitialized release value".to_string())?
-                else {
-                    return Err("Release requires an environment".to_string());
-                };
-                self.release_handle(handle)?;
+                {
+                    RuntimeValue::Environment(handle) => self.release_handle(handle)?,
+                    RuntimeValue::P0Sequence(handle) => {
+                        self.p0_s1
+                            .as_mut()
+                            .ok_or_else(|| "P0-S1 discharge has no invocation arena".to_string())?
+                            .release(handle)
+                            .map_err(|e| e.to_string())?;
+                        if let Some(atom) = function.values[*value].ownership_atom.expand() {
+                            frame.owned_values[atom] = None;
+                        }
+                    }
+                    _ => return Err("Release requires a typed managed owner".into()),
+                }
                 frame.values[*value] = None;
             }
             Instruction::EndStackEnvironmentLifetime { slot } => {
@@ -1485,7 +2374,7 @@ impl<'a> Interpreter<'a> {
                         slot.as_u32()
                     ));
                 }
-                self.expire_stack_environment(handle);
+                self.expire_stack_environment(handle)?;
             }
             _ => return Err(format!("Unsupported instruction {:?}", inst_data.operation)),
         }

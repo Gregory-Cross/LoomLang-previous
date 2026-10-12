@@ -129,6 +129,9 @@ pub enum Intrinsic {
     // Sum Types
     Inl,
     Inr,
+    /// Resolved private identity, legal only before the ordinary source gate.
+    /// Appended so all existing Intrinsic serde variant positions remain fixed.
+    PrivateP0(crate::pcg::private_p0_s1::PrivateP0BindingIdentity),
 }
 
 /// Low-Level Representation (LIR) operations for Cranelift compilation

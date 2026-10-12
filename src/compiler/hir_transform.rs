@@ -107,7 +107,7 @@ fn scalar_guard(graph: &SurfaceGraph, root: SurfaceId) -> bool {
                 };
                 if !matches!(
                     crate::compiler::categorical_elaboration::intrinsic_node(&intrinsic),
-                    crate::pcg::cat_node::CatNode::ResolvedPrimitive { .. }
+                    Ok(crate::pcg::cat_node::CatNode::ResolvedPrimitive { .. })
                 ) {
                     return false;
                 }
