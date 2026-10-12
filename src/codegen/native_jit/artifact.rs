@@ -570,6 +570,38 @@ impl JitArtifact {
         self.inner.backend_authority.selected_target()
     }
 
+    fn p0_s1_program_plan(
+        &self,
+        function: LirFunctionId,
+    ) -> NativeJitResult<super::runtime::NativeP0S1ProgramPlan> {
+        let bound = self
+            .inner
+            .backend_authority
+            .private_p0_s1_native_bound(function)
+            .map_err(|e| NativeJitError::InvalidInvocation(format!("{e:#}")))?;
+        match bound {
+            Some((environments, captures)) => self
+                .inner
+                .runtime
+                .p0_s1_program_plan(environments, captures)
+                .map_err(|e| NativeJitError::InvalidInvocation(e.to_string())),
+            None => Ok(super::runtime::NativeP0S1ProgramPlan::default()),
+        }
+    }
+
+    /// Sizing only: the caller must still supply an explicit profile. This
+    /// diagnostic neither derives test funding nor mints source/entry authority.
+    #[cfg(test)]
+    pub(crate) fn p0_s1_native_request_for_test(
+        &self,
+        function: LirFunctionId,
+        roots: u32,
+    ) -> NativeJitResult<(u64, u64, u32)> {
+        self.p0_s1_program_plan(function)?
+            .total_request(roots)
+            .map_err(|e| NativeJitError::InvalidInvocation(e.to_string()))
+    }
+
     /// Compare the actual artifact authority before invocation preparation,
     /// ownership transfer, observer allocation, or native execution.
     fn validate_invocation_profile(&self, has_profile: bool) -> NativeJitResult<()> {
@@ -701,6 +733,10 @@ impl JitArtifact {
     pub(crate) fn validate_retained_authority(&self) -> Result<(), NativeArtifactAuthorityError> {
         self.target()
             .validate_integrity()
+            .map_err(|error| NativeArtifactAuthorityError::InvalidTarget(error.to_string()))?;
+        self.inner
+            .backend_authority
+            .validate_private_p0_s1_identity()
             .map_err(|error| NativeArtifactAuthorityError::InvalidTarget(error.to_string()))?;
         let runtime_abi = self.target().runtime_abi_identity();
         if !runtime_abi.is_supported_native_jit() {
@@ -1079,9 +1115,10 @@ impl JitArtifact {
         }
         let mut output = AlignedBuffer::new(&export.results)?;
         let (status, receipt) = if let Some(profile) = profile {
+            let program = self.p0_s1_program_plan(function)?;
             let mut invocation = NativeInvocationContext::unobserved(&self.inner.runtime);
             invocation
-                .select_p0_s1(profile, self.target().runtime_abi_identity())
+                .select_p0_s1_program(profile, self.target().runtime_abi_identity(), program)
                 .map_err(|e| NativeJitError::InvalidInvocation(e.to_string()))?;
             #[cfg(test)]
             if after_allocation_fault {

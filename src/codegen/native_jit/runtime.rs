@@ -20,6 +20,14 @@ pub struct NativeRcDescriptor {
 }
 
 pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeInvocationContext, *mut u8);
+
+/// Installed only for a retained private layout containing trivial scalar fields.
+/// RC release owns deallocation; this callback has no owned children to release.
+pub(crate) unsafe extern "C" fn private_copy_only_drop_glue(
+    _invocation: *mut NativeInvocationContext,
+    _environment: *mut u8,
+) {
+}
 pub(crate) type NativeAbortInvalidSumTag =
     unsafe extern "C" fn(*mut NativeInvocationContext, u32, u32);
 
@@ -159,6 +167,82 @@ struct ObjectRecord {
     header: NonNull<RcHeader>,
     object: u32,
     state: ObjectState,
+    p0_s1_reserved: bool,
+}
+
+/// Program allocations only. Shared runtime bookkeeping is a separate held
+/// account. These quantities partition existing P0 profile operands; they are
+/// neither new quotas nor a source-fuel or machine-instruction tariff.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NativeP0S1ProgramPlan {
+    setup_request_bytes: u64,
+    initialization_words: u64,
+    terminal_records: u32,
+}
+
+struct NativeP0S1ProgramReservation {
+    remaining_request_bytes: u64,
+    remaining_allocations: u32,
+    live_allocations: u32,
+}
+
+impl NativeP0S1ProgramPlan {
+    pub(crate) fn total_request(
+        self,
+        roots: u32,
+    ) -> Result<(u64, u64, u32), crate::lir::types::P0S1Failure> {
+        use crate::lir::types::{P0S1Failure, P0S1Profile};
+        Ok((
+            P0S1Profile::setup_request(roots)?
+                .checked_add(self.setup_request_bytes)
+                .ok_or(P0S1Failure::RequestOverflow)?,
+            self.initialization_words,
+            roots
+                .checked_add(self.terminal_records)
+                .ok_or(P0S1Failure::RequestOverflow)?,
+        ))
+    }
+
+    fn partition(
+        self,
+        mut profile: crate::lir::types::P0S1Profile,
+    ) -> Result<
+        (crate::lir::types::P0S1Profile, NativeP0S1ProgramReservation),
+        crate::lir::types::P0S1Failure,
+    > {
+        use crate::lir::types::P0S1Failure;
+        let (request, _, terminal) = self.total_request(profile.root_records)?;
+        if profile.setup_request_bytes < request {
+            return Err(P0S1Failure::SetupBudget);
+        }
+        if profile.terminal_records < terminal {
+            return Err(P0S1Failure::TerminalBudget);
+        }
+        profile.setup_request_bytes -= self.setup_request_bytes;
+        profile.initialization_words = profile
+            .initialization_words
+            .checked_sub(self.initialization_words)
+            .ok_or(P0S1Failure::InitializationBudget)?;
+        profile.terminal_records -= self.terminal_records;
+        Ok((
+            profile,
+            NativeP0S1ProgramReservation {
+                remaining_request_bytes: self.setup_request_bytes,
+                remaining_allocations: self.terminal_records,
+                live_allocations: 0,
+            },
+        ))
+    }
+}
+
+fn rc_program_allocation_layout(descriptor: NativeRcDescriptor) -> Option<Layout> {
+    let prefix = std::mem::size_of::<RcHeader>().checked_add(std::mem::size_of::<usize>())?;
+    let payload_offset = align_up_usize(prefix, descriptor.payload_alignment)?;
+    let size = payload_offset.checked_add(descriptor.payload_size.max(1))?;
+    let alignment = std::mem::align_of::<RcHeader>()
+        .max(descriptor.payload_alignment)
+        .max(std::mem::align_of::<usize>());
+    Layout::from_size_align(size, alignment).ok()
 }
 
 /// Opaque, artifact-owned state passed through the backend-only native ABI.
@@ -187,6 +271,7 @@ pub(crate) struct NativeInvocationContext {
     observer: Option<NonNull<NativeCleanupObserverContext>>,
     fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
     p0_s1: Option<crate::lir::types::P0S1Store>,
+    p0_s1_program: Option<NativeP0S1ProgramReservation>,
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
@@ -224,6 +309,7 @@ impl NativeInvocationContext {
             observer,
             fatal_evidence,
             p0_s1: None,
+            p0_s1_program: None,
             _not_send_sync: PhantomData,
         })
     }
@@ -243,6 +329,15 @@ impl NativeInvocationContext {
         profile: crate::lir::types::P0S1Profile,
         runtime_abi: &crate::compiler::runtime_contract::RuntimeAbiIdentity,
     ) -> Result<(), crate::lir::types::P0S1Failure> {
+        self.select_p0_s1_program(profile, runtime_abi, NativeP0S1ProgramPlan::default())
+    }
+
+    pub(crate) fn select_p0_s1_program(
+        &mut self,
+        profile: crate::lir::types::P0S1Profile,
+        runtime_abi: &crate::compiler::runtime_contract::RuntimeAbiIdentity,
+        plan: NativeP0S1ProgramPlan,
+    ) -> Result<(), crate::lir::types::P0S1Failure> {
         if !runtime_abi.supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION) {
             return Err(crate::lir::types::P0S1Failure::RuntimeIdentity);
         }
@@ -258,7 +353,9 @@ impl NativeInvocationContext {
         {
             return Err(crate::lir::types::P0S1Failure::InvalidOwner);
         }
-        self.p0_s1 = Some(crate::lir::types::P0S1Store::new(profile)?);
+        let (sequence_profile, reservation) = plan.partition(profile)?;
+        self.p0_s1 = Some(crate::lir::types::P0S1Store::new(sequence_profile)?);
+        self.p0_s1_program = Some(reservation);
         Ok(())
     }
 
@@ -277,6 +374,13 @@ impl NativeInvocationContext {
         let store = self.p0_s1.take().ok_or("P0-S1 invocation arena missing")?;
         let leaked_success = status == 0 && store.live_roots() != 0;
         let receipt = store.finish();
+        let program = self
+            .p0_s1_program
+            .take()
+            .ok_or("P0-S1 native reservation missing")?;
+        if program.live_allocations != 0 {
+            return Err("P0-S1 native program retained an RC allocation after terminal cleanup");
+        }
         if leaked_success {
             return Err("P0-S1 successful native invocation retained a live root");
         }
@@ -306,6 +410,55 @@ impl NativeInvocationContext {
 }
 
 impl NativeRuntimeContext {
+    pub(crate) fn p0_s1_program_plan(
+        &self,
+        environments: usize,
+        scalar_capture_stores: usize,
+    ) -> Result<NativeP0S1ProgramPlan, crate::lir::types::P0S1Failure> {
+        use crate::lir::types::P0S1Failure;
+        if environments == 0 || self.descriptors.is_empty() {
+            return Ok(NativeP0S1ProgramPlan::default());
+        }
+        let mut maximum_request = 0u64;
+        for descriptor in self.descriptors.iter().copied() {
+            if !matches!(descriptor.payload, RcPayloadLayout::Closure(_)) {
+                return Err(P0S1Failure::RuntimeIdentity);
+            }
+            let layout =
+                rc_program_allocation_layout(descriptor).ok_or(P0S1Failure::RequestOverflow)?;
+            maximum_request = maximum_request
+                .max(u64::try_from(layout.size()).map_err(|_| P0S1Failure::RequestOverflow)?);
+        }
+        let count = u64::try_from(environments).map_err(|_| P0S1Failure::RequestOverflow)?;
+        let terminal_records =
+            u32::try_from(environments).map_err(|_| P0S1Failure::RequestOverflow)?;
+        let scalar_captures =
+            u64::try_from(scalar_capture_stores).map_err(|_| P0S1Failure::RequestOverflow)?;
+        let words = |bytes: u64| -> Result<u64, P0S1Failure> {
+            bytes
+                .checked_add(7)
+                .map(|bytes| bytes / 8)
+                .ok_or(P0S1Failure::RequestOverflow)
+        };
+        // Existing initialized-word units cover the allocation's zeroing, the
+        // header and offset writes, and all retained scalar capture stores.
+        // Code is a separate callable component, not a payload capture store.
+        let fixed_words = words(maximum_request)?
+            .checked_add(words(std::mem::size_of::<RcHeader>() as u64)?)
+            .and_then(|n| n.checked_add((std::mem::size_of::<usize>() as u64).div_ceil(8)))
+            .ok_or(P0S1Failure::RequestOverflow)?;
+        Ok(NativeP0S1ProgramPlan {
+            setup_request_bytes: maximum_request
+                .checked_mul(count)
+                .ok_or(P0S1Failure::RequestOverflow)?,
+            initialization_words: fixed_words
+                .checked_mul(count)
+                .and_then(|n| n.checked_add(scalar_captures))
+                .ok_or(P0S1Failure::RequestOverflow)?,
+            terminal_records,
+        })
+    }
+
     pub(crate) fn from_module(module: &BackendLegalLirModule) -> Self {
         let descriptors = module
             .descriptors
@@ -520,6 +673,7 @@ impl NativeRuntimeContext {
                 header,
                 object,
                 state: ObjectState::AllocatedUnpublished,
+                p0_s1_reserved: false,
             },
         );
         if previous.is_some() {
@@ -585,7 +739,41 @@ pub(crate) unsafe extern "C" fn allocate(
     if invocation.is_null() {
         invariant_failure();
     }
-    unsafe { (&mut *invocation).runtime_mut().allocate(descriptor) }
+    let context = unsafe { &mut *invocation };
+    if let Some(reservation) = context.p0_s1_program.as_mut() {
+        let runtime = unsafe { context.runtime.as_ref() };
+        let descriptor = runtime
+            .descriptors
+            .get(descriptor as usize)
+            .copied()
+            .unwrap_or_else(|| invariant_failure());
+        let layout =
+            rc_program_allocation_layout(descriptor).unwrap_or_else(|| invariant_failure());
+        let bytes = u64::try_from(layout.size()).unwrap_or_else(|_| invariant_failure());
+        if reservation.remaining_allocations == 0 || reservation.remaining_request_bytes < bytes {
+            invariant_failure();
+        }
+        // Initialization and final destruction for this complete source-bound
+        // population were reserved before the sequence arena or native entry.
+        // Request credit is cumulative and is never refunded by release/retry.
+        reservation.remaining_allocations -= 1;
+        reservation.remaining_request_bytes -= bytes;
+    }
+    let payload = unsafe { context.runtime_mut().allocate(descriptor) };
+    if !payload.is_null()
+        && let Some(reservation) = context.p0_s1_program.as_mut()
+    {
+        let runtime = unsafe { context.runtime.as_ref() };
+        let record = unsafe { &mut *runtime.objects.get() }
+            .get_mut(&(payload as usize))
+            .unwrap_or_else(|| invariant_failure());
+        record.p0_s1_reserved = true;
+        reservation.live_allocations = reservation
+            .live_allocations
+            .checked_add(1)
+            .unwrap_or_else(|| invariant_failure());
+    }
+    payload
 }
 
 pub(crate) unsafe extern "C" fn observe_cleanup_event(
@@ -626,6 +814,16 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
         .unwrap_or_else(|| invariant_failure());
     if record.state != ObjectState::AllocatedUnpublished {
         invariant_failure();
+    }
+    if record.p0_s1_reserved {
+        let reservation = unsafe { &mut *invocation }
+            .p0_s1_program
+            .as_mut()
+            .unwrap_or_else(|| invariant_failure());
+        reservation.live_allocations = reservation
+            .live_allocations
+            .checked_sub(1)
+            .unwrap_or_else(|| invariant_failure());
     }
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
 }
@@ -784,6 +982,16 @@ pub(crate) unsafe extern "C" fn release(
     if record.state != ObjectState::Dropping || record.object != object {
         invariant_failure();
     }
+    if record.p0_s1_reserved {
+        let reservation = unsafe { &mut *invocation }
+            .p0_s1_program
+            .as_mut()
+            .unwrap_or_else(|| invariant_failure());
+        reservation.live_allocations = reservation
+            .live_allocations
+            .checked_sub(1)
+            .unwrap_or_else(|| invariant_failure());
+    }
     unsafe { &mut *runtime.freed_environments.get() }.insert(key);
     let state = unsafe { &mut *runtime.state.get() };
     state.live_objects = state
@@ -923,6 +1131,97 @@ mod tests {
             freed_environments: UnsafeCell::new(HashSet::new()),
             _not_send_sync: PhantomData,
         })
+    }
+
+    #[test]
+    fn p0_s1_r7_one_allocation_short_is_fatal_and_only_reserved_records_debit_live() {
+        const CHILD: &str = "LOOM_P0_S1_R7_RC_CREDIT_CHILD";
+        const READY: &str = "P0-S1 R7: one allocation short; 40 request bytes remain";
+        const RETURNED: &str = "P0-S1 R7: exhausted RC callback returned";
+        if let Ok(mode) = std::env::var(CHILD) {
+            use crate::compiler::runtime_contract::RuntimeAbiIdentity;
+            use crate::lir::types::P0S1Profile;
+            use std::io::Write;
+            let runtime = context(vec![NativeRcDescriptor {
+                payload_size: 8,
+                payload_alignment: 8,
+                payload: RcPayloadLayout::Closure(ClosureLayoutId::from_u32(0)),
+                drop_glue: Some(empty_drop_glue),
+            }]);
+            let mut invocation = NativeInvocationContext::unobserved(&runtime);
+            let invocation_ptr = &mut *invocation as *mut NativeInvocationContext;
+            // Both older records are outside this invocation's later reservation.
+            let older_published = unsafe { allocate(invocation_ptr, 0) };
+            let older_unpublished = unsafe { allocate(invocation_ptr, 0) };
+            assert!(!older_published.is_null() && !older_unpublished.is_null());
+            unsafe { publish(invocation_ptr, older_published) };
+            invocation
+                .select_p0_s1_program(
+                    P0S1Profile {
+                        root_records: 1,
+                        setup_request_bytes: 336,
+                        payload_request_bytes: 0,
+                        initialization_words: 20,
+                        terminal_records: 3,
+                    },
+                    &RuntimeAbiIdentity::private_p0_s1_v2(),
+                    NativeP0S1ProgramPlan {
+                        setup_request_bytes: 80,
+                        initialization_words: 20,
+                        terminal_records: 2,
+                    },
+                )
+                .unwrap();
+            // Fault only the allocation-count credit, leaving both byte requests funded.
+            invocation
+                .p0_s1_program
+                .as_mut()
+                .unwrap()
+                .remaining_allocations -= 1;
+            unsafe { release(invocation_ptr, older_published) };
+            unsafe { destroy_unpublished(invocation_ptr, older_unpublished) };
+            assert_eq!(
+                invocation.p0_s1_program.as_ref().unwrap().live_allocations,
+                0
+            );
+            let reserved = unsafe { allocate(invocation_ptr, 0) };
+            assert!(!reserved.is_null());
+            assert_eq!(
+                invocation.p0_s1_program.as_ref().unwrap().live_allocations,
+                1
+            );
+            if mode == "published" {
+                unsafe { publish(invocation_ptr, reserved) };
+                unsafe { release(invocation_ptr, reserved) };
+            } else {
+                assert_eq!(mode, "unpublished");
+                unsafe { destroy_unpublished(invocation_ptr, reserved) };
+            }
+            let reservation = invocation.p0_s1_program.as_ref().unwrap();
+            assert_eq!(reservation.live_allocations, 0);
+            assert_eq!(reservation.remaining_allocations, 0);
+            assert_eq!(reservation.remaining_request_bytes, 40);
+            eprintln!("{READY}");
+            std::io::stderr().flush().unwrap();
+            let _ = unsafe { allocate(invocation_ptr, 0) };
+            eprintln!("{RETURNED}");
+            return;
+        }
+        for mode in ["published", "unpublished"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "codegen::native_jit::runtime::tests::p0_s1_r7_one_allocation_short_is_fatal_and_only_reserved_records_debit_live",
+                    "--nocapture",
+                ])
+                .env(CHILD, mode)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(READY), "{stderr}");
+            assert!(!output.status.success(), "{stderr}");
+            assert!(!stderr.contains(RETURNED), "{stderr}");
+        }
     }
 
     #[test]

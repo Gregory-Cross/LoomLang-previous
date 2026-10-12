@@ -1205,25 +1205,8 @@ impl LirValidator {
         Self::validate_with_report(module).map(|_| ())
     }
 
-    pub(crate) fn validate_with_report(
-        module: &LirModule,
-    ) -> Result<crate::lir::ownership_validator::OwnershipValidationReport> {
+    fn validate_p0_runtime_identity(module: &LirModule) -> Result<()> {
         use crate::lir::inst::Instruction;
-        module.selected_target.validate_integrity()?;
-        let has_private_source = module.functions.values().any(|function| {
-            matches!(
-                function.origin,
-                crate::lir::function::FunctionOrigin::PrivateP0S1(_)
-            )
-        });
-        anyhow::ensure!(
-            has_private_source == module.private_p0_s1.is_some(),
-            "private executable source authority is missing or detached"
-        );
-        if let Some(source) = &module.private_p0_s1 {
-            source.validate_module(module)?;
-        }
-
         let has_p0 = module.representations.entries.values().any(|r| {
             r.kind.is_p0_i64_sequence()
                 || r.aggregate
@@ -1249,6 +1232,52 @@ impl LirValidator {
             !has_p0 || module.private_p0_s1.is_some(),
             "P0 logical LIR requires the retained private family"
         );
+        Ok(())
+    }
+
+    /// Diagnostic guard probes only; full validation always replays source first.
+    /// Neither probe mints ownership/storage authority or admits execution.
+    #[cfg(test)]
+    pub(crate) fn validate_private_p0_s1_instruction_guard_for_test(
+        module: &LirModule,
+        function: crate::lir::ids::LirFunctionId,
+        instruction: InstId,
+    ) -> Result<()> {
+        let function = module
+            .functions
+            .get(function)
+            .ok_or_else(|| anyhow!("diagnostic guard function absent"))?;
+        let data = function
+            .instructions
+            .get(instruction)
+            .ok_or_else(|| anyhow!("diagnostic guard instruction absent"))?;
+        Self::validate_instruction_representations(module, function, instruction, data)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn validate_private_p0_s1_runtime_guard_for_test(module: &LirModule) -> Result<()> {
+        Self::validate_p0_runtime_identity(module)
+    }
+
+    pub(crate) fn validate_with_report(
+        module: &LirModule,
+    ) -> Result<crate::lir::ownership_validator::OwnershipValidationReport> {
+        module.selected_target.validate_integrity()?;
+        let has_private_source = module.functions.values().any(|function| {
+            matches!(
+                function.origin,
+                crate::lir::function::FunctionOrigin::PrivateP0S1(_)
+            )
+        });
+        anyhow::ensure!(
+            has_private_source == module.private_p0_s1.is_some(),
+            "private executable source authority is missing or detached"
+        );
+        if let Some(source) = &module.private_p0_s1 {
+            source.validate_module(module)?;
+        }
+
+        Self::validate_p0_runtime_identity(module)?;
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_dictionary_representations(module)?;

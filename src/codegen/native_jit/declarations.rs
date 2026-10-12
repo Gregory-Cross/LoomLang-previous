@@ -172,7 +172,7 @@ impl NativeDeclarations {
                 )?);
                 continue;
             }
-            if !compilable(function.origin) {
+            if !compilable(function.origin) && !source.private_p0_s1_function(function_id) {
                 continue;
             }
             let native_abi = abi::function_abi(
@@ -194,7 +194,9 @@ impl NativeDeclarations {
                     .kind
                     .is_p0_i64_sequence()
             });
-            if exportable(function.origin) && !p0_internal_boundary {
+            if (exportable(function.origin) || source.private_p0_s1_scalar_export(function_id))
+                && !p0_internal_boundary
+            {
                 let export_name = format!(
                     "loom_export_{}_{}",
                     function_id.as_u32(),

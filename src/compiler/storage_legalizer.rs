@@ -106,6 +106,37 @@ pub fn legalize_storage(
             "private executable LIR has no S1b backend storage authority".into(),
         ));
     }
+    legalize_storage_inner(validated, target)
+}
+
+/// Explicit private prototype route. The ordinary storage entry stays closed.
+/// The retained replay chain and full selected target are admission authority.
+#[cfg(test)]
+pub(crate) fn legalize_private_p0_s1_storage(
+    validated: OwnershipValidatedLirModule,
+    target: &SelectedTarget,
+) -> Result<BackendLegalLirModule, LegalizationError> {
+    let module = validated.module();
+    if module.selected_target != *target
+        || module.selected_target.validate_integrity().is_err()
+        || target.validate_integrity().is_err()
+        || !target
+            .runtime_abi_identity()
+            .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+    {
+        return Err(LegalizationError::TargetMismatch);
+    }
+    let private = module.private_p0_s1.as_ref().ok_or_else(|| {
+        LegalizationError::Internal("private native route lacks retained source".into())
+    })?;
+    private.validate_module(module)?;
+    legalize_storage_inner(validated, target)
+}
+
+fn legalize_storage_inner(
+    validated: OwnershipValidatedLirModule,
+    target: &SelectedTarget,
+) -> Result<BackendLegalLirModule, LegalizationError> {
     let input = validated.open_for_storage_legalization(StorageLegalizationAccess { _private: () });
     let StorageLegalizationInput {
         module: source,
@@ -187,6 +218,9 @@ pub fn legalize_storage(
     legalize_backend_ownership_cfg(&mut output)?;
     let cleanup_report = validate_backend_cleanup_bindings(&source, &output, origin_map)?;
     output.publish_cleanup_validation_report(cleanup_report);
+    if source.private_p0_s1.is_some() {
+        output.retain_private_p0_s1_source(source, StorageLegalizationAccess { _private: () })?;
+    }
     output.validate_for_target(target)?;
     Ok(output)
 }
@@ -1040,6 +1074,24 @@ enum RetainPlacement {
 }
 
 fn materialize_descriptors(source: &LirModule, output: &mut BackendLegalLirModule) {
+    if let Some(private) = source.private_p0_s1.as_ref() {
+        for closure in private.closures() {
+            if private.copy_only_rc_layout(closure.layout).is_none()
+                || output.descriptor_by_layout[closure.layout].is_some()
+            {
+                continue;
+            }
+            let layout = &source.closure_planning.layouts[closure.layout];
+            let descriptor = output.descriptors.push(RcAllocationDescriptor {
+                payload: crate::lir::backend_legal::RcPayloadLayout::Closure(closure.layout),
+                payload_size: layout.payload_size,
+                payload_alignment: layout.payload_alignment,
+                // The retained copy-only schema selects the typed native callback.
+                drop_glue: None,
+            });
+            output.descriptor_by_layout[closure.layout] = Some(descriptor);
+        }
+    }
     for (_, plan) in source.closure_planning.plans.iter() {
         if plan.storage != EnvironmentStorageClass::RcHeap
             || output.descriptor_by_layout[plan.layout].is_some()
@@ -2575,6 +2627,107 @@ fn translate_instruction(
                 maps,
             )?;
         }
+        Instruction::MakeEnvironment { plan, captures } if module.private_p0_s1.is_some() => {
+            let private = module.private_p0_s1.as_ref().ok_or_else(|| {
+                LegalizationError::Internal("private closure source is absent".into())
+            })?;
+            let closure = private.closure(*plan).ok_or_else(|| {
+                LegalizationError::Internal("private closure construction is absent".into())
+            })?;
+            if captures.len() != closure.scalar_representations.len() + 1
+                || !matches!(
+                    source.values[captures[0]].definition,
+                    ValueDefinition::InstructionResult { instruction, .. }
+                        if matches!(source.instructions[instruction].operation,
+                            Instruction::FunctionRef { function } if function == closure.function)
+                )
+            {
+                return Err(LegalizationError::Internal(
+                    "private closure code/capture association differs".into(),
+                ));
+            }
+            let representation = source.values[data.results[0]].representation;
+            let environment = match closure.storage {
+                EnvironmentStorageClass::Static if captures.len() == 1 => append_instruction(
+                    output,
+                    block,
+                    BackendInstruction::ImmortalStaticEnvironment { static_environment },
+                    &[(
+                        representation,
+                        BackendValueKind::PublishedEnvironment {
+                            origin: Some(NativeEnvironmentOrigin::ImmortalStatic),
+                        },
+                    )],
+                    p.clone(),
+                )[0],
+                EnvironmentStorageClass::RcHeap => {
+                    if private.copy_only_rc_layout(closure.layout).is_none() {
+                        return Err(LegalizationError::Internal(
+                            "private native closure is outside the copy-only family".into(),
+                        ));
+                    }
+                    let descriptor =
+                        declarations.descriptor_by_layout[closure.layout].ok_or_else(|| {
+                            LegalizationError::Internal("private heap descriptor is absent".into())
+                        })?;
+                    let raw = append_instruction(
+                        output,
+                        block,
+                        BackendInstruction::AllocateEnvironment { descriptor },
+                        &[(
+                            representation,
+                            BackendValueKind::RawHeapEnvironment {
+                                descriptor,
+                                layout: closure.layout,
+                            },
+                        )],
+                        p.clone(),
+                    )[0];
+                    let layout = &module.closure_planning.layouts[closure.layout];
+                    for (field, capture) in layout.fields.iter().zip(captures.iter().skip(1)) {
+                        if field.ownership != FieldOwnership::Trivial
+                            || source.values[*capture].representation != field.representation
+                        {
+                            return Err(LegalizationError::Internal(
+                                "private native capture is not its retained trivial scalar".into(),
+                            ));
+                        }
+                        let value = get(*capture, maps)?;
+                        append_instruction(
+                            output,
+                            block,
+                            BackendInstruction::StoreTrivialCapture {
+                                raw,
+                                field: field.capture,
+                                offset: field.offset,
+                                representation: field.representation,
+                                value,
+                            },
+                            &[],
+                            p.clone(),
+                        );
+                    }
+                    append_instruction(
+                        output,
+                        block,
+                        BackendInstruction::PublishHeapEnvironment { raw, descriptor },
+                        &[(
+                            representation,
+                            BackendValueKind::PublishedEnvironment {
+                                origin: Some(NativeEnvironmentOrigin::RcHeap),
+                            },
+                        )],
+                        p.clone(),
+                    )[0]
+                }
+                _ => {
+                    return Err(LegalizationError::Internal(
+                        "private native closure has unsupported storage".into(),
+                    ));
+                }
+            };
+            map_results(source, data, &[environment], output, maps)?;
+        }
         Instruction::MakeEnvironment { plan, captures } => {
             let plan_data = &module.closure_planning.plans[*plan];
             let code = get(captures[0], maps)?;
@@ -2782,6 +2935,52 @@ fn translate_instruction(
             output.values[callable].ownership = source.values[data.results[0]].ownership;
             output.values[callable].ownership_atom = source.values[data.results[0]].ownership_atom;
             maps.values[data.results[0]] = Some(callable);
+        }
+        Instruction::LoadCapture {
+            environment,
+            capture,
+        } if matches!(source.origin, FunctionOrigin::PrivateP0S1(_)) => {
+            let private = module.private_p0_s1.as_ref().ok_or_else(|| {
+                LegalizationError::Internal("private capture lacks retained source".into())
+            })?;
+            let closure = private.closure_for_function(function_id).ok_or_else(|| {
+                LegalizationError::Internal("private capture helper is absent".into())
+            })?;
+            let index = usize::from(*capture).checked_sub(1).ok_or_else(|| {
+                LegalizationError::Internal("private code is a separate function reference".into())
+            })?;
+            let field = module.closure_planning.layouts[closure.layout]
+                .fields
+                .get(index)
+                .ok_or_else(|| {
+                    LegalizationError::Internal("private capture field is absent".into())
+                })?;
+            if field.ownership != FieldOwnership::Trivial
+                || source.values[data.results[0]].representation != field.representation
+            {
+                return Err(LegalizationError::Internal(
+                    "private capture differs from its scalar field".into(),
+                ));
+            }
+            let environment =
+                environment_operand(module, source, output, block, *environment, maps, p.clone())?;
+            let value = append_instruction(
+                output,
+                block,
+                BackendInstruction::LoadEnvironmentField {
+                    environment,
+                    layout: closure.layout,
+                    field: field.capture,
+                    offset: field.offset,
+                    representation: field.representation,
+                },
+                &[(
+                    field.representation,
+                    value_kind(module, source, data.results[0], None)?,
+                )],
+                p.clone(),
+            )[0];
+            map_results(source, data, &[value], output, maps)?;
         }
         Instruction::LoadCapture {
             environment,
@@ -3272,6 +3471,14 @@ fn value_kind(
             ));
         }
         return Ok(BackendValueKind::PublishedEnvironment { origin: None });
+    }
+    if data.lir_type == LirType::EnvironmentRef
+        && matches!(function.origin, FunctionOrigin::PrivateP0S1(_))
+        && module.private_p0_s1.is_some()
+    {
+        return Ok(BackendValueKind::PublishedEnvironment {
+            origin: data.environment_origin,
+        });
     }
     if let Some(schema) = module.representations.entries[data.representation]
         .kind

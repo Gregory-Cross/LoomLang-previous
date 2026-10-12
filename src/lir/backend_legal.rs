@@ -58,6 +58,98 @@ pub struct BackendLegalLirModule {
     pub entry_point: Option<LirFunctionId>,
     logical_ownership_report: OwnershipValidationReport,
     cleanup_validation_report: Option<BackendCleanupValidationReport>,
+    private_p0_s1_source: Option<Box<crate::lir::module::LirModule>>,
+    private_p0_s1_backend: Option<PrivateP0S1BackendBody>,
+}
+
+/// Exact trusted storage result, captured once with the retained logical source.
+/// Public backend tables may still be inspected or mutated, but they cannot
+/// acquire private source authority after differing from this immutable body.
+struct PrivateP0S1BackendBody {
+    entry_point: Option<LirFunctionId>,
+    functions: Vec<(LirFunctionId, PrivateP0S1BackendFunction)>,
+}
+
+struct PrivateP0S1BackendFunction {
+    origin: FunctionOrigin,
+    calling_convention: LirCallingConvention,
+    name: String,
+    abi_signature: AbiSignature,
+    physical_abi: BackendAbiSignature,
+    provenance: SourceAnchor,
+    blocks: Vec<(BackendBlockId, BackendBlock)>,
+    instructions: Vec<(BackendInstId, BackendInstructionData)>,
+    values: Vec<(BackendValueId, BackendValueData)>,
+    provenance_dataflow: BackendProvenanceDataflow,
+    entry_ownership: FunctionEntryOwnershipPlan,
+    declared_edge_plans: Vec<BackendDeclaredEdgePlan>,
+    entry_block: Option<BackendBlockId>,
+    source_values: HashMap<ValueId, BackendValueId>,
+}
+
+impl PrivateP0S1BackendFunction {
+    fn capture(function: &BackendLegalFunction) -> Self {
+        Self {
+            origin: function.origin,
+            calling_convention: function.calling_convention,
+            name: function.name.clone(),
+            abi_signature: function.abi_signature.clone(),
+            physical_abi: function.physical_abi.clone(),
+            provenance: function.provenance.clone(),
+            blocks: function
+                .blocks
+                .iter()
+                .map(|(id, b)| (id, b.clone()))
+                .collect(),
+            instructions: function
+                .instructions
+                .iter()
+                .map(|(id, i)| (id, i.clone()))
+                .collect(),
+            values: function
+                .values
+                .iter()
+                .map(|(id, v)| (id, v.clone()))
+                .collect(),
+            provenance_dataflow: function.provenance_dataflow.clone(),
+            entry_ownership: function.entry_ownership.clone(),
+            declared_edge_plans: function.declared_edge_plans.clone(),
+            entry_block: function.entry_block,
+            source_values: function.p0_s1_source_values.clone(),
+        }
+    }
+
+    fn matches(&self, function: &BackendLegalFunction) -> bool {
+        self.origin == function.origin
+            && self.calling_convention == function.calling_convention
+            && self.name == function.name
+            && self.abi_signature == function.abi_signature
+            && self.physical_abi == function.physical_abi
+            && self.provenance == function.provenance
+            && self.blocks.len() == function.blocks.len()
+            && self
+                .blocks
+                .iter()
+                .zip(function.blocks.iter())
+                .all(|((id, b), (current_id, current))| *id == current_id && b == current)
+            && self.instructions.len() == function.instructions.len()
+            && self
+                .instructions
+                .iter()
+                .zip(function.instructions.iter())
+                .all(|((id, i), (current_id, current))| *id == current_id && i == current)
+            && self.values.len() == function.values.len()
+            && self
+                .values
+                .iter()
+                .zip(function.values.iter())
+                .all(|((id, v), (current_id, current))| *id == current_id && v == current)
+            && self.provenance_dataflow == function.provenance_dataflow
+            && self.entry_ownership == function.entry_ownership
+            && self.declared_edge_plans == function.declared_edge_plans
+            && self.entry_block == function.entry_block
+            && self.source_values == function.p0_s1_source_values
+    }
 }
 
 /// Exact backend-neutral proof authority retained after native code emission.
@@ -68,9 +160,56 @@ pub(crate) struct BackendLegalRetainedAuthority {
     logical_ownership_report: OwnershipValidationReport,
     cleanup_validation_report: BackendCleanupValidationReport,
     result_ownership: SecondaryMap<LirFunctionId, Option<Box<[ResultOwnership]>>>,
+    private_p0_s1_source: Option<Box<crate::lir::module::LirModule>>,
 }
 
 impl BackendLegalRetainedAuthority {
+    pub(crate) fn private_p0_s1_native_bound(
+        &self,
+        entry: LirFunctionId,
+    ) -> anyhow::Result<Option<(usize, usize)>> {
+        self.validate_private_p0_s1_identity()?;
+        let Some(source) = self.private_p0_s1_source.as_ref() else {
+            return Ok(None);
+        };
+        let private = source
+            .private_p0_s1
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("private native reserve lacks retained source"))?;
+        let bound = private.interpreter_bound(entry)?;
+        // Componentwise maxima cannot be subtracted to count scalar stores:
+        // two call candidates may maximize environment and capture counts on
+        // different paths. Bound stores by the largest actual heap layout.
+        let captures_per_environment = private
+            .closures()
+            .filter(|closure| {
+                closure.storage == crate::compiler::closure_plan::EnvironmentStorageClass::RcHeap
+            })
+            .map(|closure| closure.scalar_representations.len())
+            .max()
+            .unwrap_or(0);
+        let scalar_capture_stores = bound
+            .environments
+            .checked_mul(captures_per_environment)
+            .ok_or_else(|| anyhow::anyhow!("private native capture-store reserve overflow"))?;
+        Ok(Some((bound.environments, scalar_capture_stores)))
+    }
+
+    pub(crate) fn validate_private_p0_s1_identity(&self) -> anyhow::Result<()> {
+        if let Some(source) = self.private_p0_s1_source.as_ref() {
+            anyhow::ensure!(
+                source.selected_target == self.selected_target
+                    && source.private_p0_s1.is_some()
+                    && self
+                        .selected_target
+                        .runtime_abi_identity()
+                        .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION),
+                "retained private native source has a different runtime identity"
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn selected_target(&self) -> &SelectedTarget {
         &self.selected_target
     }
@@ -121,6 +260,8 @@ impl BackendLegalLirModule {
             entry_point: None,
             logical_ownership_report,
             cleanup_validation_report: None,
+            private_p0_s1_source: None,
+            private_p0_s1_backend: None,
         }
     }
 
@@ -144,17 +285,197 @@ impl BackendLegalLirModule {
         );
     }
 
+    pub(crate) fn retain_private_p0_s1_source(
+        &mut self,
+        source: crate::lir::module::LirModule,
+        _access: crate::compiler::storage_legalizer::StorageLegalizationAccess,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.private_p0_s1_source.is_none()
+                && self.private_p0_s1_backend.is_none()
+                && source.private_p0_s1.is_some(),
+            "private native source may be retained only once"
+        );
+        self.private_p0_s1_backend = Some(PrivateP0S1BackendBody {
+            entry_point: self.entry_point,
+            functions: self
+                .functions
+                .iter()
+                .map(|(id, function)| (id, PrivateP0S1BackendFunction::capture(function)))
+                .collect(),
+        });
+        self.private_p0_s1_source = Some(Box::new(source));
+        Ok(())
+    }
+
+    pub(crate) fn private_p0_s1_source(&self) -> Option<&crate::lir::module::LirModule> {
+        self.private_p0_s1_source.as_deref()
+    }
+
+    pub(crate) fn private_p0_s1_function(&self, id: LirFunctionId) -> bool {
+        let original = self
+            .private_p0_s1_source()
+            .and_then(|source| source.functions.get(id));
+        let emitted = self.functions.get(id);
+        match (original, emitted) {
+            (Some(original), Some(emitted)) => {
+                matches!(original.origin, FunctionOrigin::PrivateP0S1(_))
+                    && original.origin == emitted.origin
+                    && original.calling_convention == emitted.calling_convention
+                    && original.abi_signature == emitted.abi_signature
+            }
+            _ => false,
+        }
+    }
+
+    /// Flat host calls supply an immortal empty hidden context. Captured private
+    /// entries and callable/owner transport therefore have no flat host export.
+    pub(crate) fn private_p0_s1_scalar_export(&self, id: LirFunctionId) -> bool {
+        if !self.private_p0_s1_function(id) {
+            return false;
+        }
+        let Some(source) = self.private_p0_s1_source() else {
+            return false;
+        };
+        let Some(private) = source.private_p0_s1.as_ref() else {
+            return false;
+        };
+        let function = &source.functions[id];
+        let empty_context = if function
+            .abi_signature
+            .params
+            .iter()
+            .any(|parameter| parameter.role == AbiParameterRole::HiddenEnvironment)
+        {
+            private
+                .closure_for_function(id)
+                .is_some_and(|closure| closure.scalar_representations.is_empty())
+        } else {
+            true
+        };
+        empty_context
+            && function.abi_signature.params.iter().all(|parameter| {
+                parameter.role == AbiParameterRole::HiddenEnvironment
+                    || matches!(parameter.ty, LirType::I64 | LirType::Bool)
+            })
+            && function
+                .abi_signature
+                .returns
+                .iter()
+                .all(|result| matches!(result.ty, LirType::I64 | LirType::Bool))
+    }
+
+    pub(crate) fn private_copy_only_rc_layout(&self, layout: ClosureLayoutId) -> bool {
+        let Some(source) = self.private_p0_s1_source() else {
+            return false;
+        };
+        let Some(private) = source.private_p0_s1.as_ref() else {
+            return false;
+        };
+        private.copy_only_rc_layout(layout).is_some()
+            && self.physical_layouts.get(layout) == source.closure_planning.layouts.get(layout)
+            && self.physical_layouts.get(layout).is_some_and(|layout| {
+                layout
+                    .fields
+                    .iter()
+                    .all(|field| field.ownership == crate::lir::types::FieldOwnership::Trivial)
+            })
+    }
+
+    fn validate_private_p0_s1_source(&self) -> anyhow::Result<()> {
+        let Some(source) = self.private_p0_s1_source() else {
+            anyhow::ensure!(
+                self.functions
+                    .values()
+                    .all(|function| !matches!(function.origin, FunctionOrigin::PrivateP0S1(_))),
+                "private native function lacks retained source"
+            );
+            return Ok(());
+        };
+        anyhow::ensure!(
+            source.selected_target == self.selected_target
+                && self
+                    .selected_target
+                    .runtime_abi_identity()
+                    .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION),
+            "private native target/runtime identity differs: expected exact private runtime ABI identity"
+        );
+        let private = source
+            .private_p0_s1
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("private native source replay is absent"))?;
+        private.validate_module(source)?;
+        self.logical_ownership_report
+            .validate_module_consistency(source)?;
+        anyhow::ensure!(
+            self.functions.len() == source.functions.len()
+                && self.abi_signatures == source.abi_signatures
+                && self.representations.len() == source.representations.entries.len()
+                && self.physical_layouts == source.closure_planning.layouts,
+            "private native tables differ from retained source"
+        );
+        for (id, original) in source.representations.entries.iter() {
+            let emitted = self
+                .representations
+                .get(id)
+                .ok_or_else(|| anyhow::anyhow!("private native representation is absent"))?;
+            anyhow::ensure!(
+                emitted.kind == original.kind
+                    && emitted.components == original.components
+                    && emitted.aggregate == original.aggregate
+                    && emitted.size == original.size
+                    && emitted.alignment == original.alignment
+                    && emitted.passing == original.passing
+                    && emitted.ownership == original.ownership,
+                "private native representation differs from source"
+            );
+        }
+        for (id, original) in source.functions.iter() {
+            let emitted = self
+                .functions
+                .get(id)
+                .ok_or_else(|| anyhow::anyhow!("private native source function is absent"))?;
+            anyhow::ensure!(
+                emitted.origin == original.origin
+                    && emitted.calling_convention == original.calling_convention
+                    && emitted.abi_signature == original.abi_signature,
+                "private native function origin or ABI differs from source"
+            );
+        }
+        Ok(())
+    }
+
     pub fn target_fingerprint(&self) -> TargetLayoutFingerprint {
         self.selected_target.compact_fingerprint()
     }
 
     pub fn validate_for_target(&self, target: &SelectedTarget) -> anyhow::Result<()> {
+        self.validate_private_p0_s1_source()?;
         BackendLegalValidator::validate(self, target)?;
         self.cleanup_validation_report()
-            .validate_module_consistency(self)
+            .validate_module_consistency(self)?;
+        if self.private_p0_s1_source.is_some() {
+            let body = self.private_p0_s1_backend.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("private native trusted executable body is absent")
+            })?;
+            anyhow::ensure!(
+                body.entry_point == self.entry_point
+                    && body.functions.len() == self.functions.len()
+                    && body.functions.iter().zip(self.functions.iter()).all(
+                        |((id, retained), (current_id, current))| {
+                            *id == current_id && retained.matches(current)
+                        }
+                    ),
+                "private native executable body differs from trusted storage result"
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn into_retained_authority(self) -> anyhow::Result<BackendLegalRetainedAuthority> {
+        if self.private_p0_s1_source.is_some() {
+            self.validate_for_target(&self.selected_target)?;
+        }
         let cleanup_validation_report = self
             .cleanup_validation_report
             .ok_or_else(|| anyhow::anyhow!("backend cleanup authority is not published"))?;
@@ -176,6 +497,7 @@ impl BackendLegalLirModule {
             logical_ownership_report: self.logical_ownership_report,
             cleanup_validation_report,
             result_ownership,
+            private_p0_s1_source: self.private_p0_s1_source,
         })
     }
 }
@@ -961,6 +1283,7 @@ pub struct BackendAbiResult {
     pub ownership: ResultOwnership,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct BackendBlock {
     pub origin: BackendBlockOrigin,
     pub params: SmallVec<[BackendValueId; 4]>,
@@ -992,6 +1315,7 @@ pub enum BackendBlockOrigin {
     },
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct BackendInstructionData {
     pub operation: BackendInstruction,
     pub results: SmallVec<[BackendValueId; 2]>,
@@ -1044,6 +1368,7 @@ pub enum BackendValueKind {
     },
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct BackendValueData {
     pub representation: RepresentationId,
     pub kind: BackendValueKind,
@@ -1449,6 +1774,12 @@ impl BackendLegalValidator {
                 descriptor.payload_size == size && descriptor.payload_alignment == alignment,
                 "RC descriptor size/alignment disagrees with its physical layout"
             );
+            if descriptor.drop_glue.is_none()
+                && matches!(descriptor.payload, RcPayloadLayout::Closure(layout)
+                    if module.private_copy_only_rc_layout(layout))
+            {
+                continue;
+            }
             let drop_glue = descriptor.drop_glue.ok_or_else(|| {
                 anyhow::anyhow!("bootstrap RC descriptor has no generated drop callback")
             })?;

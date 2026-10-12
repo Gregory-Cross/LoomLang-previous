@@ -385,7 +385,7 @@ fn validate_function(
     function_id: LirFunctionId,
     function: &BackendLegalFunction,
 ) -> NativeJitResult<()> {
-    validate_function_kind(function_id, function)?;
+    validate_function_kind(source, function_id, function)?;
     validate_function_abi(source, function_id, function)?;
     validate_value_representations(source, function_id, function)?;
 
@@ -437,9 +437,22 @@ fn validate_function(
 }
 
 fn validate_function_kind(
+    source: &BackendLegalLirModule,
     function_id: LirFunctionId,
     function: &BackendLegalFunction,
 ) -> NativeJitResult<()> {
+    if matches!(function.origin, FunctionOrigin::PrivateP0S1(_)) {
+        let original = source
+            .private_p0_s1_source()
+            .and_then(|module| module.functions.get(function_id));
+        if original.is_some_and(|original| {
+            original.origin == function.origin
+                && original.calling_convention == function.calling_convention
+                && original.abi_signature == function.abi_signature
+        }) {
+            return Ok(());
+        }
+    }
     let supported = matches!(
         (function.origin, function.calling_convention),
         (

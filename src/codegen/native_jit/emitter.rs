@@ -883,6 +883,15 @@ fn compile_with_hooks(
     }
     let mut runtime = Box::new(NativeRuntimeContext::from_module(&source));
     for (descriptor_id, descriptor) in source.descriptors.iter() {
+        if descriptor.drop_glue.is_none()
+            && matches!(descriptor.payload,
+                crate::lir::backend_legal::RcPayloadLayout::Closure(layout)
+                    if source.private_copy_only_rc_layout(layout))
+        {
+            let drop_glue: runtime::NativeDropGlue = runtime::private_copy_only_drop_glue;
+            runtime.install_drop_glue(descriptor_id, drop_glue);
+            continue;
+        }
         let drop_glue = descriptor.drop_glue.ok_or_else(|| {
             NativeJitError::MissingDeclaration(format!(
                 "drop glue for descriptor {}",

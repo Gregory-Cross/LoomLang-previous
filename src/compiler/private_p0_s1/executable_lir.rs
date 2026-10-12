@@ -181,6 +181,15 @@ impl PrivateExecutableSource {
     pub(crate) fn closure(&self, id: ClosurePlanId) -> Option<&PrivateExecutableClosure> {
         self.plan.closures.get(&id)
     }
+    pub(crate) fn closures(&self) -> impl Iterator<Item = &PrivateExecutableClosure> {
+        self.plan.closures.values()
+    }
+    pub(crate) fn closure_for_function(
+        &self,
+        function: LirFunctionId,
+    ) -> Option<&PrivateExecutableClosure> {
+        self.plan.closures.values().find(|c| c.function == function)
+    }
     pub(crate) fn roots(&self) -> &[LirFunctionId] {
         &self.plan.roots
     }
