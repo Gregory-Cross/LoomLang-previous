@@ -44,6 +44,12 @@ Other agents: suggest forwarding research/spec/plan ideas to Dot; Codex sandboxe
 
 ## Verification and evidence
 
+Owner two-tier bar (SOURCE decision, 2026-10-12; `docs/roadmaps/LOOM_TWO_TIER_MILESTONE_BAR_DECISION_2026-10-12.md`):
+Intermediate milestone commits remain PARTIAL: green measured required selections/configurations, no new warning or shared regression; independent exact-snapshot source review and, where the change has a memory plan, account review covering every changed path with no open bug; checked first-status/cleanup/terminal order; explicit non-claims
+Keep exact discovery and owning cases, warning/regression/preservation, identity/policy/evidence-reuse and writer/commit-time gates; inherited nonpasses and expected ignores stay visible; changed bytes reopen evidence
+Full acceptance needs the complete applicable independently accepted qualification packet before real-workload memory-safety/capacity/protection claims, official demonstrations or stage completion. Qualification-only holds can await that bar; an open bug, missing required measurement or ordering defect blocks the milestone
+A PARTIAL milestone may name no qualified domain: then it grants no positive capacity/protection claim. It opens no existing downstream entry/run/phase hold; the governing runtime preparation and cleanup obligations remain
+
 Owner workflow: local, source-bound files and direct agent handoffs; no review ZIPs or archives unless the owner asks
 Web ChatGPT is for owner-requested ideation only; its answers are unreviewed input, never reviews or authority
 Route a required review to a peer agent with its own context, or to Claude A if all peers are busy
