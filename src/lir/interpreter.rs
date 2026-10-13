@@ -870,6 +870,10 @@ impl<'a> Interpreter<'a> {
             self.p0_s2_after_source_reserve_for_test(3)?;
             guarded
         };
+        // Non-test builds mutate the reserved map itself; test builds mutate
+        // the provisional guard bound above (card 0063 hotfix for E0596).
+        #[cfg(not(test))]
+        let mut map=map;
         map.resize(plans);
         for (key,value) in self.static_environments.iter() { if (key.as_u32() as usize)<plans { map[key]=*value; } }
         let pending=if let Some(plan)=capture {
