@@ -5070,6 +5070,25 @@ pub(crate) fn p0_project_range(
     schema: RepresentationId,
     field: u16,
 ) -> Result<std::ops::Range<usize>> {
+    /// W1: a plain I64/Bool scalar, or a binary product of such components
+    /// at any depth. A product child must precede its parent, so this ends.
+    fn number_child(
+        module: &LirModule,
+        child: RepresentationId,
+        parent: RepresentationId,
+    ) -> bool {
+        let Some(r) = module.representations.entries.get(child) else {
+            return false;
+        };
+        match &r.aggregate {
+            None => matches!(r.components.as_slice(), [LirType::I64] | [LirType::Bool]),
+            Some(a) => {
+                child.as_u32() < parent.as_u32()
+                    && a.fields.len() == 2
+                    && a.fields.iter().all(|f| number_child(module, *f, child))
+            }
+        }
+    }
     fn width(module: &LirModule, id: RepresentationId) -> Result<usize> {
         let r = module
             .representations
@@ -5077,18 +5096,13 @@ pub(crate) fn p0_project_range(
             .get(id)
             .ok_or_else(|| anyhow!("P0-S1 missing schema"))?;
         if let Some(a) = &r.aggregate {
-            if a.fields.len() != 2
-                || a.fields.iter().any(|f| {
-                    let child = &module.representations.entries[*f];
-                    child.aggregate.is_some()
-                        || !matches!(
-                            child.components.as_slice(),
-                            [LirType::I64] | [LirType::Bool]
-                        )
-                })
-            {
+            // W1 (owner record 2026-10-12, "Allow number tuples"): a field may
+            // be a binary product of plain I64/Bool scalars at any depth. A
+            // product field holding the arena, a task loan or any other carrier
+            // still refuses, and the message names that boundary (C222-01).
+            if a.fields.len() != 2 || a.fields.iter().any(|f| !number_child(module, *f, id)) {
                 return Err(anyhow!(
-                    "P0-S1 admits only a scalar pair as a multi-register field"
+                    "P0-S1 multi-register field is not a binary I64/Bool number product"
                 ));
             }
             if a.fields.iter().any(|f| f.as_u32() >= id.as_u32()) {
@@ -5139,10 +5153,8 @@ pub(crate) fn p0_project_range(
             "P0-S1 retained logical ranges differ from whole fields"
         ));
     }
-    let count = if field == 0 { left } else { right };
-    if count > 2 {
-        return Err(anyhow!("P0-S1 selected field exceeds first profile"));
-    }
+    // W1: an admitted multi-register field is a number product of any width;
+    // a managed field is always one whole component, so no cap remains.
     Ok(ranges[field as usize].clone())
 }
 
@@ -5342,4 +5354,345 @@ fn validate_p0_project(
         }
     }
     Ok(())
+}
+
+/// W1 (owner record 2026-10-12, "Allow number tuples"): a P0 projection field
+/// may be a binary product of plain I64/Bool scalars at any depth, on the
+/// Interpreter route. A product field that holds the arena or a task loan
+/// still refuses, and native legality keeps its first-profile refusal until
+/// L-b. Controls are NOT RUN by the outside author (Claude G card 0004).
+#[cfg(test)]
+mod w1_nested_number_projection_tests {
+    use super::RepresentationId;
+    use crate::compiler::linker::Linker;
+    use crate::compiler::target_layout::SelectedTarget;
+    use crate::lir::inst::Instruction;
+    use crate::lir::interpreter::{Interpreter, InterpreterLimits, RuntimeValue};
+    use crate::lir::module::{LirModule, OwnershipClass, Representation};
+    use crate::lir::types::{LirType, P0S1Profile};
+    use crate::pcg::source_identity::SourceCompilationIdentityContextV1;
+    use smallvec::SmallVec;
+    use std::io::Write;
+
+    /// The shared validator's refusal (`p0_project_range`) for a product field
+    /// that W1 still refuses; C222-01 corrected its text.
+    const NOT_NUMBER_PRODUCT: &str =
+        "P0-S1 multi-register field is not a binary I64/Bool number product";
+    /// Native `backend_legal`'s first-profile message, unchanged until L-b.
+    const NATIVE_PAIR: &str = "P0-S1 admits only a scalar pair as a multi-register field";
+
+    /// Depth-2 all-number field `{n,{7,9}}` beside the arena, through a helper.
+    const DEPTH_TWO: &str = concat!(
+        "fn{main,{n},g{{{n,{7,9}},p0_zero{n}}}}\n",
+        "fn{g,{p},p0_field{{p0_field{p,0},p0_drop{p0_take{p,1}}},0}}"
+    );
+    /// Depth-3 all-number field `{n,{7,{9,11}}}`; selects its depth-2 field 1.
+    const DEPTH_THREE: &str = concat!(
+        "fn{main,{n},g{{{n,{7,{9,11}}},p0_zero{n}}}}\n",
+        "fn{g,{p},p0_field{{p0_field{p0_field{p,0},1},p0_drop{p0_take{p,1}}},0}}"
+    );
+    /// Loan-free LF-SCAN-shaped frame `{{i,{s,q}},a}` with i=3, s=40, q=2:
+    /// field 0 (three numbers) and field 1 (the arena: borrow, then take).
+    /// Result: i + s*q + length(a) = 83 + n.
+    const SCAN_FRAME: &str = concat!(
+        "fn{main,{n},g{{{3,{40,2}},p0_zero{n}}}}\n",
+        "fn{g,{f},p0_field{{add{add{p0_field{p0_field{f,0},0},",
+        "mul{p0_field{p0_field{p0_field{f,0},1},0},p0_field{p0_field{p0_field{f,0},1},1}}},",
+        "p0_length{p0_field{f,1}}},p0_drop{p0_take{f,1}}},0}}"
+    );
+    /// Both fields of the projected product are depth-2 number products.
+    const BOTH_NESTED: &str = concat!(
+        "fn{main,{n},p0_field{{p0_field{p0_field{{{1,{2,3}},{4,{5,6}}},1},1},",
+        "p0_drop{p0_zero{n}}},0}}"
+    );
+
+    struct SourceFile(std::path::PathBuf);
+    impl SourceFile {
+        fn new(source: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "loom_w1_projection_{}_{}_{}.loom",
+                std::process::id(),
+                stamp,
+                n
+            ));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            file.write_all(source.as_bytes()).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &str {
+            self.0.to_str().unwrap()
+        }
+    }
+    impl Drop for SourceFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn link(source: &str) -> anyhow::Result<LirModule> {
+        let file = SourceFile::new(source);
+        Linker::new().link_p0_s1_executable_lir_for_target(
+            file.path(),
+            SourceCompilationIdentityContextV1::new(
+                vec!["claude".into(), "g".into(), "w1".into()],
+                vec!["main".into()],
+                vec![],
+            )
+            .unwrap(),
+            SelectedTarget::bootstrap_host()
+                .with_private_p0_s1_runtime()
+                .unwrap(),
+            crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+                path_states: 16_384,
+                steps: 65_536,
+            },
+        )
+    }
+
+    /// The `p0/tests.rs` executable_fund_setup rule: fund the module's own
+    /// complete setup reserve on top of the store request.
+    fn fund(
+        interpreter: &Interpreter<'_>,
+        entry: crate::lir::ids::LirFunctionId,
+        mut profile: P0S1Profile,
+    ) -> P0S1Profile {
+        let store = P0S1Profile::setup_request(profile.root_records).unwrap();
+        let complete = interpreter
+            .p0_s1_setup_request(entry, profile.root_records)
+            .unwrap();
+        profile.setup_request_bytes = profile
+            .setup_request_bytes
+            .checked_add(complete - store)
+            .unwrap();
+        profile
+    }
+
+    /// One store root: initialize, run the S1 profile, compare the exact I64
+    /// results and close every root (the `p0/tests.rs` executable_run pattern).
+    fn run(module: &LirModule, n: i64, expected: &[i64]) {
+        let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+        let mut interpreter =
+            Interpreter::validate_with_limits(module, InterpreterLimits::default()).unwrap();
+        let initialized = interpreter
+            .initialize_p0_s1_root(
+                initializer,
+                fund(&interpreter, initializer, P0S1Profile::single(0).unwrap()),
+            )
+            .unwrap();
+        let [
+            RuntimeValue::Function(entry),
+            environment @ RuntimeValue::Environment(_),
+        ] = initialized.as_slice()
+        else {
+            panic!("source root did not initialize a complete callable");
+        };
+        let (entry, environment) = (*entry, environment.clone());
+        let profile = P0S1Profile {
+            root_records: 1,
+            setup_request_bytes: P0S1Profile::setup_request(1).unwrap(),
+            payload_request_bytes: 128,
+            initialization_words: 16,
+            terminal_records: 1,
+        };
+        let values = interpreter
+            .execute_with_p0_s1_profile(
+                entry,
+                &[environment.clone(), RuntimeValue::I64(n)],
+                fund(&interpreter, entry, profile),
+            )
+            .unwrap();
+        assert_eq!(
+            values
+                .iter()
+                .map(|v| v.as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let receipt = interpreter.p0_s1_receipt().unwrap();
+        assert_eq!(
+            (
+                receipt.published_roots,
+                receipt.released_roots,
+                receipt.live_roots
+            ),
+            (1, 1, 0)
+        );
+        interpreter.release_root(&environment).unwrap();
+        interpreter.finish().unwrap();
+    }
+
+    /// Some emitted P0 projection selects `field` with exactly `width`
+    /// runtime values, taking an owner exactly when `take`.
+    fn projects(module: &LirModule, field: u16, width: usize, take: bool) -> bool {
+        module.functions.values().any(|function| {
+            function.instructions.values().any(|instruction| {
+                matches!(
+                    &instruction.operation,
+                    Instruction::P0Project { field: selected, values, owner, .. }
+                        if *selected == field && values.len() == width && owner.is_some() == take
+                )
+            })
+        })
+    }
+
+    // W1-P1: a depth-2 all-number field beside the arena executes exactly.
+    #[test]
+    fn w1_depth_two_number_field_executes_on_the_interpreter() {
+        let module = link(DEPTH_TWO).unwrap();
+        assert!(projects(&module, 0, 3, false));
+        assert!(projects(&module, 1, 1, true));
+        for n in [0, 5] {
+            run(&module, n, &[n, 7, 9]);
+        }
+    }
+
+    // W1-P2: a depth-3 all-number field, and a depth-2 selection inside it.
+    #[test]
+    fn w1_depth_three_number_field_executes_on_the_interpreter() {
+        let module = link(DEPTH_THREE).unwrap();
+        assert!(projects(&module, 0, 4, false));
+        assert!(projects(&module, 1, 3, false));
+        for n in [0, 4] {
+            run(&module, n, &[7, 9, 11]);
+        }
+    }
+
+    // W1-P3: the loan-free LF-SCAN-shaped frame {{i,{s,q}},a}: field 0 is
+    // three numbers, field 1 is the arena (a borrow, then the owning take).
+    #[test]
+    fn w1_lf_scan_shaped_frame_selects_both_fields_on_the_interpreter() {
+        let module = link(SCAN_FRAME).unwrap();
+        assert!(projects(&module, 0, 3, false));
+        assert!(projects(&module, 1, 1, false));
+        assert!(projects(&module, 1, 1, true));
+        for (n, expected) in [(0, 83), (4, 87)] {
+            run(&module, n, &[expected]);
+        }
+    }
+
+    // W1-P4: both fields of the projected product are depth-2 number products.
+    #[test]
+    fn w1_both_fields_nested_number_products_execute_on_the_interpreter() {
+        let module = link(BOTH_NESTED).unwrap();
+        assert!(projects(&module, 1, 3, false));
+        for n in [0, 3] {
+            run(&module, n, &[5, 6]);
+        }
+    }
+
+    /// Complete components and field-derived ownership of a logical product
+    /// (the `push_aggregate_with_fields` ownership rule).
+    fn product_shape(
+        entries: &cranelift_entity::PrimaryMap<RepresentationId, Representation>,
+        fields: &[RepresentationId],
+    ) -> (SmallVec<[LirType; 4]>, OwnershipClass) {
+        let mut components = SmallVec::new();
+        let mut ownership = OwnershipClass::Trivial;
+        for field in fields {
+            let representation = &entries[*field];
+            components.extend_from_slice(&representation.components);
+            ownership = match (ownership, representation.ownership) {
+                (_, OwnershipClass::Managed) => OwnershipClass::Managed,
+                (OwnershipClass::Trivial, OwnershipClass::BorrowableReference) => {
+                    OwnershipClass::BorrowableReference
+                }
+                (current, _) => current,
+            };
+        }
+        (components, ownership)
+    }
+
+    // W1-N1: the rule itself. A product field holding the nominal sequence
+    // (the arena; a task loan installs the same representation) still refuses
+    // with the shared validator's message at depth 1 and depth 2, while all-number
+    // fields of the same depths are admitted with their complete ranges.
+    #[test]
+    fn w1_rule_refuses_a_managed_leaf_inside_a_field_and_admits_number_trees() {
+        let mut module = link("fn{main,{n},p0_drop{p0_zero{n}}}").unwrap();
+        let sequence = module
+            .representations
+            .entries
+            .iter()
+            .find(|(_, representation)| representation.kind.is_p0_i64_sequence())
+            .map(|(id, _)| id)
+            .expect("the private module installs the nominal sequence");
+        let number = module.representations.builtins.machine_i64;
+        let mut table = module.representations.to_builder();
+        let [mixed_one, mixed_two, numbers_two, numbers_three] = {
+            let layout = module.selected_target.layout();
+            let mut push = |fields: &[RepresentationId]| -> RepresentationId {
+                let (components, ownership) = product_shape(&table.entries, fields);
+                table
+                    .push_p0_logical_aggregate(components, fields, ownership, layout)
+                    .unwrap()
+            };
+            let pair_with_sequence = push(&[number, sequence]);
+            let deep_with_sequence = push(&[number, pair_with_sequence]);
+            let number_pair = push(&[number, number]);
+            let number_deep = push(&[number, number_pair]);
+            let number_deeper = push(&[number, number_deep]);
+            [
+                push(&[pair_with_sequence, number]),
+                push(&[deep_with_sequence, number]),
+                push(&[number_deep, sequence]),
+                push(&[number_deeper, number_deep]),
+            ]
+        };
+        module.representations = table.freeze().unwrap();
+        for schema in [mixed_one, mixed_two] {
+            for field in [0, 1] {
+                let error = super::p0_project_range(&module, schema, field).unwrap_err();
+                assert!(format!("{error:#}").contains(NOT_NUMBER_PRODUCT), "{error:#}");
+            }
+        }
+        assert_eq!(super::p0_project_range(&module, numbers_two, 0).unwrap(), 0..3);
+        assert_eq!(super::p0_project_range(&module, numbers_two, 1).unwrap(), 3..4);
+        assert_eq!(super::p0_project_range(&module, numbers_three, 0).unwrap(), 0..4);
+        assert_eq!(super::p0_project_range(&module, numbers_three, 1).unwrap(), 4..7);
+    }
+
+    // W1-N2: real source. A product field holding a task loan beside a number
+    // still refuses at link with the shared validator's message (first stop expected
+    // at the shared validator; INFERENCE until run).
+    #[test]
+    fn w1_task_loan_inside_a_field_still_refuses_at_link() {
+        let error = match link(
+            "fn{main,{n},p0_field{{p0_field{{{p0_import{0},1},2},1},p0_drop{p0_zero{n}}},0}}",
+        ) {
+            Ok(_) => panic!("a task loan inside a projected field was admitted"),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(error.contains(NOT_NUMBER_PRODUCT), "{error}");
+    }
+
+    // W1-N3: native legality is unchanged (L-b): the same nested all-number
+    // field that the Interpreter admits refuses on the native route with the
+    // pinned first-profile message.
+    #[test]
+    fn w1_native_legality_still_refuses_a_nested_number_field() {
+        let module = link(DEPTH_TWO).unwrap();
+        let target = module.selected_target.clone();
+        let validated =
+            crate::lir::validated::OwnershipValidatedLirModule::validate(module).unwrap();
+        let refusal = match crate::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+            validated, &target,
+        ) {
+            Err(error) => format!("{error:?}"),
+            Ok(legal) => match crate::codegen::native_jit::compile(legal) {
+                Err(error) => format!("{error:?}"),
+                Ok(_) => panic!("native admitted a nested all-number P0 field before L-b"),
+            },
+        };
+        assert!(refusal.contains(NATIVE_PAIR), "{refusal}");
+    }
 }
