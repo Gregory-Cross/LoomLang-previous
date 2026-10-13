@@ -27,9 +27,22 @@ pub enum PrivateP0S1Operation {
     BorrowField1,
     TakeField0,
     TakeField1,
+    /// S2a A03 checked indexed READ through a temporary loan. Appended so the
+    /// seven S1 serde positions and witness ordinals stay fixed.
+    Read,
+    /// S2a A04 exclusive in-place WRITE: consumes the owner and publishes one
+    /// successor owner on the same backing.
+    Write,
+    /// S2a A07 typed immutable import of one host I64 input slot into a fresh
+    /// host-owned read-only task loan. Backing is prepared by the entrance.
+    Import,
+    /// The task-loan form of A03, separated from the arena-owner signature.
+    ReadTask,
 }
 
 impl PrivateP0S1Operation {
+    /// The S1 membership. S2a variants are excluded, so the
+    /// S1 census and its controls are unchanged.
     pub(crate) const ALL: [Self; 7] = [
         Self::NewZero,
         Self::Length,
@@ -51,7 +64,13 @@ impl PrivateP0S1Operation {
         match self {
             Self::BorrowField0 | Self::TakeField0 => Some(0),
             Self::BorrowField1 | Self::TakeField1 => Some(1),
-            Self::NewZero | Self::Length | Self::Drop => None,
+            Self::NewZero
+            | Self::Length
+            | Self::Drop
+            | Self::Read
+            | Self::Write
+            | Self::Import
+            | Self::ReadTask => None,
         }
     }
 
@@ -90,6 +109,10 @@ impl PrivateP0BindingIdentity {
             "p0_field_literal1" => Self::Resolved(P::BorrowField1),
             "p0_take_literal0" => Self::Resolved(P::TakeField0),
             "p0_take_literal1" => Self::Resolved(P::TakeField1),
+            "p0_read" => Self::Resolved(P::Read),
+            "p0_write" => Self::Resolved(P::Write),
+            "p0_import" => Self::Resolved(P::Import),
+            "p0_task_read" => Self::Resolved(P::ReadTask),
             _ => return None,
         })
     }
@@ -612,6 +635,7 @@ pub(crate) enum PrivateP0Object {
     Product(SmallVec<[PrivateP0ObjectId; 4]>),
     Sum(SmallVec<[PrivateP0ObjectId; 4]>),
     P0I64Sequence,
+    P0I64TaskLoan,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -760,7 +784,8 @@ impl PrivateP0SignatureTable {
                 PrivateP0Object::Unit
                 | PrivateP0Object::I64
                 | PrivateP0Object::Bool
-                | PrivateP0Object::P0I64Sequence => true,
+                | PrivateP0Object::P0I64Sequence
+                | PrivateP0Object::P0I64TaskLoan => true,
             };
             if !valid {
                 return Err(PrivateP0CarrierError::MissingSignatureIdentity);
@@ -807,6 +832,40 @@ impl PrivateP0SignatureTable {
                 PrivateP0S1Operation::Drop => matches!(
                     (input_object, output_object),
                     (PrivateP0Object::P0I64Sequence, PrivateP0Object::Unit)
+                ),
+                // S2a: the exact retained binary argument products; no
+                // physical lane count substitutes for these logical schemas.
+                PrivateP0S1Operation::Read | PrivateP0S1Operation::ReadTask => match input_object {
+                    PrivateP0Object::Product(fields) if fields.len() == 2 => {
+                        (if *operation == PrivateP0S1Operation::ReadTask {
+                            matches!(self.objects.get(fields[0]), Some(PrivateP0Object::P0I64TaskLoan))
+                        } else {
+                            matches!(self.objects.get(fields[0]), Some(PrivateP0Object::P0I64Sequence))
+                        }) && matches!(self.objects.get(fields[1]), Some(PrivateP0Object::I64))
+                            && matches!(output_object, PrivateP0Object::I64)
+                    }
+                    _ => false,
+                },
+                PrivateP0S1Operation::Write => match input_object {
+                    PrivateP0Object::Product(fields) if fields.len() == 2 => {
+                        matches!(
+                            self.objects.get(fields[0]),
+                            Some(PrivateP0Object::P0I64Sequence)
+                        ) && matches!(
+                            self.objects.get(fields[1]),
+                            Some(PrivateP0Object::Product(pair))
+                                if pair.len() == 2
+                                    && pair.iter().all(|&id| matches!(
+                                        self.objects.get(id),
+                                        Some(PrivateP0Object::I64)
+                                    ))
+                        ) && matches!(output_object, PrivateP0Object::P0I64Sequence)
+                    }
+                    _ => false,
+                },
+                PrivateP0S1Operation::Import => matches!(
+                    (input_object, output_object),
+                    (PrivateP0Object::I64, PrivateP0Object::P0I64TaskLoan)
                 ),
                 PrivateP0S1Operation::BorrowField0
                 | PrivateP0S1Operation::BorrowField1
@@ -856,7 +915,8 @@ impl PrivateP0SignatureTable {
                 }
                 // This checks logical possibility only. Unique ownership, captures,
                 // loans and the remainder require the pending private access solver.
-                PrivateP0Object::Unit | PrivateP0Object::I64 | PrivateP0Object::Bool => {}
+                PrivateP0Object::Unit | PrivateP0Object::I64 | PrivateP0Object::Bool
+                | PrivateP0Object::P0I64TaskLoan => {}
             }
         }
         Ok(false)

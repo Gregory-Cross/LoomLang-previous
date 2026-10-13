@@ -110,6 +110,10 @@ pub enum RuntimeValue {
     P0Sequence(crate::lir::types::P0S1Handle),
     Unit,
     StaticDictionary(crate::lir::ids::StaticDictionaryId),
+    #[cfg(target_pointer_width = "64")]
+    P0S2Owner(crate::lir::types::P0S2Token),
+    #[cfg(target_pointer_width = "64")]
+    P0S2Task(crate::lir::types::P0S2Token),
 }
 
 impl RuntimeValue {
@@ -217,6 +221,158 @@ fn binary_i64_operands(
 struct PrivateInterpreterReserve {
     environments: usize,
     capture_values: usize,
+    requires_prepared_s2: bool,
+}
+
+/// Fixed observer for source qualification; not allocation/semantic authority.
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum P0S2SourceFault {
+    Reserve(u8),
+    Acquisition { site: u8, after: bool },
+    Consumer(u8),
+    SavedLength(u8),
+    Backing(crate::lir::types::P0S1AllocationFault),
+    Assignment(u8),
+    UnderstateAssignment(u8),
+    AfterOwningInstruction(u8),
+    BeforeStep {function:LirFunctionId,instruction:Option<InstId>},
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct P0S2SourceTrace {
+    pub reserve_attempts: u8,
+    pub secured_tables: u8,
+    pub source_entered: bool,
+    pub prefix: P0S2PrefixTrace,
+    // Original external predecessor backings. Slot0's requested bytes and
+    // PrimaryMap usable capacity are NOT OBSERVED; the pointer is exact.
+    pub predecessor_backings: [P0S2PrefixRecord;5],
+    pub cleanup_budgets: [[u64;4];8],
+    pub cleanup_budget_count: u8,
+    pub cleanup_budget_overflow: bool,
+    pub consumer_reached: Option<u8>,
+    // Actual Backing metadata cleanup entrance; no final-status reconstruction.
+    pub backing_metadata_cleanup_entry_failure: Option<crate::lir::types::P0S1Failure>,
+    pub write_identity: Option<(usize,u32,usize,u32)>,
+    // 1 fixed status, 2 successful source failure cleanup, 3 store finish,
+    // 4 closed inner preparation/execution scope, 5 optional diagnostic.
+    pub phases: [u8; 32],
+    pub phase_count: u8,
+    pub caller_capture_before: (usize, usize),
+    pub caller_capture_after: (usize, usize),
+    pub pending_capture: (usize, usize),
+    pub consumed_capture: (usize, usize),
+    pub helper: Option<LirFunctionId>,
+    pub helper_calls: u32,
+    pub cut_reached: Option<u8>,
+    pub step_cut_reached: Option<(LirFunctionId,Option<InstId>)>,
+}
+
+
+/// Fixed invocation-local source-prefix observer. Its storage is test baseline,
+/// never a growing collection. R6 extends it through named physical Drop sites.
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct P0S2PrefixRecord {
+    pub requested_bytes: usize,
+    pub alignment: usize,
+    pub identity: usize,
+    pub release_identity: usize,
+    pub usable_bytes: Option<usize>,
+    pub acquired: u8,
+    pub released: u8,
+    pub attempt_ordinal: u8,
+    pub acquisition_ordinal: u8,
+    pub request_known: bool,
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct P0S2PrefixTrace {
+    pub attempts: u16,
+    pub attempt_count: u8,
+    pub acquisition_count: u8,
+    pub records: [P0S2PrefixRecord; 9],
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl P0S2PrefixTrace {
+    pub(crate) fn attempt(trace: &std::cell::Cell<Self>, site: u8, bytes: usize, alignment: usize) {
+        let mut value=trace.get();
+        assert!(site<9 && value.attempts & (1u16<<site)==0);
+        value.attempts|=1u16<<site;
+        value.attempt_count+=1;
+        value.records[usize::from(site)].attempt_ordinal=value.attempt_count;
+        value.records[usize::from(site)].requested_bytes=bytes;
+        value.records[usize::from(site)].request_known=true;
+        value.records[usize::from(site)].alignment=alignment;
+        trace.set(value);
+    }
+    pub(crate) fn acquired(trace: &std::cell::Cell<Self>, site: u8, identity: usize, usable_bytes: Option<usize>) {
+        let mut value=trace.get();
+        let record=&mut value.records[usize::from(site)];
+        assert!(identity!=0 && record.acquired==0);
+        value.acquisition_count+=1;
+        record.acquisition_ordinal=value.acquisition_count;
+        record.identity=identity; record.usable_bytes=usable_bytes; record.acquired=1;
+        trace.set(value);
+    }
+    pub(crate) fn released(trace: &std::cell::Cell<Self>, site: u8, identity: usize) {
+        let mut value=trace.get();
+        Self::released_value(&mut value,site,identity);
+        trace.set(value);
+    }
+    pub(crate) fn released_value(value: &mut Self, site: u8, identity: usize) {
+        let record=&mut value.records[usize::from(site)];
+        assert!(record.acquired==1 && record.released==0 && record.identity==identity);
+        record.release_identity=identity; record.released=1;
+    }
+}
+/// Fixed external observer. It owns no program payload or cleanup authority.
+/// A literal harness allowance funds all simultaneous fixed copies, separately
+/// from the unchanged prepared profile and original caller allocation baseline.
+#[cfg(all(test,target_pointer_width="64"))]
+#[derive(Clone,Copy,Debug,Default)]
+pub(crate) struct P0S2FinalReleasePacket {
+    pub final_trace: P0S2SourceTrace,
+    pub disposed: bool,
+}
+
+/// The observer records release only after the actual collection's Drop.
+/// Committing the collection moves it out and disarms this provisional guard.
+#[cfg(all(test, target_pointer_width = "64"))]
+struct P0S2Provisional<'o,T> {
+    value: Option<T>, site: u8, trace: &'o std::cell::Cell<P0S2PrefixTrace>,
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl<'o,T> P0S2Provisional<'o,T> {
+    fn new(value: T, site: u8, trace: &'o std::cell::Cell<P0S2PrefixTrace>, identity: usize, usable: Option<usize>) -> Self {
+        P0S2PrefixTrace::acquired(trace,site,identity,usable);
+        Self { value:Some(value),site,trace }
+    }
+    fn commit(mut self) -> T { self.value.take().unwrap() }
+    fn map<U>(mut self, f: impl FnOnce(T)->U) -> P0S2Provisional<'o,U> {
+        P0S2Provisional {value:Some(f(self.value.take().unwrap())),site:self.site,trace:self.trace}
+    }
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl<T> std::ops::Deref for P0S2Provisional<'_,T> {
+    type Target=T;
+    fn deref(&self)->&T {self.value.as_ref().unwrap()}
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl<T> std::ops::DerefMut for P0S2Provisional<'_,T> {
+    fn deref_mut(&mut self)->&mut T {self.value.as_mut().unwrap()}
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl<T> Drop for P0S2Provisional<'_,T> {
+    fn drop(&mut self) {
+        if let Some(value)=self.value.take() {
+            let identity=self.trace.get().records[usize::from(self.site)].identity;
+            drop(value);
+            P0S2PrefixTrace::released(self.trace,self.site,identity);
+        }
+    }
 }
 
 pub struct Interpreter<'a> {
@@ -233,6 +389,16 @@ pub struct Interpreter<'a> {
     steps: u64,
     limits: InterpreterLimits,
     p0_s1: Option<crate::lir::types::P0S1Store>,
+    // The prepared owner's readonly prefix is the complete host population.
+    #[cfg(target_pointer_width = "64")]
+    p0_s2_prepared: Option<crate::lir::types::p0_s2::P0S2PreparedBacking>,
+    // Fixed predecessor-owned status; optional host formatting follows cleanup.
+    #[cfg(target_pointer_width = "64")]
+    p0_s2_first_failure: Option<crate::lir::types::p0_s2::P0S2Failure>,
+    #[cfg(all(test, target_pointer_width = "64"))]
+    p0_s2_source_fault: Option<P0S2SourceFault>,
+    #[cfg(all(test, target_pointer_width = "64"))]
+    p0_s2_source_trace: P0S2SourceTrace,
     p0_s1_receipt: Option<crate::lir::types::P0S1Receipt>,
     #[cfg(test)]
     p0_s1_initialization_receipt: Option<crate::lir::types::P0S1Receipt>,
@@ -291,6 +457,14 @@ impl<'a> Interpreter<'a> {
             steps: 0,
             limits,
             p0_s1: None,
+            #[cfg(target_pointer_width = "64")]
+            p0_s2_prepared: None,
+            #[cfg(target_pointer_width = "64")]
+            p0_s2_first_failure: None,
+            #[cfg(all(test, target_pointer_width = "64"))]
+            p0_s2_source_fault: None,
+            #[cfg(all(test, target_pointer_width = "64"))]
+            p0_s2_source_trace: P0S2SourceTrace::default(),
             p0_s1_receipt: None,
             #[cfg(test)]
             p0_s1_initialization_receipt: None,
@@ -314,7 +488,7 @@ impl<'a> Interpreter<'a> {
         // A private module, including its store-free initializers/helpers, must
         // enter through explicit profile admission. This precedes frame, step,
         // call-depth, event, root-token and environment mutation.
-        if self.p0_s1.is_none()
+        if !self.private_store_active()
             && (self.module.private_p0_s1.is_some()
                 || self
                     .module
@@ -325,6 +499,11 @@ impl<'a> Interpreter<'a> {
             return Err("P0-S1 profile was not selected at private module entry".into());
         }
         if self.call_depth >= self.limits.max_call_depth {
+            #[cfg(target_pointer_width = "64")]
+            if self.p0_s2_prepared.is_some() {
+                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterDepth);
+                return Err(String::new());
+            }
             return Err(format!(
                 "InterpreterRecursionLimit: maximum call depth {} exceeded",
                 self.limits.max_call_depth
@@ -335,6 +514,10 @@ impl<'a> Interpreter<'a> {
             .call_depth
             .checked_add(1)
             .ok_or_else(|| "InterpreterRecursionLimit: call depth overflow".to_string())?;
+        #[cfg(all(test, target_pointer_width = "64"))]
+        if self.p0_s2_prepared.is_some() && self.p0_s2_source_trace.helper==Some(func_id) {
+            self.p0_s2_source_trace.helper_calls+=1;
+        }
         let result = self.call_frame(func_id, args);
         self.call_depth -= 1;
         if is_root_call
@@ -354,6 +537,11 @@ impl<'a> Interpreter<'a> {
 
     fn consume_step(&mut self) -> Result<(), String> {
         if self.steps >= self.limits.max_steps {
+            #[cfg(target_pointer_width = "64")]
+            if self.p0_s2_prepared.is_some() {
+                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterWork);
+                return Err(String::new());
+            }
             return Err(format!(
                 "InterpreterStepLimit: maximum step count {} exceeded",
                 self.limits.max_steps
@@ -381,6 +569,11 @@ impl<'a> Interpreter<'a> {
         profile: crate::lir::types::P0S1Profile,
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
         self.check_p0_s1_profile_admission()?;
+        self.check_p0_scalar_boundary(func_id, args)?;
+        self.run_p0_s1_profile(func_id, args, profile)
+    }
+
+    fn check_p0_scalar_boundary(&self, func_id: LirFunctionId, args: &[RuntimeValue]) -> Result<(), String> {
         let function = self
             .module
             .functions
@@ -416,7 +609,12 @@ impl<'a> Interpreter<'a> {
                     || environment
                         .captures
                         .iter()
-                        .any(|v| matches!(v, RuntimeValue::P0Sequence(_)))
+                        .any(|v| {
+                            if matches!(v, RuntimeValue::P0Sequence(_)) { return true; }
+                            #[cfg(target_pointer_width = "64")]
+                            if matches!(v, RuntimeValue::P0S2Owner(_) | RuntimeValue::P0S2Task(_)) { return true; }
+                            false
+                        })
                 {
                     return Err(
                         "P0-S1 helper context is not the exact borrowed callable prefix".into(),
@@ -429,7 +627,457 @@ impl<'a> Interpreter<'a> {
                 return Err("P0-S1 user boundary requires only trivial scalar lanes".into());
             }
         }
-        self.run_p0_s1_profile(func_id, args, profile)
+        Ok(())
+    }
+
+    /// Prepared-bound source consumer for the paper two-import/one-arena class.
+    /// Unsupported extents/construction populations refuse before preparation.
+    #[cfg(target_pointer_width = "64")]
+    pub(crate) fn execute_with_p0_s2_tasks(
+        &mut self, func_id: LirFunctionId, args: &[RuntimeValue],
+        profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]],
+    ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        #[cfg(test)]
+        {
+            // A named, fixed test provider secured before any S2 preparation.
+            // No profile slot, heap allocation, fuel or global observer changes.
+            assert!(Self::p0_s2_observer_fixed_request_for_test()<=16_384);
+            self.p0_s2_source_trace=P0S2SourceTrace::default();
+        }
+        let result=(|| {
+            self.check_p0_s1_profile_admission()?;
+            self.check_p0_scalar_boundary(func_id, args)?;
+            self.run_p0_s2_prepared(func_id, args, profile, tasks)
+        })();
+        #[cfg(test)] { self.p0_s2_source_fault=None; }
+        result
+    }
+
+
+    fn private_store_active(&self) -> bool {
+        if self.p0_s1.is_some() { return true; }
+        #[cfg(target_pointer_width = "64")]
+        if self.p0_s2_prepared.is_some() { return true; }
+        false
+    }
+
+    /// Fixed paper class: two typed imports, one entry-parameter arena and at
+    /// most one scalar-only generated environment. No fixture/display-name key.
+    #[cfg(target_pointer_width = "64")]
+    fn run_p0_s2_prepared(&mut self, entry: LirFunctionId, args: &[RuntimeValue],
+        profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]]) -> Result<SmallVec<[RuntimeValue;4]>,String> {
+        #[cfg(test)]
+        let prefix=std::cell::Cell::new(P0S2PrefixTrace::default());
+        let result=self.run_p0_s2_prepared_inner(entry,args,profile,tasks, #[cfg(test)] &prefix);
+        #[cfg(test)]
+        {
+            let mut final_prefix=prefix.get();
+            if self.p0_s2_source_trace.source_entered {
+                for site in 4..9 { final_prefix.records[site]=self.p0_s2_source_trace.prefix.records[site]; }
+            }
+            self.p0_s2_source_trace.prefix=final_prefix;self.p0_s2_source_fault=None;
+        }
+        #[cfg(test)]
+        self.p0_s2_source_phase_for_test(4);
+        // The inner scope has finished both guard-owned preparation cleanup and
+        // terminal cleanup. Only this outer diagnostic path allocates a message.
+        if let Err(message)=&result {
+            if message.is_empty() && let Some(error)=self.p0_s2_first_failure {
+                #[cfg(test)]
+                self.p0_s2_source_phase_for_test(5);
+                return Err(match error {
+                    crate::lir::types::p0_s2::P0S2Failure::InterpreterWork
+                    | crate::lir::types::p0_s2::P0S2Failure::InterpreterDepth
+                    | crate::lir::types::p0_s2::P0S2Failure::IntegerOverflow
+                    | crate::lir::types::p0_s2::P0S2Failure::DivisionByZero
+                    | crate::lir::types::p0_s2::P0S2Failure::ModuloByZero
+                    | crate::lir::types::p0_s2::P0S2Failure::SignedDivisionOverflow
+                    | crate::lir::types::p0_s2::P0S2Failure::InvalidShiftCount
+                    | crate::lir::types::p0_s2::P0S2Failure::UnsupportedPrimitive
+                    | crate::lir::types::p0_s2::P0S2Failure::InterpreterUndisposedRoot=>error.to_string(),
+                    _=>format!("P0-S2 status {}: {error}",error.status()),
+                });
+            }
+        }
+        result
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn run_p0_s2_prepared_inner(&mut self, entry: LirFunctionId, args: &[RuntimeValue],
+        profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]],
+        #[cfg(test)] prefix: &std::cell::Cell<P0S2PrefixTrace>) -> Result<SmallVec<[RuntimeValue;4]>,String> {
+        use crate::lir::types::p0_s2::{P0S2BackingSpec,P0S2PreparedBacking};
+        use crate::lir::types::P0S1Failure;
+        let module=self.module;
+        let source=module.private_p0_s1.as_ref().unwrap();
+        source.validate_module(self.module).map_err(|e| e.to_string())?;
+        self.module.selected_target.validate_integrity().map_err(|e| e.to_string())?;
+        let expected_target=crate::compiler::target_layout::SelectedTarget::bootstrap_host()
+            .with_private_p0_s1_runtime().map_err(|e| e.to_string())?;
+        if self.module.selected_target!=expected_target {
+            return Err("P0-S2 prepared target/runtime/layout differs".into());
+        }
+        if tasks.len()!=2 { return Err("P0-S2 HELD: prepared source plan requires the two-slot input class".into()); }
+        if profile.root_records!=3 || self.heap.environments.len()!=1
+            || self.ownership_events.len()!=1 || self.live_root_tokens.len()!=1
+            || (source.environment_plan_slots().map_err(|e| e.to_string())?) > 4 {
+            return Err("P0-S2 HELD: prepared source plan initial population differs".into());
+        }
+        let capture=source.prepared_s2_capture_plan(entry).map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        { self.p0_s2_source_trace.helper=capture.map(|plan| source.closure(plan).unwrap().function); }
+        let function=self.module.functions.get(entry).ok_or_else(|| "prepared entry absent".to_string())?;
+        if args.len()!=function.abi_signature.params.len() { return Err("prepared entry actual population differs".into()); }
+        for (arg,param) in args.iter().zip(&function.abi_signature.params) {
+            match (arg,&param.ty) {
+                (RuntimeValue::I64(_),crate::lir::types::LirType::I64)=>{},
+                (RuntimeValue::Environment(handle),crate::lir::types::LirType::EnvironmentRef)=>{
+                    let object=self.heap.environments.get(*handle).ok_or_else(|| "prepared caller root absent".to_string())?;
+                    let closure=source.closure_for_function(entry).ok_or_else(|| "prepared caller source absent".to_string())?;
+                    if !object.alive || object.strong_count!=1 || self.live_root_tokens[0]!=*handle
+                        || object.storage!=EnvironmentStorage::RcHeap
+                        || object.site!=closure.site || object.layout!=closure.layout
+                        || source.copy_only_rc_layout(object.layout).is_none()
+                        || object.captures.len()!=closure.scalar_representations.len()+1
+                        || !matches!(object.captures.first(),Some(RuntimeValue::Function(code)) if *code==entry)
+                        || object.captures.iter().skip(1).any(|v| !matches!(v,RuntimeValue::I64(_))) {
+                        return Err("prepared caller source/capture binding differs".into());
+                    }
+                },
+                _=>return Err("prepared source input carrier differs".into()),
+            }
+        }
+        let mut arena=None;
+        for (f,data) in self.module.functions.iter() {
+            for instruction in data.instructions.values() {
+                if let Instruction::P0S1 { operation: crate::lir::types::P0S1Operation::NewZero,input }=&instruction.operation {
+                    if f!=entry || arena.is_some() {
+                        return Err("P0-S2 HELD: prepared source plan requires one entry constructor".into());
+                    }
+                    let block=data.entry_block.ok_or_else(|| "prepared entry block absent".to_string())?;
+                    let position=data.blocks[block].params.iter().position(|v| v==input)
+                        .ok_or_else(|| "P0-S2 HELD: prepared source plan extent is not an exact entry parameter".to_string())?;
+                    let Some(RuntimeValue::I64(length))=args.get(position) else {
+                        return Err("prepared source extent input differs".into());
+                    };
+                    arena=Some(*length);
+                }
+            }
+        }
+        let arena=arena.ok_or_else(|| "P0-S2 HELD: prepared source plan has no arena constructor".to_string())?;
+        let specs=[P0S2BackingSpec::task(i64::try_from(tasks[0].len()).map_err(|_| P0S1Failure::RequestOverflow.to_string())?),
+                   P0S2BackingSpec::task(i64::try_from(tasks[1].len()).map_err(|_| P0S1Failure::RequestOverflow.to_string())?),
+                   P0S2BackingSpec::arena(arena)];
+        let required=self.p0_s1_setup_request(entry,profile.root_records)?.checked_add(8)
+            .ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
+        if profile.setup_request_bytes<required { return Err(P0S1Failure::SetupBudget.to_string()); }
+        P0S2PreparedBacking::source_fit(profile,&specs).map_err(|e| e.to_string())?;
+        let (reserve,environments,events,plans,_)=self.p0_s1_reservation(entry)?;
+        let root_count=self.live_root_tokens.len().checked_add(1).ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
+        let capture_words=capture.map(|plan| source.closure(plan).unwrap().scalar_representations.len()+1).unwrap_or(0);
+        // Local assignments are consumed by the actual reserves below. Their
+        // independent source/state operands bind every covered holder before
+        // acquisition. This is not a public plan format or new tariff.
+        let expected_assignments=[environments,events,root_count,plans,capture_words,1,profile.root_records as usize,specs.len()];
+        #[cfg(not(test))]
+        let assignments=expected_assignments;
+        #[cfg(test)]
+        let assignments={
+            let mut assigned=expected_assignments;
+            if let Some(P0S2SourceFault::Assignment(category))=self.p0_s2_source_fault {
+                assert!(usize::from(category)<assigned.len());
+                assigned[usize::from(category)]=0;
+            }
+            if let Some(P0S2SourceFault::UnderstateAssignment(category))=self.p0_s2_source_fault {
+                assert!(usize::from(category)<assigned.len());
+                assigned[usize::from(category)]=assigned[usize::from(category)].checked_sub(1).unwrap();
+            }
+            assigned
+        };
+        if assignments!=expected_assignments {
+            return Err("P0-S2 prepared covered-category assignment differs".into());
+        }
+        let [environments,events,root_count,plans,capture_words,status_slot,metadata_roots,backing_slots]=assignments;
+        if std::mem::size_of::<Option<crate::lir::types::p0_s2::P0S2Failure>>() > status_slot*8 {
+            return Err("P0-S2 fixed required status does not fit its assigned holder".into());
+        }
+        let preparation_profile=crate::lir::types::P0S1Profile {root_records:metadata_roots as u32,..profile};
+        self.p0_s2_first_failure=None;
+        // All replacement backing is provisional until every acquisition and
+        // capture buffer succeeds. Existing objects/payloads remain untouched.
+        let mut envs=cranelift_entity::PrimaryMap::new();
+        #[cfg(test)]
+        {
+            P0S2PrefixTrace::attempt(prefix,0,environments*std::mem::size_of::<EnvironmentObject>(),std::mem::align_of::<EnvironmentObject>());
+            self.p0_s2_before_source_reserve_for_test(0)?;
+        }
+        envs.try_reserve_exact(environments).map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+        #[cfg(test)]
+        { self.p0_s2_source_trace.secured_tables|=1; }
+        #[cfg(test)]
+        let mut envs={
+            let identity=envs.as_values_slice().as_ptr() as usize; let usable=None;
+            let guarded=P0S2Provisional::new(envs,0,prefix,identity,usable);
+            self.p0_s2_after_source_reserve_for_test(0)?;
+            guarded
+        };
+        let mut event_log=Vec::new();
+        #[cfg(test)]
+        {
+            P0S2PrefixTrace::attempt(prefix,1,events*std::mem::size_of::<OwnershipEvent>(),std::mem::align_of::<OwnershipEvent>());
+            self.p0_s2_before_source_reserve_for_test(1)?;
+        }
+        event_log.try_reserve_exact(events)
+            .map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+        #[cfg(test)]
+        { self.p0_s2_source_trace.secured_tables|=2; }
+        #[cfg(test)]
+        let mut event_log={
+            let identity=event_log.as_ptr() as usize; let usable=Some(event_log.capacity()*std::mem::size_of::<OwnershipEvent>());
+            let guarded=P0S2Provisional::new(event_log,1,prefix,identity,usable);
+            self.p0_s2_after_source_reserve_for_test(1)?;
+            guarded
+        };
+        let mut root_tokens=Vec::new();
+        #[cfg(test)]
+        {
+            P0S2PrefixTrace::attempt(prefix,2,root_count*std::mem::size_of::<EnvironmentHandle>(),std::mem::align_of::<EnvironmentHandle>());
+            self.p0_s2_before_source_reserve_for_test(2)?;
+        }
+        root_tokens.try_reserve_exact(root_count)
+            .map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+        #[cfg(test)]
+        { self.p0_s2_source_trace.secured_tables|=4; }
+        #[cfg(test)]
+        let mut root_tokens={
+            let identity=root_tokens.as_ptr() as usize; let usable=Some(root_tokens.capacity()*std::mem::size_of::<EnvironmentHandle>());
+            let guarded=P0S2Provisional::new(root_tokens,2,prefix,identity,usable);
+            self.p0_s2_after_source_reserve_for_test(2)?;
+            guarded
+        };
+        #[cfg(test)]
+        {
+            P0S2PrefixTrace::attempt(prefix,3,plans*std::mem::size_of::<Option<EnvironmentHandle>>(),std::mem::align_of::<Option<EnvironmentHandle>>());
+            self.p0_s2_before_source_reserve_for_test(3)?;
+        }
+        let map=SecondaryMap::try_with_capacity(plans).map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+        #[cfg(test)]
+        { self.p0_s2_source_trace.secured_tables|=8; }
+        #[cfg(test)]
+        let mut map={
+            let identity=map.as_values_slice().as_ptr() as usize; let usable=Some(map.capacity()*std::mem::size_of::<Option<EnvironmentHandle>>());
+            let guarded=P0S2Provisional::new(map,3,prefix,identity,usable);
+            self.p0_s2_after_source_reserve_for_test(3)?;
+            guarded
+        };
+        map.resize(plans);
+        for (key,value) in self.static_environments.iter() { if (key.as_u32() as usize)<plans { map[key]=*value; } }
+        let pending=if let Some(plan)=capture {
+            let c=source.closure(plan).unwrap();
+            let mut words=Vec::new();
+            #[cfg(test)]
+            {
+                P0S2PrefixTrace::attempt(prefix,4,capture_words*std::mem::size_of::<RuntimeValue>(),std::mem::align_of::<RuntimeValue>());
+                self.p0_s2_before_source_reserve_for_test(4)?;
+            }
+            words.try_reserve_exact(capture_words)
+                .map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+            #[cfg(test)]
+            {
+                self.p0_s2_source_trace.secured_tables|=16;
+                self.p0_s2_source_trace.pending_capture=(words.as_ptr() as usize,words.capacity());
+            }
+            #[cfg(test)]
+            let words={
+                let identity=words.as_ptr() as usize; let usable=Some(words.capacity()*std::mem::size_of::<RuntimeValue>());
+                let guarded=P0S2Provisional::new(words,4,prefix,identity,usable);
+                self.p0_s2_after_source_reserve_for_test(4)?;
+                guarded
+            };
+            #[cfg(not(test))]
+            let pending=EnvironmentObject {site:c.site,layout:c.layout,storage:EnvironmentStorage::RcHeap,
+                captures:words,strong_count:0,alive:false};
+            #[cfg(test)]
+            let pending=words.map(|captures| EnvironmentObject {site:c.site,layout:c.layout,storage:EnvironmentStorage::RcHeap,
+                captures,strong_count:0,alive:false});
+            Some(pending)
+        } else { None };
+        #[cfg(test)]
+        let preparation=if let Some(P0S2SourceFault::Backing(fault))=self.p0_s2_source_fault {
+            P0S2PreparedBacking::prepare_source_fault_for_test(preparation_profile,&specs[..backing_slots],fault,&mut self.p0_s1_metadata_allocation_trace,
+                |error| self.p0_s2_source_trace.backing_metadata_cleanup_entry_failure=Some(error))
+        } else {
+            let fault=match self.p0_s2_source_fault {Some(P0S2SourceFault::Acquisition {site,after})=>Some((site,after)),_=>None};
+            P0S2PreparedBacking::prepare_source_observed_for_test(preparation_profile,&specs[..backing_slots],fault,
+                &mut self.p0_s1_metadata_allocation_trace,prefix)
+        };
+        #[cfg(not(test))]
+        let preparation=P0S2PreparedBacking::prepare(preparation_profile,&specs[..backing_slots]);
+        let mut prepared=match preparation {
+            Ok(owner)=>owner,
+            Err((error,receipt))=>{
+                if let Some(receipt)=receipt { self.p0_s1_receipt=Some(receipt); }
+                self.p0_s2_first_failure=Some(error);
+                #[cfg(test)]
+                self.p0_s2_source_phase_for_test(1);
+                return Err(String::new());
+            }
+        };
+        #[cfg(test)]
+        if let Some(P0S2SourceFault::SavedLength(slot))=self.p0_s2_source_fault {
+            prepared.source_saved_length_fault_for_test(slot);
+            self.p0_s2_source_trace.consumer_reached=Some(slot);
+        }
+        for &words in tasks {
+            if let Err(error)=prepared.source_import(words) {
+                self.p0_s2_first_failure.get_or_insert(error);
+                #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+                #[cfg(test)]
+                let receipt={let mut observed=prefix.get();let r=prepared.finish_source_observed_for_test(&mut observed);prefix.set(observed);r};
+                #[cfg(not(test))]
+                let receipt=prepared.finish();
+                self.p0_s1_receipt=Some(receipt);
+                #[cfg(test)] self.p0_s2_source_phase_for_test(3);
+                return Err(String::new());
+            }
+        }
+        // No fallible/growing operation after table custody commits. PrimaryMap
+        // IntoIterator moves each object and its capture Vec; handles stay equal.
+        #[cfg(test)]
+        {
+            let original=self.heap.environments.values().next().unwrap();
+            self.p0_s2_source_trace.caller_capture_before=(original.captures.as_ptr() as usize,original.captures.capacity());
+            self.p0_s2_source_trace.prefix=prefix.get();
+            let records=&mut self.p0_s2_source_trace.predecessor_backings;
+            records[0]=Self::p0_s2_baseline_record(self.heap.environments.values().as_slice().as_ptr() as usize,None,std::mem::align_of::<EnvironmentObject>());
+            records[1]=Self::p0_s2_baseline_record(self.ownership_events.as_ptr() as usize,Some(self.ownership_events.capacity()*std::mem::size_of::<OwnershipEvent>()),std::mem::align_of::<OwnershipEvent>());
+            records[2]=Self::p0_s2_baseline_record(self.live_root_tokens.as_ptr() as usize,Some(self.live_root_tokens.capacity()*std::mem::size_of::<EnvironmentHandle>()),std::mem::align_of::<EnvironmentHandle>());
+            records[3]=Self::p0_s2_baseline_record(self.static_environments.as_values_slice().as_ptr() as usize,Some(self.static_environments.capacity()*std::mem::size_of::<Option<EnvironmentHandle>>()),std::mem::align_of::<Option<EnvironmentHandle>>());
+            records[4]=Self::p0_s2_baseline_record(original.captures.as_ptr() as usize,Some(original.captures.capacity()*std::mem::size_of::<RuntimeValue>()),std::mem::align_of::<RuntimeValue>());
+        }
+        for (key,value) in std::mem::take(&mut self.heap.environments) {
+            assert_eq!(envs.push(value),key);
+        }
+        if let Some(pending)=pending {
+            #[cfg(test)] let pending=pending.commit();
+            envs.push(pending);
+        }
+        for value in std::mem::take(&mut self.ownership_events) { event_log.push(value); }
+        for value in std::mem::take(&mut self.live_root_tokens) { root_tokens.push(value); }
+        #[cfg(test)] let envs=envs.commit();
+        #[cfg(test)] let event_log=event_log.commit();
+        #[cfg(test)] let root_tokens=root_tokens.commit();
+        #[cfg(test)] let map=map.commit();
+        self.heap.environments=envs;self.ownership_events=event_log;
+        self.live_root_tokens=root_tokens;self.static_environments=map;
+        #[cfg(test)]
+        {
+            // Each old IntoIterator and old map has completed its actual Drop.
+            for record in &mut self.p0_s2_source_trace.predecessor_backings[..4] {
+                if record.acquired==1 {record.release_identity=record.identity;record.released=1;}
+            }
+            let original=self.heap.environments.values().next().unwrap();
+            self.p0_s2_source_trace.caller_capture_after=(original.captures.as_ptr() as usize,original.captures.capacity());
+            self.p0_s2_source_trace.source_entered=true;
+        }
+        self.p0_s1_receipt=None;self.p0_s2_first_failure=None;
+        self.p0_s1_reserve=Some(reserve);
+        self.p0_s2_prepared=Some(prepared);
+        let mut result=self.call(entry,args);
+        let prepared=self.p0_s2_prepared.take().unwrap();self.p0_s1_reserve=None;
+        if result.is_ok() && prepared.source_incomplete() {
+            self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterUndisposedRoot);
+            result=Err(String::new());
+        }
+        // Release an unused provisional environment without a logical event.
+        for object in self.heap.environments.values_mut() {
+            if !object.alive && object.strong_count==0 {
+                #[cfg(test)] let identity=object.captures.as_ptr() as usize;
+                #[cfg(test)] let had_backing=object.captures.capacity()!=0;
+                drop(std::mem::take(&mut object.captures));
+                #[cfg(test)] if had_backing {
+                    P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,identity);
+                }
+            }
+        }
+        #[cfg(test)]
+        { self.p0_s1_receipt=Some(prepared.finish_source_observed_for_test(&mut self.p0_s2_source_trace.prefix)); }
+        #[cfg(not(test))]
+        { self.p0_s1_receipt=Some(prepared.finish()); }
+        #[cfg(test)]
+        self.p0_s2_source_phase_for_test(3);
+        result
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn consume_p0_s2_environment(&mut self, _function: &LirFunction,
+        data: &crate::lir::inst::InstructionData, plan: ClosurePlanId, captures: &[ValueId],
+        frame: &mut InterpreterFrame) -> Result<(),String> {
+        #[cfg(test)]
+        if let Some(P0S2SourceFault::Consumer(kind))=self.p0_s2_source_fault {
+            if kind<4 {
+                self.p0_s2_source_trace.consumer_reached=Some(kind);
+                match kind {
+                    0=>self.p0_s1_reserve.as_mut().unwrap().environments=0,
+                    1=>self.p0_s1_reserve.as_mut().unwrap().capture_values=0,
+                    2|3=>{
+                        let slot=self.heap.environments.values_mut().find(|o|!o.alive&&o.strong_count==0).unwrap();
+                        if kind==2 { slot.storage=EnvironmentStorage::Static; }
+                        else {
+                            let identity=slot.captures.as_ptr() as usize;
+                            drop(std::mem::take(&mut slot.captures));
+                            P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,identity);
+                        }
+                    },
+                    _=>unreachable!(),
+                }
+            }
+        }
+        let source=self.module.private_p0_s1.as_ref().unwrap();
+        let c=source.closure(plan).ok_or_else(|| "prepared source construction absent".to_string())?;
+        if source.copy_only_rc_layout(c.layout).is_none() || captures.len()!=c.scalar_representations.len()+1 {
+            return Err("prepared source capture schema differs".into());
+        }
+        Self::ensure_ownership_event_capacity(&self.ownership_events,true,4)?;
+        let reserve=self.p0_s1_reserve.as_ref().unwrap();
+        if reserve.environments!=1 || reserve.capture_values<captures.len() {
+            return Err(self.p0_s2_plan_nonpass());
+        }
+        let slot=self.heap.environments.iter().find_map(|(handle,object)|
+            (!object.alive && object.strong_count==0 && object.storage==EnvironmentStorage::RcHeap
+                && object.site==c.site && object.layout==c.layout
+                && object.captures.is_empty() && object.captures.capacity()>=captures.len()).then_some(handle));
+        let Some(slot)=slot else {return Err(self.p0_s2_plan_nonpass());};
+        let object=&mut self.heap.environments[slot];
+        for (index,value) in captures.iter().enumerate() {
+            let value=frame.values[*value].as_ref().ok_or_else(|| "uninitialized prepared capture".to_string())?;
+            let copy=match (index,value) {
+                (0,RuntimeValue::Function(code)) if *code==c.function=>RuntimeValue::Function(*code),
+                (n,RuntimeValue::I64(value)) if n!=0=>RuntimeValue::I64(*value),
+                _=>return Err("prepared capture is not exact code/scalar data".into()),
+            };
+            object.captures.push(copy);
+            #[cfg(test)]
+            if index==0 && matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::Consumer(4))) {
+                self.p0_s2_source_trace.consumer_reached=Some(4);
+                return Err(self.p0_s2_plan_nonpass());
+            }
+        }
+        #[cfg(test)]
+        { self.p0_s2_source_trace.consumed_capture=(object.captures.as_ptr() as usize,object.captures.capacity()); }
+        let reserve=self.p0_s1_reserve.as_mut().unwrap();
+        reserve.environments=0;reserve.capture_values-=captures.len();
+        object.strong_count=1;object.alive=true;
+        Self::push_ownership_event(&mut self.ownership_events,OwnershipEvent::HeapEnvironmentAllocated {site:c.site,object:slot},true)?;
+        frame.values[data.results[0]]=Some(RuntimeValue::Environment(slot));
+        Ok(())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn p0_s2_plan_nonpass(&mut self) -> String {
+        self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+        #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+        String::new()
     }
 
     fn check_p0_s1_profile_admission(&self) -> Result<(), String> {
@@ -444,7 +1092,7 @@ impl<'a> Interpreter<'a> {
         if self.module.private_p0_s1.is_none() {
             return Err("P0-S1 profile requires the retained private family".into());
         }
-        if self.call_depth != 0 || self.p0_s1.is_some() {
+        if self.call_depth != 0 || self.private_store_active() {
             return Err("P0-S1 profile is already active".into());
         }
         Ok(())
@@ -578,6 +1226,7 @@ impl<'a> Interpreter<'a> {
             PrivateInterpreterReserve {
                 environments: bound.environments,
                 capture_values: bound.capture_values,
+                requires_prepared_s2: bound.requires_prepared_s2,
             },
             environments,
             events,
@@ -591,6 +1240,12 @@ impl<'a> Interpreter<'a> {
         entry: LirFunctionId,
     ) -> Result<PrivateInterpreterReserve, String> {
         let (bound, _, events, plans, _) = self.p0_s1_reservation(entry)?;
+        if bound.requires_prepared_s2 {
+            // Reuse the already-required source/candidate traversal, not a new
+            // validation pass on S1. No reserve, receipt reset or effect precedes
+            // this refusal for a reachable S2 operation.
+            return Err("P0-S2 HELD: prepared source plan requires the dedicated S2 entrance".into());
+        }
         // Precharged whole requested extents include old/new overlap; old tables
         // remain in the separately named external Interpreter baseline. Reserve
         // exact future insertions once, not an amortized growth during cleanup.
@@ -669,6 +1324,8 @@ impl<'a> Interpreter<'a> {
         result
     }
 
+
+
     // Diagnostic reads only: neither helper reserves, funds, publishes nor
     // acquires a private object or execution authority.
     #[cfg(test)]
@@ -704,6 +1361,187 @@ impl<'a> Interpreter<'a> {
         )
     }
 
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_first_failure_for_test(&self) -> Option<crate::lir::types::p0_s2::P0S2Failure> {
+        self.p0_s2_first_failure
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_zero_normal_allowance_for_test(&mut self) {
+        // Zero remaining ordinary steps is an independent selected boundary.
+        // It supplies no source fuel or protected-cleanup credit.
+        self.limits.max_steps = self.steps;
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_source_fault_for_test(&mut self, fault: Option<P0S2SourceFault>) {
+        self.p0_s2_source_fault=fault;
+        self.p0_s2_source_trace=P0S2SourceTrace::default();
+        self.p0_s1_metadata_allocation_trace=Default::default();
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_source_trace_for_test(&self) -> P0S2SourceTrace {
+        self.p0_s2_source_trace
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_root_token_population_for_test(&mut self, count: usize) {
+        assert!(count<=2);
+        let handle=self.heap.environments.keys().next().unwrap();
+        self.live_root_tokens.clear();
+        for _ in 0..count { self.live_root_tokens.push(handle); }
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_depth_one_for_test(&mut self) { self.limits.max_call_depth=1; }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_fault_is_armed_for_test(&self) -> bool { self.p0_s2_source_fault.is_some() }
+
+    #[cfg(all(test,target_pointer_width="64"))]
+    fn p0_s2_release_environment_observed_for_test(&mut self,handle:EnvironmentHandle) -> Result<(),String> {
+        let object=&self.heap.environments[handle];
+        let before=(object.captures.as_ptr() as usize,object.captures.capacity());
+        let result=self.release_handle(handle); // unchanged S1/ordinary actual RC consumer
+        let object=&self.heap.environments[handle];
+        if result.is_ok() && !object.alive && object.captures.capacity()==0 && before.1!=0 {
+            let record=&self.p0_s2_source_trace.prefix.records[4];
+            if record.released==0 && record.identity==before.0 {
+                assert_eq!(record.usable_bytes,Some(before.1*std::mem::size_of::<RuntimeValue>()));
+                P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,before.0);
+            }
+        }
+        result
+    }
+
+    #[cfg(all(test,target_pointer_width="64"))]
+    pub(crate) fn p0_s2_release_root_observed_for_test(&mut self,value:&RuntimeValue) -> Result<(),String> {
+        let RuntimeValue::Environment(handle)=value else {return Err("source packet caller is not an environment".into());};
+        let before=&self.heap.environments[*handle];
+        let identity=before.captures.as_ptr() as usize;let capacity=before.captures.capacity();
+        let result=self.release_root(value); // original caller final-release API
+        let after=&self.heap.environments[*handle];
+        if result.is_ok() && !after.alive && after.captures.capacity()==0 && capacity!=0 {
+            let record=&mut self.p0_s2_source_trace.predecessor_backings[4];
+            assert_eq!(record.identity,identity);assert_eq!(record.released,0);
+            assert_eq!(record.usable_bytes,Some(capacity*std::mem::size_of::<RuntimeValue>()));
+            record.release_identity=identity;record.released=1;
+        }
+        result
+    }
+
+    #[cfg(all(test, target_pointer_width="64"))]
+    pub(crate) fn p0_s2_observer_fixed_request_for_test() -> usize {
+        4*std::mem::size_of::<P0S2PrefixTrace>()+3*std::mem::size_of::<P0S2SourceTrace>()
+            +2*std::mem::size_of::<P0S2FinalReleasePacket>()+64*std::mem::size_of::<usize>()
+    }
+
+    #[cfg(all(test, target_pointer_width="64"))]
+    fn p0_s2_baseline_record(identity: usize, usable: Option<usize>, alignment: usize) -> P0S2PrefixRecord {
+        P0S2PrefixRecord {identity,requested_bytes:usable.unwrap_or(0),request_known:usable.is_some(),usable_bytes:usable,alignment,
+            acquired:u8::from(usable!=Some(0)),..Default::default()}
+    }
+
+    #[cfg(all(test, target_pointer_width="64"))]
+    pub(crate) fn p0_s2_dispose_observed_for_test(self, packet: &mut P0S2FinalReleasePacket) {
+        assert!(self.p0_s2_prepared.is_none());assert!(self.p0_s2_source_trace.source_entered);
+        assert!(self.heap.environments.values().all(|o|!o.alive&&o.captures.capacity()==0));
+        assert!(self.live_root_tokens.is_empty());assert!(self.finish().is_ok());
+        let mut trace=self.p0_s2_source_trace;
+        let identities=[self.heap.environments.values().as_slice().as_ptr() as usize,
+            self.ownership_events.as_ptr() as usize,self.live_root_tokens.as_ptr() as usize,
+            self.static_environments.as_values_slice().as_ptr() as usize];
+        let usable=[None,Some(self.ownership_events.capacity()*std::mem::size_of::<OwnershipEvent>()),
+            Some(self.live_root_tokens.capacity()*std::mem::size_of::<EnvironmentHandle>()),
+            Some(self.static_environments.capacity()*std::mem::size_of::<Option<EnvironmentHandle>>())];
+        for (site,identity) in identities.into_iter().enumerate() {
+            assert_eq!(usable[site],trace.prefix.records[site].usable_bytes);
+            assert_eq!(identity,trace.prefix.records[site].identity);
+            assert_eq!(trace.prefix.records[site].released,0);
+        }
+        // Every actual persistent field and all remaining ordinary baseline
+        // objects are destroyed here, before the externally retained receipt.
+        drop(self);
+        for (site,identity) in identities.into_iter().enumerate() {
+            P0S2PrefixTrace::released_value(&mut trace.prefix,site as u8,identity);
+        }
+        packet.final_trace=trace;packet.disposed=true;
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn p0_s2_cut_before_step_for_test(&mut self, function: LirFunctionId, instruction: Option<InstId>) {
+        if self.p0_s2_prepared.is_none() {return;}
+        if let Some(P0S2SourceFault::BeforeStep {function:wanted,instruction:at})=self.p0_s2_source_fault
+            && wanted==function && at==instruction {
+            self.limits.max_steps=self.steps;
+            self.p0_s2_source_fault=None;
+            self.p0_s2_source_trace.step_cut_reached=Some((function,instruction));
+        }
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn p0_s2_cut_after_instruction_for_test(&mut self, function: LirFunctionId, operation: &Instruction) {
+        if self.p0_s2_prepared.is_none() {return;}
+        let Some(P0S2SourceFault::AfterOwningInstruction(cut))=self.p0_s2_source_fault else {return;};
+        let reached=match cut {
+            0=>matches!(operation,Instruction::P0S2 {operation:crate::lir::types::P0S2Operation::Write,..}),
+            1=>matches!(operation,Instruction::MakeEnvironment {..}),
+            2=>self.p0_s2_source_trace.helper==Some(function)
+                && matches!(operation,Instruction::P0S2 {operation:crate::lir::types::P0S2Operation::ReadTask|crate::lir::types::P0S2Operation::Read,..}),
+            _=>panic!("unknown source cut"),
+        };
+        if reached {
+            self.limits.max_steps=self.steps;
+            self.p0_s2_source_fault=None;
+            self.p0_s2_source_trace.cut_reached=Some(cut);
+        }
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn p0_s2_source_phase_for_test(&mut self, phase: u8) {
+        let trace=&mut self.p0_s2_source_trace;
+        assert!(usize::from(trace.phase_count)<trace.phases.len(),"source observer is full");
+        trace.phases[usize::from(trace.phase_count)]=phase;
+        trace.phase_count+=1;
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn p0_s2_before_source_reserve_for_test(&mut self, site: u8) -> Result<(),String> {
+        assert!(site<5);
+        self.p0_s2_source_trace.reserve_attempts|=1<<site;
+        if matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::Reserve(at)) if at==site)
+            || matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::Acquisition {site:at,after:false}) if at==site) {
+            self.p0_s2_first_failure.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into());
+            self.p0_s2_source_phase_for_test(1);
+            return Err(String::new());
+        }
+        Ok(())
+    }
+
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn p0_s2_after_source_reserve_for_test(&mut self, site: u8) -> Result<(),String> {
+        if matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::Acquisition {site:at,after:true}) if at==site) {
+            self.p0_s2_first_failure.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into());
+            self.p0_s2_source_phase_for_test(1);
+            return Err(String::new());
+        }
+        Ok(())
+    }
+
+    /// Seed the existing diagnostic slot with the real completed initializer's
+    /// receipt. This is not a new semantic owner, budget or fabricated record.
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_prior_initializer_receipt_for_test(&mut self) {
+        self.p0_s1_receipt=Some(self.p0_s1_initialization_receipt.unwrap());
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_s2_root_token_identity_for_test(&mut self, handle: EnvironmentHandle) {
+        assert_eq!(self.live_root_tokens.len(),1); self.live_root_tokens[0]=handle;
+    }
+
     pub fn p0_s1_receipt(&self) -> Option<crate::lir::types::P0S1Receipt> {
         self.p0_s1_receipt
     }
@@ -725,6 +1563,8 @@ impl<'a> Interpreter<'a> {
         self.p0_s1_allocation_fault = None;
         result
     }
+
+
 
     #[cfg(test)]
     pub(crate) fn p0_s1_observed_zero_words_for_test(&self) -> u64 {
@@ -801,6 +1641,13 @@ impl<'a> Interpreter<'a> {
             && let Some(store) = self.p0_s1.as_mut()
         {
             store.discharge_all();
+        }
+        #[cfg(target_pointer_width = "64")]
+        if result.is_err() && self.call_depth == 1 {
+            if let Some(store)=self.p0_s2_prepared.as_mut() {
+                #[cfg(test)] store.source_discharge_observed_for_test(&mut self.p0_s2_source_trace.prefix);
+                #[cfg(not(test))] store.source_discharge();
+            }
         }
         for (_, handle) in frame.stack_environments.iter() {
             if let Some(handle) = handle {
@@ -1122,6 +1969,10 @@ impl<'a> Interpreter<'a> {
         instruction: InstId,
         frame: &mut InterpreterFrame,
     ) -> Result<(), String> {
+        #[cfg(all(test,target_pointer_width="64"))]
+        if self.p0_s2_prepared.is_some() {
+            return self.execute_p0_s2_cleanup_observed_for_test(function,FailureSite::Instruction {block,instruction},false,frame);
+        }
         if self.module.private_p0_s1.is_some() {
             return self.execute_private_cleanup(
                 function,
@@ -1154,7 +2005,37 @@ impl<'a> Interpreter<'a> {
         site: FailureSite,
         frame: &mut InterpreterFrame,
     ) -> Result<(), String> {
+        #[cfg(all(test,target_pointer_width="64"))]
+        if self.p0_s2_prepared.is_some() {
+            return self.execute_p0_s2_cleanup_observed_for_test(function,site,true,frame);
+        }
         self.execute_private_cleanup(function, site, true, frame)
+    }
+
+    #[cfg(all(test,target_pointer_width="64"))]
+    pub(crate) fn p0_s2_depth_status_at_cleanup_entry_for_test(&self) -> bool {
+        let phases=&self.p0_s2_source_trace.phases[..usize::from(self.p0_s2_source_trace.phase_count)];
+        matches!((phases.iter().position(|p|*p==1),phases.iter().position(|p|*p==6)),
+            (Some(fixed),Some(entry)) if fixed<entry)
+    }
+
+    #[cfg(all(test,target_pointer_width="64"))]
+    fn execute_p0_s2_cleanup_observed_for_test(&mut self,function:&LirFunction,site:FailureSite,
+        before_execution:bool,frame:&mut InterpreterFrame) -> Result<(),String> {
+        // 6 records the actual fixed depth status at required cleanup entry.
+        // No status is manufactured by this witness and no field is added.
+        if self.p0_s2_first_failure==Some(crate::lir::types::p0_s2::P0S2Failure::InterpreterDepth)
+            && !self.p0_s2_source_trace.phases[..usize::from(self.p0_s2_source_trace.phase_count)].contains(&6) {
+            self.p0_s2_source_phase_for_test(6);
+        }
+        let before=(self.steps,u64::from(self.call_depth));
+        let result=self.execute_private_cleanup(function,site,before_execution,frame);
+        let trace=&mut self.p0_s2_source_trace;let slot=usize::from(trace.cleanup_budget_count);
+        if slot<trace.cleanup_budgets.len() {
+            trace.cleanup_budgets[slot]=[before.0,before.1,self.steps,u64::from(self.call_depth)];
+            trace.cleanup_budget_count+=1;
+        } else {trace.cleanup_budget_overflow=true;} // optional observation never grows or obstructs cleanup
+        result
     }
 
     fn execute_private_cleanup(
@@ -1223,7 +2104,14 @@ impl<'a> Interpreter<'a> {
                 return Err(format!("cleanup atom {atom:?} disagrees with {value:?}"));
             }
             match frame.values[value].clone() {
+                #[cfg(all(test,target_pointer_width="64"))]
+                Some(RuntimeValue::Environment(handle)) if self.p0_s2_prepared.is_some() => self.p0_s2_release_environment_observed_for_test(handle)?,
                 Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
+                #[cfg(target_pointer_width = "64")]
+                Some(RuntimeValue::P0S2Owner(token)) => self
+                    .p0_s2_prepared.as_mut()
+                    .ok_or_else(|| "P0-S2 cleanup has no prepared arena".to_string())?
+                    .source_release_recorded(token, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| e.to_string())?,
                 Some(RuntimeValue::P0Sequence(handle)) => self
                     .p0_s1
                     .as_mut()
@@ -1275,7 +2163,14 @@ impl<'a> Interpreter<'a> {
                         return Err(format!("cleanup atom {atom:?} disagrees with {value:?}"));
                     }
                     match frame.values[value].clone() {
-                        Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
+                        #[cfg(all(test,target_pointer_width="64"))]
+                Some(RuntimeValue::Environment(handle)) if self.p0_s2_prepared.is_some() => self.p0_s2_release_environment_observed_for_test(handle)?,
+                Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
+                        #[cfg(target_pointer_width = "64")]
+                        Some(RuntimeValue::P0S2Owner(token)) => self
+                            .p0_s2_prepared.as_mut()
+                            .ok_or_else(|| "P0-S2 cleanup has no prepared arena".to_string())?
+                            .source_release_recorded(token, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| e.to_string())?,
                         Some(RuntimeValue::P0Sequence(handle)) => self
                             .p0_s1
                             .as_mut()
@@ -1324,7 +2219,11 @@ impl<'a> Interpreter<'a> {
             // Execute instructions. A recoverable error unwinds the exact
             // validated failure frame before propagating to the caller.
             for &inst_id in &block.instructions {
+                #[cfg(all(test, target_pointer_width = "64"))]
+                self.p0_s2_cut_before_step_for_test(frame.function,Some(inst_id));
                 if let Err(error) = self.consume_step() {
+                    #[cfg(all(test, target_pointer_width = "64"))]
+                    if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(1);}
                     if self.module.private_p0_s1.is_some() {
                         self.cleanup_before_execution(
                             function,
@@ -1335,6 +2234,8 @@ impl<'a> Interpreter<'a> {
                             frame,
                         )?;
                     }
+                    #[cfg(all(test, target_pointer_width = "64"))]
+                    if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(2);}
                     return Err(error);
                 }
                 // Depth refusal occurs before the callee accepts consuming
@@ -1346,6 +2247,11 @@ impl<'a> Interpreter<'a> {
                     )
                     && self.call_depth >= self.limits.max_call_depth
                 {
+                    #[cfg(target_pointer_width = "64")]
+                    if self.p0_s2_prepared.is_some() {
+                        self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterDepth);
+                        #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+                    }
                     self.cleanup_before_execution(
                         function,
                         FailureSite::Instruction {
@@ -1354,22 +2260,45 @@ impl<'a> Interpreter<'a> {
                         },
                         frame,
                     )?;
+                    #[cfg(target_pointer_width = "64")]
+                    if self.p0_s2_prepared.is_some() {
+                        return Err(String::new());
+                    }
                     return Err(format!(
                         "InterpreterRecursionLimit: maximum call depth {} exceeded",
                         self.limits.max_call_depth
                     ));
                 }
                 if let Err(error) = self.execute_instruction(function, inst_id, frame) {
+                    // Typed S2 failures are fixed by the instruction before unwinding.
+                    // Observe that status once, before any required frame cleanup.
+                    #[cfg(all(test, target_pointer_width = "64"))]
+                    if self.p0_s2_prepared.is_some()
+                        && self.p0_s2_first_failure.is_some()
+                        && !self.p0_s2_source_trace.phases
+                            [..usize::from(self.p0_s2_source_trace.phase_count)]
+                            .contains(&1)
+                    {
+                        self.p0_s2_source_phase_for_test(1);
+                    }
                     self.cleanup_failed_instruction(function, current_block, inst_id, frame)
                         .map_err(|cleanup| {
                             format!("{error}; interpreter cleanup failed: {cleanup}")
                         })?;
+                    #[cfg(all(test, target_pointer_width = "64"))]
+                    if self.p0_s2_prepared.is_some() {
+                        self.p0_s2_source_phase_for_test(2);
+                    }
                     return Err(error);
                 }
                 Self::bind_owned_values(function, &function.instructions[inst_id].results, frame)?;
+                #[cfg(all(test, target_pointer_width = "64"))]
+                self.p0_s2_cut_after_instruction_for_test(frame.function,&function.instructions[inst_id].operation);
             }
 
             // Execute terminator
+            #[cfg(all(test, target_pointer_width = "64"))]
+            self.p0_s2_cut_before_step_for_test(frame.function,None);
             let term_data = function.blocks[current_block]
                 .terminator
                 .as_ref()
@@ -1377,6 +2306,8 @@ impl<'a> Interpreter<'a> {
                 .ok_or_else(|| "Block has no terminator".to_string())?;
 
             if let Err(error) = self.consume_step() {
+                #[cfg(all(test, target_pointer_width = "64"))]
+                if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(1);}
                 if self.module.private_p0_s1.is_some() {
                     self.cleanup_before_execution(
                         function,
@@ -1386,6 +2317,8 @@ impl<'a> Interpreter<'a> {
                         frame,
                     )?;
                 }
+                #[cfg(all(test, target_pointer_width = "64"))]
+                if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(2);}
                 return Err(error);
             }
             match &term_data.operation {
@@ -1518,11 +2451,32 @@ impl<'a> Interpreter<'a> {
     }
 
     fn evaluate_integer_primitive(
-        &self,
+        &mut self,
         primitive: crate::pcg::primitive::PrimitiveId,
         operands: &[i64],
         division_operation: bool,
     ) -> Result<RuntimeValue, String> {
+        #[cfg(target_pointer_width = "64")]
+        if self.p0_s2_prepared.is_some() {
+            // Every admitted LIR integer opcode supplies one or two operands.
+            // Inline operands avoid a heap dependency even when finding a failure.
+            // The type-sized holder cannot spill, even if a future caller has
+            // the wrong arity. Refuse before filling it; use the shared core.
+            if operands.len()>2 {
+                return self.p0_s2_primitive_result(ConstantEvaluation::Unsupported,division_operation);
+            }
+            let mut words=[PrimitiveConstant::I64(0);2];
+            for (slot,value) in words.iter_mut().zip(operands) {
+                *slot=PrimitiveConstant::I64(*value);
+            }
+            let evaluation=crate::compiler::primitive_semantics::evaluate_materialized_primitive_constant(
+                primitive,&words[..operands.len()],&PrimitiveEvaluationContext {
+                target:self.module.selected_target.compact_fingerprint(),
+                integer_semantics:IntegerSemantics::ExactI64,
+                float_semantics:FloatSemantics::Unsupported,
+            });
+            return self.p0_s2_primitive_result(evaluation,division_operation);
+        }
         let operands = operands
             .iter()
             .map(|value| Some(PrimitiveConstant::I64(*value)))
@@ -1541,6 +2495,29 @@ impl<'a> Interpreter<'a> {
         )
     }
 
+    #[cfg(target_pointer_width = "64")]
+    fn p0_s2_primitive_result(&mut self, evaluation:ConstantEvaluation,
+        division_operation:bool) -> Result<RuntimeValue,String> {
+        use crate::lir::types::p0_s2::P0S2Failure as F;
+        let failure=match evaluation {
+            ConstantEvaluation::KnownFailure(PrimitiveFailure::IntegerOverflow)=>Some(F::IntegerOverflow),
+            ConstantEvaluation::KnownFailure(PrimitiveFailure::IntegerDivisionByZero)=>Some(if division_operation {F::DivisionByZero} else {F::ModuloByZero}),
+            ConstantEvaluation::KnownFailure(PrimitiveFailure::SignedDivisionOverflow)=>Some(F::SignedDivisionOverflow),
+            ConstantEvaluation::KnownFailure(PrimitiveFailure::InvalidShiftCount)=>Some(F::InvalidShiftCount),
+            ConstantEvaluation::NotConstant | ConstantEvaluation::Unsupported=>Some(F::UnsupportedPrimitive),
+            ConstantEvaluation::Value(_)=>None,
+        };
+        if let Some(failure)=failure {
+            self.p0_s2_first_failure.get_or_insert(failure);
+            #[cfg(test)]
+            self.p0_s2_source_phase_for_test(1);
+            return Err(String::new());
+        }
+        // All failing cases were captured without a String. Only values reach
+        // the unchanged formatter's nonallocating successful arms.
+        primitive_result_as_runtime(evaluation,division_operation)
+    }
+
     fn execute_instruction(
         &mut self,
         function: &LirFunction,
@@ -1556,28 +2533,116 @@ impl<'a> Interpreter<'a> {
         match &inst_data.operation {
             Instruction::P0Project { values, owner, .. } => {
                 if let Some(owner) = owner {
-                    let Some(RuntimeValue::P0Sequence(handle)) = frame.values[*owner].clone()
-                    else {
-                        return Err("P0-S1 taking selection has no runtime owner".into());
-                    };
-                    self.p0_s1
-                        .as_ref()
-                        .ok_or_else(|| "P0-S1 profile was not selected".to_string())?
-                        .length(handle)
-                        .map_err(|e| e.to_string())?;
+                    match frame.values[*owner].clone() {
+                        Some(RuntimeValue::P0Sequence(handle)) => {
+                            self.p0_s1.as_ref()
+                                .ok_or_else(|| "P0-S1 profile was not selected".to_string())?
+                                .length(handle).map_err(|e| e.to_string())?;
+                        }
+                        #[cfg(target_pointer_width = "64")]
+                        Some(RuntimeValue::P0S2Owner(token)) if self.p0_s2_prepared.is_some() => {
+                            self.p0_s2_prepared.as_ref()
+                                .ok_or_else(|| "P0-S2 arena missing".to_string())?
+                                .source_length(token).map_err(|e| e.to_string())?;
+                        }
+                        _ => return Err("P0 taking selection has no runtime owner".into()),
+                    }
                 }
+                #[cfg(target_pointer_width = "64")]
+                let successor = if let Some(owner) = owner {
+                    if let Some(RuntimeValue::P0S2Owner(token)) = frame.values[*owner].clone() {
+                        Some((token, self.p0_s2_prepared.as_mut().unwrap().source_transfer(token)
+                            .map_err(|e| e.to_string())?))
+                    } else { None }
+                } else { None };
                 for (&input, &result) in values.iter().zip(&inst_data.results) {
                     frame.values[result] = Some(
                         frame.values[input]
                             .clone()
                             .ok_or_else(|| "P0-S1 whole-field operand missing".to_string())?,
                     );
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some((old, new)) = successor {
+                        if frame.values[result] == Some(RuntimeValue::P0S2Owner(old)) {
+                            frame.values[result] = Some(RuntimeValue::P0S2Owner(new));
+                        }
+                    }
                 }
                 if let Some(owner) = owner {
                     if let Some(atom) = function.values[*owner].ownership_atom.expand() {
                         frame.owned_values[atom] = None;
                     }
                     frame.values[*owner] = None;
+                }
+            }
+            Instruction::P0S2 { operation, operands } => {
+                #[cfg(not(target_pointer_width = "64"))]
+                return Err("S2a requires the selected 64-bit interpreter ABI".into());
+                #[cfg(target_pointer_width = "64")]
+                {
+                    use crate::lir::types::P0S2Operation as P;
+                    if self.p0_s2_prepared.is_none() { return Err("P0-S2 prepared owner missing".into()); }
+                    let arity = match operation { P::Import => 1, P::Read | P::ReadTask => 2, P::Write => 3 };
+                    if operands.len() != arity || inst_data.results.len() != 1 {
+                        return Err("P0-S2 exact runtime operand/result census differs".into());
+                    }
+                    let a = frame.values[operands[0]].clone()
+                        .ok_or_else(|| "P0-S2 uninitialized operand".to_string())?;
+                    // All scalar extraction is before any store effect.
+                    let index = if *operation == P::Import { None } else { Some(unary_i64_operand(frame, operands[1])?) };
+                    let value = if *operation == P::Write { Some(unary_i64_operand(frame, operands[2])?) } else { None };
+                    let failure = &mut self.p0_s2_first_failure;
+                    let store = self.p0_s2_prepared.as_mut().ok_or_else(|| "P0-S2 prepared arena missing".to_string())?;
+                    let result = match (operation, a) {
+                        (P::Import, RuntimeValue::I64(slot)) => store.source_task(slot).map(RuntimeValue::P0S2Task),
+                        (P::ReadTask, RuntimeValue::P0S2Task(token)) => store.source_read(token, true, index.unwrap()).map(RuntimeValue::I64),
+                        (P::Read, RuntimeValue::P0S2Owner(token)) => store.source_read(token, false, index.unwrap()).map(RuntimeValue::I64),
+                        (P::Write, RuntimeValue::P0S2Owner(token)) => {
+                            #[cfg(test)] let before=store.source_payload_identity_for_test(token).map_err(|e| {failure.get_or_insert(e);String::new()})?;
+                            let written=store.source_write(token,index.unwrap(),value.unwrap());
+                            #[cfg(test)] if let Ok(next)=written {
+                                let after=store.source_payload_identity_for_test(next).map_err(|e| {failure.get_or_insert(e);String::new()})?;
+                                self.p0_s2_source_trace.write_identity=Some((before.0,before.1,after.0,after.1));
+                            }
+                            written.map(RuntimeValue::P0S2Owner)
+                        },
+                        _ => return Err("P0-S2 runtime ownership/mode carrier mismatch".into()),
+                    }.map_err(|e| { failure.get_or_insert(e); String::new() })?;
+                    if *operation == P::Write {
+                        if let Some(atom) = function.values[operands[0]].ownership_atom.expand() { frame.owned_values[atom] = None; }
+                        frame.values[operands[0]] = None;
+                    }
+                    frame.values[inst_data.results[0]] = Some(result);
+                }
+            }
+            #[cfg(target_pointer_width = "64")]
+            Instruction::P0S1 { operation, input } if self.p0_s2_prepared.is_some() => {
+                #[cfg(not(target_pointer_width = "64"))]
+                return Err("S2a requires the selected 64-bit interpreter ABI".into());
+                #[cfg(target_pointer_width = "64")]
+                {
+                    use crate::lir::types::P0S1Operation as P;
+                    let failure = &mut self.p0_s2_first_failure;
+                    let store = self.p0_s2_prepared.as_mut().ok_or_else(|| "P0-S2 prepared arena missing".to_string())?;
+                    if *operation == P::NewZero {
+                        let length = unary_i64_operand(frame, *input)?;
+                        let owner = store.source_new_zero(length).map_err(|e| { failure.get_or_insert(e); String::new() })?;
+                        frame.values[inst_data.results[0]] = Some(RuntimeValue::P0S2Owner(owner));
+                    } else {
+                        let Some(RuntimeValue::P0S2Owner(owner)) = frame.values[*input].clone() else {
+                            return Err("P0-S2 owner carrier mismatch".into());
+                        };
+                        match operation {
+                            P::Length => frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(store.source_length(owner).map_err(|e| { failure.get_or_insert(e); String::new() })?)),
+                            P::Transfer => frame.values[inst_data.results[0]] = Some(RuntimeValue::P0S2Owner(store.source_transfer(owner).map_err(|e| { failure.get_or_insert(e); String::new() })?)),
+                            P::Drop => store.source_release_recorded(owner, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| { failure.get_or_insert(e); String::new() })?,
+                            P::NewZero => unreachable!(),
+                        }
+                        if matches!(operation, P::Drop | P::Transfer) {
+                            if let Some(atom) = function.values[*input].ownership_atom.expand() { frame.owned_values[atom] = None; }
+                            frame.values[*input] = None;
+                        }
+                    }
                 }
             }
             Instruction::P0S1 { operation, input } => {
@@ -1924,6 +2989,10 @@ impl<'a> Interpreter<'a> {
                 frame.values[inst_data.results[1]] = Some(RuntimeValue::Environment(environment));
             }
             Instruction::MakeEnvironment { plan, captures } => {
+                #[cfg(target_pointer_width = "64")]
+                if self.p0_s2_prepared.is_some() {
+                    return self.consume_p0_s2_environment(function, inst_data, *plan, captures, frame);
+                }
                 let mut env = Vec::new();
                 if self.module.private_p0_s1.is_some() {
                     // Allocation plus its three terminal events must fit before
@@ -2342,7 +3411,18 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized release value".to_string())?
                 {
+                    #[cfg(all(test,target_pointer_width="64"))]
+                    RuntimeValue::Environment(handle) if self.p0_s2_prepared.is_some() => self.p0_s2_release_environment_observed_for_test(handle)?,
                     RuntimeValue::Environment(handle) => self.release_handle(handle)?,
+                    #[cfg(target_pointer_width = "64")]
+                    RuntimeValue::P0S2Owner(token) => {
+                        self.p0_s2_prepared.as_mut()
+                            .ok_or_else(|| "P0-S2 discharge has no prepared arena".to_string())?
+                            .source_release_recorded(token, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| e.to_string())?;
+                        if let Some(atom) = function.values[*value].ownership_atom.expand() {
+                            frame.owned_values[atom] = None;
+                        }
+                    }
                     RuntimeValue::P0Sequence(handle) => {
                         self.p0_s1
                             .as_mut()

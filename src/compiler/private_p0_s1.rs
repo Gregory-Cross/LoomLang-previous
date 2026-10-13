@@ -187,3 +187,6 @@ pub(crate) mod sequence_ownership;
 #[cfg(test)]
 mod tests;
 pub(crate) mod transport;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod s2_source_tests;

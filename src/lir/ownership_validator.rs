@@ -256,6 +256,7 @@ pub enum OwnershipAuthorityRoot {
         owner: crate::pcg::ids::DefId,
         slot: crate::lir::ids::StackDictionarySlot,
     },
+    P0TaskImport(InstId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1862,6 +1863,12 @@ impl OwnershipValidator {
                     Instruction::P0Project { owner: Some(value), .. } => {
                         require_owned(function, *value)?;
                         consume(*value, &mut consumed, &mut block_sinks)?;
+                    }
+                    Instruction::P0S2 { operation: crate::lir::types::P0S2Operation::Write, operands } => {
+                        if let Some(value) = operands.first() {
+                            require_owned(function, *value)?;
+                            consume(*value, &mut consumed, &mut block_sinks)?;
+                        }
                     }
                     Instruction::P0S1 { operation, input: value } if matches!(operation, crate::lir::types::P0S1Operation::Drop | crate::lir::types::P0S1Operation::Transfer) => {
                         require_owned(function, *value)?;
@@ -4009,6 +4016,15 @@ fn borrow_root_authority(
             }
             OwnershipAuthorityRoot::Owned(root)
         }
+        BorrowRoot::P0TaskImport { instruction } => {
+            let Some(data) = function.instructions.get(instruction) else {
+                return Err(anyhow!("S2a task borrow names a missing import"));
+            };
+            if !matches!(data.operation, Instruction::P0S2 { operation: crate::lir::types::P0S2Operation::Import, .. }) {
+                return Err(anyhow!("S2a task borrow names a non-import instruction"));
+            }
+            OwnershipAuthorityRoot::P0TaskImport(instruction)
+        }
         BorrowRoot::ImmortalStatic => OwnershipAuthorityRoot::ImmortalStatic,
         BorrowRoot::ExternalParameter { parameter } => {
             OwnershipAuthorityRoot::ExternalParameter(parameter)
@@ -4359,6 +4375,15 @@ fn validate_borrow_root_live(
                 .into());
             }
         }
+        BorrowRoot::P0TaskImport { instruction: import } => {
+            let data = function.instructions.get(import)
+                .ok_or_else(|| anyhow!("S2a task root is missing its import"))?;
+            if !matches!(data.operation, Instruction::P0S2 { operation: crate::lir::types::P0S2Operation::Import, .. })
+                || data.results.as_slice() != [value] {
+                return Err(anyhow!("S2a task use lost its exact import result"));
+            }
+            // Operand dominance is checked by the ordinary SSA validator.
+        }
         BorrowRoot::ImmortalStatic => {}
         BorrowRoot::ExternalParameter { parameter } => {
             let parameter = usize::from(parameter);
@@ -4682,6 +4707,7 @@ fn instruction_failure_atomicity(operation: &Instruction) -> FailureAtomicity {
                 FailureAtomicity::Infallible
             }
         }
+        Instruction::P0S2 { .. } => FailureAtomicity::BeforeEffects,
         Instruction::P0S1 { operation, .. } => {
             if *operation == crate::lir::types::P0S1Operation::Drop {
                 FailureAtomicity::Infallible
@@ -5165,6 +5191,20 @@ fn apply_instruction_ownership(
             }
             true
         }
+        Instruction::P0S2 { operation, operands } => {
+            use crate::lir::types::P0S2Operation as P;
+            if *operation == P::Write {
+                require_owned(function, operands[0])?;
+                let atom = function.values[operands[0]].ownership_atom.expand()
+                    .ok_or_else(|| anyhow!("S2a WRITE predecessor has no owned atom"))?;
+                output.consume(instruction, atom)?;
+                require_owned_atom_source(function, data.results[0], OwnershipAtomSource::CallResult)?;
+                if function.values[data.results[0]].ownership_atom == function.values[operands[0]].ownership_atom {
+                    return Err(anyhow!("S2a WRITE reused the predecessor atom"));
+                }
+            }
+            true
+        }
         Instruction::P0S1 {
             operation,
             input: value,
@@ -5601,6 +5641,7 @@ fn validate_authority_at_terminator(
             }
             OwnershipAuthorityRoot::ExternalParameter(_)
             | OwnershipAuthorityRoot::ImmortalStatic => {}
+            OwnershipAuthorityRoot::P0TaskImport(_) => return Err(anyhow!("S2a task loan cannot enter a terminator")),
         },
         ValueOwnership::Static => require_static_value(module, function, value)?,
         ValueOwnership::Trivial => {}
@@ -5720,6 +5761,7 @@ fn validate_edge_borrow_root(
             }
         }
         OwnershipAuthorityRoot::ExternalParameter(_) | OwnershipAuthorityRoot::ImmortalStatic => {}
+        OwnershipAuthorityRoot::P0TaskImport(_) => return Err(anyhow!("S2a task loan cannot cross a CFG edge")),
     }
     Ok(())
 }
@@ -6312,6 +6354,7 @@ fn consume_call_arguments(
 
 pub(crate) fn instruction_operands(instruction: &Instruction) -> Vec<ValueId> {
     match instruction {
+        Instruction::P0S2 { operands, .. } => operands.iter().copied().collect(),
         Instruction::P0S1 { input, .. } => vec![*input],
         Instruction::P0Project { values, owner, .. } => values
             .iter()

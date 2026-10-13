@@ -1216,7 +1216,7 @@ impl LirValidator {
             f.instructions.values().any(|i| {
                 matches!(
                     &i.operation,
-                    Instruction::P0S1 { .. } | Instruction::P0Project { .. }
+                    Instruction::P0S1 { .. } | Instruction::P0S2 { .. } | Instruction::P0Project { .. }
                 )
             })
         });
@@ -1789,6 +1789,9 @@ impl LirValidator {
             operand_index += 1;
         };
         match instruction {
+            Instruction::P0S2 { operands, .. } => {
+                for &operand in operands { emit(operand, "P0-S2 operand"); }
+            }
             Instruction::P0S1 { input, .. } => emit(*input, "P0-S1 operand"),
             Instruction::P0Project { values, owner, .. } => {
                 for &value in values {
@@ -2534,6 +2537,84 @@ impl LirValidator {
         match &instruction.operation {
             Instruction::P0Project { .. } => {
                 validate_p0_project(module, func, instruction)?;
+            }
+            Instruction::P0S2 { operation, operands } => {
+                use crate::lir::types::P0S2Operation as P;
+                use crate::lir::function::{ValueOwnership, OwnedOrigin, ValueDefinition};
+                use crate::lir::provenance::{OwnershipAtomOrigin, BorrowRoot, BorrowOrigin};
+                let arity = match operation { P::Import => 1, P::Read | P::ReadTask => 2, P::Write => 3 };
+                if operands.len() != arity || instruction.results.len() != 1 {
+                    return Err(anyhow!("P0-S2 exact operand/result arity mismatch"));
+                }
+                let scalar = |v: crate::lir::ids::ValueId| {
+                    let d = &func.values[v];
+                    d.lir_type == LirType::I64
+                        && d.representation == module.representations.builtins.machine_i64
+                        && d.ownership == ValueOwnership::Trivial
+                };
+                let nominal = |v: crate::lir::ids::ValueId| {
+                    let d = &func.values[v];
+                    d.lir_type == LirType::EnvironmentRef
+                        && module.representations.entries[d.representation].kind.is_p0_i64_sequence()
+                };
+                let task = |v: crate::lir::ids::ValueId| -> bool {
+                    let d = &func.values[v];
+                    let Some(atom) = d.ownership_atom.expand() else { return false; };
+                    let Some(meta) = func.ownership_provenance.atoms.get(atom) else { return false; };
+                    let OwnershipAtomOrigin::Borrowed { region } = meta.origin else { return false; };
+                    let Some(borrow) = func.ownership_provenance.regions.get(region) else { return false; };
+                    let BorrowRoot::P0TaskImport { instruction: import } = borrow.root else { return false; };
+                    nominal(v) && matches!(d.ownership, ValueOwnership::Borrowed { .. })
+                        && meta.representation == Some(d.representation)
+                        && borrow.parent.is_none()
+                        && borrow.origin == (BorrowOrigin::P0TaskImport { instruction: import })
+                        && matches!(d.definition, ValueDefinition::InstructionResult { instruction: i, index: 0 } if i == import)
+                        && func.instructions.get(import).is_some_and(|i| {
+                            matches!(i.operation, Instruction::P0S2 { operation: P::Import, .. })
+                                && i.results.as_slice() == [v]
+                        })
+                };
+                let arena = |v: crate::lir::ids::ValueId| -> bool {
+                    let d = &func.values[v];
+                    if !nominal(v) { return false; }
+                    match d.ownership {
+                        ValueOwnership::Owned { .. } => true,
+                        ValueOwnership::Borrowed { .. } => {
+                            let Some(atom) = d.ownership_atom.expand() else { return false; };
+                            let Some(meta) = func.ownership_provenance.atoms.get(atom) else { return false; };
+                            let OwnershipAtomOrigin::Borrowed { region } = meta.origin else { return false; };
+                            func.ownership_provenance.regions.get(region).is_some_and(|r| matches!(r.root, BorrowRoot::OwnedAtom(_)))
+                        }
+                        _ => false,
+                    }
+                };
+                let result = instruction.results[0];
+                match operation {
+                    P::Import => {
+                        if !scalar(operands[0]) || !task(result) {
+                            return Err(anyhow!("P0-S2 import lacks exact host-task loan provenance"));
+                        }
+                    }
+                    P::ReadTask => {
+                        if !task(operands[0]) || !scalar(operands[1]) || !scalar(result) {
+                            return Err(anyhow!("P0-S2 task read has mismatched task/index/result"));
+                        }
+                    }
+                    P::Read | P::Write => {
+                        if !arena(operands[0]) || !scalar(operands[1]) {
+                            return Err(anyhow!("P0-S2 indexed operand has wrong nominal carrier"));
+                        }
+                        if *operation == P::Write {
+                            if !scalar(operands[2]) || !nominal(result)
+                                || !matches!(func.values[operands[0]].ownership, ValueOwnership::Owned { .. })
+                                || !matches!(func.values[result].ownership, ValueOwnership::Owned { origin: OwnedOrigin::CallResult }) {
+                                return Err(anyhow!("P0-S2 write lacks predecessor/successor ownership"));
+                            }
+                        } else if !scalar(result) {
+                            return Err(anyhow!("P0-S2 read result is not a trivial I64"));
+                        }
+                    }
+                }
             }
             Instruction::P0S1 { operation, input } => {
                 use crate::lir::types::P0S1Operation as P;

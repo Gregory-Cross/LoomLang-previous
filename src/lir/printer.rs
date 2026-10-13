@@ -78,6 +78,9 @@ impl LirPrinter {
                         };
 
                         let op_str = match &inst_data.operation {
+                            Instruction::P0S2 { operation, operands } => {
+                                format!("p0_s2.{operation:?} {operands:?}")
+                            }
                             Instruction::P0S1 { operation, input } => {
                                 format!("p0_s1.{operation:?} %val{}", input.as_u32())
                             }

@@ -2,6 +2,11 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::pcg::ids::StructureId;
 use smallvec::SmallVec;
 
+// Private S2 source/interpreter adapter; no native S2 entry is installed.
+#[cfg(target_pointer_width = "64")]
+#[path = "p0_s2.rs"]
+pub(crate) mod p0_s2;
+
 /// Private P0-S1-v1 calls. The sequence is a nominal semantic object;
 /// EnvironmentRef is only its internal, non-host-exportable transport lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +75,23 @@ impl P0S1Failure {
 /// within an invocation and cannot cross the scalar host boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct P0S1Handle(u32);
+
+/// S2a opcodes have no native/backend lowering in this private interpreter slice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum P0S2Operation { Import, Read, Write, ReadTask }
+
+/// Invocation-local ordinal and generation. It contains no pointer and has no
+/// scalar host decoder. Source loans cannot cross a callable/host boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct P0S2Token(u64);
+impl P0S2Token {
+    pub(crate) fn new(ordinal: u32, generation: u32) -> Self {
+        Self(u64::from(ordinal) | (u64::from(generation) << 32))
+    }
+    pub(crate) fn ordinal(self) -> u32 { self.0 as u32 }
+    pub(crate) fn generation(self) -> u32 { (self.0 >> 32) as u32 }
+}
 
 impl P0S1Handle {
     pub(crate) fn encode(self) -> usize {
@@ -152,6 +174,14 @@ struct P0S1Root {
     length: usize,
     request_bytes: usize,
     live: bool,
+    // S2 uses the seven former padding bytes on the pinned 64-bit target.
+    // S1 records retain generation zero and their original handle encoding.
+    #[cfg(target_pointer_width = "64")]
+    s2_read_only: bool,
+    #[cfg(target_pointer_width = "64")]
+    s2_read_loans: u16,
+    #[cfg(target_pointer_width = "64")]
+    s2_generation: u32,
 }
 
 /// Fixed record arena plus individually zero-initialized backing allocations.
@@ -277,6 +307,18 @@ impl P0S1Store {
         fault: Option<P0S1AllocationFault>,
         trace: &mut P0S1MetadataAllocationTrace,
     ) -> Result<Self, P0S1Failure> {
+        Self::new_with_allocation_fault_observed_for_test(profile, fault, trace, |_| {})
+    }
+
+    // The source-only witness receives the chosen Copy cause at cleanup entry.
+    // Legacy S1/kernel callers use the no-op wrapper above and keep their trace.
+    #[cfg(test)]
+    pub(crate) fn new_with_allocation_fault_observed_for_test(
+        profile: P0S1Profile,
+        fault: Option<P0S1AllocationFault>,
+        trace: &mut P0S1MetadataAllocationTrace,
+        before_metadata_cleanup: impl FnOnce(P0S1Failure),
+    ) -> Result<Self, P0S1Failure> {
         *trace = P0S1MetadataAllocationTrace::default();
         let store = Self::new_with_metadata_allocator(profile, |layout| {
             trace.allocator_boundary_calls += 1;
@@ -291,10 +333,12 @@ impl P0S1Store {
             trace.non_null_acquisitions += 1;
             trace.acquired_bytes = layout.size() as u64;
             if matches!(fault, Some(P0S1AllocationFault::AfterMetadataAllocation)) {
+                let error = P0S1Failure::Allocation;
+                before_metadata_cleanup(error);
                 unsafe { std::alloc::dealloc(roots.as_ptr().cast(), layout) };
                 trace.deallocations_before_store += 1;
                 trace.released_bytes_before_store = layout.size() as u64;
-                return Err(P0S1Failure::Allocation);
+                return Err(error);
             }
             Ok(roots)
         })?;
@@ -314,7 +358,26 @@ impl P0S1Store {
     }
 
     pub(crate) fn new_zero(&mut self, length: i64) -> Result<P0S1Handle, P0S1Failure> {
+        self.new_initialized(length, None)
+    }
+
+    // Import first zeroes, then copies typed immutable input. Both writes are
+    // funded before allocation; no imported descriptor is published mid-copy.
+    fn new_initialized(
+        &mut self,
+        length: i64,
+        input: Option<&[i64]>,
+    ) -> Result<P0S1Handle, P0S1Failure> {
         let length = usize::try_from(length).map_err(|_| P0S1Failure::InvalidLength)?;
+        if input.is_some_and(|words| words.len() != length) {
+            return Err(P0S1Failure::InvalidLength);
+        }
+        let initialization_words = (length as u64)
+            .checked_mul(if input.is_some() { 2 } else { 1 })
+            .ok_or(P0S1Failure::RequestOverflow)?;
+        let initialization_bytes = initialization_words
+            .checked_mul(std::mem::size_of::<i64>() as u64)
+            .ok_or(P0S1Failure::RequestOverflow)?;
         let layout =
             std::alloc::Layout::array::<i64>(length).map_err(|_| P0S1Failure::RequestOverflow)?;
         if self.created == self.capacity {
@@ -323,13 +386,20 @@ impl P0S1Store {
         if layout.size() as u64 > self.remaining_payload {
             return Err(P0S1Failure::PayloadBudget);
         }
-        if length as u64 > self.remaining_initialization {
+        if initialization_words > self.remaining_initialization {
             return Err(P0S1Failure::InitializationBudget);
         }
+        // Preserve S1's root/payload/initialization refusal order. For an
+        // admitted S1 allocation this sum is already bounded by its payload
+        // reserve; S2 additionally counts the import's second write pass.
+        let initialized_total = self
+            .initialized_bytes
+            .checked_add(initialization_bytes)
+            .ok_or(P0S1Failure::RequestOverflow)?;
         let handle = P0S1Handle(self.created);
         self.created += 1; // failed attempts cannot renew finite record/request reserves
         self.remaining_payload -= layout.size() as u64;
-        self.remaining_initialization -= length as u64;
+        self.remaining_initialization -= initialization_words;
         #[cfg(test)]
         match self.allocation_fault {
             Some(P0S1AllocationFault::NullBacking { constructor }) if constructor == handle.0 => {
@@ -366,7 +436,14 @@ impl P0S1Store {
                     .max(self.allocation_trace.live_payload_request_bytes);
             }
         }
-        self.initialized_bytes += layout.size() as u64;
+        if let Some(words) = input
+            && length != 0
+        {
+            // The host borrow stays alive through this synchronous copy. Its
+            // allocation is distinct from the destination and never consumed.
+            unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), payload, length) };
+        }
+        self.initialized_bytes = initialized_total;
         #[cfg(test)]
         if self.fail_after_allocation {
             self.fail_after_allocation = false;
@@ -385,6 +462,12 @@ impl P0S1Store {
                 length,
                 request_bytes: layout.size(),
                 live: true,
+                #[cfg(target_pointer_width = "64")]
+                s2_read_only: input.is_some(),
+                #[cfg(target_pointer_width = "64")]
+                s2_read_loans: 0,
+                #[cfg(target_pointer_width = "64")]
+                s2_generation: if input.is_some() { 1 } else { 0 },
             });
         }
         self.published += 1;
@@ -398,6 +481,11 @@ impl P0S1Store {
         }
         let root = unsafe { &*self.roots.as_ptr().add(handle.0 as usize) };
         if !root.live {
+            return Err(P0S1Failure::InvalidOwner);
+        }
+        #[cfg(target_pointer_width = "64")]
+        if root.s2_generation != 0 || root.s2_read_only || root.s2_read_loans != 0 {
+            // An S2 descriptor cannot be laundered through an S1 ordinal.
             return Err(P0S1Failure::InvalidOwner);
         }
         Ok(root)

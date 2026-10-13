@@ -32,6 +32,8 @@ pub(crate) enum SemanticType {
     },
     Product(Vec<SemanticType>),
     Sum(Vec<SemanticType>),
+    /// A host-owned read-only task; it never supplies source ownership.
+    P0I64TaskLoan,
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +97,8 @@ impl TypeSolver {
             (SemanticType::Unit, SemanticType::Unit)
             | (SemanticType::I64, SemanticType::I64)
             | (SemanticType::Bool, SemanticType::Bool)
-            | (SemanticType::P0I64Sequence, SemanticType::P0I64Sequence) => Ok(()),
+            | (SemanticType::P0I64Sequence, SemanticType::P0I64Sequence)
+            | (SemanticType::P0I64TaskLoan, SemanticType::P0I64TaskLoan) => Ok(()),
             (SemanticType::Environment(left), SemanticType::Environment(right)) => {
                 self.unify(*left, *right)
             }
@@ -155,6 +158,7 @@ impl TypeSolver {
             | SemanticType::I64
             | SemanticType::Bool
             | SemanticType::P0I64Sequence => false,
+            SemanticType::P0I64TaskLoan => false,
         }
     }
 
@@ -181,6 +185,7 @@ fn contains_variable(ty: &SemanticType) -> bool {
         | SemanticType::I64
         | SemanticType::Bool
         | SemanticType::P0I64Sequence => false,
+        SemanticType::P0I64TaskLoan => false,
     }
 }
 
@@ -526,6 +531,24 @@ impl<'a> Derivation<'a> {
             P::NewZero => (SemanticType::I64, SemanticType::P0I64Sequence),
             P::Length => (SemanticType::P0I64Sequence, SemanticType::I64),
             P::Drop => (SemanticType::P0I64Sequence, SemanticType::Unit),
+            // S2a: the source argument list is the retained right-associated
+            // product, `{sequence, index}` and `{owner, {index, value}}`.
+            P::Read | P::ReadTask => (
+                SemanticType::Product(vec![
+                    if operation == P::ReadTask { SemanticType::P0I64TaskLoan }
+                    else { SemanticType::P0I64Sequence },
+                    SemanticType::I64,
+                ]),
+                SemanticType::I64,
+            ),
+            P::Write => (
+                SemanticType::Product(vec![
+                    SemanticType::P0I64Sequence,
+                    SemanticType::Product(vec![SemanticType::I64, SemanticType::I64]),
+                ]),
+                SemanticType::P0I64Sequence,
+            ),
+            P::Import => (SemanticType::I64, SemanticType::P0I64TaskLoan),
             P::BorrowField0 | P::BorrowField1 | P::TakeField0 | P::TakeField1 => {
                 let left = self.solver.fresh();
                 let right = self.solver.fresh();
@@ -789,7 +812,19 @@ impl SemanticType {
             Self::P0I64Sequence | Self::Callable { .. } => true,
             Self::Environment(captures) => captures.contains_owner(),
             Self::Product(fields) | Self::Sum(fields) => fields.iter().any(Self::contains_owner),
-            Self::Variable(_) | Self::Unit | Self::I64 | Self::Bool => false,
+            Self::Variable(_) | Self::Unit | Self::I64 | Self::Bool
+            | Self::P0I64TaskLoan => false,
+        }
+    }
+
+    /// Task loans cannot cross the selected source ABI or enter captures.
+    pub(crate) fn contains_task_loan(&self) -> bool {
+        match self {
+            Self::P0I64TaskLoan => true,
+            Self::Environment(payload) => payload.contains_task_loan(),
+            Self::Product(fields) | Self::Sum(fields) => fields.iter().any(Self::contains_task_loan),
+            Self::Callable { domain, codomain } => domain.contains_task_loan() || codomain.contains_task_loan(),
+            _ => false,
         }
     }
 
@@ -807,6 +842,7 @@ impl SemanticType {
             Self::I64 => bytes.push(1),
             Self::Bool => bytes.push(2),
             Self::P0I64Sequence => bytes.push(3),
+            Self::P0I64TaskLoan => bytes.push(8),
             Self::Environment(captures) => {
                 bytes.push(4);
                 captures.encode(bytes)?;
@@ -852,6 +888,10 @@ pub(crate) enum PrivateOperationAccess {
     DischargeOwner,
     BorrowWholeField,
     TransferWholeField,
+    /// S2a A04: consume the exclusive owner and publish its one successor.
+    UpdateOwner,
+    /// S2a A07: publish a scoped loan of an entrance-prepared host task.
+    ImportLoan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1079,6 +1119,39 @@ impl PrivateSolvedProgram {
                 );
                 PrivateOperationAccess::DischargeOwner
             }
+            P::Read | P::ReadTask => {
+                ensure!(
+                    signature.input
+                        == SemanticType::Product(vec![
+                            if operation == P::ReadTask { SemanticType::P0I64TaskLoan }
+                            else { SemanticType::P0I64Sequence },
+                            SemanticType::I64
+                        ])
+                        && signature.output == SemanticType::I64,
+                    "private indexed read signature mismatch"
+                );
+                PrivateOperationAccess::ReadLoan
+            }
+            P::Write => {
+                ensure!(
+                    signature.input
+                        == SemanticType::Product(vec![
+                            SemanticType::P0I64Sequence,
+                            SemanticType::Product(vec![SemanticType::I64, SemanticType::I64]),
+                        ])
+                        && signature.output == SemanticType::P0I64Sequence,
+                    "private exclusive write signature mismatch"
+                );
+                PrivateOperationAccess::UpdateOwner
+            }
+            P::Import => {
+                ensure!(
+                    signature.input == SemanticType::I64
+                        && signature.output == SemanticType::P0I64TaskLoan,
+                    "private immutable import signature mismatch"
+                );
+                PrivateOperationAccess::ImportLoan
+            }
             P::BorrowField0 | P::BorrowField1 | P::TakeField0 | P::TakeField1 => {
                 let SemanticType::Product(fields) = &signature.input else {
                     bail!("private selector operand is not a logical product");
@@ -1142,6 +1215,10 @@ impl PrivateSolvedProgram {
             P::BorrowField1 => 4,
             P::TakeField0 => 5,
             P::TakeField1 => 6,
+            P::Read => 7,
+            P::Write => 8,
+            P::Import => 9,
+            P::ReadTask => 10,
         });
         canonical.extend_from_slice(&1u16.to_le_bytes());
         canonical.push(match access {
@@ -1150,6 +1227,8 @@ impl PrivateSolvedProgram {
             PrivateOperationAccess::DischargeOwner => 2,
             PrivateOperationAccess::BorrowWholeField => 3,
             PrivateOperationAccess::TransferWholeField => 4,
+            PrivateOperationAccess::UpdateOwner => 5,
+            PrivateOperationAccess::ImportLoan => 6,
         });
         canonical.extend_from_slice(&operation.field().unwrap_or(u16::MAX).to_le_bytes());
         append_bytes(&mut canonical, &signature.canonical_bytes()?)?;
@@ -1289,14 +1368,14 @@ fn validate_type(
     );
     ensure!(
         structures.is_p0_i64_sequence_materialization(id)
-            == matches!(semantic, SemanticType::P0I64Sequence),
+            == matches!(semantic, SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan),
         "private nominal identity differs from its solved semantic occurrence"
     );
     match (semantic, concrete) {
         (SemanticType::Unit, ConcreteStructure::Unit)
         | (SemanticType::I64, ConcreteStructure::Scalar(ScalarStructure::I64))
         | (SemanticType::Bool, ConcreteStructure::Scalar(ScalarStructure::Bool))
-        | (SemanticType::P0I64Sequence, ConcreteStructure::Scalar(ScalarStructure::Pointer))
+        | (SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan, ConcreteStructure::Scalar(ScalarStructure::Pointer))
         | (
             SemanticType::Environment(_) | SemanticType::Callable { .. },
             ConcreteStructure::Closure,
@@ -1339,7 +1418,7 @@ fn materialize_type(
         SemanticType::Unit => ConcreteStructure::Unit,
         SemanticType::I64 => ConcreteStructure::Scalar(ScalarStructure::I64),
         SemanticType::Bool => ConcreteStructure::Scalar(ScalarStructure::Bool),
-        SemanticType::P0I64Sequence => ConcreteStructure::Scalar(ScalarStructure::Pointer),
+        SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan => ConcreteStructure::Scalar(ScalarStructure::Pointer),
         SemanticType::Environment(_) | SemanticType::Callable { .. } => ConcreteStructure::Closure,
         SemanticType::Product(fields) => ConcreteStructure::Product {
             fields: fields
@@ -1355,7 +1434,7 @@ fn materialize_type(
         },
     };
     let id = structures.nodes.push(structure);
-    if matches!(semantic, SemanticType::P0I64Sequence) {
+    if matches!(semantic, SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan) {
         structures.retain_p0_i64_sequence_materialization(
             id,
             super::PrivateP0NominalMaterializationAccess(()),

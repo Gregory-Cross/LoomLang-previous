@@ -2046,6 +2046,11 @@ fn translate_instruction(
     };
 
     match &data.operation {
+        Instruction::P0S2 { .. } => {
+            return Err(LegalizationError::Internal(
+                "S2a indexed store operations are interpreter-only; native adapter not installed".into()
+            ));
+        }
         Instruction::P0S1 { operation, input } => direct(
             BackendInstruction::P0S1 {
                 operation: *operation,

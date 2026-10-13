@@ -191,7 +191,8 @@ impl Targets {
             SemanticType::Unit
             | SemanticType::I64
             | SemanticType::Bool
-            | SemanticType::P0I64Sequence => Self::Plain,
+            | SemanticType::P0I64Sequence
+            | SemanticType::P0I64TaskLoan => Self::Plain,
             _ => bail!("private sequence analysis requires concrete admitted semantic shapes"),
         })
     }
@@ -465,7 +466,8 @@ fn sequence_paths(
         SemanticType::Callable { .. }
         | SemanticType::Unit
         | SemanticType::I64
-        | SemanticType::Bool => {}
+        | SemanticType::Bool
+        | SemanticType::P0I64TaskLoan => {}
         _ => bail!("private sequence shape is unresolved or unsupported"),
     }
     Ok(())
@@ -953,6 +955,62 @@ fn derive(
                         consumed = consume(&input(0)?, &mut state.live, &outstanding)?;
                         failure_after_commit = state.live.clone();
                         Fields::new()
+                    }
+                    // Task roots belong to the entrance, not this source frame.
+                    // The retained semantic witness and LIR borrow root govern lifetime.
+                    Op::Store { operation: P::Import | P::ReadTask, .. } => Fields::new(),
+                    // S2a A03: field 0 of `{sequence, index}` is read through a
+                    // temporary loan, exactly like LENGTH; nothing is consumed.
+                    Op::Store {
+                        operation: P::Read, ..
+                    } => {
+                        let whole = input(0)?;
+                        check_live(&whole, &state.live)?;
+                        let read = field(&whole, 0);
+                        ensure!(
+                            read.len() == 1
+                                && whole.len() == 1
+                                && read.contains_key(&Vec::<u16>::new()),
+                            "private indexed read must borrow one whole nominal sequence root"
+                        );
+                        let ticket = read.values().next().unwrap();
+                        if ticket.loan.is_none() {
+                            started_loans.insert(PrivateSequenceLoan {
+                                root: ticket.root.clone(),
+                                generation: ticket.generation,
+                                instruction,
+                            });
+                        }
+                        Fields::new()
+                    }
+                    // S2a A04: field 0 of `{owner, {index, value}}` is consumed
+                    // at the commit; its one successor keeps the same root
+                    // (same backing) at the next generation, so every ticket
+                    // of the predecessor is stale. A loan or overlapping live
+                    // loan refuses in `consume`, before any effect.
+                    Op::Store {
+                        operation: P::Write,
+                        ..
+                    } => {
+                        let whole = input(0)?;
+                        let owner = field(&whole, 0);
+                        ensure!(
+                            owner.len() == 1
+                                && whole.len() == 1
+                                && owner.contains_key(&Vec::<u16>::new()),
+                            "private exclusive write must consume one whole nominal owner"
+                        );
+                        consumed = consume(&owner, &mut state.live, &outstanding)?;
+                        failure_after_commit = state.live.clone();
+                        let mut successor = owner;
+                        for ticket in successor.values_mut() {
+                            ticket.generation = ticket
+                                .generation
+                                .checked_add(1)
+                                .ok_or_else(|| anyhow!("private sequence generation overflow"))?;
+                            state.live.insert(ticket.root.clone(), ticket.generation);
+                        }
+                        successor
                     }
                     Op::Store { operation, .. } => {
                         let mut selected = field(

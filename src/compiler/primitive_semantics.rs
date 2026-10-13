@@ -218,6 +218,19 @@ pub fn evaluate_primitive_constant(
     }
 }
 
+/// Already materialized finite operands: no operand collection or heap access.
+/// The same private arithmetic core defines this and ordinary evaluation.
+/// Prepared callers must account their own operand holder before entry.
+pub(crate) fn evaluate_materialized_primitive_constant(
+    primitive: PrimitiveId,
+    operands: &[PrimitiveConstant],
+    context: &PrimitiveEvaluationContext,
+) -> ConstantEvaluation {
+    match context.integer_semantics {
+        IntegerSemantics::ExactI64 => evaluate_explicit_i64(primitive, operands),
+    }
+}
+
 fn evaluate_explicit_i64(
     primitive: PrimitiveId,
     operands: &[PrimitiveConstant],

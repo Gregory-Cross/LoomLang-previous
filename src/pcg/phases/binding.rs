@@ -83,6 +83,18 @@ pub(crate) fn resolve_intrinsic(name: &str) -> Option<Intrinsic> {
         "p0_drop" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
             PrivateP0S1Operation::Drop,
         ))),
+        "p0_read" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::Read,
+        ))),
+        "p0_write" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::Write,
+        ))),
+        "p0_import" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::Import,
+        ))),
+        "p0_task_read" => Some(Intrinsic::PrivateP0(PrivateP0BindingIdentity::Resolved(
+            PrivateP0S1Operation::ReadTask,
+        ))),
         "p0_field" => Some(Intrinsic::PrivateP0(
             PrivateP0BindingIdentity::UnspecializedField,
         )),

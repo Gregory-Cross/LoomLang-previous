@@ -175,6 +175,9 @@ pub enum BorrowRoot {
         owner: crate::pcg::ids::DefId,
         slot: crate::lir::ids::StackDictionarySlot,
     },
+    /// Host-owned task backing lives for the selected interpreter invocation.
+    /// The exact producing import is checked; this is not immortal authority.
+    P0TaskImport { instruction: crate::lir::ids::InstId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +199,7 @@ pub enum BorrowOrigin {
         element_index: u32,
         component: u16,
     },
+    P0TaskImport { instruction: crate::lir::ids::InstId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1072,6 +1076,10 @@ impl OwnershipProvenance {
                     Err(ProvenanceError::InvalidBorrowRoot(root))
                 }
             },
+            // As with an external parameter, the surrounding function checker
+            // proves the exact producer and invocation-lifetime root. This
+            // primitive frame helper has no instruction table to reconstruct it.
+            BorrowRoot::P0TaskImport { .. } => Ok(()),
             BorrowRoot::ImmortalStatic | BorrowRoot::ExternalParameter { .. } => Ok(()),
             root @ (BorrowRoot::StackEnvironment { .. } | BorrowRoot::StackDictionary { .. }) => {
                 if frame.active_local_borrow_roots.contains(&root) {

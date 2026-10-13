@@ -64,6 +64,8 @@ pub(crate) struct PrivateExecutableSource {
 pub(crate) struct PrivateInterpreterBound {
     pub(crate) environments: usize,
     pub(crate) capture_values: usize,
+    /// A reachable S2 operation needs the still-held prepared source entrance.
+    pub(crate) requires_prepared_s2: bool,
 }
 
 impl PrivateExecutableSource {
@@ -114,6 +116,9 @@ impl PrivateExecutableSource {
                     .get(ordinal as usize)
                     .ok_or_else(|| anyhow!("private reserve instruction missing"))?;
                 match &instruction.operation {
+                    Op::Store { operation: P::Read | P::Write | P::Import | P::ReadTask, .. } => {
+                        bound.requires_prepared_s2 = true;
+                    }
                     Op::MakeClosure { .. } | Op::StaticReference { .. } => {
                         let plan = source
                             .plan
@@ -151,6 +156,7 @@ impl PrivateExecutableSource {
                             maximum.environments = maximum.environments.max(child.environments);
                             maximum.capture_values =
                                 maximum.capture_values.max(child.capture_values);
+                            maximum.requires_prepared_s2 |= child.requires_prepared_s2;
                         }
                         bound.environments =
                             bound
@@ -161,6 +167,7 @@ impl PrivateExecutableSource {
                             .capture_values
                             .checked_add(maximum.capture_values)
                             .ok_or_else(|| anyhow!("private capture reserve overflow"))?;
+                        bound.requires_prepared_s2 |= maximum.requires_prepared_s2;
                     }
                     _ => {}
                 }
@@ -180,6 +187,48 @@ impl PrivateExecutableSource {
 
     pub(crate) fn closure(&self, id: ClosurePlanId) -> Option<&PrivateExecutableClosure> {
         self.plan.closures.get(&id)
+    }
+
+    /// Consumer check for the paper S2 one-environment class. Traverse every
+    /// retained candidate without filtering by a convenient endpoint or name.
+    /// General plan inference/checking and multiple construction sites stay out.
+    pub(crate) fn prepared_s2_capture_plan(&self, entry: LirFunctionId) -> Result<Option<ClosurePlanId>> {
+        let bound = self.interpreter_bound(entry)?;
+        ensure!(bound.environments == 1, "P0-S2 HELD: prepared source plan requires one environment occurrence");
+        fn visit(source: &PrivateExecutableSource, def: DefId, seen: &mut BTreeSet<DefId>, sites: &mut BTreeSet<ClosurePlanId>) -> Result<()> {
+            if !seen.insert(def) { return Ok(()); }
+            let function = transport(&source.source).transport().functions.get(&def)
+                .ok_or_else(|| anyhow!("prepared source definition absent"))?;
+            for &ordinal in &function.blocks[0].instructions {
+                match &function.instructions[ordinal as usize].operation {
+                    Op::MakeClosure { .. } | Op::StaticReference { .. } => {
+                        sites.insert(*source.plan.construction.get(&(def,ordinal))
+                            .ok_or_else(|| anyhow!("prepared construction association absent"))?);
+                    }
+                    Op::Call { .. } | Op::ApplyStatic { .. } => {
+                        for target in source.source.abi().calls.get(&(def,ordinal))
+                            .ok_or_else(|| anyhow!("prepared call association absent"))? {
+                            visit(source,target.definition,seen,sites)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        let def = self.plan.functions.iter().find_map(|(def,f)| (*f==entry).then_some(*def))
+            .ok_or_else(|| anyhow!("prepared entry source association absent"))?;
+        let mut sites=BTreeSet::new();visit(self,def,&mut BTreeSet::new(),&mut sites)?;
+        ensure!(sites.len() <= 1, "P0-S2 HELD: prepared source plan has alternative construction sites");
+        let site=sites.into_iter().next();
+        ensure!(usize::from(site.is_some())==bound.environments,"prepared source census differs");
+        if let Some(site)=site {
+            let closure=self.closure(site).ok_or_else(|| anyhow!("prepared closure absent"))?;
+            ensure!(closure.scalar_representations.len()==1,"P0-S2 HELD: prepared source plan requires one scalar capture");
+            ensure!(self.copy_only_rc_layout(closure.layout).is_some(),"P0-S2 HELD: prepared source plan has a non-scalar destruction closure");
+            ensure!(closure.scalar_representations.len()+1==bound.capture_values,"prepared capture population differs");
+        }
+        Ok(site)
     }
     pub(crate) fn closures(&self) -> impl Iterator<Item = &PrivateExecutableClosure> {
         self.plan.closures.values()
@@ -412,7 +461,7 @@ fn scalar(
         C::I64 => (b.machine_i64, LirType::I64),
         C::Bool => (b.boolean, LirType::Bool),
         C::Function => (b.function_ref, LirType::FunctionRef),
-        C::SequenceOwner => (
+        C::SequenceOwner | C::TaskLoan => (
             program
                 .abi()
                 .sequence_representation
@@ -571,7 +620,7 @@ fn install_schemas(
             SemanticType::Unit => table.builtins.zero_sized,
             SemanticType::I64 => table.builtins.machine_i64,
             SemanticType::Bool => table.builtins.boolean,
-            SemanticType::P0I64Sequence => source
+            SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan => source
                 .abi()
                 .sequence_representation
                 .ok_or_else(|| anyhow!("private nominal schema missing"))?,
@@ -1130,6 +1179,66 @@ fn emit_function(
                     body.values.insert(instruction.result, result);
                     continue;
                 }
+                if let Some(indexed) = s2a_operation(*operation) {
+                    // S2a: the retained whole argument product supplies the
+                    // exact lanes {slot}, {sequence, index} or
+                    // {owner, {index, value}}. No lane is recovered by shape.
+                    use crate::lir::types::P0S2Operation as Q;
+                    let operands = body.bundle(instruction.inputs[0])?;
+                    let arity = match indexed {
+                        Q::Import => 1,
+                        Q::Read | Q::ReadTask => 2,
+                        Q::Write => 3,
+                    };
+                    ensure!(
+                        operands.len() == arity,
+                        "private S2a store operand census differs"
+                    );
+                    let result = body.append(
+                        Instruction::P0S2 {
+                            operation: indexed,
+                            operands: operands.clone(),
+                        },
+                        &shape,
+                        &anchor,
+                    );
+                    if indexed == Q::Write {
+                        // The commit consumes the exact predecessor owner.
+                        body.consume(operands[0])?;
+                    }
+                    if indexed == Q::Write {
+                        body.owned(
+                            result[0],
+                            OwnershipAtomSource::CallResult,
+                            OwnedOrigin::CallResult,
+                        );
+                    }
+                    if indexed == Q::Import {
+                        let value = result[0];
+                        let crate::lir::function::ValueDefinition::InstructionResult { instruction: import, index: 0 }
+                            = &body.builder.function().values[value].definition else {
+                            bail!("S2a import lost its exact instruction-result association");
+                        };
+                        let import = *import;
+                        let function = body.builder.function_mut();
+                        let region = function.ownership_provenance.regions.push(
+                            crate::lir::provenance::BorrowRegion {
+                                root: BorrowRoot::P0TaskImport { instruction: import },
+                                parent: None.into(),
+                                origin: crate::lir::provenance::BorrowOrigin::P0TaskImport { instruction: import },
+                            }
+                        );
+                        let atom = function.ownership_provenance.create_borrowed_atom_for_region(shape[0].0, region);
+                        function.values[value].ownership = ValueOwnership::Borrowed { source: crate::lir::types::BorrowSource::Projection };
+                        function.values[value].ownership_atom = Some(atom).into();
+                    }
+                    ensure!(
+                        result.len() == components.len(),
+                        "private executable whole result width differs"
+                    );
+                    body.values.insert(instruction.result, result);
+                    continue;
+                }
                 let input = body.bundle(instruction.inputs[0])?;
                 ensure!(input.len() == 1, "private scalar store input arity differs");
                 let operation = match operation {
@@ -1319,6 +1428,25 @@ fn emit_function(
     body.builder
         .terminate(block, Terminator::Return { values: returned }, anchor)?;
     Ok(())
+}
+
+/// The S2a private source operations and their typed LIR store family. S1
+/// operations keep their unary P0-S1 instruction.
+fn s2a_operation(operation: P) -> Option<crate::lir::types::P0S2Operation> {
+    use crate::lir::types::P0S2Operation as Q;
+    match operation {
+        P::Read => Some(Q::Read),
+        P::Write => Some(Q::Write),
+        P::Import => Some(Q::Import),
+        P::ReadTask => Some(Q::ReadTask),
+        P::NewZero
+        | P::Length
+        | P::Drop
+        | P::BorrowField0
+        | P::BorrowField1
+        | P::TakeField0
+        | P::TakeField1 => None,
+    }
 }
 
 fn core(primitive: crate::pcg::primitive::PrimitiveId, inputs: &[ValueId]) -> Result<Instruction> {

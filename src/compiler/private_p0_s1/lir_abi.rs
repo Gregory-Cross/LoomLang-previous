@@ -19,7 +19,7 @@ use crate::lir::types::{
     ResultOwnership,
 };
 use crate::pcg::private_p0_s1::PrivateP0MonoDefId as DefId;
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +143,7 @@ fn physical(
             b.function_ref,
             ParameterOwnership::Trivial,
         ),
+        C::TaskLoan => bail!("S2a task loan cannot cross a source ABI"),
         C::SequenceOwner => {
             ensure!(
                 access == PrivateParameterAccess::ConsumeOwner,
@@ -214,7 +215,7 @@ fn derive(
     let has_sequence = program
         .representations
         .iter()
-        .any(|r| r.components.contains(&C::SequenceOwner));
+        .any(|r| r.components.iter().any(|c| matches!(c, C::SequenceOwner | C::TaskLoan)));
     let sequence = if has_sequence {
         let geometry = target.layout().scalar(&LirType::EnvironmentRef)?;
         Some(table.entries.push(Representation {

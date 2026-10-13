@@ -277,6 +277,16 @@ pub enum Instruction {
     Release {
         value: ValueId,
     },
+    /// S2a typed indexed store family on the same private profile. Operands
+    /// are the exact retained argument lanes: IMPORT `[slot]`, READ
+    /// `[sequence, index]` (a temporary loan) and WRITE
+    /// `[owner, index, value]` (the owner is consumed at the commit and one
+    /// successor owner is produced on the same backing). Interpreter only;
+    /// native legalization refuses it until S2b.
+    P0S2 {
+        operation: crate::lir::types::P0S2Operation,
+        operands: SmallVec<[ValueId; 4]>,
+    },
 }
 
 pub struct TerminatorData {

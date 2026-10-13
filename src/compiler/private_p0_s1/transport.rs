@@ -24,6 +24,7 @@ pub(crate) enum PrivateComponent {
     SequenceOwner,
     Function,
     Environment,
+    TaskLoan,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateRepresentation {
@@ -286,6 +287,7 @@ fn representation(rows: &mut Vec<PrivateRepresentation>, semantic: &SemanticType
         SemanticType::I64 => components.push(PrivateComponent::I64),
         SemanticType::Bool => components.push(PrivateComponent::Bool),
         SemanticType::P0I64Sequence => components.push(PrivateComponent::SequenceOwner),
+        SemanticType::P0I64TaskLoan => components.push(PrivateComponent::TaskLoan),
         SemanticType::Environment(_) => components.push(PrivateComponent::Environment),
         SemanticType::Callable { .. } => {
             components.extend([PrivateComponent::Function, PrivateComponent::Environment])
@@ -356,6 +358,10 @@ fn derive(source: &PrivateSolvedProgram, target: &SelectedTarget) -> Result<Priv
             .definition_signature(definition)
             .ok_or_else(|| anyhow!("private transport missing definition signature"))?
             .clone();
+        ensure!(
+            !signature.input.contains_task_loan() && !signature.output.contains_task_loan(),
+            "S2a task loan cannot cross a source callable boundary or enter a capture"
+        );
         let source_contract = source
             .definition_contract(definition)
             .ok_or_else(|| anyhow!("private transport missing declaration/generated contract"))?
@@ -706,7 +712,7 @@ fn storage_layout(
         let ty = match component {
             PrivateComponent::I64 => LirType::I64,
             PrivateComponent::Bool => LirType::Bool,
-            PrivateComponent::SequenceOwner | PrivateComponent::Environment => {
+            PrivateComponent::SequenceOwner | PrivateComponent::TaskLoan | PrivateComponent::Environment => {
                 LirType::EnvironmentRef
             }
             PrivateComponent::Function => LirType::FunctionRef,
