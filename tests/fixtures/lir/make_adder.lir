@@ -46,7 +46,7 @@ function: lir_func3
 linkage: internal
 semantic: struct12 -> struct2
 abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced })
-function %closure_31(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced }) {
+function %closure_24(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced }) {
 block0(%val0, %val1):
     %val2 = function_ref 4
     %val3 = retain %val0
@@ -60,7 +60,7 @@ function: lir_func4
 linkage: internal
 semantic: struct14 -> struct15
 abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
-function %closure_30(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
+function %closure_23(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
     %val3 = iadd.checked %val2, %val1
@@ -73,7 +73,7 @@ function: lir_func5
 linkage: internal
 semantic: struct16 -> struct2
 abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: EnvironmentRef, representation: repr9, role: User, ownership: Consumed }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced })
-function %closure_22(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: EnvironmentRef, representation: repr9, role: User, ownership: Consumed }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced }) {
+function %closure_15(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: EnvironmentRef, representation: repr9, role: User, ownership: Consumed }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced }) {
 block0(%val0, %val1):
     %val2 = function_ref 6
     %val3 = retain %val0
@@ -87,7 +87,7 @@ function: lir_func6
 linkage: internal
 semantic: struct18 -> struct19
 abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
-function %closure_21(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
+function %closure_14(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = load_capture %val0, 2
     %val3 = load_capture %val2, 0
@@ -102,7 +102,7 @@ function: lir_func7
 linkage: internal
 semantic: struct21 -> struct2
 abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced })
-function %closure_15(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced }) {
+function %closure_8(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: EnvironmentRef, representation: repr9, ownership: Produced }) {
 block0(%val0, %val1):
     %val2 = function_ref 8
     %val3 = retain %val0
@@ -116,7 +116,7 @@ function: lir_func8
 linkage: internal
 semantic: struct23 -> struct24
 abi: (AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial })
-function %closure_14(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
+function %closure_7(AbiParameter { ty: EnvironmentRef, representation: repr5, role: HiddenEnvironment, ownership: Borrowed }, AbiParameter { ty: I64, representation: repr1, role: User, ownership: Trivial }) -> (AbiResult { ty: I64, representation: repr1, ownership: Trivial }) {
 block0(%val0, %val1):
     %val2 = call %func1()
     %val3 = call %func2()
