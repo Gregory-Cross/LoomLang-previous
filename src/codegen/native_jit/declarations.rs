@@ -24,6 +24,7 @@ pub(crate) struct NativeDeclarations {
     pub(crate) rc_release: FuncId,
     pub(crate) p0_s1_call: Option<FuncId>,
     pub(crate) p0_s1_drop: Option<FuncId>,
+    pub(crate) p0_s2_call: Option<FuncId>,
     pub(crate) rc_record_transfer_field: FuncId,
     pub(crate) rc_record_release_field: FuncId,
     pub(crate) rc_record_invoke: FuncId,
@@ -94,6 +95,13 @@ impl NativeDeclarations {
         } else {
             (None, None)
         };
+        let p0_s2_call = if source.has_native_s2_operations() {
+            let mut signature=module.make_signature();
+            signature.params.extend([AbiParam::new(pointer),AbiParam::new(types::I32),
+                AbiParam::new(types::I64),AbiParam::new(types::I64),AbiParam::new(types::I64),AbiParam::new(pointer)]);
+            signature.returns.push(AbiParam::new(types::I32));
+            Some(module.declare_function("loom_p0_s2_v1_call",Linkage::Import,&signature)?)
+        } else { None };
         let mut release_field_signature = module.make_signature();
         release_field_signature.params.push(AbiParam::new(pointer));
         release_field_signature.params.push(AbiParam::new(pointer));
@@ -146,6 +154,7 @@ impl NativeDeclarations {
             rc_release,
             p0_s1_call,
             p0_s1_drop,
+            p0_s2_call,
             rc_record_transfer_field,
             rc_record_release_field,
             rc_record_invoke,
@@ -270,9 +279,14 @@ impl NativeDeclarations {
             AbiParam::new(pointer),
         ]);
         p0.returns.push(AbiParam::new(types::I32));
+        let mut p0_s2=module.make_signature();
+        p0_s2.params.extend([AbiParam::new(pointer),AbiParam::new(types::I32),
+            AbiParam::new(types::I64),AbiParam::new(types::I64),AbiParam::new(types::I64),AbiParam::new(pointer)]);
+        p0_s2.returns.push(AbiParam::new(types::I32));
         let private_expected = [
             (self.p0_s1_call, "loom_p0_s1_v1_call", &p0),
             (self.p0_s1_drop, "loom_p0_s1_v1_drop", &environment),
+            (self.p0_s2_call, "loom_p0_s2_v1_call", &p0_s2),
         ];
         for (function, name, signature) in private_expected {
             if let Some(function) = function {

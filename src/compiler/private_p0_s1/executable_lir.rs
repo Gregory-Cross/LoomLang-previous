@@ -1521,3 +1521,46 @@ fn core(primitive: crate::pcg::primitive::PrimitiveId, inputs: &[ValueId]) -> Re
         }
     })
 }
+
+// Native census follows retained call-site candidates, never ABI/name similarity.
+impl PrivateExecutableSource {
+    pub(crate) fn native_function_occurrences(&self, entry: LirFunctionId)
+        -> Result<Vec<(LirFunctionId, usize)>> {
+        type Census = BTreeMap<LirFunctionId, usize>;
+        fn visit(source: &PrivateExecutableSource, definition: DefId,
+            active: &mut BTreeSet<DefId>, memo: &mut BTreeMap<DefId, Census>) -> Result<Census> {
+            if let Some(found) = memo.get(&definition) { return Ok(found.clone()); }
+            ensure!(active.insert(definition), "native S2 source call graph is recursive");
+            let function = transport(&source.source).transport().functions.get(&definition)
+                .ok_or_else(|| anyhow!("native S2 source worker absent"))?;
+            ensure!(function.blocks.len() == 1, "native S2 requires straight-line source");
+            let id = *source.plan.functions.get(&definition)
+                .ok_or_else(|| anyhow!("native S2 source/function association absent"))?;
+            let mut result = Census::from([(id, 1)]);
+            for &ordinal in &function.blocks[0].instructions {
+                let instruction = function.instructions.get(ordinal as usize)
+                    .ok_or_else(|| anyhow!("native S2 source instruction absent"))?;
+                if matches!(instruction.operation, Op::Call { .. } | Op::ApplyStatic { .. }) {
+                    let targets = source.source.abi().calls.get(&(definition, ordinal))
+                        .ok_or_else(|| anyhow!("native S2 retained call binding absent"))?;
+                    ensure!(!targets.is_empty(), "native S2 retained call has no targets");
+                    let mut maximum = Census::new();
+                    for target in targets {
+                        for (function, count) in visit(source, target.definition, active, memo)? {
+                            let value = maximum.entry(function).or_insert(0usize);
+                            *value = (*value).max(count);
+                        }
+                    }
+                    for (function, count) in maximum {
+                        let value = result.entry(function).or_insert(0usize);
+                        *value = value.checked_add(count).ok_or_else(|| anyhow!("native S2 call occurrence overflow"))?;
+                    }
+                }
+            }
+            active.remove(&definition);memo.insert(definition, result.clone());Ok(result)
+        }
+        let definition = self.plan.functions.iter().find_map(|(def, id)| (*id == entry).then_some(*def))
+            .ok_or_else(|| anyhow!("native S2 entry source association absent"))?;
+        Ok(visit(self, definition, &mut BTreeSet::new(), &mut BTreeMap::new())?.into_iter().collect())
+    }
+}

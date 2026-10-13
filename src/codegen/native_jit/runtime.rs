@@ -21,6 +21,41 @@ pub struct NativeRcDescriptor {
 
 pub(crate) type NativeDropGlue = unsafe extern "C" fn(*mut NativeInvocationContext, *mut u8);
 
+/// A scalar-copy capture class, not the address of one codegen copy of its glue.
+/// The opaque token can only be minted by this runtime's scalar factory.
+#[cfg_attr(not(test), allow(dead_code))] // public S2 native admission is HELD; reached only from tests
+#[derive(Clone, Copy, Debug)]
+struct NativeS2CaptureIdentity { _private: () }
+
+#[cfg_attr(not(test), allow(dead_code))] // public S2 native admission is HELD; reached only from tests
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NativeS2CaptureDescriptor {
+    payload_size: usize,
+    payload_alignment: usize,
+    payload: RcPayloadLayout,
+    identity: Option<NativeS2CaptureIdentity>,
+}
+impl NativeS2CaptureDescriptor {
+    #[cfg_attr(not(test), allow(dead_code))] // public S2 native admission is HELD; reached only from tests
+    pub(crate) fn scalar(layout: crate::lir::ids::ClosureLayoutId) -> Self {
+        Self { payload_size:8, payload_alignment:8, payload:RcPayloadLayout::Closure(layout),
+            identity:Some(NativeS2CaptureIdentity { _private: () }) }
+    }
+    // Malformed descriptors exist only for owning negative controls. Ordinary
+    // crate code cannot combine the token with a different shape.
+    #[cfg(test)]
+    pub(crate) fn invalid_shape_for_test(self,size:usize,alignment:usize,identity:bool) -> Self {
+        Self {payload_size:size,payload_alignment:alignment,
+            identity:if identity {self.identity} else {None},..self}
+    }
+    #[cfg_attr(not(test), allow(dead_code))] // public S2 native admission is HELD; reached only from tests
+    pub(super) fn native_descriptor(self) -> NativeRcDescriptor {
+        NativeRcDescriptor { payload_size:self.payload_size, payload_alignment:self.payload_alignment,
+            payload:self.payload, drop_glue:Some(private_copy_only_drop_glue) }
+    }
+}
+
+
 /// Installed only for a retained private layout containing trivial scalar fields.
 /// RC release owns deallocation; this callback has no owned children to release.
 pub(crate) unsafe extern "C" fn private_copy_only_drop_glue(
@@ -272,7 +307,22 @@ pub(crate) struct NativeInvocationContext {
     fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
     p0_s1: Option<crate::lir::types::P0S1Store>,
     p0_s1_program: Option<NativeP0S1ProgramReservation>,
+    #[cfg(target_pointer_width="64")]
+    p0_s2: Option<Box<NativeS2InvocationState>>,
     _not_send_sync: PhantomData<Rc<()>>,
+}
+
+// One nullable owned pointer is the only S2 addition to the S1 context.
+// This separate allocation occurs at mechanism installation, before entry. Its
+// request/initialization/disposal is additional to the retained component price;
+// complete U_N and public source admission remain held until that is reconciled.
+#[cfg(target_pointer_width="64")]
+struct NativeS2InvocationState {
+    owner: prepared_s2::NativePreparedS2<'static>,
+    capture: Option<NonNull<u8>>,
+    descriptor: Option<RcAllocationDescriptorId>,
+    #[cfg(test)]
+    deallocation_observer: Option<NonNull<Cell<s2_capture::CaptureDeallocationObservation>>>,
 }
 
 impl NativeInvocationContext {
@@ -310,6 +360,8 @@ impl NativeInvocationContext {
             fatal_evidence,
             p0_s1: None,
             p0_s1_program: None,
+            #[cfg(target_pointer_width="64")]
+            p0_s2: None,
             _not_send_sync: PhantomData,
         })
     }
@@ -341,6 +393,8 @@ impl NativeInvocationContext {
         if !runtime_abi.supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION) {
             return Err(crate::lir::types::P0S1Failure::RuntimeIdentity);
         }
+        #[cfg(target_pointer_width="64")]
+        if self.p0_s2.is_some() { return Err(crate::lir::types::P0S1Failure::RuntimeIdentity); }
         // Owner words are exactly 2*i+1 for 0 <= i < root_records. The
         // artifact's complete immutable census is installed before invocation.
         // Admit the profile only when those words and the immortal addresses
@@ -388,6 +442,8 @@ impl NativeInvocationContext {
     }
 
     pub(crate) fn finish(&self) -> Result<(), &'static str> {
+        #[cfg(target_pointer_width="64")]
+        if self.p0_s2.is_some() { return Err("native S2 preparation remains undisposed"); }
         if self.recursion.current_depth != 0 {
             return Err("native recursion ledger did not return to zero");
         }
@@ -399,8 +455,11 @@ impl NativeInvocationContext {
         Ok(())
     }
 
-    fn runtime_mut(&mut self) -> &mut NativeRuntimeContext {
-        unsafe { self.runtime.as_mut() }
+    fn runtime_ref(&self) -> &NativeRuntimeContext {
+        // Shared provenance is retained. Mutation is confined to the runtime
+        // fields explicitly stored in Cell/UnsafeCell. Descriptor installation
+        // requires a genuine mutable owner before any invocation exists.
+        unsafe { self.runtime.as_ref() }
     }
 
     fn observer_mut(&mut self) -> Option<&mut NativeCleanupObserverContext> {
@@ -611,7 +670,7 @@ impl NativeRuntimeContext {
         state.live_roots -= 1;
     }
 
-    unsafe fn allocate(&mut self, descriptor_id: u32) -> *mut u8 {
+    unsafe fn allocate(&self, descriptor_id: u32) -> *mut u8 {
         let state = unsafe { &mut *self.state.get() };
         if let Some(remaining) = state.allocations_before_failure.as_mut() {
             if *remaining == 0 {
@@ -655,7 +714,7 @@ impl NativeRuntimeContext {
                 strong_count: 1,
                 descriptor: descriptor_id,
                 object,
-                runtime: self,
+                runtime: self as *const Self as *mut Self,
             });
         }
         let payload = unsafe { base.as_ptr().add(payload_offset) };
@@ -740,6 +799,16 @@ pub(crate) unsafe extern "C" fn allocate(
         invariant_failure();
     }
     let context = unsafe { &mut *invocation };
+    #[cfg(target_pointer_width="64")]
+    if context.p0_s2.is_some() {
+        return match context.allocate_prepared_s2_capture(descriptor) {
+            Ok(payload)=>payload,
+            Err(_)=>{
+                context.p0_s2.as_mut().unwrap().owner.note_native_constructor_refusal();
+                std::ptr::null_mut()
+            }
+        };
+    }
     if let Some(reservation) = context.p0_s1_program.as_mut() {
         let runtime = unsafe { context.runtime.as_ref() };
         let descriptor = runtime
@@ -759,7 +828,7 @@ pub(crate) unsafe extern "C" fn allocate(
         reservation.remaining_allocations -= 1;
         reservation.remaining_request_bytes -= bytes;
     }
-    let payload = unsafe { context.runtime_mut().allocate(descriptor) };
+    let payload = unsafe { context.runtime_ref().allocate(descriptor) };
     if !payload.is_null()
         && let Some(reservation) = context.p0_s1_program.as_mut()
     {
@@ -808,7 +877,7 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
         invariant_failure();
     }
     unsafe { &mut *invocation }.record_unexpected_cleanup();
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     let record = unsafe { &mut *runtime.objects.get() }
         .remove(&(environment as usize))
         .unwrap_or_else(|| invariant_failure());
@@ -826,6 +895,16 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
             .unwrap_or_else(|| invariant_failure());
     }
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
+    #[cfg(all(test,target_pointer_width="64"))]
+    unsafe {&*invocation}.observe_prepared_capture_deallocation(record.base,record.allocation);
+    #[cfg(target_pointer_width="64")]
+    if unsafe {&*invocation}.prepared_s2_capture().map(|pointer|pointer.as_ptr())==Some(environment) {
+        unsafe {&mut *invocation}.forget_prepared_s2_capture(environment);
+        unsafe {&mut *runtime.freed_environments.get()}.insert(environment as usize);
+        let state=unsafe {&mut *runtime.state.get()};
+        state.live_objects=state.live_objects.checked_sub(1).unwrap_or_else(||invariant_failure());
+        state.events.push(NormalizedOwnershipEvent::Free {object:record.object});
+    }
 }
 
 pub(crate) unsafe extern "C" fn publish(
@@ -835,7 +914,7 @@ pub(crate) unsafe extern "C" fn publish(
     if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     let record = unsafe { &mut *runtime.objects.get() }
         .get_mut(&(environment as usize))
         .unwrap_or_else(|| invariant_failure());
@@ -857,7 +936,7 @@ pub(crate) unsafe extern "C" fn retain(
     if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
         return;
     }
@@ -889,7 +968,7 @@ pub(crate) unsafe extern "C" fn release(
     // Immutable sentinels are byte-aligned and may also have odd addresses.
     // Their artifact-owned census takes precedence over private ordinal tags.
     let immortal = {
-        let runtime = unsafe { (&mut *invocation).runtime_mut() };
+        let runtime = unsafe { (&*invocation).runtime_ref() };
         unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize))
     };
     if immortal {
@@ -900,6 +979,12 @@ pub(crate) unsafe extern "C" fn release(
     // Decode only after excluding every registered immutable environment.
     if (environment as usize) & 1 != 0 {
         let context = unsafe { &mut *invocation };
+        #[cfg(target_pointer_width="64")]
+        if let Some(owner)=context.p0_s2.as_mut() {
+            owner.owner.release_for_required_cleanup(environment as usize as i64)
+                .unwrap_or_else(|_| invariant_failure());
+            return;
+        }
         let handle = crate::lir::types::P0S1Handle::decode(environment as usize)
             .unwrap_or_else(|_| invariant_failure());
         context
@@ -911,7 +996,7 @@ pub(crate) unsafe extern "C" fn release(
         return;
     }
     unsafe { &mut *invocation }.record_unexpected_cleanup();
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     let key = environment as usize;
     let (object, descriptor_id, reaches_zero) = {
         let objects = unsafe { &mut *runtime.objects.get() };
@@ -992,6 +1077,8 @@ pub(crate) unsafe extern "C" fn release(
             .checked_sub(1)
             .unwrap_or_else(|| invariant_failure());
     }
+    #[cfg(target_pointer_width="64")]
+    unsafe {&mut *invocation}.forget_prepared_s2_capture(environment);
     unsafe { &mut *runtime.freed_environments.get() }.insert(key);
     let state = unsafe { &mut *runtime.state.get() };
     state.live_objects = state
@@ -999,6 +1086,8 @@ pub(crate) unsafe extern "C" fn release(
         .checked_sub(1)
         .unwrap_or_else(|| invariant_failure());
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
+    #[cfg(all(test,target_pointer_width="64"))]
+    unsafe {&*invocation}.observe_prepared_capture_deallocation(record.base,record.allocation);
     state.events.push(NormalizedOwnershipEvent::Free { object });
 }
 
@@ -1011,7 +1100,7 @@ pub(crate) unsafe extern "C" fn record_release_field(
     if invocation.is_null() || parent.is_null() || child.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     let objects = unsafe { &*runtime.objects.get() };
     let parent = objects
         .get(&(parent as usize))
@@ -1042,7 +1131,7 @@ pub(crate) unsafe extern "C" fn record_transfer_field(
     if invocation.is_null() || parent.is_null() || child.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(child as usize)) {
         return;
     }
@@ -1071,7 +1160,7 @@ pub(crate) unsafe extern "C" fn record_invoke(
     if invocation.is_null() || environment.is_null() {
         invariant_failure();
     }
-    let runtime = unsafe { (&mut *invocation).runtime_mut() };
+    let runtime = unsafe { (&*invocation).runtime_ref() };
     if unsafe { &*runtime.immortal_environments.get() }.contains(&(environment as usize)) {
         return;
     }
@@ -1442,6 +1531,11 @@ pub(crate) unsafe extern "C" fn p0_s1_call(
     if invocation.is_null() || output.is_null() {
         invariant_failure();
     }
+    #[cfg(target_pointer_width="64")]
+    if unsafe { &*invocation }.p0_s2.is_some() {
+        let code=match operation { 0=>4,1=>5,3=>6,_=>-1 };
+        return unsafe { p0_s2_context_call(invocation,code,input,0,0,output) };
+    }
     let Some(store) = (unsafe { &mut *invocation }).p0_s1.as_mut() else {
         return P0S1Failure::SetupBudget.status();
     };
@@ -1469,4 +1563,122 @@ pub(crate) unsafe extern "C" fn p0_s1_drop(
         invariant_failure();
     }
     unsafe { release(invocation, owner) };
+}
+
+// Prepared S2 component and private context adapter; full source admission is held.
+#[cfg(target_pointer_width = "64")]
+#[path = "prepared_s2.rs"]
+pub(crate) mod prepared_s2;
+
+/// Registered R1 context adapter. NativeInvocationContext is not the R0
+/// standalone owner: extract its owned preparation; never cast the context to it.
+/// Host admission stays closed until complete source/caller/provider/U_N qualification.
+/// # Safety
+/// invocation, if nonnull, is an exclusive valid live context; output obeys the core helper contract.
+pub(crate) unsafe extern "C" fn p0_s2_context_call(
+    invocation: *mut NativeInvocationContext, operation: i32,
+    a: i64, b: i64, c: i64, output: *mut i64,
+) -> i32 {
+    if invocation.is_null() { return crate::lir::types::P0S1Failure::RuntimeIdentity.status(); }
+    #[cfg(target_pointer_width="64")]
+    if let Some(owner)=unsafe { &mut *invocation }.p0_s2.as_mut() {
+        return unsafe { prepared_s2::native_s2_call(std::ptr::from_mut(&mut owner.owner).cast(),operation,a,b,c,output) };
+    }
+    crate::lir::types::P0S1Failure::RuntimeIdentity.status()
+}
+
+#[cfg(target_pointer_width="64")]
+impl NativeInvocationContext {
+    /// Mechanism installation only. No source/caller/capture or complete U_N admission.
+    #[cfg_attr(not(test), allow(dead_code))] // public S2 native admission is HELD; reached only from tests
+    pub(crate) fn install_prepared_s2_core(&mut self, owner:prepared_s2::NativePreparedS2<'static>,
+        identity:&crate::compiler::runtime_contract::RuntimeAbiIdentity)
+        -> Result<(),crate::lir::types::P0S1Failure> {
+        use crate::lir::types::P0S1Failure;
+        if !identity.supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+            || self.p0_s1.is_some() || self.p0_s1_program.is_some() || self.p0_s2.is_some()
+ {
+            return Err(P0S1Failure::RuntimeIdentity);
+        }
+        let runtime=unsafe {self.runtime.as_ref()};
+        if unsafe {&*runtime.immortal_environments.get()}.iter()
+            .any(|address| owner.ticket_domain_contains(*address)) {
+            return Err(P0S1Failure::InvalidOwner);
+        }
+        // Box allocation is before invocation entry and is explicitly outside
+        // the old 648-byte local component envelope. No whole-program fit is
+        // inferred from successful installation. Global allocator abort/OOM is
+        // still an unqualified provider, as for the original boxed context.
+        self.p0_s2=Some(Box::new(NativeS2InvocationState {
+            owner, capture:None, descriptor:None,
+            #[cfg(test)] deallocation_observer:None,
+        }));Ok(())
+    }
+    #[cfg(test)] // public S2 native admission is HELD; reached only from tests
+    pub(crate) fn finish_prepared_s2_core(&mut self)
+        -> Result<prepared_s2::NativeS2Completion,crate::lir::types::P0S1Failure> {
+        if self.prepared_s2_capture().is_some() { return Err(crate::lir::types::P0S1Failure::InvalidOwner); }
+        self.p0_s2.take().map(|state| {
+            let NativeS2InvocationState { owner,.. }=*state;
+            owner.finish()
+        })
+            .ok_or(crate::lir::types::P0S1Failure::RuntimeIdentity)
+    }
+}
+
+#[cfg(all(test,target_pointer_width="64"))]
+pub(crate) fn native_s2_context_cleanup_for_test(profile:crate::lir::types::P0S1Profile)
+    -> (i32,prepared_s2::NativeS2Completion) {
+    let descriptor=NativeS2CaptureDescriptor::scalar(ClosureLayoutId::from_u32(0));
+    let runtime=Box::new(NativeRuntimeContext {
+        descriptors:vec![descriptor.native_descriptor()].into_boxed_slice(),recursion_limit:Cell::new(DEFAULT_NATIVE_RECURSION_LIMIT),
+        state:UnsafeCell::new(NativeRuntimeState::default()),objects:UnsafeCell::new(HashMap::new()),
+        immortal_environments:UnsafeCell::new(HashSet::new()),freed_environments:UnsafeCell::new(HashSet::new()),
+        _not_send_sync:PhantomData,
+    });
+    let owner=prepared_s2::NativePreparedS2::prepare(profile,[&[11,23,37,41],&[2,1,0,73]],4,4,descriptor)
+        .unwrap_or_else(|(error,_)|panic!("context core preparation: {error}"));
+    let mut context=NativeInvocationContext::unobserved(&runtime);
+    context.install_prepared_s2_core(owner,&crate::compiler::runtime_contract::RuntimeAbiIdentity::private_p0_s1_v2()).unwrap();
+    let mut arena=-923;
+    assert_eq!(unsafe {p0_s1_call(&mut *context,0,4,&mut arena)},0);
+    let mut scratch=-923;
+    let status=unsafe {p0_s2_context_call(&mut *context,2,arena,4,0,&mut scratch)};
+    assert_eq!(scratch,-923);
+    unsafe {release(&mut *context,arena as usize as *mut u8)};
+    let done=context.finish_prepared_s2_core().unwrap();context.finish().unwrap();
+    assert_eq!(unsafe {&*runtime.state.get()}.live_objects,0);
+    (status,done)
+}
+
+#[cfg(target_pointer_width="64")]
+#[path="s2_capture.rs"]
+mod s2_capture;
+#[cfg(all(test,target_pointer_width="64"))]
+pub(crate) use s2_capture::prepared_rc_activation_for_test;
+
+// This reference layout uses the exact R9 preimage context fields with current
+// R9 field types. It is not a historical compiled-size receipt. The owning B08
+// fixture records GNU sizeof/alignment when a writer is separately commissioned.
+#[cfg(all(test,target_pointer_width="64"))]
+pub(super) fn native_s2_context_layout_for_test() -> (usize,usize,usize,usize) {
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct BeforeS2 {
+        /// Fixed-layout fields accessed directly by generated prologues. Keep this
+        /// first and expose offsets through the accessors below.
+        recursion: NativeRecursionState,
+        runtime: NonNull<NativeRuntimeContext>,
+        observer: Option<NonNull<NativeCleanupObserverContext>>,
+        fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
+        p0_s1: Option<crate::lir::types::P0S1Store>,
+        p0_s1_program: Option<NativeP0S1ProgramReservation>,
+        _not_send_sync: PhantomData<Rc<()>>,
+    }
+    let before=std::mem::size_of::<BeforeS2>();
+    let after=std::mem::size_of::<NativeInvocationContext>();
+    assert_eq!(std::mem::size_of::<Option<Box<NativeS2InvocationState>>>(),std::mem::size_of::<usize>());
+    assert_eq!(after,before+std::mem::size_of::<usize>());
+    assert_eq!(std::mem::offset_of!(BeforeS2,recursion),std::mem::offset_of!(NativeInvocationContext,recursion));
+    (before,after,std::mem::size_of::<NativeS2InvocationState>(),std::mem::align_of::<NativeS2InvocationState>())
 }

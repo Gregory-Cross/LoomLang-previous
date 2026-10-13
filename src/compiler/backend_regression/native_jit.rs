@@ -11126,3 +11126,871 @@ fn p0_s1_r12_v2_artifact_refuses_unprofiled_scalar_and_packed_entries() {
     );
     assert_eq!(artifact.runtime_state(), before);
 }
+
+/// S2b R0 mechanism controls. These call a proposed private helper directly;
+/// they are not generated native-source execution or native S2 acceptance.
+#[cfg(target_pointer_width = "64")]
+mod s2b_r0 {
+    use super::*;
+    use Loom::codegen::native_jit::{
+        NativePreparedS2, NativeS2CaptureDescriptor, native_s2_call,
+    };
+    use Loom::lir::ids::ClosureLayoutId;
+    use Loom::lir::interpreter::P0S2PrefixTrace;
+    use Loom::lir::types::p0_s2::P0S2Failure;
+    use Loom::lir::types::{P0S1Failure, P0S1Profile};
+    use std::cell::Cell;
+
+    // Independent native literals. No implementation meter sets these operands.
+    const EXACT: P0S1Profile = P0S1Profile {
+        root_records: 3,
+        setup_request_bytes: 648,
+        payload_request_bytes: 96,
+        initialization_words: 66,
+        terminal_records: 5,
+    };
+    const TASK: [i64; 4] = [11, 23, 37, 41];
+    const Q: [i64; 4] = [2, 1, 0, 73];
+    const SITES: [u8; 6] = [0, 1, 5, 6, 7, 8];
+    pub(super) const NO_LOOP: &str = concat!(
+        "fn{main,{n},let{b,",
+        "p0_write{p0_zero{n},p0_task_read{p0_import{1},1},p0_task_read{p0_import{1},3}},",
+        "p0_field{{",
+        "add{p0_task_read{p0_import{0},p0_task_read{p0_import{1},0}},",
+        "add{mul{p0_read{b,p0_task_read{p0_import{1},1}},100},",
+        "mul{p0_read{b,p0_task_read{p0_import{1},2}},10000}}},",
+        "p0_drop{b}},0}}}"
+    );
+
+    fn descriptor() -> NativeS2CaptureDescriptor {
+        NativeS2CaptureDescriptor::scalar(ClosureLayoutId::from_u32(0))
+    }
+
+    fn prepared<'o>(
+        p: P0S1Profile,
+        t: &[i64],
+        q: &[i64],
+        n: i64,
+        trace: &'o Cell<P0S2PrefixTrace>,
+    ) -> NativePreparedS2<'o> {
+        NativePreparedS2::prepare_observed(p, [t, q], n, 4, descriptor(), None, trace)
+            .unwrap_or_else(|(e, _)| panic!("native core preparation: {e}"))
+    }
+
+    fn call(state: &mut NativePreparedS2<'_>, op: i32, a: i64, b: i64, c: i64) -> Result<i64, i32> {
+        let mut out = -923;
+        let status =
+            unsafe { native_s2_call(std::ptr::from_mut(state).cast(), op, a, b, c, &mut out) };
+        if status == 0 {
+            Ok(out)
+        } else {
+            assert_eq!(out, -923);
+            Err(status)
+        }
+    }
+
+    fn closed(trace: &Cell<P0S2PrefixTrace>) {
+        let value = trace.get();
+        for record in &value.records {
+            assert_eq!(record.acquired, record.released);
+            if record.acquired == 1 {
+                assert_ne!(record.identity, 0);
+                assert_eq!(record.identity, record.release_identity);
+                assert!(record.request_known);
+            }
+        }
+    }
+
+    fn no_loop_core(t: &[i64], q: &[i64], n: i64, p: P0S1Profile, expected: i64) {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let input_identity = (t.as_ptr(), q.as_ptr());
+        let originals = (t.to_vec(), q.to_vec()); // pre-entry external test baseline
+        let mut owner = prepared(p, t, q, n, &trace);
+        let secured = trace.get();
+        assert_eq!((secured.attempt_count, secured.acquisition_count), (6, 6));
+        for (site, bytes) in [
+            (0, 128),
+            (1, 40),
+            (5, 96),
+            (6, t.len() * 8),
+            (7, q.len() * 8),
+            (8, n as usize * 8),
+        ] {
+            let record = secured.records[site];
+            assert_eq!((record.requested_bytes, record.alignment), (bytes, 8));
+        }
+        let tickets_before = owner.ticket_census_for_test();
+        let task = call(&mut owner, 0, 0, 0, 0).unwrap();
+        let query = call(&mut owner, 0, 1, 0, 0).unwrap();
+        for _ in 0..8 {
+            assert_eq!(call(&mut owner, 0, 0, 0, 0), Ok(task));
+            assert_eq!(call(&mut owner, 0, 1, 0, 0), Ok(query));
+        }
+        assert_eq!(owner.ticket_census_for_test().0, 2);
+        let arena = call(&mut owner, 4, n, 0, 0).unwrap();
+        let wi = call(&mut owner, 1, query, 1, 0).unwrap();
+        let wv = call(&mut owner, 1, query, 3, 0).unwrap();
+        let before = owner.owner_snapshot_for_test(arena, wi).unwrap();
+        let successor = call(&mut owner, 3, arena, wi, wv).unwrap();
+        let after = owner.owner_snapshot_for_test(successor, wi).unwrap();
+        assert_eq!((before.0, before.1 + 1, after.2), (after.0, after.1, wv));
+        let ri = call(&mut owner, 1, query, 0, 0).unwrap();
+        let a = call(&mut owner, 1, task, ri, 0).unwrap();
+        let b = call(&mut owner, 2, successor, wi, 0).unwrap();
+        let zi = call(&mut owner, 1, query, 2, 0).unwrap();
+        let c = call(&mut owner, 2, successor, zi, 0).unwrap();
+        let mut host_scalar = -923;
+        call(&mut owner, 7, successor, 0, 0).unwrap();
+        assert_eq!(owner.first_failure(), None);
+        let tickets_after = owner.ticket_census_for_test();
+        assert_eq!(
+            (tickets_after.0, tickets_after.1, tickets_after.2),
+            (4, tickets_before.1, tickets_before.2)
+        );
+        assert_eq!(trace.get().attempt_count, 6); // no post-entry covered acquisition
+        let done = owner.finish();
+        assert_eq!(done.first_failure, None);
+        assert!(!done.capture_activated);
+        super::p0_s1_closed(done.store, 3);
+        assert_eq!(
+            done.store.initialized_bytes,
+            (2 * t.len() + 2 * q.len() + n as usize) as u64 * 8
+        );
+        assert_eq!((t.as_ptr(), q.as_ptr()), input_identity);
+        assert_eq!((t, q), (originals.0.as_slice(), originals.1.as_slice()));
+        closed(&trace);
+        // Host publication is deliberately after complete core disposal.
+        assert_eq!(host_scalar, -923);
+        host_scalar = a + 100 * b + 10_000 * c;
+        assert_eq!(host_scalar, expected);
+    }
+
+    #[test]
+    fn native_core_no_loop_operations_report_7337() {
+        no_loop_core(&TASK, &Q, 4, EXACT, 7337);
+    }
+    #[test]
+    fn native_core_same_operations_alternate_data_report_8911() {
+        no_loop_core(&TASK, &[0, 3, 1, 89], 4, EXACT, 8911);
+    }
+    #[test]
+    fn native_core_sixty_four_words_report_9118() {
+        let task = std::array::from_fn::<_, 64, _>(|n| n as i64 % 50 + 5);
+        let p = P0S1Profile {
+            payload_request_bytes: 1056,
+            initialization_words: 246,
+            ..EXACT
+        };
+        no_loop_core(&task, &[63, 62, 0, 91], 64, p, 9118);
+    }
+
+    fn refusal(
+        p: P0S1Profile,
+        t: &[i64],
+        q: &[i64],
+        n: i64,
+        slots: usize,
+        rc: NativeS2CaptureDescriptor,
+        expected: P0S2Failure,
+    ) {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let (error, receipt) =
+            NativePreparedS2::prepare_observed(p, [t, q], n, slots, rc, None, &trace)
+                .err()
+                .expect("preparation must refuse");
+        assert_eq!(error, expected);
+        assert!(receipt.is_none());
+        assert_eq!(trace.get(), P0S2PrefixTrace::default()); // all fit checks before first site
+    }
+
+    #[test]
+    fn native_core_setup_exact_and_one_short() {
+        assert_eq!(NativePreparedS2::required_setup(4).unwrap(), 648);
+        refusal(
+            P0S1Profile {
+                setup_request_bytes: 647,
+                ..EXACT
+            },
+            &TASK,
+            &Q,
+            4,
+            4,
+            descriptor(),
+            P0S1Failure::SetupBudget.into(),
+        );
+        native_core_no_loop_operations_report_7337();
+    }
+    #[test]
+    fn native_core_payload_one_short_four_and_sixty_four() {
+        refusal(
+            P0S1Profile {
+                payload_request_bytes: 95,
+                ..EXACT
+            },
+            &TASK,
+            &Q,
+            4,
+            4,
+            descriptor(),
+            P0S1Failure::PayloadBudget.into(),
+        );
+        let task = [7; 64];
+        refusal(
+            P0S1Profile {
+                payload_request_bytes: 1055,
+                initialization_words: 246,
+                ..EXACT
+            },
+            &task,
+            &Q,
+            64,
+            4,
+            descriptor(),
+            P0S1Failure::PayloadBudget.into(),
+        );
+    }
+    #[test]
+    fn native_core_initialization_one_short_four_and_sixty_four() {
+        refusal(
+            P0S1Profile {
+                initialization_words: 65,
+                ..EXACT
+            },
+            &TASK,
+            &Q,
+            4,
+            4,
+            descriptor(),
+            P0S1Failure::InitializationBudget.into(),
+        );
+        refusal(
+            P0S1Profile {
+                payload_request_bytes: 1056,
+                initialization_words: 245,
+                ..EXACT
+            },
+            &[7; 64],
+            &Q,
+            64,
+            4,
+            descriptor(),
+            P0S1Failure::InitializationBudget.into(),
+        );
+    }
+    #[test]
+    fn native_core_terminal_one_short_refuses_before_acquisition() {
+        refusal(
+            P0S1Profile {
+                terminal_records: 4,
+                ..EXACT
+            },
+            &TASK,
+            &Q,
+            4,
+            4,
+            descriptor(),
+            P0S1Failure::TerminalBudget.into(),
+        );
+    }
+    #[test]
+    fn native_core_shape_descriptor_and_ticket_population_refuse_first() {
+        refusal(
+            P0S1Profile {
+                root_records: 2,
+                ..EXACT
+            },
+            &TASK,
+            &Q,
+            4,
+            4,
+            descriptor(),
+            P0S2Failure::PreparedShape,
+        );
+        refusal(
+            EXACT,
+            &TASK,
+            &Q,
+            4,
+            3,
+            descriptor(),
+            P0S2Failure::PreparedShape,
+        );
+        for rc in [
+            descriptor().invalid_shape_for_test(16,8,true),
+            descriptor().invalid_shape_for_test(8,1,true),
+            descriptor().invalid_shape_for_test(8,8,false),
+        ] {
+            refusal(EXACT, &TASK, &Q, 4, 4, rc, P0S2Failure::PreparedShape);
+        }
+    }
+    #[test]
+    fn native_core_signed_length_and_layout_overflow_refuse_first() {
+        refusal(
+            EXACT,
+            &TASK,
+            &Q,
+            -1,
+            4,
+            descriptor(),
+            P0S1Failure::InvalidLength.into(),
+        );
+        refusal(
+            EXACT,
+            &TASK,
+            &Q,
+            i64::MAX,
+            4,
+            descriptor(),
+            P0S1Failure::RequestOverflow.into(),
+        );
+        assert_eq!(
+            NativePreparedS2::required_setup(usize::MAX).unwrap_err(),
+            P0S2Failure::from(P0S1Failure::RequestOverflow)
+        );
+    }
+
+    #[test]
+    fn native_core_twelve_preparation_fault_cuts_release_original_prefix() {
+        let sizes = [128, 40, 96, 32, 32, 32];
+        let mut cases = 0;
+        for (position, site) in SITES.into_iter().enumerate() {
+            for after in [false, true] {
+                let trace = Cell::new(P0S2PrefixTrace::default());
+                let (error, receipt) = NativePreparedS2::prepare_observed(
+                    EXACT,
+                    [&TASK, &Q],
+                    4,
+                    4,
+                    descriptor(),
+                    Some((site, after)),
+                    &trace,
+                )
+                .err()
+                .unwrap();
+                assert_eq!(error, P0S2Failure::from(P0S1Failure::Allocation));
+                let observed = trace.get();
+                let acquired = position + usize::from(after);
+                assert_eq!(usize::from(observed.attempt_count), position + 1);
+                assert_eq!(usize::from(observed.acquisition_count), acquired);
+                for (i, s) in SITES.into_iter().enumerate() {
+                    let record = observed.records[s as usize];
+                    if i <= position {
+                        assert_eq!((record.requested_bytes, record.alignment), (sizes[i], 8));
+                        assert_eq!(usize::from(record.attempt_ordinal), i + 1);
+                    } else {
+                        assert_eq!(record, Default::default());
+                    }
+                    assert_eq!(record.acquired, u8::from(i < acquired));
+                    if i < acquired {
+                        assert_eq!(usize::from(record.acquisition_ordinal), i + 1);
+                    }
+                }
+                if let Some(r) = receipt {
+                    super::p0_s1_closed(r, 0);
+                    assert_eq!(r.initialized_bytes, 0);
+                }
+                closed(&trace);
+                cases += 1;
+                eprintln!("S2b-R0 preparation site={site} after={after} assertions=complete");
+            }
+        }
+        assert_eq!(cases, 12);
+        eprintln!("S2b-R0 preparation complete_cases={cases}");
+    }
+    #[test]
+    fn native_core_empty_payloads_have_no_raw_acquisition_and_refuse_index() {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let p = P0S1Profile {
+            payload_request_bytes: 0,
+            initialization_words: 46,
+            ..EXACT
+        };
+        let mut owner = prepared(p, &[], &[], 0, &trace);
+        assert_eq!(
+            (trace.get().attempt_count, trace.get().acquisition_count),
+            (3, 3)
+        );
+        let arena = call(&mut owner, 4, 0, 0, 0).unwrap();
+        assert_eq!(
+            call(&mut owner, 2, arena, 0, 0),
+            Err(P0S2Failure::Index.status())
+        );
+        let done = owner.finish();
+        assert_eq!(done.first_failure, Some(P0S2Failure::Index));
+        super::p0_s1_closed(done.store, 3);
+        assert_eq!(
+            (done.store.backing_allocations, done.store.initialized_bytes),
+            (0, 0)
+        );
+        closed(&trace);
+    }
+
+    #[test]
+    fn native_core_late_index_preserves_first_status_and_failure_scratch() {
+        for op in [1, 2, 3] {
+            for bad in [-1, 4] {
+                let trace = Cell::new(P0S2PrefixTrace::default());
+                let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+                let task = call(&mut owner, 0, 0, 0, 0).unwrap();
+                let arena = call(&mut owner, 4, 4, 0, 0).unwrap();
+                // The one WRITE in the retained shape has its secured fourth
+                // ticket. A late read follows that WRITE; a bad WRITE follows
+                // arena activation and must fail before its commit.
+                let successor = if op == 3 {
+                    arena
+                } else {
+                    call(&mut owner, 3, arena, 1, 73).unwrap()
+                };
+                let first = owner.owner_snapshot_for_test(successor, 1).unwrap();
+                let word = if op == 1 { task } else { successor };
+                assert_eq!(
+                    call(&mut owner, op, word, bad, 89),
+                    Err(P0S2Failure::Index.status())
+                );
+                assert_eq!(owner.first_failure(), Some(P0S2Failure::Index));
+                assert_eq!(
+                    call(&mut owner, 99, 0, 0, 0),
+                    Err(P0S2Failure::Index.status())
+                );
+                assert_eq!(owner.owner_snapshot_for_test(successor, 1).unwrap(), first);
+                let done = owner.finish();
+                assert_eq!(done.first_failure, Some(P0S2Failure::Index));
+                super::p0_s1_closed(done.store, 3);
+                assert_eq!(done.store.initialized_bytes, 160);
+                closed(&trace);
+            }
+        }
+    }
+    #[test]
+    fn native_core_ticket_capacity_is_checked_before_write_commit() {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+        let arena = call(&mut owner, 4, 4, 0, 0).unwrap();
+        let next = call(&mut owner, 3, arena, 1, 73).unwrap();
+        let before = owner.owner_snapshot_for_test(next, 1).unwrap();
+        let tickets = owner.ticket_census_for_test();
+        assert_eq!(
+            call(&mut owner, 3, next, 1, 89),
+            Err(P0S2Failure::PreparedPopulation.status())
+        );
+        assert_eq!(owner.first_failure(), Some(P0S2Failure::PreparedPopulation));
+        assert_eq!(owner.owner_snapshot_for_test(next, 1).unwrap(), before);
+        assert_eq!(owner.ticket_census_for_test(), tickets);
+        assert_eq!(trace.get().attempt_count, 6);
+        let done = owner.finish();
+        super::p0_s1_closed(done.store, 3);
+        closed(&trace);
+    }
+    #[test]
+    fn native_core_write_and_transfer_retire_old_ticket() {
+        for op in [3, 6] {
+            let trace = Cell::new(P0S2PrefixTrace::default());
+            let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+            let old = call(&mut owner, 4, 4, 0, 0).unwrap();
+            let new = call(&mut owner, op, old, 1, 73).unwrap();
+            assert_ne!(old, new);
+            assert_eq!(call(&mut owner, 5, new, 0, 0), Ok(4));
+            assert_eq!(
+                call(&mut owner, 5, old, 0, 0),
+                Err(P0S2Failure::StaleOwner.status())
+            );
+            assert_eq!(owner.first_failure(), Some(P0S2Failure::StaleOwner));
+            let done = owner.finish();
+            super::p0_s1_closed(done.store, 3);
+            closed(&trace);
+        }
+    }
+    #[test]
+    fn native_core_immutable_task_rejects_write_and_drop() {
+        for op in [3, 7] {
+            let trace = Cell::new(P0S2PrefixTrace::default());
+            let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+            let task = call(&mut owner, 0, 0, 0, 0).unwrap();
+            assert_eq!(
+                call(&mut owner, op, task, 0, 73),
+                Err(P0S2Failure::WrongMode.status())
+            );
+            assert_eq!(owner.first_failure(), Some(P0S2Failure::WrongMode));
+            let done = owner.finish();
+            super::p0_s1_closed(done.store, 2);
+            closed(&trace);
+        }
+        assert_eq!(TASK, [11, 23, 37, 41]);
+    }
+    #[test]
+    fn native_core_invalid_words_do_not_dereference_caller_addresses() {
+        for word in [0, 1, -1, i64::MAX] {
+            let trace = Cell::new(P0S2PrefixTrace::default());
+            let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+            assert_eq!(
+                call(&mut owner, 1, word, 0, 0),
+                Err(P0S2Failure::ForeignRoot.status())
+            );
+            assert_eq!(owner.first_failure(), Some(P0S2Failure::ForeignRoot));
+            let done = owner.finish();
+            super::p0_s1_closed(done.store, 2);
+            closed(&trace);
+        }
+    }
+    #[test]
+    fn native_core_foreign_simultaneously_live_preparation_refuses() {
+        let trace_a = Cell::new(P0S2PrefixTrace::default());
+        let trace_b = Cell::new(P0S2PrefixTrace::default());
+        let mut a = prepared(EXACT, &TASK, &Q, 4, &trace_a);
+        let mut b = prepared(EXACT, &TASK, &Q, 4, &trace_b);
+        let foreign = call(&mut a, 0, 0, 0, 0).unwrap();
+        assert_eq!(
+            call(&mut b, 1, foreign, 0, 0),
+            Err(P0S2Failure::ForeignRoot.status())
+        );
+        assert_eq!(a.first_failure(), None);
+        assert_eq!(b.first_failure(), Some(P0S2Failure::ForeignRoot));
+        assert_eq!(call(&mut a, 1, foreign, 2, 0), Ok(37));
+        let done_a = a.finish();
+        let done_b = b.finish();
+        super::p0_s1_closed(done_a.store, 2);
+        super::p0_s1_closed(done_b.store, 2);
+        closed(&trace_a);
+        closed(&trace_b);
+        // No cross-disposal/address-reuse guarantee is inferred from this control.
+    }
+    #[test]
+    fn native_core_null_result_fixes_status_before_any_later_operation() {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+        let expected = P0S2Failure::from(P0S1Failure::InvalidOwner);
+        let status = unsafe {
+            native_s2_call(
+                std::ptr::from_mut(&mut owner).cast(),
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(status, expected.status());
+        assert_eq!(owner.first_failure(), Some(expected));
+        assert_eq!(call(&mut owner, 0, 0, 0, 0), Err(expected.status()));
+        let done = owner.finish();
+        super::p0_s1_closed(done.store, 2);
+        closed(&trace);
+    }
+    #[test]
+    fn native_core_finish_marks_undischarged_owner_and_releases_it() {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+        call(&mut owner, 4, 4, 0, 0).unwrap();
+        let done = owner.finish();
+        assert_eq!(done.first_failure, Some(P0S2Failure::UndischargedOwner));
+        assert!(!done.capture_activated);
+        super::p0_s1_closed(done.store, 3);
+        closed(&trace);
+    }
+    #[test]
+    fn native_core_every_operation_prefix_drop_closes_physical_backing() {
+        // Twelve helper calls of the no-loop shape. Cut0 follows preparation;
+        // cut12 follows the arena's explicit logical Drop. No generated edge claim.
+        let mut cases = 0;
+        for cut in 0..=12 {
+            let trace = Cell::new(P0S2PrefixTrace::default());
+            let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+            let mut task = 0;
+            let mut query = 0;
+            let mut arena = 0;
+            let mut wi = 0;
+            let mut wv = 0;
+            let mut ri = 0;
+            let mut zi = 0;
+            for step in 0..cut {
+                match step {
+                    0 => task = call(&mut owner, 0, 0, 0, 0).unwrap(),
+                    1 => query = call(&mut owner, 0, 1, 0, 0).unwrap(),
+                    2 => arena = call(&mut owner, 4, 4, 0, 0).unwrap(),
+                    3 => wi = call(&mut owner, 1, query, 1, 0).unwrap(),
+                    4 => wv = call(&mut owner, 1, query, 3, 0).unwrap(),
+                    5 => arena = call(&mut owner, 3, arena, wi, wv).unwrap(),
+                    6 => ri = call(&mut owner, 1, query, 0, 0).unwrap(),
+                    7 => {
+                        call(&mut owner, 1, task, ri, 0).unwrap();
+                    }
+                    8 => {
+                        call(&mut owner, 2, arena, wi, 0).unwrap();
+                    }
+                    9 => zi = call(&mut owner, 1, query, 2, 0).unwrap(),
+                    10 => {
+                        call(&mut owner, 2, arena, zi, 0).unwrap();
+                    }
+                    11 => {
+                        call(&mut owner, 7, arena, 0, 0).unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            assert_eq!(owner.first_failure(), None);
+            drop(owner); // physical guard, including unused arena before activation
+            assert_eq!(trace.get().attempt_count, 6);
+            closed(&trace);
+            cases += 1;
+            eprintln!("S2b-R0 helper prefix cut={cut} assertions=complete");
+        }
+        assert_eq!(cases, 13);
+        eprintln!("S2b-R0 helper prefix complete_cases={cases}");
+    }
+    #[test]
+    fn native_core_unobserved_preparation_and_disposal_use_same_store() {
+        let mut owner = NativePreparedS2::prepare(EXACT, [&TASK, &Q], 4, 4, descriptor())
+            .unwrap_or_else(|(e, _)| panic!("unobserved core preparation: {e}"));
+        let task = call(&mut owner, 0, 0, 0, 0).unwrap();
+        assert_eq!(call(&mut owner, 1, task, 2, 0), Ok(37));
+        let done = owner.finish();
+        assert_eq!(done.first_failure, None);
+        assert!(!done.capture_activated);
+        super::p0_s1_closed(done.store, 2);
+    }
+    #[test]
+    fn native_source_r1_no_loop_lowers_emits_and_holds_invocation() {
+        let (artifact,entry)=super::p0_s1_native(super::p0_s1_source_module(NO_LOOP));
+        let plan=artifact.native_s2_plan_for_test(entry).expect("retained native S2 plan");
+        assert_eq!((plan.entry,plan.arena_logical_parameter,plan.arena_host_argument),(entry,1,0));
+        assert!(plan.ticket_slots>=4);
+        assert!(!plan.operation_sites.is_empty());
+        let before=artifact.runtime_state();
+        let mut output=[NativeScalar::I64(-923)];
+        let error=artifact.invoke_into_with_p0_s1_profile(entry,&[NativeScalar::I64(4)],&mut output,EXACT)
+            .err().expect("real invocation context/capture remains unavailable");
+        assert!(error.to_string().contains("native S2 complete source/caller/provider/U_N admission is not installed"));
+        assert_eq!(output,[NativeScalar::I64(-923)]);
+        assert_eq!(artifact.runtime_state(),before);
+    }
+    #[test]
+    fn native_core_task_snapshot_survives_later_host_mutation() {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let mut task = TASK;
+        let mut query = Q;
+        let identities = (task.as_ptr(), query.as_ptr());
+        let mut owner = prepared(EXACT, &task, &query, 4, &trace);
+        task[2] = 99;
+        query[3] = 17;
+        let t = call(&mut owner, 0, 0, 0, 0).unwrap();
+        let q = call(&mut owner, 0, 1, 0, 0).unwrap();
+        assert_eq!(call(&mut owner, 1, t, 2, 0), Ok(37));
+        assert_eq!(call(&mut owner, 1, q, 3, 0), Ok(73));
+        assert_eq!((task.as_ptr(), query.as_ptr()), identities);
+        assert_eq!((task[2], query[3]), (99, 17));
+        let done = owner.finish();
+        assert_eq!(done.first_failure, None);
+        super::p0_s1_closed(done.store, 2);
+        closed(&trace);
+    }
+    #[test]
+    fn native_core_invalid_import_and_opcode_fix_the_first_cause() {
+        for (op, input, expected) in [
+            (0, -1, P0S2Failure::Index),
+            (0, 2, P0S2Failure::Index),
+            (99, 0, P0S1Failure::InvalidOwner.into()),
+        ] {
+            let trace = Cell::new(P0S2PrefixTrace::default());
+            let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+            assert_eq!(call(&mut owner, op, input, 0, 0), Err(expected.status()));
+            assert_eq!(owner.first_failure(), Some(expected));
+            assert_eq!(call(&mut owner, 0, 0, 0, 0), Err(expected.status()));
+            assert_eq!(owner.ticket_census_for_test().0, 2);
+            let done = owner.finish();
+            assert_eq!(done.first_failure, Some(expected));
+            super::p0_s1_closed(done.store, 2);
+            closed(&trace);
+        }
+    }
+    #[test]
+    fn native_core_saved_arena_length_refuses_before_activation() {
+        let trace = Cell::new(P0S2PrefixTrace::default());
+        let mut owner = prepared(EXACT, &TASK, &Q, 4, &trace);
+        assert_eq!(
+            call(&mut owner, 4, 3, 0, 0),
+            Err(P0S2Failure::PreparedShape.status())
+        );
+        assert_eq!(owner.first_failure(), Some(P0S2Failure::PreparedShape));
+        assert_eq!(owner.ticket_census_for_test().0, 2);
+        let done = owner.finish();
+        assert_eq!(done.first_failure, Some(P0S2Failure::PreparedShape));
+        super::p0_s1_closed(done.store, 2);
+        assert_eq!(done.store.initialized_bytes, 128);
+        assert_eq!(
+            (
+                done.store.backing_allocations,
+                done.store.backing_deallocations
+            ),
+            (3, 3)
+        );
+        assert_eq!(trace.get().attempt_count, 6);
+        closed(&trace);
+    }
+    fn native_r1_legal(source:&str) -> Loom::lir::backend_legal::BackendLegalLirModule {
+        let module=super::p0_s1_source_module(source);let target=module.selected_target.clone();
+        let validated=OwnershipValidatedLirModule::validate(module).unwrap();
+        Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(validated,&target).unwrap()
+    }
+    #[test]
+    fn native_r1_actual_lowering_binds_all_four_store_operations() {
+        let module=native_r1_legal(NO_LOOP);
+        let plans=module.native_s2_plans().unwrap();assert_eq!(plans.len(),1);
+        let plan=&plans[0];assert_eq!(plan.arena_host_argument,0);
+        let descriptor=module.descriptors[plan.descriptor];
+        assert_eq!((descriptor.payload_size,descriptor.payload_alignment),(8,8));
+        for expected in [Loom::lir::types::P0S2Operation::Import,Loom::lir::types::P0S2Operation::ReadTask,
+            Loom::lir::types::P0S2Operation::Read,Loom::lir::types::P0S2Operation::Write] {
+            assert!(plan.operation_sites.iter().any(|(function,instruction)| matches!(
+                module.functions[*function].instructions[*instruction].operation,
+                BackendInstruction::P0S2 { operation,.. } if operation==expected)));
+        }
+        native_jit::validate(&module).unwrap();
+    }
+    #[test]
+    fn native_r1_write_failure_binding_keeps_precommit_owner() {
+        let module=native_r1_legal(NO_LOOP);let plans=module.native_s2_plans().unwrap();
+        let mut writes=0;
+        for &(function,instruction) in &plans[0].operation_sites {
+            if let BackendInstruction::P0S2 { operation:Loom::lir::types::P0S2Operation::Write,ref operands }
+                =module.functions[function].instructions[instruction].operation {
+                let cleanup=module.functions[function].provenance_dataflow.instruction_cleanup[instruction]
+                    .as_ref().expect("WRITE retains failure cleanup before commit");
+                assert!(cleanup.operands.contains(&operands[0]));writes+=1;
+            }
+        }
+        assert_eq!(writes,1);
+    }
+    #[test]
+    fn native_r1_changed_backend_opcode_refuses_exact_source_replay() {
+        let mut module=native_r1_legal(NO_LOOP);let mut changed=false;
+        for function in module.functions.values_mut() {
+            for instruction in function.instructions.values_mut() {
+                if let BackendInstruction::P0S2 { ref mut operation,.. }=instruction.operation {
+                    *operation=if *operation==Loom::lir::types::P0S2Operation::Import {
+                        Loom::lir::types::P0S2Operation::Write
+                    } else { Loom::lir::types::P0S2Operation::Import };
+                    changed=true;break;
+                }
+            }
+            if changed { break; }
+        }
+        assert!(changed);assert!(native_jit::validate(&module).is_err());
+    }
+    #[test]
+    fn native_r1_changed_capture_descriptor_refuses_before_emission() {
+        let mut module=native_r1_legal(NO_LOOP);let plan=module.native_s2_plans().unwrap().remove(0);
+        module.descriptors[plan.descriptor].payload_size+=8;
+        assert!(native_jit::validate(&module).is_err());
+    }
+    #[test]
+    fn native_r1_nonparameter_arena_extent_refuses_native_plan() {
+        let source=NO_LOOP.replace("p0_zero{n}","p0_zero{add{n,0}}");
+        let module=native_r1_legal(&source);
+        let error=module.native_s2_plans().unwrap_err();
+        assert!(error.to_string().contains("extent is not an exact entry parameter"));
+    }
+    #[test]
+    fn native_r1_unprepared_adapter_returns_refusal_without_writing_result() {
+        let mut output=-923;
+        let status=unsafe { native_jit::p0_s2_context_call(std::ptr::null_mut(),0,0,0,0,&mut output) };
+        assert_eq!(status,P0S1Failure::RuntimeIdentity.status());assert_eq!(output,-923);
+    }
+
+    #[test]
+    fn native_r1_actual_context_cleanup_remains_available_after_fixed_error() {
+        let (status,done)=native_jit::native_s2_context_cleanup_for_test(EXACT);
+        assert_eq!(status,P0S2Failure::Index.status());
+        assert_eq!(done.first_failure,Some(P0S2Failure::Index));
+        assert!(!done.capture_activated);super::p0_s1_closed(done.store,3);
+    }
+
+}
+
+#[cfg(target_pointer_width="64")]
+mod s2b_source {
+    use super::*;
+    use Loom::codegen::native_jit::{NativePreparedS2,NativeS2CaptureDescriptor,native_s2_call,
+        prepared_rc_activation_for_test};
+    use Loom::lir::ids::ClosureLayoutId;
+    use Loom::lir::interpreter::P0S2PrefixTrace;
+    use Loom::lir::types::{P0S1Failure, P0S1Profile};
+    use Loom::lir::types::p0_s2::P0S2Failure;
+    use std::cell::Cell;
+    const COMPONENT:P0S1Profile=P0S1Profile {root_records:3,setup_request_bytes:648,
+        payload_request_bytes:96,initialization_words:66,terminal_records:5};
+    fn source_module() -> Loom::lir::backend_legal::BackendLegalLirModule {
+        let source=super::p0_s1_source_module(super::s2b_r0::NO_LOOP);
+        let target=source.selected_target.clone();
+        Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+            OwnershipValidatedLirModule::validate(source).unwrap(),&target).unwrap()
+    }
+    #[test]
+    fn prepared_rc_activation_and_real_drop() {
+        let module=source_module();let entry=module.native_s2_plans().unwrap()[0].entry;
+        // Actual source descriptor + real runtime constructor/drop, not B01 success.
+        for mode in [0,1,2,4] {prepared_rc_activation_for_test(&module,entry,COMPONENT,mode);}
+    }
+    #[test]
+    fn write_and_transfer_slot_exhaustion_preserve_predecessor() {
+        for operation in [3,6] {
+            let trace=Cell::new(P0S2PrefixTrace::default());
+            let descriptor=NativeS2CaptureDescriptor::scalar(ClosureLayoutId::from_u32(0));
+            let mut owner=NativePreparedS2::prepare_observed(COMPONENT,
+                [&[11,23,37,41],&[2,1,0,73]],4,4,descriptor,None,&trace)
+                .unwrap_or_else(|(e,_)|panic!("slot-control preparation: {e}"));
+            let mut output=-923;
+            assert_eq!(unsafe {native_s2_call(std::ptr::from_mut(&mut owner).cast(),4,4,0,0,&mut output)},0);
+            let arena=output;
+            assert_eq!(unsafe {native_s2_call(std::ptr::from_mut(&mut owner).cast(),3,arena,1,73,&mut output)},0);
+            let current=output;
+            let before=owner.owner_snapshot_for_test(current,1).unwrap();
+            let tickets=owner.ticket_census_for_test();assert_eq!(tickets.0,4);
+            output=-923;
+            // No closure retains scratch while it is inspected or reset.
+            let status=unsafe {native_s2_call(std::ptr::from_mut(&mut owner).cast(),
+                operation,current,1,89,&mut output)};
+            assert_eq!(status,P0S2Failure::PreparedPopulation.status());assert_eq!(output,-923);
+            assert_eq!(owner.owner_snapshot_for_test(current,1).unwrap(),before);
+            assert_eq!(owner.ticket_census_for_test(),tickets);
+            assert_eq!(owner.first_failure(),Some(P0S2Failure::PreparedPopulation));
+            owner.release_for_required_cleanup(current).unwrap();
+            let done=owner.finish();assert_eq!(done.first_failure,Some(P0S2Failure::PreparedPopulation));
+            super::p0_s1_closed(done.store,3);
+            let observed=trace.get();assert_eq!(observed.attempt_count,6);
+            for record in &observed.records {assert_eq!(record.acquired,record.released);}
+        }
+    }
+    #[test]
+    fn prepared_capture_metadata_refusal_and_provider_cut() {
+        let module=source_module();let plan=module.native_s2_plans().unwrap().remove(0);
+        // Missing secured runtime metadata refuses before capture activation.
+        prepared_rc_activation_for_test(&module,plan.entry,COMPONENT,3);
+        // Local constructor and real drop preserve presecured map/event capacities.
+        prepared_rc_activation_for_test(&module,plan.entry,COMPONENT,0);
+        // The raw-capture provider is actually in reach during core preparation.
+        // Before/after cuts exercise its Allocation result and original-grant
+        // discharge. This does not qualify whole generated-source providers or
+        // the separate context/state Box global allocator.
+        for after in [false,true] {
+            let trace=Cell::new(P0S2PrefixTrace::default());
+            let (error,receipt)=NativePreparedS2::prepare_observed(COMPONENT,
+                [&[11,23,37,41],&[2,1,0,73]],4,4,
+                NativeS2CaptureDescriptor::scalar(plan.capture_layout),Some((1,after)),&trace)
+                .err().unwrap();
+            assert_eq!(error,P0S2Failure::from(P0S1Failure::Allocation));
+            assert!(receipt.is_none());
+            let observed=trace.get();let capture=observed.records[1];
+            assert_eq!((observed.attempt_count,observed.acquisition_count),(2,1+u8::from(after)));
+            assert_eq!((capture.requested_bytes,capture.alignment),(40,8));
+            assert_eq!((capture.acquired,capture.released),(u8::from(after),u8::from(after)));
+            for record in observed.records {
+                assert_eq!(record.acquired,record.released);
+                if record.acquired==1 {
+                    assert_ne!(record.identity,0);
+                    assert_eq!(record.identity,record.release_identity);
+                    assert!(record.request_known);
+                }
+            }
+        }
+    }
+}

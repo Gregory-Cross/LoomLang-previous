@@ -494,6 +494,7 @@ fn backend_instruction_status_slice(
         {
             &[BackendStatusIdentity::CallReturnedStatus]
         }
+        BackendInstruction::P0S2 { .. } => &[BackendStatusIdentity::CallReturnedStatus],
         BackendInstruction::IAddChecked { .. }
         | BackendInstruction::ISubChecked { .. }
         | BackendInstruction::IMulChecked { .. }
@@ -1350,6 +1351,14 @@ fn lower_function(
         }
     }
     materialize_declared_edge_plans(source, &maps, &mut output)?;
+    if source.instructions.values().any(|i| matches!(i.operation, Instruction::P0S2 { .. })) {
+        for (source_value, backend_value) in maps.values.iter() {
+            if let Some(value)=backend_value {
+                output.retain_p0_s1_source_value(source_value,*value)
+                    .map_err(|e| LegalizationError::Internal(e.to_string()))?;
+            }
+        }
+    }
     origin.values = maps.values.clone();
     Ok((output, origin))
 }
@@ -1581,6 +1590,10 @@ fn finalize_backend_provenance(
             }
 
             match operation {
+                BackendInstruction::P0S2 { operation: crate::lir::types::P0S2Operation::Write, operands } => {
+                    let owner=operands.first().copied().ok_or_else(|| LegalizationError::Internal("native S2 WRITE owner absent".into()))?;
+                    consume_backend_value(function,&mut frame,owner)?;
+                }
                 BackendInstruction::P0S1 {
                     operation:
                         crate::lir::types::P0S1Operation::Drop
@@ -2046,11 +2059,11 @@ fn translate_instruction(
     };
 
     match &data.operation {
-        Instruction::P0S2 { .. } => {
-            return Err(LegalizationError::Internal(
-                "S2a indexed store operations are interpreter-only; native adapter not installed".into()
-            ));
-        }
+        Instruction::P0S2 { operation, operands } => direct(
+            BackendInstruction::P0S2 { operation: *operation,
+                operands: operands.iter().map(|v| get(*v,maps))
+                    .collect::<Result<SmallVec<[_;4]>,_>>()? }, output, maps,
+        )?,
         Instruction::P0S1 { operation, input } => direct(
             BackendInstruction::P0S1 {
                 operation: *operation,

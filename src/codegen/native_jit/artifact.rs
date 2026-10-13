@@ -605,6 +605,10 @@ impl JitArtifact {
     /// Compare the actual artifact authority before invocation preparation,
     /// ownership transfer, observer allocation, or native execution.
     fn validate_invocation_profile(&self, has_profile: bool) -> NativeJitResult<()> {
+        if self.inner.backend_authority.has_native_s2_plan() {
+            return Err(NativeJitError::InvalidInvocation(
+                "native S2 complete source/caller/provider/U_N admission is not installed".into()));
+        }
         let private = self
             .target()
             .runtime_abi_identity()
@@ -754,6 +758,9 @@ impl JitArtifact {
             ));
         }
 
+        if self.inner._declarations.p0_s2_call.is_some()!=self.inner.backend_authority.has_native_s2_plan() {
+            return Err(NativeArtifactAuthorityError::InvalidTarget("native S2 declaration/retained plan differs".into()));
+        }
         let logical = self.logical_ownership_report();
         let backend = self.backend_cleanup_report();
         let native = self.cleanup_emission_report();
@@ -2668,5 +2675,13 @@ mod tests {
             decode_status(crate::lir::status::STATUS_USER_BASE + 1),
             NativeTrapCode::User(1)
         );
+    }
+}
+
+impl JitArtifact {
+    #[cfg(test)]
+    pub(crate) fn native_s2_plan_for_test(&self, entry: LirFunctionId)
+        -> Option<&crate::lir::backend_legal::native_s2_plan::NativeS2SourcePlan> {
+        self.inner.backend_authority.native_s2_plan(entry)
     }
 }

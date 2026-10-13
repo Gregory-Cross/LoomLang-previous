@@ -718,6 +718,9 @@ fn compile_with_hooks(
         jit_builder.symbol("loom_p0_s1_v1_call", runtime::p0_s1_call as *const u8);
         jit_builder.symbol("loom_p0_s1_v1_drop", runtime::p0_s1_drop as *const u8);
     }
+    if source.has_native_s2_operations() {
+        jit_builder.symbol("loom_p0_s2_v1_call",runtime::p0_s2_context_call as *const u8);
+    }
     jit_builder.symbol(
         "loom_rc_record_transfer_field",
         runtime::record_transfer_field as *const u8,
@@ -1385,6 +1388,8 @@ fn emit_function(
             function,
             cleanup_authority,
             &witness,
+            declarations.p0_s2_call,
+            module.target_config().pointer_type(),
         )?;
         audit.verified = true;
         let text = context.func.display().to_string();
@@ -1808,6 +1813,8 @@ fn emit_sum_drop_glue(
         function,
         cleanup_authority,
         &witness,
+        declarations.p0_s2_call,
+        module.target_config().pointer_type(),
     )?;
     audit.verified = true;
     let text = context.func.display().to_string();
@@ -2085,6 +2092,21 @@ fn emit_instruction(
     witness: &mut NativeEmissionWitness,
 ) -> NativeJitResult<()> {
     let produced: SmallVec<[Value; 4]> = match &instruction.operation {
+        BackendInstruction::P0S2 { operation, operands } => {
+            use crate::lir::types::P0S2Operation as P;
+            let code=match operation { P::Import=>0,P::ReadTask=>1,P::Read=>2,P::Write=>3 };
+            let mapped=operands.iter().map(|operand|scalar(values,*operand))
+                .collect::<NativeJitResult<Vec<_>>>()?.into_boxed_slice();
+            witness.s2_operand_values[instruction_id]=Some(mapped);
+            let mut arguments=[builder.ins().iconst(types::I64,0);3];
+            for (index,operand) in operands.iter().enumerate() {
+                if index>=arguments.len() { return Err(NativeJitError::UnsupportedValueShape("native S2 operand count".into())); }
+                arguments[index]=scalar(values,*operand)?;
+            }
+            let authority=instruction_failure_authority(cleanup_authority,instruction_id)?;
+            smallvec::smallvec![emit_p0_s2_status_call(builder,function,values,module,declarations,
+                runtime_context,code,arguments,trap_exit,authority,cleanup_landing_pads,witness)?]
+        }
         BackendInstruction::P0S1 { operation, input } => {
             use crate::lir::types::P0S1Operation as P;
             if *operation == P::Drop {
@@ -3189,6 +3211,8 @@ fn update_environment_results(
         return Ok(());
     };
     let state = match &instruction.operation {
+        BackendInstruction::P0S2 { operation: crate::lir::types::P0S2Operation::Import
+            | crate::lir::types::P0S2Operation::Write, .. } => Some(NativeEnvironmentState::PublishedExternal),
         BackendInstruction::P0S1 {
             operation:
                 crate::lir::types::P0S1Operation::NewZero | crate::lir::types::P0S1Operation::Transfer,
@@ -5463,4 +5487,82 @@ fn emit_p0_s1_status_call(
     Ok(builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), output, 0))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_p0_s2_status_call(
+    builder: &mut FunctionBuilder<'_>,
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
+    module: &mut JITModule,
+    declarations: &NativeDeclarations,
+    runtime_context: Value,
+    operation: i64,
+    inputs: [Value; 3],
+    trap_exit: Block,
+    authority: &BackendFailureBinding,
+    cleanup_landing_pads: &mut CleanupLandingPads,
+    witness: &mut NativeEmissionWitness,
+) -> NativeJitResult<Value> {
+    let BackendFailureSite::Instruction { instruction, .. } = authority.backend_site else {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "P0-S2 call has terminal authority".into(),
+        ));
+    };
+    if authority.statuses.as_ref()
+        != [crate::lir::status::BackendStatusIdentity::CallReturnedStatus]
+    {
+        return Err(NativeJitError::NativeEmissionValidation(
+            "P0-S2 call has wrong status authority".into(),
+        ));
+    }
+    let slot =
+        builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+    let pointer = module.target_config().pointer_type();
+    let output = builder.ins().stack_addr(pointer, slot, 0);
+    let code = builder.ins().iconst(types::I32, operation);
+    let callee = module.declare_func_in_func(
+        declarations.p0_s2_call.ok_or_else(|| {
+            NativeJitError::NativeEmissionValidation(
+                "P0 call import lacks private runtime authority".into(),
+            )
+        })?,
+        builder.func,
+    );
+    let call = builder
+        .ins()
+        .call(callee, &[runtime_context, code, inputs[0],inputs[1],inputs[2],output]);
+    let status = builder.inst_results(call)[0];
+    let failed = builder.ins().icmp_imm(IntCC::NotEqual, status, 0);
+    let success = builder.create_block();
+    witness.synthetic(
+        success,
+        NativeSyntheticBlockOrigin::SuccessContinuation { instruction },
+    );
+    let (failure, arguments) = cleanup_landing_pads.target(
+        builder,
+        function,
+        values,
+        authority.cleanup.as_ref(),
+        trap_exit,
+        status,
+    )?;
+    let branch = builder
+        .ins()
+        .brif(failed, failure, &arguments, success, &[]);
+    builder.switch_to_block(success);
+    let result=builder.ins().load(types::I64,MemFlagsData::trusted(),output,0);
+    let cranelift_codegen::ir::ValueDef::Result(load,0)=builder.func.dfg.value_def(result) else {
+        return Err(NativeJitError::NativeEmissionValidation("native S2 scratch load has no result".into()));
+    };
+    witness.failure_exits.push(NativeFailureExitWitness {
+        backend_site: authority.backend_site,
+        status: NativeFailureStatus::DynamicP0S2Status { callee,operation,
+            context:runtime_context,inputs,output,slot,load,success },
+        status_value: status,
+        branch,
+        failure_block: failure,
+        cleanup_block: authority.cleanup.as_ref().map(|_| failure),
+    });
+    Ok(result)
 }

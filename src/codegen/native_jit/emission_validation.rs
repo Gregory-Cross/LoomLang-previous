@@ -32,6 +32,16 @@ pub(super) enum NativeFailureStatus {
     Constant(BackendStatusIdentity),
     DynamicCallStatus,
     DynamicP0Status,
+    DynamicP0S2Status {
+        callee: cranelift_codegen::ir::FuncRef,
+        operation: i64,
+        context: Value,
+        inputs: [Value;3],
+        output: Value,
+        slot: cranelift_codegen::ir::StackSlot,
+        load: Inst,
+        success: Block,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +127,9 @@ pub(super) struct NativeEmissionWitness {
         SecondaryMap<BackendInstId, Option<NativeInstructionExpansion>>,
     pub(super) synthetic_blocks: Vec<(Block, NativeSyntheticBlockOrigin)>,
     pub(super) failure_exits: Vec<NativeFailureExitWitness>,
+    /// Source instruction caller records scalar mappings in operand order,
+    /// before the helper emitter wires the physical call.
+    pub(super) s2_operand_values: SecondaryMap<BackendInstId,Option<Box<[Value]>>>,
     pub(super) cleanup_pads: Vec<NativeCleanupPadWitness>,
     pub(super) fatal_exits: Vec<NativeFatalExitWitness>,
     pub(super) result_status_writes: Vec<NativeStatusWriteWitness>,
@@ -135,6 +148,7 @@ impl NativeEmissionWitness {
             backend_instructions: SecondaryMap::new(),
             synthetic_blocks: Vec::new(),
             failure_exits: Vec::new(),
+            s2_operand_values: SecondaryMap::new(),
             cleanup_pads: Vec::new(),
             fatal_exits: Vec::new(),
             result_status_writes: Vec::new(),
@@ -272,6 +286,8 @@ pub(super) fn validate_function(
     backend: &BackendLegalFunction,
     authority: &BackendFunctionCleanupValidationReport,
     witness: &NativeEmissionWitness,
+    s2_import: Option<cranelift_module::FuncId>,
+    pointer: Type,
 ) -> NativeJitResult<NativeFunctionCleanupEmissionReport> {
     if witness.function != authority.backend_function
         || witness.function != authority.logical_function
@@ -335,6 +351,7 @@ pub(super) fn validate_function(
     }
     let mut reports = Vec::new();
     let mut matched = vec![false; expected.len()];
+    let mut s2_scratch_slots=HashSet::new();
     for exit in &witness.failure_exits {
         require_inst(native, exit.branch, "failure branch")?;
         if !matches!(
@@ -381,6 +398,134 @@ pub(super) fn validate_function(
                 };
                 if native.dfg.insts[instruction].opcode() != Opcode::Call {
                     return invalid("P0-S1 status is not produced by its runtime call");
+                }
+                BackendStatusIdentity::CallReturnedStatus
+            }
+            NativeFailureStatus::DynamicP0S2Status { callee, operation, context, inputs,
+                output, slot, load, success } => {
+                let ValueDef::Result(call,0)=native.dfg.value_def(exit.status_value) else {
+                    return invalid("native S2 status is not first helper result");
+                };
+                let InstructionData::Call { func_ref, .. }=&native.dfg.insts[call] else {
+                    return invalid("native S2 status is not a direct helper call");
+                };
+                if *func_ref!=callee { return invalid("native S2 status helper reference differs"); }
+                let external=&native.dfg.ext_funcs[callee];
+                let cranelift_codegen::ir::ExternalName::User(name)=&external.name else {
+                    return invalid("native S2 helper is not the declared module import");
+                };
+                let Some(expected_import)=s2_import else {
+                    return invalid("native S2 declared import authority is absent");
+                };
+                let Some(name)=native.params.user_named_funcs().get(*name) else {
+                    return invalid("native S2 helper external identity is absent");
+                };
+                // Locked cranelift-module declare_func_in_func maps FuncId to
+                // namespace 0/index. This is typed declaration identity, not a
+                // display-name search or a callee copied from the exit witness.
+                if name.namespace!=0 || name.index!=expected_import.as_u32() {
+                    return invalid("native S2 helper does not match declared import identity");
+                }
+                let signature=&native.dfg.signatures[external.signature];
+                let parameters=[pointer,types::I32,types::I64,types::I64,types::I64,pointer]
+                    .map(cranelift_codegen::ir::AbiParam::new);
+                if signature.call_conv != native.signature.call_conv
+                    || signature.params.as_slice()!=parameters
+                    || signature.returns.as_slice()!=[cranelift_codegen::ir::AbiParam::new(types::I32)] {
+                    return invalid("native S2 helper signature differs");
+                }
+                let BackendFailureSite::Instruction { instruction,.. }=exit.backend_site else {
+                    return invalid("native S2 status has terminal authority");
+                };
+                let crate::lir::backend_legal::BackendInstruction::P0S2 { operation: op,operands }
+                    =&backend.instructions[instruction].operation else {
+                    return invalid("native S2 status has another opcode source");
+                };
+                let expected=match op { crate::lir::types::P0S2Operation::Import=>0,
+                    crate::lir::types::P0S2Operation::ReadTask=>1,crate::lir::types::P0S2Operation::Read=>2,
+                    crate::lir::types::P0S2Operation::Write=>3 };
+                if operation!=expected { return invalid("native S2 helper opcode differs"); }
+                let arguments=native.dfg.inst_args(call);
+                if arguments.len()!=6 || native.dfg.value_type(arguments[1])!=types::I32 {
+                    return invalid("native S2 physical call arguments differ");
+                }
+                validate_constant_status_value(native,arguments[1],expected as i32,&mut HashSet::new())?;
+                let Some(entry)=backend.entry_block.and_then(|entry|witness.backend_blocks[entry]) else {
+                    return invalid("native S2 context entry identity is absent");
+                };
+                let same_value=|left:Value,right:Value|
+                    native.dfg.resolve_aliases(left)==native.dfg.resolve_aliases(right);
+                if native.dfg.block_params(entry).get(1).is_none_or(|entry_context|!same_value(*entry_context,context))
+                    || !same_value(arguments[0],context) || native.dfg.value_type(context)!=pointer
+                    || !arguments[2..5].iter().zip(inputs).all(|(actual,expected)|same_value(*actual,expected))
+                    || !same_value(arguments[5],output) {
+                    return invalid("native S2 context/operand/scratch call identities differ");
+                }
+                let mapped=witness.s2_operand_values.get(instruction).and_then(Option::as_ref)
+                    .ok_or_else(||NativeJitError::NativeEmissionValidation(
+                        "native S2 source scalar mappings are absent".into()))?;
+                if mapped.len()!=operands.len() || mapped.len()>inputs.len()
+                    || !mapped.iter().zip(&inputs[..mapped.len()]).all(|(actual,expected)|same_value(*actual,*expected)) {
+                    return invalid("native S2 scalar operands differ from source-order mapping");
+                }
+                for value in &inputs[mapped.len()..] {
+                    if native.dfg.value_type(*value)!=types::I64 {
+                        return invalid("native S2 padded operand is not I64");
+                    }
+                    let ValueDef::Result(zero,0)=native.dfg.value_def(*value) else {
+                        return invalid("native S2 padded operand is not constant zero");
+                    };
+                    if !matches!(native.dfg.insts[zero],InstructionData::UnaryImm {
+                        opcode:Opcode::Iconst,imm } if imm.bits()==0) {
+                        return invalid("native S2 padded operand differs from zero");
+                    }
+                }
+                let Some(scratch)=native.sized_stack_slots.get(slot) else {
+                    return invalid("native S2 scratch slot is absent");
+                };
+                if scratch.kind!=cranelift_codegen::ir::StackSlotKind::ExplicitSlot
+                    || scratch.size!=8 || scratch.align_shift!=3
+                    || !s2_scratch_slots.insert(slot) || native.dfg.value_type(output)!=pointer {
+                    return invalid("native S2 scratch is not a dedicated aligned eight-byte slot");
+                }
+                let ValueDef::Result(address,0)=native.dfg.value_def(output) else {
+                    return invalid("native S2 scratch address has another definition");
+                };
+                if !matches!(native.dfg.insts[address],InstructionData::StackLoad {
+                    opcode:Opcode::StackAddr,stack_slot,offset }
+                    if stack_slot==slot && i32::from(offset)==0) {
+                    return invalid("native S2 scratch does not use its exact stack address");
+                }
+                require_inst(native,load,"native S2 success scratch load")?;
+                if !matches!(native.dfg.insts[load],InstructionData::Load {
+                    opcode:Opcode::Load,arg,offset,.. } if same_value(arg,output) && i32::from(offset)==0)
+                    || native.dfg.inst_results(load).len()!=1
+                    || native.dfg.value_type(native.dfg.inst_results(load)[0])!=types::I64
+                    || native.layout.inst_block(load)!=Some(success)
+                    || synthetic.get(&success)!=Some(&NativeSyntheticBlockOrigin::SuccessContinuation {instruction})
+                    || success==exit.failure_block
+                    || !destinations.iter().any(|destination|
+                        destination.block(&native.dfg.value_lists)==success) {
+                    return invalid("native S2 scratch is not loaded solely in its success continuation");
+                }
+                // A dedicated scratch address/slot cannot be reused, exposed,
+                // read on a failed path, or stored through another instruction.
+                for block in native.layout.blocks() {
+                    for inst in native.layout.block_insts(block) {
+                        if inst!=call && inst!=load && native.dfg.inst_args(inst).iter()
+                            .any(|value|same_value(*value,output)) {
+                            return invalid("native S2 scratch address has another consumer");
+                        }
+                        match native.dfg.insts[inst] {
+                            InstructionData::StackLoad {stack_slot,..} if stack_slot==slot && inst!=address => {
+                                return invalid("native S2 scratch slot has another address or load");
+                            }
+                            InstructionData::StackStore {stack_slot,..} if stack_slot==slot => {
+                                return invalid("native S2 scratch slot has another store");
+                            }
+                            _=>{}
+                        }
+                    }
                 }
                 BackendStatusIdentity::CallReturnedStatus
             }

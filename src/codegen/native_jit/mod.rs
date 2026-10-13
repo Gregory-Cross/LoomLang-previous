@@ -172,3 +172,21 @@ pub(crate) fn compile_observed(module: BackendLegalLirModule) -> NativeJitResult
         observation::NativeObservationMode::CleanupTrace,
     )
 }
+
+#[cfg(all(test, target_pointer_width = "64"))] // public S2 native admission is HELD; reached only from tests
+pub(crate) use runtime::prepared_s2::{NativePreparedS2, native_s2_call};
+
+#[cfg(test)]
+pub(crate) use runtime::p0_s2_context_call;
+
+#[cfg(all(test,target_pointer_width="64"))]
+pub(crate) use runtime::native_s2_context_cleanup_for_test;
+
+#[cfg(all(test,target_pointer_width="64"))]
+pub(crate) use runtime::NativeS2CaptureDescriptor;
+
+#[cfg(all(test,target_pointer_width="64"))]
+pub(crate) use runtime::prepared_rc_activation_for_test;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+pub(crate) use preflight::validate;

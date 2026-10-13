@@ -18,6 +18,7 @@ use std::collections::HashSet;
 /// This pass verifies every structural, ownership, storage, and physical-ABI
 /// assumption made by the Cranelift emitter before executable memory exists.
 pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
+    source.native_s2_plans().map_err(|e| NativeJitError::UnsupportedValueShape(format!("native S2 plan: {e:#}")))?;
     validate_module_scope(source)?;
     validate_representations(source)?;
     validate_abi_component(
@@ -916,7 +917,7 @@ fn validate_instruction(
         instruction_id.as_u32()
     );
     match &instruction.operation {
-        BackendInstruction::P0S1 { .. } | BackendInstruction::P0Project { .. } => {
+        BackendInstruction::P0S1 { .. } | BackendInstruction::P0S2 { .. } | BackendInstruction::P0Project { .. } => {
             crate::lir::backend_legal::validate_p0_backend_instruction(
                 source,
                 function,

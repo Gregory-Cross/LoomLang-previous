@@ -1,3 +1,6 @@
+#[path = "native_s2_plan.rs"]
+pub(crate) mod native_s2_plan;
+
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::compiler::target_layout::{
     SelectedTarget, TargetLayoutFingerprint, align_up, fingerprint_layout,
@@ -161,6 +164,7 @@ pub(crate) struct BackendLegalRetainedAuthority {
     cleanup_validation_report: BackendCleanupValidationReport,
     result_ownership: SecondaryMap<LirFunctionId, Option<Box<[ResultOwnership]>>>,
     private_p0_s1_source: Option<Box<crate::lir::module::LirModule>>,
+    native_s2_plans: Vec<native_s2_plan::NativeS2SourcePlan>,
 }
 
 impl BackendLegalRetainedAuthority {
@@ -473,6 +477,7 @@ impl BackendLegalLirModule {
     }
 
     pub(crate) fn into_retained_authority(self) -> anyhow::Result<BackendLegalRetainedAuthority> {
+        let native_s2_plans = self.native_s2_plans()?;
         if self.private_p0_s1_source.is_some() {
             self.validate_for_target(&self.selected_target)?;
         }
@@ -498,6 +503,7 @@ impl BackendLegalLirModule {
             cleanup_validation_report,
             result_ownership,
             private_p0_s1_source: self.private_p0_s1_source,
+            native_s2_plans,
         })
     }
 }
@@ -619,6 +625,7 @@ impl BackendLegalFunction {
                         i.operation,
                         crate::lir::inst::Instruction::P0Project { .. }
                             | crate::lir::inst::Instruction::P0S1 { .. }
+                            | crate::lir::inst::Instruction::P0S2 { .. }
                     )
                 })
                 .then(|| source.ownership_provenance.clone()),
@@ -1406,6 +1413,10 @@ pub enum BackendInstruction {
         operation: crate::lir::types::P0S1Operation,
         input: BackendValueId,
     },
+    P0S2 {
+        operation: crate::lir::types::P0S2Operation,
+        operands: SmallVec<[BackendValueId; 4]>,
+    },
     Poison {
         ty: LirType,
         reason: PoisonReason,
@@ -1739,7 +1750,7 @@ impl BackendLegalValidator {
             f.instructions.values().any(|i| {
                 matches!(
                     &i.operation,
-                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0Project { .. }
+                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0S2 { .. } | BackendInstruction::P0Project { .. }
                 )
             })
         });
@@ -1942,7 +1953,7 @@ impl BackendLegalValidator {
                 }
 
                 match &instruction.operation {
-                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0Project { .. } => {
+                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0S2 { .. } | BackendInstruction::P0Project { .. } => {
                         validate_p0_backend_instruction(module, function, instruction)?
                     }
                     BackendInstruction::Retain { value }
@@ -2752,6 +2763,7 @@ fn module_layout_fields(
 pub(crate) fn backend_operands(instruction: &BackendInstruction) -> Vec<BackendValueId> {
     match instruction {
         BackendInstruction::P0S1 { input, .. } => vec![*input],
+        BackendInstruction::P0S2 { operands, .. } => operands.to_vec(),
         BackendInstruction::P0Project { values, owner, .. } => values
             .iter()
             .copied()
@@ -2894,6 +2906,9 @@ pub(crate) fn validate_p0_backend_instruction(
     function: &BackendLegalFunction,
     instruction: &BackendInstructionData,
 ) -> anyhow::Result<()> {
+    if matches!(instruction.operation, BackendInstruction::P0S2 { .. }) {
+        return validate_native_s2_instruction(module, function, instruction);
+    }
     use crate::lir::provenance::{
         BorrowOrigin, BorrowRoot, OwnershipAtomOrigin, OwnershipAtomSource,
     };
@@ -3221,5 +3236,60 @@ pub(crate) fn validate_p0_backend_instruction(
         }
         _ => anyhow::bail!("P0-S1 backend check has the wrong instruction"),
     }
+    Ok(())
+}
+
+impl BackendLegalLirModule {
+    pub(crate) fn has_native_s2_operations(&self) -> bool {
+        self.functions.values().any(|f| f.instructions.values()
+            .any(|i| matches!(i.operation, BackendInstruction::P0S2 { .. })))
+    }
+    pub(crate) fn native_s2_plans(&self) -> anyhow::Result<Vec<native_s2_plan::NativeS2SourcePlan>> {
+        if !self.has_native_s2_operations() { return Ok(Vec::new()); }
+        self.validate_for_target(&self.selected_target)?;
+        let mut plans=Vec::new();
+        for (id, _) in self.functions.iter() {
+            if self.private_p0_s1_scalar_export(id) {
+                if let Some(plan)=native_s2_plan::NativeS2SourcePlan::derive(self,id)? { plans.push(plan); }
+            }
+        }
+        for (id,function) in self.functions.iter() {
+            if function.instructions.values().any(|i| matches!(i.operation,BackendInstruction::P0S2 { .. })) {
+                anyhow::ensure!(plans.iter().any(|p| p.function_occurrences.iter().any(|(f,_)| *f==id)),
+                    "native S2 worker has no retained scalar-entry plan");
+            }
+        }
+        Ok(plans)
+    }
+}
+impl BackendLegalRetainedAuthority {
+    pub(crate) fn has_native_s2_plan(&self) -> bool { !self.native_s2_plans.is_empty() }
+    #[cfg(test)]
+    pub(crate) fn native_s2_plan(&self, entry: LirFunctionId)
+        -> Option<&native_s2_plan::NativeS2SourcePlan> {
+        self.native_s2_plans.iter().find(|plan| plan.entry==entry)
+    }
+}
+
+/// Exact logical/source operand and result association, not a shape-only marker.
+fn validate_native_s2_instruction(module:&BackendLegalLirModule,function:&BackendLegalFunction,
+    data:&BackendInstructionData) -> anyhow::Result<()> {
+    let BackendInstruction::P0S2 { operation,operands }=&data.operation else {
+        anyhow::bail!("native S2 validation received another instruction");
+    };
+    let id=module.functions.iter().find_map(|(id,current)| std::ptr::eq(current,function).then_some(id))
+        .ok_or_else(|| anyhow::anyhow!("native S2 function is not this module's function"))?;
+    let source=module.private_p0_s1_source().ok_or_else(|| anyhow::anyhow!("native S2 source absent"))?;
+    let logical=source.functions.get(id).ok_or_else(|| anyhow::anyhow!("native S2 source worker absent"))?;
+    anyhow::ensure!(module.private_p0_s1_function(id),"native S2 origin/ABI source differs");
+    let mapped=|value| function.p0_s1_source_values.get(&value).copied();
+    let exact=logical.instructions.values().any(|original| {
+        let crate::lir::inst::Instruction::P0S2 { operation:op,operands:args }=&original.operation else { return false; };
+        op==operation && args.len()==operands.len() && original.results.len()==data.results.len()
+            && args.iter().zip(operands).all(|(a,b)| mapped(*a)==Some(*b))
+            && original.results.iter().zip(&data.results).all(|(a,b)| mapped(*a)==Some(*b))
+            && original.provenance==data.provenance
+    });
+    anyhow::ensure!(exact,"native S2 exact source/operand/result association differs");
     Ok(())
 }
