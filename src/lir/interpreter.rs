@@ -375,6 +375,50 @@ impl<T> Drop for P0S2Provisional<'_,T> {
     }
 }
 
+/// L1 loop prepared class: fixed faults for its capture-word buffers and its
+/// entered constructions. Not allocation or semantic authority.
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum P0L1LoopFault {
+    /// Fail construction ordinal `site`'s word reservation, before or after
+    /// its actual acquisition, exactly as S2a's `Acquisition` fault.
+    Words { site: u8, after: bool },
+    /// Fail the entered run at its `n`-th loop-class construction, before the
+    /// pre-created environment is consumed.
+    Construction(u8),
+    /// R10 (C227-01): skip the entered run's first prepared-store owner
+    /// release, so that owner stays live in the store and the run returns
+    /// normally into S2a's defensive undisposed-root branch.
+    KeepOwner,
+}
+
+/// L1 loop prepared class: one record per construction ordinal for the
+/// capture-word buffers, beside S2a's unchanged nine-record prefix. The same
+/// provisional guard and release identities apply.
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct P0L1LoopWordTrace {
+    pub words: P0S2PrefixTrace,
+    pub constructions: u8,
+    pub construction_cut: Option<u8>,
+    // R6 (C220-04): record 4 of `words` is the block-transfer buffer. Every
+    // transfer through it is counted, with any change of its identity.
+    pub transfers: u32,
+    pub transfer_regrowths: u32,
+    pub transfer_identity: (usize, usize),
+    // R10 (C227-01): the actual first status as the transfer-buffer cleanup
+    // begins; no final-status reconstruction.
+    pub transfer_cleanup_entry_failure: Option<crate::lir::types::p0_s2::P0S2Failure>,
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl P0L1LoopWordTrace {
+    /// The construction ordinal whose live record holds this word buffer.
+    fn ordinal_of(&self, identity: usize) -> Option<u8> {
+        (0..4u8).find(|&k| { let r=&self.words.records[usize::from(k)];
+            r.acquired==1 && r.released==0 && r.identity==identity })
+    }
+}
+
 pub struct Interpreter<'a> {
     module: &'a LirModule,
     ownership_report: OwnershipValidationReport,
@@ -399,6 +443,13 @@ pub struct Interpreter<'a> {
     p0_s2_source_fault: Option<P0S2SourceFault>,
     #[cfg(all(test, target_pointer_width = "64"))]
     p0_s2_source_trace: P0S2SourceTrace,
+    #[cfg(all(test, target_pointer_width = "64"))]
+    p0_l1_loop_fault: Option<P0L1LoopFault>,
+    #[cfg(all(test, target_pointer_width = "64"))]
+    p0_l1_loop_trace: P0L1LoopWordTrace,
+    // L1 loop prepared class: the block-transfer buffer secured before entry.
+    #[cfg(target_pointer_width = "64")]
+    p0_l1_transfer: Option<Vec<RuntimeValue>>,
     p0_s1_receipt: Option<crate::lir::types::P0S1Receipt>,
     #[cfg(test)]
     p0_s1_initialization_receipt: Option<crate::lir::types::P0S1Receipt>,
@@ -465,6 +516,12 @@ impl<'a> Interpreter<'a> {
             p0_s2_source_fault: None,
             #[cfg(all(test, target_pointer_width = "64"))]
             p0_s2_source_trace: P0S2SourceTrace::default(),
+            #[cfg(all(test, target_pointer_width = "64"))]
+            p0_l1_loop_fault: None,
+            #[cfg(all(test, target_pointer_width = "64"))]
+            p0_l1_loop_trace: P0L1LoopWordTrace::default(),
+            #[cfg(target_pointer_width = "64")]
+            p0_l1_transfer: None,
             p0_s1_receipt: None,
             #[cfg(test)]
             p0_s1_initialization_receipt: None,
@@ -668,7 +725,18 @@ impl<'a> Interpreter<'a> {
         profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]]) -> Result<SmallVec<[RuntimeValue;4]>,String> {
         #[cfg(test)]
         let prefix=std::cell::Cell::new(P0S2PrefixTrace::default());
-        let result=self.run_p0_s2_prepared_inner(entry,args,profile,tasks, #[cfg(test)] &prefix);
+        // L1: the loop class's word records, outside the inner scope like S2a's.
+        #[cfg(test)]
+        let loop_words=std::cell::Cell::new(P0S2PrefixTrace::default());
+        #[cfg(test)]
+        {
+            // R7 (F0009-02): the L1 observer and S2a's own fixed observer
+            // together stay inside S2a's literal 16 KiB harness allowance.
+            assert!(Self::p0_s2_observer_fixed_request_for_test()
+                +Self::p0_l1_observer_fixed_request_for_test()<=16_384);
+            self.p0_l1_loop_trace=P0L1LoopWordTrace::default();
+        }
+        let result=self.run_p0_s2_prepared_inner(entry,args,profile,tasks, #[cfg(test)] &prefix, #[cfg(test)] &loop_words);
         #[cfg(test)]
         {
             let mut final_prefix=prefix.get();
@@ -676,6 +744,9 @@ impl<'a> Interpreter<'a> {
                 for site in 4..9 { final_prefix.records[site]=self.p0_s2_source_trace.prefix.records[site]; }
             }
             self.p0_s2_source_trace.prefix=final_prefix;self.p0_s2_source_fault=None;
+            // After entry the committed records carry the post-call releases.
+            if !self.p0_s2_source_trace.source_entered { self.p0_l1_loop_trace.words=loop_words.get(); }
+            self.p0_l1_loop_fault=None;
         }
         #[cfg(test)]
         self.p0_s2_source_phase_for_test(4);
@@ -705,7 +776,8 @@ impl<'a> Interpreter<'a> {
     #[cfg(target_pointer_width = "64")]
     fn run_p0_s2_prepared_inner(&mut self, entry: LirFunctionId, args: &[RuntimeValue],
         profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]],
-        #[cfg(test)] prefix: &std::cell::Cell<P0S2PrefixTrace>) -> Result<SmallVec<[RuntimeValue;4]>,String> {
+        #[cfg(test)] prefix: &std::cell::Cell<P0S2PrefixTrace>,
+        #[cfg(test)] loop_words: &std::cell::Cell<P0S2PrefixTrace>) -> Result<SmallVec<[RuntimeValue;4]>,String> {
         use crate::lir::types::p0_s2::{P0S2BackingSpec,P0S2PreparedBacking};
         use crate::lir::types::P0S1Failure;
         let module=self.module;
@@ -723,7 +795,16 @@ impl<'a> Interpreter<'a> {
             || (source.environment_plan_slots().map_err(|e| e.to_string())?) > 4 {
             return Err("P0-S2 HELD: prepared source plan initial population differs".into());
         }
-        let capture=source.prepared_s2_capture_plan(entry).map_err(|e| e.to_string())?;
+        // L1: an entry that reaches an admitted loop uses the loop class, with
+        // one pre-created copy-only environment per construction site. Every
+        // other entry keeps S2a's fixed class and its exact refusals.
+        let loop_plans=source.prepared_loop_capture_plans(entry).map_err(|e| e.to_string())?;
+        if loop_plans.as_ref().is_some_and(|plans| plans.len()>4) {
+            return Err("P0-S2 HELD: loop prepared class exceeds its inline construction holders".into());
+        }
+        let capture=if loop_plans.is_some() { None } else {
+            source.prepared_s2_capture_plan(entry).map_err(|e| e.to_string())?
+        };
         #[cfg(test)]
         { self.p0_s2_source_trace.helper=capture.map(|plan| source.closure(plan).unwrap().function); }
         let function=self.module.functions.get(entry).ok_or_else(|| "prepared entry absent".to_string())?;
@@ -770,11 +851,20 @@ impl<'a> Interpreter<'a> {
                    P0S2BackingSpec::arena(arena)];
         let required=self.p0_s1_setup_request(entry,profile.root_records)?.checked_add(8)
             .ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
+        // L1 (C220-04): the loop class also funds its block-transfer buffer, one
+        // RuntimeValue per argument of the module's widest transfer.
+        let transfer_width=if loop_plans.is_some() { Self::p0_l1_transfer_width(self.module) } else { 0 };
+        let required=transfer_width.checked_mul(std::mem::size_of::<RuntimeValue>())
+            .and_then(|bytes| u64::try_from(bytes).ok()).and_then(|bytes| required.checked_add(bytes))
+            .ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
         if profile.setup_request_bytes<required { return Err(P0S1Failure::SetupBudget.to_string()); }
         P0S2PreparedBacking::source_fit(profile,&specs).map_err(|e| e.to_string())?;
         let (reserve,environments,events,plans,_)=self.p0_s1_reservation(entry)?;
         let root_count=self.live_root_tokens.len().checked_add(1).ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
-        let capture_words=capture.map(|plan| source.closure(plan).unwrap().scalar_representations.len()+1).unwrap_or(0);
+        let capture_words=match &loop_plans {
+            Some(plans)=>plans.iter().map(|plan| source.closure(*plan).unwrap().scalar_representations.len()+1).sum::<usize>(),
+            None=>capture.map(|plan| source.closure(plan).unwrap().scalar_representations.len()+1).unwrap_or(0),
+        };
         // Local assignments are consumed by the actual reserves below. Their
         // independent source/state operands bind every covered holder before
         // acquisition. This is not a public plan format or new tariff.
@@ -906,6 +996,57 @@ impl<'a> Interpreter<'a> {
                 captures,strong_count:0,alive:false});
             Some(pending)
         } else { None };
+        // L1: the loop class pre-creates one copy-only environment per
+        // construction site, each with its exact capture words. Each word
+        // buffer is observed like S2a's site 4, in its own record (ordinal k).
+        let mut loop_pending=SmallVec::<[_;4]>::new();
+        for (k,&plan) in loop_plans.iter().flatten().enumerate() {
+            #[cfg(not(test))] let _=k; // the ordinal names only the test observer's record
+            let c=source.closure(plan).unwrap();
+            let count=c.scalar_representations.len()+1;
+            let mut words=Vec::new();
+            #[cfg(test)]
+            {
+                P0S2PrefixTrace::attempt(loop_words,k as u8,count*std::mem::size_of::<RuntimeValue>(),std::mem::align_of::<RuntimeValue>());
+                self.p0_l1_loop_words_fault_for_test(k as u8,false)?;
+            }
+            words.try_reserve_exact(count)
+                .map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+            #[cfg(test)]
+            let words={
+                let identity=words.as_ptr() as usize; let usable=Some(words.capacity()*std::mem::size_of::<RuntimeValue>());
+                let guarded=P0S2Provisional::new(words,k as u8,loop_words,identity,usable);
+                self.p0_l1_loop_words_fault_for_test(k as u8,true)?;
+                guarded
+            };
+            #[cfg(not(test))]
+            let pending=EnvironmentObject {site:c.site,layout:c.layout,storage:EnvironmentStorage::RcHeap,
+                captures:words,strong_count:0,alive:false};
+            #[cfg(test)]
+            let pending=words.map(|captures| EnvironmentObject {site:c.site,layout:c.layout,storage:EnvironmentStorage::RcHeap,
+                captures,strong_count:0,alive:false});
+            loop_pending.push(pending);
+        }
+        // L1 (C220-04): one block-transfer buffer as wide as the module's widest
+        // transfer, secured before entry and observed in record 4 like a word
+        // buffer. No transfer grows storage after entry.
+        let mut transfer=Vec::new();
+        if loop_plans.is_some() {
+            #[cfg(test)]
+            {
+                P0S2PrefixTrace::attempt(loop_words,4,transfer_width*std::mem::size_of::<RuntimeValue>(),std::mem::align_of::<RuntimeValue>());
+                self.p0_l1_loop_words_fault_for_test(4,false)?;
+            }
+            transfer.try_reserve_exact(transfer_width)
+                .map_err(|_| { self.p0_s2_first_failure=Some(P0S1Failure::Allocation.into()); String::new() })?;
+        }
+        #[cfg(test)]
+        let transfer=if loop_plans.is_some() && transfer.capacity()!=0 {
+            let identity=transfer.as_ptr() as usize; let usable=Some(transfer.capacity()*std::mem::size_of::<RuntimeValue>());
+            let guarded=P0S2Provisional::new(transfer,4,loop_words,identity,usable);
+            self.p0_l1_loop_words_fault_for_test(4,true)?;
+            Some(guarded)
+        } else { None };
         #[cfg(test)]
         let preparation=if let Some(P0S2SourceFault::Backing(fault))=self.p0_s2_source_fault {
             P0S2PreparedBacking::prepare_source_fault_for_test(preparation_profile,&specs[..backing_slots],fault,&mut self.p0_s1_metadata_allocation_trace,
@@ -958,11 +1099,16 @@ impl<'a> Interpreter<'a> {
             records[2]=Self::p0_s2_baseline_record(self.live_root_tokens.as_ptr() as usize,Some(self.live_root_tokens.capacity()*std::mem::size_of::<EnvironmentHandle>()),std::mem::align_of::<EnvironmentHandle>());
             records[3]=Self::p0_s2_baseline_record(self.static_environments.as_values_slice().as_ptr() as usize,Some(self.static_environments.capacity()*std::mem::size_of::<Option<EnvironmentHandle>>()),std::mem::align_of::<Option<EnvironmentHandle>>());
             records[4]=Self::p0_s2_baseline_record(original.captures.as_ptr() as usize,Some(original.captures.capacity()*std::mem::size_of::<RuntimeValue>()),std::mem::align_of::<RuntimeValue>());
+            self.p0_l1_loop_trace.words=loop_words.get();
         }
         for (key,value) in std::mem::take(&mut self.heap.environments) {
             assert_eq!(envs.push(value),key);
         }
         if let Some(pending)=pending {
+            #[cfg(test)] let pending=pending.commit();
+            envs.push(pending);
+        }
+        for pending in loop_pending {
             #[cfg(test)] let pending=pending.commit();
             envs.push(pending);
         }
@@ -987,11 +1133,28 @@ impl<'a> Interpreter<'a> {
         self.p0_s1_receipt=None;self.p0_s2_first_failure=None;
         self.p0_s1_reserve=Some(reserve);
         self.p0_s2_prepared=Some(prepared);
+        // L1 (C220-04): the transfer buffer is live for exactly this call.
+        #[cfg(not(test))]
+        { self.p0_l1_transfer=loop_plans.is_some().then_some(transfer); }
+        #[cfg(test)]
+        {
+            self.p0_l1_transfer=transfer.map(|buffer| buffer.commit());
+            self.p0_l1_loop_trace.transfer_identity=self.p0_l1_transfer.as_ref()
+                .map_or((0,0),|buffer| (buffer.as_ptr() as usize,buffer.capacity()));
+        }
         let mut result=self.call(entry,args);
         let prepared=self.p0_s2_prepared.take().unwrap();self.p0_s1_reserve=None;
         if result.is_ok() && prepared.source_incomplete() {
             self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterUndisposedRoot);
             result=Err(String::new());
+        }
+        // L1 R10 (C227-01): the transfer buffer is released only after the
+        // first status is fixed, like S2a's own cleanup below.
+        if let Some(buffer)=self.p0_l1_transfer.take() {
+            #[cfg(test)] { self.p0_l1_loop_trace.transfer_cleanup_entry_failure=self.p0_s2_first_failure; }
+            #[cfg(test)] let identity=buffer.as_ptr() as usize;
+            drop(buffer);
+            #[cfg(test)] P0S2PrefixTrace::released_value(&mut self.p0_l1_loop_trace.words,4,identity);
         }
         // Release an unused provisional environment without a logical event.
         for object in self.heap.environments.values_mut() {
@@ -999,8 +1162,13 @@ impl<'a> Interpreter<'a> {
                 #[cfg(test)] let identity=object.captures.as_ptr() as usize;
                 #[cfg(test)] let had_backing=object.captures.capacity()!=0;
                 drop(std::mem::take(&mut object.captures));
+                // L1: an unconstructed loop-class buffer releases its own record.
                 #[cfg(test)] if had_backing {
-                    P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,identity);
+                    if let Some(k)=self.p0_l1_loop_trace.ordinal_of(identity) {
+                        P0S2PrefixTrace::released_value(&mut self.p0_l1_loop_trace.words,k,identity);
+                    } else {
+                        P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,identity);
+                    }
                 }
             }
         }
@@ -1030,7 +1198,12 @@ impl<'a> Interpreter<'a> {
                         else {
                             let identity=slot.captures.as_ptr() as usize;
                             drop(std::mem::take(&mut slot.captures));
-                            P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,identity);
+                            // L1: a loop-class buffer releases its own record.
+                            if let Some(k)=self.p0_l1_loop_trace.ordinal_of(identity) {
+                                P0S2PrefixTrace::released_value(&mut self.p0_l1_loop_trace.words,k,identity);
+                            } else {
+                                P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,identity);
+                            }
                         }
                     },
                     _=>unreachable!(),
@@ -1043,8 +1216,21 @@ impl<'a> Interpreter<'a> {
             return Err("prepared source capture schema differs".into());
         }
         Self::ensure_ownership_event_capacity(&self.ownership_events,true,4)?;
+        // L1: an entered loop-class failure before this construction consumes
+        // its pre-created environment (F0007-02).
+        #[cfg(test)]
+        if self.p0_l1_loop_trace.words.attempts!=0 {
+            let n=self.p0_l1_loop_trace.constructions;
+            if self.p0_l1_loop_fault==Some(P0L1LoopFault::Construction(n)) {
+                self.p0_l1_loop_trace.construction_cut=Some(n);
+                return Err(self.p0_s2_plan_nonpass());
+            }
+            self.p0_l1_loop_trace.constructions+=1;
+        }
         let reserve=self.p0_s1_reserve.as_ref().unwrap();
-        if reserve.environments!=1 || reserve.capture_values<captures.len() {
+        // L1: the loop class reserves one environment per construction site;
+        // S2a's fixed class reserves exactly one, so its behavior is unchanged.
+        if reserve.environments==0 || reserve.capture_values<captures.len() {
             return Err(self.p0_s2_plan_nonpass());
         }
         let slot=self.heap.environments.iter().find_map(|(handle,object)|
@@ -1070,7 +1256,7 @@ impl<'a> Interpreter<'a> {
         #[cfg(test)]
         { self.p0_s2_source_trace.consumed_capture=(object.captures.as_ptr() as usize,object.captures.capacity()); }
         let reserve=self.p0_s1_reserve.as_mut().unwrap();
-        reserve.environments=0;reserve.capture_values-=captures.len();
+        reserve.environments-=1;reserve.capture_values-=captures.len();
         object.strong_count=1;object.alive=true;
         Self::push_ownership_event(&mut self.ownership_events,OwnershipEvent::HeapEnvironmentAllocated {site:c.site,object:slot},true)?;
         frame.values[data.results[0]]=Some(RuntimeValue::Environment(slot));
@@ -1414,9 +1600,86 @@ impl<'a> Interpreter<'a> {
             if record.released==0 && record.identity==before.0 {
                 assert_eq!(record.usable_bytes,Some(before.1*std::mem::size_of::<RuntimeValue>()));
                 P0S2PrefixTrace::released_value(&mut self.p0_s2_source_trace.prefix,4,before.0);
+            } else if let Some(k)=self.p0_l1_loop_trace.ordinal_of(before.0) {
+                // L1: a constructed loop-class environment's words.
+                assert_eq!(self.p0_l1_loop_trace.words.records[usize::from(k)].usable_bytes,Some(before.1*std::mem::size_of::<RuntimeValue>()));
+                P0S2PrefixTrace::released_value(&mut self.p0_l1_loop_trace.words,k,before.0);
             }
         }
         result
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_l1_loop_fault_for_test(&mut self, fault: Option<P0L1LoopFault>) {
+        self.p0_l1_loop_fault=fault;
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn p0_l1_loop_trace_for_test(&self) -> P0L1LoopWordTrace {
+        self.p0_l1_loop_trace
+    }
+
+    /// L1: the loop class's word-reservation fault hook, the same shape as
+    /// S2a's before/after acquisition hooks. Site 4 is the transfer buffer.
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn p0_l1_loop_words_fault_for_test(&mut self, site: u8, after: bool) -> Result<(),String> {
+        assert!(site<5);
+        if self.p0_l1_loop_fault==Some(P0L1LoopFault::Words {site,after}) {
+            self.p0_s2_first_failure.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into());
+            self.p0_s2_source_phase_for_test(1);
+            return Err(String::new());
+        }
+        Ok(())
+    }
+
+    /// L1 (C220-04): the widest block transfer (the arguments of one Jump,
+    /// Branch arm or Switch arm) in the module.
+    #[cfg(target_pointer_width = "64")]
+    #[cfg_attr(not(test), allow(dead_code))] // the S2 prepared route has no non-test caller yet
+    fn p0_l1_transfer_width(module: &LirModule) -> usize {
+        module.functions.values().flat_map(|function| function.blocks.values())
+            .filter_map(|block| block.terminator.as_ref())
+            .map(|terminator| match &terminator.operation {
+                Terminator::Jump {args,..}=>args.len(),
+                Terminator::Branch {then_args,else_args,..}=>then_args.len().max(else_args.len()),
+                Terminator::Switch {arms,default_args,..}=>
+                    arms.iter().map(|arm| arm.args.len()).fold(default_args.len(),usize::max),
+                _=>0,
+            })
+            .max().unwrap_or(0)
+    }
+
+    /// L1 (C220-04): inside the loop prepared class each block transfer moves
+    /// through the buffer secured before entry, so no transfer grows storage
+    /// after entry; a wider one refuses. Elsewhere this is `None` and the
+    /// ordinary transfer runs unchanged.
+    #[cfg(target_pointer_width = "64")]
+    fn p0_l1_transfer_args(&mut self, target_params: &[ValueId], args: &[ValueId],
+        frame: &mut InterpreterFrame) -> Option<Result<(),String>> {
+        let mut buffer=self.p0_l1_transfer.take()?;
+        #[cfg(test)]
+        {
+            self.p0_l1_loop_trace.transfers+=1;
+            if (buffer.as_ptr() as usize,buffer.capacity())!=self.p0_l1_loop_trace.transfer_identity {
+                self.p0_l1_loop_trace.transfer_regrowths+=1;
+            }
+        }
+        let result=if args.len()>buffer.capacity() { Err(self.p0_s2_plan_nonpass()) } else {
+            let mut moved=Ok(());
+            for arg in args {
+                match frame.values[*arg].clone() {
+                    Some(value)=>buffer.push(value),
+                    None=>{ moved=Err("Uninitialized jump arg".to_string()); break; }
+                }
+            }
+            if moved.is_ok() {
+                for (param,value) in target_params.iter().zip(buffer.drain(..)) { frame.values[*param]=Some(value); }
+            }
+            buffer.clear();
+            moved
+        };
+        self.p0_l1_transfer=Some(buffer);
+        Some(result)
     }
 
     #[cfg(all(test,target_pointer_width="64"))]
@@ -1439,6 +1702,15 @@ impl<'a> Interpreter<'a> {
     pub(crate) fn p0_s2_observer_fixed_request_for_test() -> usize {
         4*std::mem::size_of::<P0S2PrefixTrace>()+3*std::mem::size_of::<P0S2SourceTrace>()
             +2*std::mem::size_of::<P0S2FinalReleasePacket>()+64*std::mem::size_of::<usize>()
+    }
+
+    /// L1 R7 (F0009-02): the fixed observer the loop class adds, counted as
+    /// S2a counts its own simultaneous copies: the loop-word prefix Cell and one
+    /// transient copy of it, the retained `P0L1LoopWordTrace` and the copy
+    /// returned to the harness. Test baseline, never program storage.
+    #[cfg(all(test, target_pointer_width="64"))]
+    pub(crate) fn p0_l1_observer_fixed_request_for_test() -> usize {
+        2*std::mem::size_of::<P0S2PrefixTrace>()+2*std::mem::size_of::<P0L1LoopWordTrace>()
     }
 
     #[cfg(all(test, target_pointer_width="64"))]
@@ -2342,6 +2614,14 @@ impl<'a> Interpreter<'a> {
                     if args.len() != target_params.len() {
                         return Err("Jump argument count mismatch".to_string());
                     }
+                    // L1 (C220-04): the loop class moves this transfer through
+                    // its secured buffer; the ordinary transfer below is unchanged.
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(moved) = self.p0_l1_transfer_args(&target_params[..], &args[..], frame) {
+                        moved?;
+                        current_block = *target;
+                        continue;
+                    }
 
                     let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
                     for arg_vid in args {
@@ -2384,6 +2664,13 @@ impl<'a> Interpreter<'a> {
                     };
 
                     let target_params = &function.blocks[*target].params;
+                    // L1 (C220-04): as for Jump.
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(moved) = self.p0_l1_transfer_args(&target_params[..], &args[..], frame) {
+                        moved?;
+                        current_block = *target;
+                        continue;
+                    }
                     let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
                     for arg_vid in args {
                         resolved_args.push(
@@ -2436,6 +2723,13 @@ impl<'a> Interpreter<'a> {
                     let target_params = &function.blocks[*target].params;
                     if args.len() != target_params.len() {
                         return Err("Switch argument count mismatch".to_string());
+                    }
+                    // L1 (C220-04): as for Jump.
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(moved) = self.p0_l1_transfer_args(&target_params[..], &args[..], frame) {
+                        moved?;
+                        current_block = *target;
+                        continue;
                     }
                     let resolved = args
                         .iter()
@@ -2639,6 +2933,10 @@ impl<'a> Interpreter<'a> {
                         match operation {
                             P::Length => frame.values[inst_data.results[0]] = Some(RuntimeValue::I64(store.source_length(owner).map_err(|e| { failure.get_or_insert(e); String::new() })?)),
                             P::Transfer => frame.values[inst_data.results[0]] = Some(RuntimeValue::P0S2Owner(store.source_transfer(owner).map_err(|e| { failure.get_or_insert(e); String::new() })?)),
+                            // L1 R10 (C227-01): the fixed fault keeps this first owner live in
+                            // the store; the frame still forgets it below, as for a release.
+                            #[cfg(test)]
+                            P::Drop if self.p0_l1_loop_fault==Some(P0L1LoopFault::KeepOwner) => self.p0_l1_loop_fault=None,
                             P::Drop => store.source_release_recorded(owner, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| { failure.get_or_insert(e); String::new() })?,
                             P::NewZero => unreachable!(),
                         }

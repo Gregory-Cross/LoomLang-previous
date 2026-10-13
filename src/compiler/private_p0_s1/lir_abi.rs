@@ -95,6 +95,12 @@ impl PrivateLirAbiProgram {
     pub(crate) fn abi(&self) -> &PrivateLirAbi {
         &self.abi
     }
+    /// L1 R7 (F0009-03): test-only mutable access for the loop class's
+    /// single-target negative control. No production caller.
+    #[cfg(test)]
+    pub(crate) fn abi_mut_for_test(&mut self) -> &mut PrivateLirAbi {
+        &mut self.abi
+    }
     pub(crate) fn validate_target(&self, target: &SelectedTarget) -> Result<()> {
         self.source.validate_target(target)?;
         self.validate_abi(&self.abi)

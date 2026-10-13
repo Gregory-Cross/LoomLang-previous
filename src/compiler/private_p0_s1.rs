@@ -190,3 +190,9 @@ pub(crate) mod transport;
 
 #[cfg(all(test, target_pointer_width = "64"))]
 mod s2_source_tests;
+
+#[cfg(test)]
+mod loop_source_tests;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod demo1_comb_tests;

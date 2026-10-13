@@ -884,6 +884,14 @@ struct Builder<'a, 'b> {
     transport: &'b mut PrivateTransport,
     function: &'b mut PrivateFunction,
 }
+/// L1: one lowered `iterate`. The header carries the complete declared state
+/// and the exit join the complete result; neither edge carries a Sum value.
+struct IterateTargets {
+    header: u32,
+    exit: u32,
+    result: SemanticType,
+    state: SemanticType,
+}
 impl Builder<'_, '_> {
     fn value(
         &mut self,
@@ -1247,10 +1255,72 @@ impl Builder<'_, '_> {
                 (join, result)
             }
             Node::Metadata { target, .. } => self.node(target, input, block, active)?,
+            Node::Iterate {
+                step,
+                capture_components,
+            } => {
+                // L1 (P0-L-v1): the selected unary frame only. The hidden
+                // environment is loop-invariant and is projected once before
+                // the header; the complete declared state is the header value.
+                ensure!(
+                    capture_components == 1,
+                    "private Iterate must reserve exactly its hidden environment at {id:?}"
+                );
+                let SemanticType::Product(fields) = &signature.input else {
+                    bail!("private Iterate input is not an environment and a state at {id:?}");
+                };
+                ensure!(
+                    fields.len() == 2 && matches!(fields[0], SemanticType::Environment(_)),
+                    "private Iterate input is not one environment and one state at {id:?}"
+                );
+                let (environment, state) = (fields[0].clone(), fields[1].clone());
+                let prefix = self.emit(
+                    id,
+                    PrivateOperation::LogicalField(0),
+                    vec![input],
+                    environment,
+                    block,
+                )?;
+                let initial = self.emit(
+                    id,
+                    PrivateOperation::LogicalField(1),
+                    vec![input],
+                    state.clone(),
+                    block,
+                )?;
+                let header = self.block()?;
+                let exit = self.block()?;
+                self.terminate(
+                    block,
+                    PrivateTerminator::Jump {
+                        target: header,
+                        value: initial,
+                    },
+                )?;
+                let current = self.value(state.clone(), PrivateValueOrigin::Join(header))?;
+                self.function.blocks[header as usize].parameter = Some(current);
+                let step_input = self.emit(
+                    id,
+                    PrivateOperation::Product,
+                    vec![prefix, current],
+                    signature.input.clone(),
+                    header,
+                )?;
+                let targets = IterateTargets {
+                    header,
+                    exit,
+                    result: signature.output.clone(),
+                    state,
+                };
+                self.continuation(step, step_input, header, &targets, active)?;
+                let result =
+                    self.value(signature.output.clone(), PrivateValueOrigin::Join(exit))?;
+                self.function.blocks[exit as usize].parameter = Some(result);
+                (exit, result)
+            }
             Node::Case { .. }
             | Node::Inl
             | Node::Inr
-            | Node::Iterate { .. }
             | Node::Fix { .. }
             | Node::TailRec { .. }
             | Node::CurrentClosure
@@ -1268,6 +1338,103 @@ impl Builder<'_, '_> {
         );
         active.remove(&id);
         Ok((block, value))
+    }
+    /// L1: lowers an Iterate step in continuation position. Each `inl` jumps
+    /// to the exit join and each `inr` back to the header, so no Sum value is
+    /// materialized. Any other step form refuses; general Case stays refused.
+    fn continuation(
+        &mut self,
+        id: NodeId,
+        input: PrivateValueId,
+        block: u32,
+        targets: &IterateTargets,
+        active: &mut BTreeSet<NodeId>,
+    ) -> Result<()> {
+        ensure!(
+            active.insert(id),
+            "private categorical cycle during SSA lowering"
+        );
+        let signature = self
+            .source
+            .node_signature(id)
+            .ok_or_else(|| anyhow!("private node signature missing"))?
+            .clone();
+        ensure!(
+            self.semantic(input)? == &signature.input,
+            "private SSA input differs from complete semantic tree at {id:?}"
+        );
+        ensure!(
+            signature.output
+                == SemanticType::Sum(vec![targets.result.clone(), targets.state.clone()]),
+            "private Iterate continuation differs from its exit and state at {id:?}"
+        );
+        let node = self.source.module().graph.nodes[id].clone();
+        match node {
+            Node::Metadata { target, .. } => {
+                self.continuation(target, input, block, targets, active)?
+            }
+            Node::Compose { outer, inner } => {
+                let (block, value) = self.node(inner, input, block, active)?;
+                self.continuation(outer, value, block, targets, active)?
+            }
+            Node::Inl => {
+                ensure!(
+                    signature.input == targets.result,
+                    "private loop exit differs from the complete result at {id:?}"
+                );
+                self.terminate(
+                    block,
+                    PrivateTerminator::Jump {
+                        target: targets.exit,
+                        value: input,
+                    },
+                )?
+            }
+            Node::Inr => {
+                ensure!(
+                    signature.input == targets.state,
+                    "private loop continuation differs from the declared state at {id:?}"
+                );
+                self.terminate(
+                    block,
+                    PrivateTerminator::Jump {
+                        target: targets.header,
+                        value: input,
+                    },
+                )?
+            }
+            Node::If {
+                cond,
+                then_branch,
+                else_branch,
+            }
+            | Node::Select {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let (block, condition) = self.node(cond, input, block, active)?;
+                ensure!(
+                    self.semantic(condition)? == &SemanticType::Bool,
+                    "private branch condition is not Bool"
+                );
+                let then_block = self.block()?;
+                let else_block = self.block()?;
+                self.terminate(
+                    block,
+                    PrivateTerminator::Branch {
+                        condition,
+                        then_block,
+                        else_block,
+                    },
+                )?;
+                self.continuation(then_branch, input, then_block, targets, active)?;
+                self.continuation(else_branch, input, else_block, targets, active)?;
+            }
+            _ => bail!("private Iterate step is not a direct exit or continue at {id:?}"),
+        }
+        active.remove(&id);
+        Ok(())
     }
 }
 /// Bounded structural CFG validation. This is not a full operation type checker,

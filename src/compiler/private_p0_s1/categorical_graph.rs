@@ -182,6 +182,10 @@ impl PrivateP0CategoricalProgram {
     pub(crate) fn from_source(source: PrivateP0S1BoundProgram) -> anyhow::Result<Self> {
         let flow_bound = crate::pcg::phases::flow::FlowAnalysis::analyze(source.bound())
             .map_err(|error| anyhow::anyhow!("private source flow analysis failed: {error}"))?;
+        // L1: mark saturated tail self-calls as the ordinary linker does.
+        // Elaboration still rechecks the selected unary Iterate boundary.
+        let flow_bound = crate::pcg::phases::tco_detector::detect_tail_calls(&flow_bound)
+            .map_err(|error| anyhow::anyhow!("private tail-call detection failed: {error}"))?;
         let graph = super::categorical_elaboration::elaborate(&flow_bound)?;
         graph.validate_private_occurrences(&source)?;
         Ok(Self {

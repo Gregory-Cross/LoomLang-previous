@@ -12,7 +12,7 @@ use super::transport::{
 use crate::compiler::target_layout::SelectedTarget;
 use crate::pcg::private_p0_s1::{PrivateP0MonoDefId as DefId, PrivateP0S1Operation as P};
 use anyhow::{Result, anyhow, bail, ensure};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Explicit caller-selected analysis capacity; no production default changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +114,25 @@ pub(crate) struct PrivateSequenceControlBoundary {
     pub(crate) locations: Locations,
     pub(crate) active_loans: BTreeSet<PrivateSequenceLoan>,
 }
+/// L1 path-level loop transfer log (G02): one record per analysis path that
+/// reaches a transfer into a loop header. The entry moves the complete loop
+/// state into the header parameter; each backedge re-establishes the same
+/// slots, loan-free, with nothing else live. It is not the canonical
+/// per-occurrence `LoopBackedgeUsagePlan` (no source-occurrence identity, no
+/// exit-edge records, several records per physical edge are possible); the
+/// emitter's check uses it many-to-one, by (header, slot) and source edge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PrivateSequenceLoopEdge {
+    pub(crate) definition: DefId,
+    pub(crate) path: Vec<u32>,
+    /// The block whose terminator transfers into the header.
+    pub(crate) block: u32,
+    pub(crate) header: u32,
+    pub(crate) backedge: bool,
+    /// Owner slots carried by the transfer, before the entry's custody move.
+    pub(crate) carried: Fields,
+    pub(crate) live: Live,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateSequenceOwnershipReport {
     pub(crate) native_target_bytes: Box<[u8]>,
@@ -123,6 +142,7 @@ pub(crate) struct PrivateSequenceOwnershipReport {
     pub(crate) steps: Vec<PrivateSequenceStep>,
     pub(crate) control_boundaries: Vec<PrivateSequenceControlBoundary>,
     pub(crate) exits: Vec<PrivateSequenceExit>,
+    pub(crate) loop_edges: Vec<PrivateSequenceLoopEdge>,
     pub(crate) path_states: usize,
 }
 pub(crate) struct PrivateSequenceOwnershipProgram {
@@ -257,44 +277,116 @@ fn successors(term: &Term) -> Vec<u32> {
         } => vec![*then_block, *else_block],
     }
 }
+/// Reverse postorder from the entry. For an acyclic CFG this is a topological
+/// order, so every consumer computes what it did with the previous order.
+/// L1: a retreating edge is admitted only as a reducible loop backedge, whose
+/// target dominates its source and is not the entry. Anything else refuses.
 fn order(function: &PrivateFunction) -> Result<Vec<u32>> {
-    let mut indegree = vec![0usize; function.blocks.len()];
+    let count = function.blocks.len();
+    let mut edges = Vec::with_capacity(count);
     for block in &function.blocks {
-        for next in successors(
+        let next = successors(
             block
                 .terminator
                 .as_ref()
                 .ok_or_else(|| anyhow!("private block unterminated"))?,
-        ) {
-            let slot = indegree
-                .get_mut(next as usize)
-                .ok_or_else(|| anyhow!("private block target missing"))?;
-            *slot = slot
-                .checked_add(1)
-                .ok_or_else(|| anyhow!("private CFG degree overflow"))?;
-        }
+        );
+        ensure!(
+            next.iter().all(|target| (*target as usize) < count),
+            "private block target missing"
+        );
+        edges.push(next);
     }
-    let mut pending: VecDeque<_> = indegree
-        .iter()
-        .enumerate()
-        .filter(|(_, degree)| **degree == 0)
-        .map(|(i, _)| i)
-        .collect();
-    let mut result = Vec::new();
-    while let Some(block) = pending.pop_front() {
-        result.push(ordinal(block)?);
-        for next in successors(function.blocks[block].terminator.as_ref().unwrap()) {
-            indegree[next as usize] -= 1;
-            if indegree[next as usize] == 0 {
-                pending.push_back(next as usize);
+    ensure!(
+        count != 0,
+        "private sequence analysis refuses a disconnected CFG"
+    );
+    let mut seen = vec![false; count];
+    let mut post = Vec::with_capacity(count);
+    let mut stack = vec![(0usize, 0usize)];
+    seen[0] = true;
+    while let Some(top) = stack.last_mut() {
+        let (block, cursor) = *top;
+        if let Some(&next) = edges[block].get(cursor) {
+            top.1 += 1;
+            if !seen[next as usize] {
+                seen[next as usize] = true;
+                stack.push((next as usize, 0));
             }
+        } else {
+            post.push(ordinal(block)?);
+            stack.pop();
         }
     }
     ensure!(
-        result.len() == function.blocks.len() && result.first() == Some(&0),
-        "private sequence analysis refuses cyclic or disconnected CFG"
+        post.len() == count,
+        "private sequence analysis refuses a disconnected CFG"
     );
-    Ok(result)
+    post.reverse();
+    let mut position = vec![0usize; count];
+    for (index, block) in post.iter().enumerate() {
+        position[*block as usize] = index;
+    }
+    let dominance = dominators_in(function, &post)?;
+    for (source, next) in edges.iter().enumerate() {
+        for &target in next {
+            if position[target as usize] <= position[source] {
+                ensure!(
+                    target != 0 && dominance[&ordinal(source)?].contains(&target),
+                    "private sequence analysis refuses an irreducible or entry-reentering CFG"
+                );
+            }
+        }
+    }
+    Ok(post)
+}
+/// Loop headers: targets of backedges, whose header dominates the source.
+fn loop_headers(
+    function: &PrivateFunction,
+    dominance: &BTreeMap<u32, BTreeSet<u32>>,
+) -> Result<BTreeSet<u32>> {
+    let mut headers = BTreeSet::new();
+    for (source, block) in function.blocks.iter().enumerate() {
+        for target in successors(block.terminator.as_ref().unwrap()) {
+            if dominance[&ordinal(source)?].contains(&target) {
+                headers.insert(target);
+            }
+        }
+    }
+    Ok(headers)
+}
+/// L1 first loop profile (owner Q2): every step block acquires nothing. That
+/// is every block the loop header dominates: the continuing arms and also
+/// the exit arms that build the exit value (G01), as R0's plan stated. A task
+/// import is a token lookup into a prepared root and stays admitted.
+fn admit_loop_bodies(
+    function: &PrivateFunction,
+    dominance: &BTreeMap<u32, BTreeSet<u32>>,
+    headers: &BTreeSet<u32>,
+) -> Result<()> {
+    for &header in headers {
+        for (block, dominators) in dominance {
+            if !dominators.contains(&header) {
+                continue;
+            }
+            for &instruction in &function.blocks[*block as usize].instructions {
+                ensure!(
+                    !matches!(
+                        function.instructions[instruction as usize].operation,
+                        Op::Store {
+                            operation: P::NewZero,
+                            ..
+                        } | Op::MakeClosure { .. }
+                            | Op::StaticReference { .. }
+                            | Op::ApplyStatic { .. }
+                            | Op::Call { .. }
+                    ),
+                    "private loop step acquires storage outside the first loop profile"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn call_result(
@@ -338,7 +430,35 @@ fn target_flow(
         Targets::shape(&function.contract.signature.input, true)?,
     )]);
     let mut returned = Targets::shape(&function.contract.signature.output, false)?;
-    for block_id in order(function)? {
+    let blocks = order(function)?;
+    // L1: a loop header parameter also joins its backedges, so repeat the pass
+    // until the finite provenance lattice is stable. An acyclic CFG is stable
+    // after its first pass, exactly as before.
+    loop {
+        let previous = values.clone();
+        target_flow_pass(
+            program,
+            function,
+            results,
+            &blocks,
+            &mut values,
+            &mut returned,
+        )?;
+        if values == previous {
+            break;
+        }
+    }
+    Ok((values, returned))
+}
+fn target_flow_pass(
+    program: &PrivateTransport,
+    function: &PrivateFunction,
+    results: &TargetResults,
+    blocks: &[u32],
+    values: &mut TargetValues,
+    returned: &mut Targets,
+) -> Result<()> {
+    for &block_id in blocks {
         let block = &function.blocks[block_id as usize];
         for &id in &block.instructions {
             let inst = &function.instructions[id as usize];
@@ -408,7 +528,7 @@ fn target_flow(
             Term::Branch { .. } => {}
         }
     }
-    Ok((values, returned))
+    Ok(())
 }
 fn callable_provenance(
     program: &PrivateTransport,
@@ -578,12 +698,35 @@ fn liveness(
     let mut before = BTreeMap::new();
     let mut after = BTreeMap::new();
     let mut control = BTreeMap::new();
-    for block_id in order(function)?.into_iter().rev() {
+    let blocks = order(function)?;
+    // L1: a backedge carries its header's live-in set around the loop, so
+    // iterate to the least fixed point. An acyclic CFG settles after one pass.
+    while liveness_pass(
+        function,
+        &blocks,
+        &mut live_in,
+        &mut before,
+        &mut after,
+        &mut control,
+    )? {}
+    Ok((before, after, control))
+}
+type LiveValues = BTreeMap<u32, BTreeSet<ValueId>>;
+fn liveness_pass(
+    function: &PrivateFunction,
+    blocks: &[u32],
+    live_in: &mut LiveValues,
+    before: &mut LiveValues,
+    after: &mut LiveValues,
+    control: &mut LiveValues,
+) -> Result<bool> {
+    let mut changed = false;
+    for &block_id in blocks.iter().rev() {
         let block = &function.blocks[block_id as usize];
         let term = block.terminator.as_ref().unwrap();
         let mut live = BTreeSet::new();
         for next in successors(term) {
-            let mut edge = live_in[&next].clone();
+            let mut edge = live_in.get(&next).cloned().unwrap_or_default();
             if let Some(parameter) = function.blocks[next as usize].parameter {
                 edge.remove(&parameter);
             }
@@ -605,32 +748,61 @@ fn liveness(
             live.extend(&inst.inputs);
             before.insert(instruction, live.clone());
         }
+        changed |= live_in.get(&block_id) != Some(&live);
         live_in.insert(block_id, live);
     }
-    Ok((before, after, control))
+    Ok(changed)
 }
 
 fn dominators(function: &PrivateFunction) -> Result<BTreeMap<u32, BTreeSet<u32>>> {
+    dominators_in(function, &order(function)?)
+}
+/// Iterative dominator sets over a reverse postorder. On an acyclic CFG the
+/// first pass equals the previous single topological pass; L1 loops need the
+/// fixed point because a header's backedge predecessor comes later.
+fn dominators_in(
+    function: &PrivateFunction,
+    blocks: &[u32],
+) -> Result<BTreeMap<u32, BTreeSet<u32>>> {
     let mut predecessors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for (block, data) in function.blocks.iter().enumerate() {
         for next in successors(data.terminator.as_ref().unwrap()) {
             predecessors.entry(next).or_default().push(ordinal(block)?);
         }
     }
-    let mut result: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
-    for block in order(function)? {
-        let mut common = if block == 0 {
-            BTreeSet::new()
-        } else {
-            let previous = &predecessors[&block];
-            let mut common = result[&previous[0]].clone();
-            for pred in &previous[1..] {
-                common.retain(|block| result[pred].contains(block));
+    let all: BTreeSet<u32> = blocks.iter().copied().collect();
+    let mut result: BTreeMap<u32, BTreeSet<u32>> = blocks
+        .iter()
+        .map(|&block| {
+            let initial = if block == 0 {
+                BTreeSet::from([0])
+            } else {
+                all.clone()
+            };
+            (block, initial)
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for &block in blocks.iter().filter(|&&block| block != 0) {
+            let mut common: Option<BTreeSet<u32>> = None;
+            for pred in predecessors.get(&block).into_iter().flatten() {
+                let incoming = &result[pred];
+                common = Some(match common {
+                    None => incoming.clone(),
+                    Some(common) => common.intersection(incoming).copied().collect(),
+                });
             }
-            common
-        };
-        common.insert(block);
-        result.insert(block, common);
+            let mut next = common.unwrap_or_default();
+            next.insert(block);
+            if next != result[&block] {
+                result.insert(block, next);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
     }
     Ok(result)
 }
@@ -829,6 +1001,8 @@ struct State {
     path: Vec<u32>,
     values: BTreeMap<ValueId, Fields>,
     live: Live,
+    /// L1: the declared header state of each loop entered on this path.
+    loops: BTreeMap<u32, Fields>,
 }
 fn charge(counter: &mut usize, capacity: usize, what: &str) -> Result<()> {
     ensure!(
@@ -853,12 +1027,15 @@ fn derive(
         steps: Vec::new(),
         control_boundaries: Vec::new(),
         exits: Vec::new(),
+        loop_edges: Vec::new(),
         path_states: 0,
     };
     let mut step_count = 0usize;
     for (definition, function) in &program.functions {
         let (before_values, after_values, control_values) = liveness(function)?;
         let dominance = dominators(function)?;
+        let headers = loop_headers(function, &dominance)?;
+        admit_loop_bodies(function, &dominance, &headers)?;
         charge(&mut report.path_states, limits.path_states, "path-state")?;
         let mut live = Live::new();
         let entry = fresh(
@@ -873,6 +1050,7 @@ fn derive(
             path: vec![0],
             values: BTreeMap::from([(function.entry, entry)]),
             live,
+            loops: BTreeMap::new(),
         }];
         while let Some(mut state) = pending.pop() {
             let block = &function.blocks[state.block as usize];
@@ -1245,7 +1423,75 @@ fn derive(
                 }
                 Term::Jump { target, value } => {
                     charge(&mut report.path_states, limits.path_states, "path-state")?;
-                    if let Some(parameter) = function.blocks[*target as usize].parameter {
+                    if headers.contains(target) {
+                        // L1 header transfer (P0-L-v1 R2 section 3.4): the complete
+                        // loop state, loan-free, with nothing else live.
+                        let carried = state.values[value].clone();
+                        let backedge = dominance[&state.block].contains(target);
+                        check_live(&carried, &state.live)?;
+                        ensure!(
+                            carried.values().all(|ticket| ticket.loan.is_none()),
+                            "private loop transfer carries a borrowed sequence field"
+                        );
+                        ensure!(
+                            loans(&state.values, &control_values[&state.block]).is_empty(),
+                            "private loop transfer keeps a sequence loan active"
+                        );
+                        ensure!(
+                            carried
+                                .values()
+                                .map(|ticket| ticket.root.clone())
+                                .collect::<BTreeSet<_>>()
+                                == state.live.keys().cloned().collect::<BTreeSet<_>>(),
+                            "private loop transfer leaves an owner outside the loop state"
+                        );
+                        report.loop_edges.push(PrivateSequenceLoopEdge {
+                            definition: *definition,
+                            path: state.path.clone(),
+                            block: state.block,
+                            header: *target,
+                            backedge,
+                            carried: carried.clone(),
+                            live: state.live.clone(),
+                        });
+                        if backedge {
+                            let declared = state.loops.get(target).ok_or_else(|| {
+                                anyhow!("private loop backedge has no entry state")
+                            })?;
+                            // Post-fixed point: the analysis is invariant under a
+                            // uniform generation renaming, so the same slots and
+                            // roots re-establish the declared header state.
+                            ensure!(
+                                carried.len() == declared.len()
+                                    && carried.iter().zip(declared).all(
+                                        |((path, ticket), (declared_path, declared_ticket))| {
+                                            path == declared_path
+                                                && ticket.root == declared_ticket.root
+                                        }
+                                    ),
+                                "private loop backedge differs from the declared header state"
+                            );
+                            continue;
+                        }
+                        // Entry: custody moves into the header parameter, so
+                        // every pre-loop alias of a carried owner is stale inside.
+                        let parameter = function.blocks[*target as usize]
+                            .parameter
+                            .ok_or_else(|| anyhow!("private loop header lacks its state"))?;
+                        let mut entered = carried;
+                        for ticket in entered.values_mut() {
+                            ticket.generation = ticket
+                                .generation
+                                .checked_add(1)
+                                .ok_or_else(|| anyhow!("private sequence generation overflow"))?;
+                            state.live.insert(ticket.root.clone(), ticket.generation);
+                        }
+                        ensure!(
+                            state.loops.insert(*target, entered.clone()).is_none(),
+                            "private loop entered twice on one path"
+                        );
+                        state.values.insert(parameter, entered);
+                    } else if let Some(parameter) = function.blocks[*target as usize].parameter {
                         state.values.insert(parameter, state.values[value].clone());
                     }
                     state.block = *target;

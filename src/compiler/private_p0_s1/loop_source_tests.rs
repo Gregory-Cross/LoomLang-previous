@@ -1,0 +1,1237 @@
+//! L1 R0/R1 private loop transport and sequence controls: NOT RUN by the
+//! outside author.
+//! Genuine textual source only. Each subject also carries a real store
+//! operation, so it stays on the private store route rather than core-only.
+use super::semantic::SemanticType;
+use super::transport::{
+    PrivateFunction, PrivateTerminator as T, PrivateTransportProgram, PrivateValueOrigin as V,
+};
+use crate::compiler::linker::Linker;
+use crate::compiler::target_layout::SelectedTarget;
+use crate::pcg::private_p0_s1::PrivateP0MonoNode;
+use crate::pcg::source_identity::SourceCompilationIdentityContextV1;
+use std::io::Write;
+
+// Scalar countdown: f = {k, acc}; one exit site and one backedge.
+const COUNT: &str = concat!(
+    "fn{main,{n},p0_field{{count{{n,0}},p0_drop{p0_zero{n}}},0}}\n",
+    "fn{count,{f},if{eq{p0_field{f,0},0},p0_field{f,1},",
+    "count{{sub{p0_field{f,0},1},add{p0_field{f,1},1}}}}}"
+);
+// Nested 2x2 frame: f = {{k, z}, {acc, d}}. Recursive flattening would lose it.
+const WALK: &str = concat!(
+    "fn{main,{n},p0_field{{walk{{{n,0},{0,1}}},p0_drop{p0_zero{n}}},0}}\n",
+    "fn{walk,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{p0_field{f,1},0},",
+    "walk{{{sub{p0_field{p0_field{f,0},0},1},p0_field{p0_field{f,0},1}},",
+    "{add{p0_field{p0_field{f,1},0},p0_field{p0_field{f,1},1}},p0_field{p0_field{f,1},1}}}}}}"
+);
+// FIND-style: two literal exit sites share one exit join.
+const FIND: &str = concat!(
+    "fn{main,{n},p0_field{{find{{n,0}},p0_drop{p0_zero{n}}},0}}\n",
+    "fn{find,{f},if{eq{p0_field{f,0},0},0,if{eq{p0_field{f,0},p0_field{f,1}},1,",
+    "find{{sub{p0_field{f,0},1},add{p0_field{f,1},1}}}}}}"
+);
+// LF-SCAN R0 (L1_DESIGN.md section 4): f = {{i,{s,q}},a}, no task loan in the
+// frame; task 0 holds T, task 1 holds [q]; exit e = {a,{i,{s,{q,r}}}}.
+const SCAN: &str = concat!(
+    "fn{main,{n},report{scan{{{0,{0,p0_task_read{p0_import{1},0}}},p0_zero{n}}}}}\n",
+    "fn{scan,{f},if{eq{p0_field{p0_field{f,0},0},p0_length{p0_field{f,1}}},",
+    "{p0_take{f,1},{p0_field{p0_field{f,0},0},{p0_field{p0_field{p0_field{f,0},1},0},",
+    "{p0_field{p0_field{p0_field{f,0},1},1},1}}}},",
+    "if{eq{p0_field{p0_field{p0_field{f,0},1},1},0},",
+    "{p0_take{f,1},{p0_field{p0_field{f,0},0},{p0_field{p0_field{p0_field{f,0},1},0},{0,2}}}},",
+    "scan{{{add{p0_field{p0_field{f,0},0},1},",
+    "{add{p0_field{p0_field{p0_field{f,0},1},0},p0_task_read{p0_import{0},p0_field{p0_field{f,0},0}}},",
+    "sub{p0_field{p0_field{p0_field{f,0},1},1},1}}},",
+    "p0_write{p0_take{f,1},p0_field{p0_field{f,0},0},",
+    "add{p0_field{p0_field{p0_field{f,0},1},0},p0_task_read{p0_import{0},p0_field{p0_field{f,0},0}}}}}}}}}\n",
+    "fn{report,{e},p0_field{{{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{e,1},0},",
+    "{p0_field{p0_field{p0_field{p0_field{e,1},1},1},1},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},",
+    "add{add{p0_read{p0_field{e,0},0},mul{p0_read{p0_field{e,0},1},1000}},",
+    "add{mul{p0_read{p0_field{e,0},2},1000000},mul{p0_read{p0_field{e,0},3},1000000000}}}}}}},",
+    "p0_drop{p0_take{e,0}}},0}}"
+);
+const LIMITS: super::sequence_ownership::PrivateSequenceAnalysisLimits =
+    super::sequence_ownership::PrivateSequenceAnalysisLimits {
+        path_states: 16_384,
+        steps: 65_536,
+    };
+
+struct SourceFile(std::path::PathBuf);
+impl SourceFile {
+    fn new(source: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "loom_l1_r0_source_{}_{}_{}.loom",
+            std::process::id(),
+            stamp,
+            n
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(source.as_bytes()).unwrap();
+        Self(path)
+    }
+    fn path(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+impl Drop for SourceFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+fn context() -> SourceCompilationIdentityContextV1 {
+    SourceCompilationIdentityContextV1::new(
+        vec!["claude".into(), "l1".into(), "r0".into()],
+        vec!["main".into()],
+        vec![],
+    )
+    .unwrap()
+}
+fn target() -> SelectedTarget {
+    SelectedTarget::bootstrap_host()
+        .with_private_p0_s1_runtime()
+        .unwrap()
+}
+fn transport(source: &str) -> anyhow::Result<PrivateTransportProgram> {
+    let file = SourceFile::new(source);
+    Linker::new().link_p0_s1_transport_for_target(file.path(), context(), target())
+}
+fn sequence(
+    source: &str,
+) -> anyhow::Result<super::sequence_ownership::PrivateSequenceOwnershipProgram> {
+    let file = SourceFile::new(source);
+    Linker::new().link_p0_s1_sequence_ownership_for_target(file.path(), context(), target(), LIMITS)
+}
+fn sequence_error(source: &str) -> String {
+    match sequence(source) {
+        Ok(_) => panic!("the loop sequence analysis admitted {source}"),
+        Err(error) => format!("{error:#}"),
+    }
+}
+fn executable(source: &str) -> anyhow::Result<crate::lir::module::LirModule> {
+    let file = SourceFile::new(source);
+    Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context(), target(), LIMITS)
+}
+/// `p0/tests.rs` executable_fund_setup: fund the module's own complete setup
+/// reserve on top of the store request; no exact oracle is claimed.
+fn fund(
+    interpreter: &crate::lir::interpreter::Interpreter<'_>,
+    entry: crate::lir::ids::LirFunctionId,
+    mut profile: crate::lir::types::P0S1Profile,
+) -> crate::lir::types::P0S1Profile {
+    let store = crate::lir::types::P0S1Profile::setup_request(profile.root_records).unwrap();
+    let complete = interpreter
+        .p0_s1_setup_request(entry, profile.root_records)
+        .unwrap();
+    profile.setup_request_bytes = profile
+        .setup_request_bytes
+        .checked_add(complete - store)
+        .unwrap();
+    profile
+}
+/// `p0/tests.rs` executable_run for one store root: initialize, run the S1
+/// profile, compare the I64 results and close every root.
+fn run_s1(source: &str, n: i64, expected: &[i64]) {
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::types::P0S1Profile;
+    let module = executable(source).unwrap();
+    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+    let initialized = interpreter
+        .initialize_p0_s1_root(
+            initializer,
+            fund(&interpreter, initializer, P0S1Profile::single(0).unwrap()),
+        )
+        .unwrap();
+    let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] =
+        initialized.as_slice()
+    else {
+        panic!("source root did not initialize a complete callable");
+    };
+    let (entry, environment) = (*entry, environment.clone());
+    let profile = P0S1Profile {
+        root_records: 1,
+        setup_request_bytes: P0S1Profile::setup_request(1).unwrap(),
+        payload_request_bytes: 128,
+        initialization_words: 16,
+        terminal_records: 1,
+    };
+    let values = interpreter
+        .execute_with_p0_s1_profile(
+            entry,
+            &[environment.clone(), RuntimeValue::I64(n)],
+            fund(&interpreter, entry, profile),
+        )
+        .unwrap();
+    assert_eq!(
+        values
+            .iter()
+            .map(|value| value.as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        expected,
+        "{source}"
+    );
+    let receipt = interpreter.p0_s1_receipt().unwrap();
+    assert_eq!(
+        (
+            receipt.published_roots,
+            receipt.released_roots,
+            receipt.live_roots
+        ),
+        (1, 1, 0)
+    );
+    interpreter.release_root(&environment).unwrap();
+    interpreter.finish().unwrap();
+}
+fn jumps_to(function: &PrivateFunction, target: u32) -> Vec<u32> {
+    function
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(source, block)| match &block.terminator {
+            Some(T::Jump { target: to, .. }) if *to == target => Some(source as u32),
+            _ => None,
+        })
+        .collect()
+}
+/// A loop header is entered from an earlier block and from a later one (the
+/// backedge). A value-position join is entered only from earlier blocks.
+fn headers(function: &PrivateFunction) -> Vec<u32> {
+    (0..function.blocks.len() as u32)
+        .filter(|&header| {
+            let incoming = jumps_to(function, header);
+            incoming.iter().any(|&source| source < header)
+                && incoming.iter().any(|&source| source > header)
+        })
+        .collect()
+}
+fn loop_function(program: &PrivateTransportProgram) -> &PrivateFunction {
+    let mut loops = program
+        .transport()
+        .functions
+        .values()
+        .filter(|function| !headers(function).is_empty());
+    let function = loops.next().expect("one lowered private loop");
+    assert!(loops.next().is_none(), "exactly one lowered private loop");
+    function
+}
+fn exit_block(function: &PrivateFunction) -> u32 {
+    let returns: Vec<_> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(block, data)| match &data.terminator {
+            Some(T::Return(value)) => Some((block as u32, *value)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(returns.len(), 1, "one normal return after the loop");
+    let (block, value) = returns[0];
+    assert_eq!(function.blocks[block as usize].parameter, Some(value));
+    assert_eq!(function.values[value.0 as usize].origin, V::Join(block));
+    block
+}
+fn header_state(function: &PrivateFunction) -> SemanticType {
+    let header = headers(function);
+    assert_eq!(header.len(), 1, "one loop header");
+    let state = function.blocks[header[0] as usize]
+        .parameter
+        .expect("the header carries the declared state");
+    assert_eq!(function.values[state.0 as usize].origin, V::Join(header[0]));
+    function.values[state.0 as usize].semantic.clone()
+}
+fn pair() -> SemanticType {
+    SemanticType::Product(vec![SemanticType::I64, SemanticType::I64])
+}
+
+// L1R0-T01
+#[test]
+fn l1_r0_private_tail_loop_lowers_to_header_backedge_and_exit() {
+    let program = transport(COUNT).unwrap();
+    program.validate_transport(program.transport()).unwrap();
+    super::transport::validate_cfg_for_test(program.transport()).unwrap();
+    let function = loop_function(&program);
+    assert_eq!(header_state(function), pair());
+    let header = headers(function)[0];
+    assert_eq!(
+        jumps_to(function, header).len(),
+        2,
+        "the entry edge and exactly one backedge"
+    );
+    let exit = exit_block(function);
+    assert_eq!(jumps_to(function, exit).len(), 1);
+    assert_eq!(function.contract.signature.output, SemanticType::I64);
+    // Inl/Inr become edges: no Sum value is materialized anywhere.
+    assert!(program.transport().functions.values().all(|function| {
+        function
+            .values
+            .iter()
+            .all(|value| !matches!(value.semantic, SemanticType::Sum(_)))
+    }));
+}
+
+// L1R0-T02
+#[test]
+fn l1_r0_nested_product_frame_state_is_the_unflattened_parameter() {
+    let program = transport(WALK).unwrap();
+    let function = loop_function(&program);
+    let state = header_state(function);
+    assert_eq!(state, SemanticType::Product(vec![pair(), pair()]));
+    // The state is exactly the helper's one declared parameter.
+    let (_, parameters) = super::semantic::closure_body_parameters(
+        function.contract.signature.input.clone(),
+        1,
+    )
+    .unwrap();
+    assert_eq!(parameters, vec![state]);
+}
+
+// L1R0-T03
+#[test]
+fn l1_r0_two_exit_sites_share_one_exit_schema() {
+    let program = transport(FIND).unwrap();
+    let function = loop_function(&program);
+    assert_eq!(header_state(function), pair());
+    let exit = exit_block(function);
+    let sources = jumps_to(function, exit);
+    assert_eq!(sources.len(), 2, "both inl sites reach one exit join");
+    for source in sources {
+        let Some(T::Jump { value, .. }) = &function.blocks[source as usize].terminator else {
+            unreachable!("jumps_to returned a non-jump")
+        };
+        assert_eq!(
+            function.values[value.0 as usize].semantic,
+            function.contract.signature.output
+        );
+    }
+    assert_eq!(jumps_to(function, headers(function)[0]).len(), 2);
+}
+
+// L1R3-T04 (flips R2's T04): LF-SCAN passes the loop sequence fixed point,
+// emits one LIR block per private block with owned arena phis, admits under
+// the loop prepared class and runs to completion: q = 4 completes the scan.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r3_lf_scan_runs_under_the_loop_prepared_class() {
+    let program = transport(SCAN).unwrap();
+    let function = loop_function(&program);
+    let helper = function.definition;
+    let header = headers(function)[0];
+    let scalars = SemanticType::Product(vec![SemanticType::I64, pair()]);
+    assert_eq!(
+        header_state(function),
+        SemanticType::Product(vec![scalars, SemanticType::P0I64Sequence])
+    );
+    let exit = SemanticType::Product(vec![
+        SemanticType::P0I64Sequence,
+        SemanticType::Product(vec![
+            SemanticType::I64,
+            SemanticType::Product(vec![SemanticType::I64, pair()]),
+        ]),
+    ]);
+    assert_eq!(function.contract.signature.output, exit);
+    assert_eq!(jumps_to(function, exit_block(function)).len(), 2);
+
+    let analysis = sequence(SCAN).unwrap();
+    analysis
+        .validate_target(analysis.source().target())
+        .unwrap();
+    let report = analysis.report();
+    let edges: Vec<_> = report
+        .loop_edges
+        .iter()
+        .filter(|edge| edge.definition == helper)
+        .collect();
+    let entries: Vec<_> = edges.iter().filter(|edge| !edge.backedge).collect();
+    let backedges: Vec<_> = edges.iter().filter(|edge| edge.backedge).collect();
+    assert_eq!((entries.len(), backedges.len()), (1, 1));
+    // The one arena slot: frame field 1, the helper's own parameter root,
+    // carried loan-free on entry and back on the backedge.
+    for edge in entries.iter().chain(&backedges) {
+        assert_eq!(edge.header, header);
+        assert_eq!(edge.carried.len(), 1);
+        let (path, ticket) = edge.carried.iter().next().unwrap();
+        assert_eq!(path, &vec![1u16]);
+        assert!(ticket.loan.is_none());
+        assert_eq!(edge.live.len(), 1);
+    }
+    assert_eq!(
+        entries[0].carried.values().next().unwrap().root,
+        backedges[0].carried.values().next().unwrap().root
+    );
+    assert_eq!(
+        report
+            .exits
+            .iter()
+            .filter(|exit| exit.definition == helper)
+            .count(),
+        2,
+        "the complete and suspended exits"
+    );
+
+    let module = executable(SCAN).unwrap();
+    // The loop helper is the one LIR function with more than one block; its
+    // header and exit each take the arena through an owned phi.
+    let looped: Vec<_> = module
+        .functions
+        .values()
+        .filter(|function| function.blocks.len() > 1)
+        .collect();
+    assert_eq!(looped.len(), 1);
+    assert_eq!(looped[0].ownership_provenance.phis.len(), 2);
+    // R2 oracle (L_SLICE_R2.md:462-471): (s, i, reason, q_left, trace). The
+    // loop class pre-creates the scan and report initializers' environments.
+    // R5 (F0007-01): funded from the frozen plan, never the module. R6
+    // (C220-04): 840 B = 760 + the 80 B transfer buffer (5 values of 16 B).
+    assert_eq!(std::mem::size_of::<crate::lir::interpreter::RuntimeValue>(), 16);
+    let run = run_scan(4, 840, None);
+    assert_eq!(run.setup, 752);
+    assert_eq!(run.result.unwrap(), vec![112, 4, 1, 0, 112_071_034_011]);
+    assert_eq!(run.receipt, Some((3, 3, 0)));
+    // R5 (F0007-02): both loop-class word buffers are observed once each and
+    // released by identity; S2a's own capture record is never attempted.
+    assert_eq!(run.trace.prefix.attempts & 16, 0);
+    assert_eq!(run.words.words.attempts, 0b1_0011);
+    assert_eq!(run.words.constructions, 2);
+    for record in run.words.words.records[..2].iter().chain(&run.words.words.records[4..5]) {
+        assert_eq!((record.acquired, record.released), (1, 1));
+        assert_eq!(record.release_identity, record.identity);
+    }
+    // R6 (C220-04): every transfer moved through the one buffer secured
+    // before entry (the exit join's 5 values are the widest); it never grew.
+    assert_eq!(run.words.words.records[4].requested_bytes, 80);
+    assert!(run.words.transfers > 0);
+    assert_eq!(run.words.transfer_regrowths, 0);
+    // R10 (C227-01): a successful run has no first status when the transfer
+    // buffer's cleanup begins.
+    assert_eq!(run.words.transfer_cleanup_entry_failure, None);
+}
+
+// L1R3-T17: the fuel cut. With q = 2 the scan suspends after two completed
+// microsteps; fuel is program data, so this is the reason-2 exit, not an
+// interpreter limit.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r3_lf_scan_fuel_cut_suspends_with_its_partial_trace() {
+    for (q, expected) in [
+        (0, vec![0, 0, 2, 0, 0]),
+        (2, vec![34, 2, 2, 0, 34_011]),
+        (5, vec![112, 4, 1, 1, 112_071_034_011]),
+    ] {
+        let run = run_scan(q, 840, None);
+        assert_eq!(run.result.unwrap(), expected, "q = {q}");
+        assert_eq!(run.receipt, Some((3, 3, 0)), "q = {q}");
+    }
+}
+
+// L1R3-T18: a plan one byte short of the frozen loop-class setup (840 B in
+// R6) refuses with SetupBudget before any acquisition (R5, F0007-01): no
+// prefix attempt, and the entry state and previous receipt are unchanged.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r3_lf_scan_one_short_plan_refuses_before_preparation() {
+    let run = run_scan(4, 839, None);
+    assert_eq!(run.setup, 752);
+    assert_eq!(run.result.unwrap_err(), "P0-S1 setup request is not funded");
+    assert_eq!(run.trace.prefix.attempts, 0);
+    assert_eq!(run.words.words.attempts, 0);
+    assert!(!run.trace.source_entered);
+    assert_eq!(run.state.0, run.state.1);
+    assert_eq!(run.receipt, run.prior);
+}
+
+/// One LF-SCAN invocation's observations.
+#[cfg(target_pointer_width = "64")]
+struct ScanRun {
+    result: Result<Vec<i64>, String>,
+    receipt: Option<(u32, u32, u32)>,
+    prior: Option<(u32, u32, u32)>,
+    /// The module's own complete setup request for three roots (observed,
+    /// never used as funding).
+    setup: u64,
+    /// `p0_s1_entry_state_for_test` before and after the invocation.
+    state: (
+        (u64, u32, u32, usize, usize, usize),
+        (u64, u32, u32, usize, usize, usize),
+    ),
+    trace: crate::lir::interpreter::P0S2SourceTrace,
+    words: crate::lir::interpreter::P0L1LoopWordTrace,
+}
+
+/// One LF-SCAN invocation on a fresh Interpreter. The profile is the loop
+/// class plan (ALLOCATION_PLANS.md): three roots, payload 8*(T+Q+A),
+/// initialization 2T+2Q+A words, and a literal setup amount (840 B is the
+/// R6 plan: 640 + 56 + 64 + the 80 B transfer buffer). An optional loop-class
+/// fault is armed.
+#[cfg(target_pointer_width = "64")]
+fn run_scan(
+    q: i64,
+    setup_request_bytes: u64,
+    fault: Option<crate::lir::interpreter::P0L1LoopFault>,
+) -> ScanRun {
+    const T4: [i64; 4] = [11, 23, 37, 41];
+    run_prepared(SCAN, &T4, &[q], setup_request_bytes, fault)
+}
+
+/// R6: the same invocation for any loop-class subject with entry main{n},
+/// n = 4, task 0 = `table` and task 1 = `fuel`.
+#[cfg(target_pointer_width = "64")]
+fn run_prepared(
+    source: &str,
+    table: &[i64],
+    fuel: &[i64],
+    setup_request_bytes: u64,
+    fault: Option<crate::lir::interpreter::P0L1LoopFault>,
+) -> ScanRun {
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::types::P0S1Profile;
+    let module = executable(source).unwrap();
+    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+    // As s2_source_tests::entry: an independent excess allowance for the
+    // initializer, which imports no task and creates no store root.
+    let initialized = interpreter
+        .initialize_p0_s1_root(
+            initializer,
+            P0S1Profile {
+                root_records: 1,
+                setup_request_bytes: 1024,
+                payload_request_bytes: 0,
+                initialization_words: 0,
+                terminal_records: 1,
+            },
+        )
+        .unwrap();
+    let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] =
+        initialized.as_slice()
+    else {
+        panic!("source root did not initialize a complete callable");
+    };
+    let (entry, environment) = (*entry, environment.clone());
+    let setup = interpreter.p0_s1_setup_request(entry, 3).unwrap();
+    let (t, q) = (table.len(), fuel.len());
+    let profile = P0S1Profile {
+        root_records: 3,
+        setup_request_bytes,
+        payload_request_bytes: (8 * (t + q + 4)).try_into().unwrap(),
+        initialization_words: (2 * t + 2 * q + 4).try_into().unwrap(),
+        terminal_records: 3,
+    };
+    let closed = |receipt: Option<crate::lir::types::P0S1Receipt>| {
+        receipt.map(|r| (r.published_roots, r.released_roots, r.live_roots))
+    };
+    let prior = closed(interpreter.p0_s1_receipt());
+    let before = interpreter.p0_s1_entry_state_for_test();
+    interpreter.p0_l1_loop_fault_for_test(fault);
+    let result = interpreter
+        .execute_with_p0_s2_tasks(
+            entry,
+            &[environment.clone(), RuntimeValue::I64(4)],
+            profile,
+            &[table, fuel],
+        )
+        .map(|values| values.iter().map(|value| value.as_i64().unwrap()).collect());
+    let receipt = closed(interpreter.p0_s1_receipt());
+    let after = interpreter.p0_s1_entry_state_for_test();
+    let trace = interpreter.p0_s2_source_trace_for_test();
+    let words = interpreter.p0_l1_loop_trace_for_test();
+    interpreter.release_root(&environment).unwrap();
+    interpreter.finish().unwrap();
+    ScanRun {
+        result,
+        receipt,
+        prior,
+        setup,
+        state: (before, after),
+        trace,
+        words,
+    }
+}
+
+// L1R3-T16 (E05-1): only the contract's selected unary root becomes a loop.
+// R5 (F0007-03) pins the outcome: the nested tail-recursive lambda builds no
+// Iterate (it takes the recursive Curry; before L1 the private route ran no
+// TCO, so it built none either).
+#[test]
+fn l1_r3_nested_tail_recursive_lambda_is_not_a_loop() {
+    assert_eq!(iterates(COUNT).unwrap(), 1);
+    let source = "fn{main,{n},let{g,fn{walk,{k},if{eq{k,0},0,walk{sub{k,1}}}},p0_field{{g{n},p0_drop{p0_zero{n}}},0}}}";
+    assert_eq!(iterates(source).unwrap(), 0, "{source}");
+}
+
+// L1R0-T05
+#[test]
+fn l1_r0_loop_transport_mutations_refuse() {
+    let program = transport(COUNT).unwrap();
+    let definition = loop_function(&program).definition;
+    let header = headers(loop_function(&program))[0];
+    let exit = exit_block(loop_function(&program));
+
+    // The header value claims to be the entry parameter.
+    let mut changed = program.transport().clone();
+    let function = changed.functions.get_mut(&definition).unwrap();
+    let state = function.blocks[header as usize].parameter.unwrap();
+    function.values[state.0 as usize].origin = V::Parameter;
+    assert!(super::transport::validate_cfg_for_test(&changed).is_err());
+    assert!(program.validate_transport(&changed).is_err());
+
+    // The backedge delivers the state to the exit join instead of the header.
+    let mut changed = program.transport().clone();
+    let function = changed.functions.get_mut(&definition).unwrap();
+    let backedge = jumps_to(function, header)
+        .into_iter()
+        .find(|&source| source > header)
+        .unwrap();
+    let Some(T::Jump { target, .. }) = &mut function.blocks[backedge as usize].terminator else {
+        unreachable!("the backedge is a jump")
+    };
+    *target = exit;
+    assert!(super::transport::validate_cfg_for_test(&changed).is_err());
+    assert!(program.validate_transport(&changed).is_err());
+}
+
+fn iterates(source: &str) -> anyhow::Result<usize> {
+    let file = SourceFile::new(source);
+    let program = Linker::new().link_p0_s1_monomorphic_with_source_identity(file.path(), context())?;
+    Ok(program
+        .module()
+        .graph
+        .nodes
+        .values()
+        .filter(|node| matches!(node, PrivateP0MonoNode::Iterate { .. }))
+        .count())
+}
+
+// L1R0-T06
+#[test]
+fn l1_r0_non_tail_and_two_parameter_recursion_are_not_loops() {
+    // The positive keeps the negatives from passing vacuously.
+    assert_eq!(iterates(COUNT).unwrap(), 1);
+    for source in [
+        concat!(
+            "fn{main,{n},p0_field{{tri{n},p0_drop{p0_zero{n}}},0}}\n",
+            "fn{tri,{n},if{eq{n,0},0,add{n,tri{sub{n,1}}}}}"
+        ),
+        concat!(
+            "fn{main,{n},p0_field{{sum{n,0},p0_drop{p0_zero{n}}},0}}\n",
+            "fn{sum,{n,acc},if{eq{n,0},acc,sum{sub{n,1},add{acc,n}}}}"
+        ),
+    ] {
+        // Either refused earlier as before L1, or elaborated without Iterate.
+        assert!(!matches!(iterates(source), Ok(count) if count > 0), "{source}");
+    }
+}
+
+// L1R0-T07
+#[test]
+fn l1_r0_frame_task_loan_still_refuses_at_the_s2a_boundary() {
+    let source = concat!(
+        "fn{main,{n},p0_field{{tl{{p0_import{0},n}},p0_drop{p0_zero{n}}},0}}\n",
+        "fn{tl,{f},if{eq{p0_field{f,1},0},0,tl{{p0_field{f,0},sub{p0_field{f,1},1}}}}}"
+    );
+    let error = match transport(source) {
+        Ok(_) => panic!("a frame task loan crossed the S2a callable boundary"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        error.contains("S2a task loan cannot cross a source callable boundary"),
+        "{error}"
+    );
+}
+
+// L1R1-T08: first-profile admission (owner Q2). A step that acquires a store
+// root refuses, whether it replaces the carried arena or leaves the new one
+// outside the state. These would otherwise reach the backedge-differs and
+// owner-outside-the-state transfer checks, which stay as defensive guards.
+#[test]
+fn l1_r1_loop_step_acquisition_refuses() {
+    for source in [
+        concat!(
+            "fn{main,{n},p0_drop{p0_take{swap{{n,p0_zero{n}}},1}}}\n",
+            "fn{swap,{f},if{eq{p0_field{f,0},0},{0,p0_take{f,1}},",
+            "swap{{sub{p0_field{f,0},1},p0_take{{p0_zero{1},p0_drop{p0_take{f,1}}},0}}}}}"
+        ),
+        concat!(
+            "fn{main,{n},p0_drop{p0_take{leak{{n,p0_zero{n}}},1}}}\n",
+            "fn{leak,{f},if{eq{p0_field{f,0},0},{0,p0_take{f,1}},",
+            "leak{{p0_field{{sub{p0_field{f,0},1},p0_zero{1}},0},p0_take{f,1}}}}}"
+        ),
+    ] {
+        let error = sequence_error(source);
+        assert!(
+            error.contains("private loop step acquires storage outside the first loop profile"),
+            "{error}"
+        );
+    }
+}
+
+// L1R1-T09: the next frame carries a borrowed arena field, not the owner.
+#[test]
+fn l1_r1_loop_transfer_of_a_borrowed_field_refuses() {
+    let source = concat!(
+        "fn{main,{n},p0_drop{p0_take{keep{{n,p0_zero{n}}},1}}}\n",
+        "fn{keep,{f},if{eq{p0_field{f,0},0},{0,p0_take{f,1}},",
+        "keep{{sub{p0_field{f,0},1},p0_field{f,1}}}}}"
+    );
+    let error = sequence_error(source);
+    assert!(
+        error.contains("private loop transfer carries a borrowed sequence field"),
+        "{error}"
+    );
+}
+
+// L1R1-T10: a step that calls another source function evaluates its
+// initializer (a generated environment), so it refuses in the first profile.
+#[test]
+fn l1_r1_loop_step_call_refuses() {
+    let source = concat!(
+        "fn{main,{n},p0_field{{count{{n,0}},p0_drop{p0_zero{n}}},0}}\n",
+        "fn{count,{f},if{eq{p0_field{f,0},0},p0_field{f,1},",
+        "count{{sub{p0_field{f,0},1},inc{p0_field{f,1}}}}}}\n",
+        "fn{inc,{x},add{x,1}}"
+    );
+    let error = sequence_error(source);
+    assert!(
+        error.contains("private loop step acquires storage outside the first loop profile"),
+        "{error}"
+    );
+}
+
+// L1R1-T11 (analysis level only; G04): the scalar loops pass the sequence
+// fixed point with one entry and one backedge each, carrying no owner, and the
+// report replays. A scalar-only frame is not an admitted execution profile:
+// it refuses at frame admission before emission (L1R4-T13).
+#[test]
+fn l1_r1_scalar_loops_reach_the_header_fixed_point() {
+    for source in [COUNT, WALK, FIND] {
+        let analysis = sequence(source).unwrap();
+        analysis
+            .validate_target(analysis.source().target())
+            .unwrap();
+        let report = analysis.report();
+        let entries = report.loop_edges.iter().filter(|edge| !edge.backedge).count();
+        let backedges = report.loop_edges.iter().filter(|edge| edge.backedge).count();
+        assert_eq!((entries, backedges), (1, 1), "{source}");
+        assert!(
+            report
+                .loop_edges
+                .iter()
+                .all(|edge| edge.carried.is_empty() && edge.live.is_empty()),
+            "{source}"
+        );
+    }
+}
+
+// L1R1-T12: an acyclic branch gets no loop records and still replays. This is
+// not a report-equality control (G05): equality with the pre-L1 report rests
+// on the S1 suite's own assertions for this fixture (p0/tests.rs:1203-1243).
+#[test]
+fn l1_r1_acyclic_branch_has_no_loop_records() {
+    let analysis =
+        sequence("fn{main,{n},if{eq{n,0},p0_drop{p0_zero{0}},p0_drop{p0_zero{n}}}}").unwrap();
+    analysis
+        .validate_target(analysis.source().target())
+        .unwrap();
+    assert!(analysis.report().loop_edges.is_empty());
+    assert!(!analysis.report().exits.is_empty());
+}
+
+fn executable_error(source: &str) -> String {
+    match executable(source) {
+        Ok(_) => panic!("the loop emitter admitted {source}"),
+        Err(error) => format!("{error:#}"),
+    }
+}
+
+// L1R4-T13 (flips R2's T13; G04): the contract frame carries exactly one
+// exclusive arena. A scalar-only frame (COUNT) and a two-arena frame carried in
+// place pass the sequence analysis but refuse at frame admission, the gate
+// before any loop is emitted.
+#[test]
+fn l1_r4_frame_admission_refuses_zero_and_two_arena_frames() {
+    let two = concat!(
+        "fn{main,{n},both{two{{n,{p0_zero{n},p0_zero{n}}}}}}\n",
+        "fn{two,{f},if{eq{p0_field{f,0},0},p0_take{f,1},",
+        "two{{sub{p0_field{f,0},1},p0_take{f,1}}}}}\n",
+        "fn{both,{p},p0_field{{p0_drop{p0_take{p,0}},p0_drop{p0_take{p,1}}},0}}"
+    );
+    for source in [COUNT, two] {
+        assert!(sequence(source).is_ok(), "{source}");
+        let error = executable_error(source);
+        assert!(
+            error.contains("private loop frame admission requires exactly one exclusive arena"),
+            "{error}"
+        );
+    }
+}
+
+// The one-arena S1 subject shared by L1R2-T14 and L1R4-T22.
+const HOLD: &str = concat!(
+    "fn{main,{n},fin{hold{{n,p0_zero{n}}}}}\n",
+    "fn{hold,{f},if{eq{p0_field{f,0},0},{p0_length{p0_field{f,1}},p0_take{f,1}},",
+    "hold{{sub{p0_field{f,0},1},p0_take{f,1}}}}}\n",
+    "fn{fin,{e},p0_field{{p0_field{e,0},p0_drop{p0_take{e,1}}},0}}"
+);
+
+// L1R2-T14: the arena crosses the header and exit as owned phis. hold{{n,a}}
+// takes the arena once per microstep and returns its length with it; fin reads
+// the length and drops the arena exactly once.
+#[test]
+fn l1_r2_owned_arena_loop_executes_on_the_interpreter() {
+    let source = HOLD;
+    let module = executable(source).unwrap();
+    let looped: Vec<_> = module
+        .functions
+        .values()
+        .filter(|function| function.blocks.len() > 1)
+        .collect();
+    assert_eq!(looped.len(), 1);
+    // Header and exit each take the arena through one owned phi, with one
+    // incoming edge per predecessor jump: entry + backedge, and one exit.
+    let phis = &looped[0].ownership_provenance.phis;
+    assert_eq!(phis.len(), 2);
+    let mut incoming: Vec<_> = phis.values().map(|phi| phi.incoming.len()).collect();
+    incoming.sort();
+    assert_eq!(incoming, vec![1, 2]);
+    for n in [0, 1, 4] {
+        run_s1(source, n, &[n]);
+    }
+}
+
+// L1R2-T15: a checked fault inside the step, while the arena is owned by the
+// header phi, refuses the invocation and still discharges the arena exactly
+// once (the loop-site cleanup rows). One microstep completes normally.
+#[test]
+fn l1_r2_fault_inside_the_loop_releases_the_carried_arena() {
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::types::P0S1Profile;
+    // f = {{k, acc}, a}; acc grows by 2^62 per microstep, so the second
+    // microstep's checked add overflows before the arena is taken.
+    let source = concat!(
+        "fn{main,{n},fin{boom{{{n,0},p0_zero{n}}}}}\n",
+        "fn{boom,{f},if{eq{p0_field{p0_field{f,0},0},0},",
+        "{p0_field{p0_field{f,0},1},p0_take{f,1}},",
+        "boom{{{sub{p0_field{p0_field{f,0},0},1},",
+        "add{p0_field{p0_field{f,0},1},4611686018427387904}},p0_take{f,1}}}}}\n",
+        "fn{fin,{e},p0_field{{p0_field{e,0},p0_drop{p0_take{e,1}}},0}}"
+    );
+    run_s1(source, 1, &[4_611_686_018_427_387_904]);
+    let module = executable(source).unwrap();
+    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+    let initialized = interpreter
+        .initialize_p0_s1_root(
+            initializer,
+            fund(&interpreter, initializer, P0S1Profile::single(0).unwrap()),
+        )
+        .unwrap();
+    let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] =
+        initialized.as_slice()
+    else {
+        panic!("source root did not initialize a complete callable");
+    };
+    let (entry, environment) = (*entry, environment.clone());
+    let profile = P0S1Profile {
+        root_records: 1,
+        setup_request_bytes: P0S1Profile::setup_request(1).unwrap(),
+        payload_request_bytes: 128,
+        initialization_words: 16,
+        terminal_records: 1,
+    };
+    assert!(interpreter
+        .execute_with_p0_s1_profile(
+            entry,
+            &[environment.clone(), RuntimeValue::I64(4)],
+            fund(&interpreter, entry, profile),
+        )
+        .is_err());
+    let receipt = interpreter.p0_s1_receipt().unwrap();
+    assert_eq!(
+        (
+            receipt.published_roots,
+            receipt.released_roots,
+            receipt.live_roots
+        ),
+        (1, 1, 0)
+    );
+    interpreter.release_root(&environment).unwrap();
+    interpreter.finish().unwrap();
+}
+
+// L1R4-T19 (G01): first-profile admission covers the exit arms as well as the
+// continuing arm. A call, a store root and a store root inside an exit-value
+// if, each only on an exit arm, refuse at the sequence analysis.
+#[test]
+fn l1_r4_exit_arm_acquisition_refuses() {
+    for source in [
+        concat!(
+            "fn{main,{n},p0_field{{cnt{{n,0}},p0_drop{p0_zero{n}}},0}}\n",
+            "fn{cnt,{f},if{eq{p0_field{f,0},0},inc{p0_field{f,1}},",
+            "cnt{{sub{p0_field{f,0},1},add{p0_field{f,1},1}}}}}\n",
+            "fn{inc,{x},add{x,1}}"
+        ),
+        concat!(
+            "fn{main,{n},p0_drop{p0_take{ex{{n,p0_zero{n}}},1}}}\n",
+            "fn{ex,{f},if{eq{p0_field{f,0},0},{0,p0_take{{p0_zero{1},p0_drop{p0_take{f,1}}},0}},",
+            "ex{{sub{p0_field{f,0},1},p0_take{f,1}}}}}"
+        ),
+        concat!(
+            "fn{main,{n},p0_drop{p0_take{ey{{n,p0_zero{n}}},1}}}\n",
+            "fn{ey,{f},if{eq{p0_field{f,0},0},",
+            "{0,p0_take{{if{eq{p0_field{f,0},1},p0_zero{1},p0_zero{2}},p0_drop{p0_take{f,1}}},0}},",
+            "ey{{sub{p0_field{f,0},1},p0_take{f,1}}}}}"
+        ),
+    ] {
+        let error = sequence_error(source);
+        assert!(
+            error.contains("private loop step acquires storage outside the first loop profile"),
+            "{error}"
+        );
+    }
+}
+
+// L1R4-T20 (G03): an acquisition-, let- and closure-free swap of two arenas
+// reaches the backedge guard, which refuses (frame admission would refuse
+// the two-arena frame later, at emission).
+#[test]
+fn l1_r4_two_arena_swap_reaches_the_backedge_guard() {
+    let source = concat!(
+        "fn{main,{n},p0_drop{sw{{p0_zero{n},p0_zero{n}}}}}\n",
+        "fn{sw,{f},if{eq{p0_length{p0_field{f,0}},0},",
+        "p0_take{{p0_take{f,0},p0_drop{p0_take{f,1}}},0},",
+        "sw{{p0_take{f,1},p0_take{f,0}}}}}"
+    );
+    let error = sequence_error(source);
+    assert!(
+        error.contains("private loop backedge differs from the declared header state"),
+        "{error}"
+    );
+}
+
+// L1R4-T21 (G05): the existing ownership rules hold inside loop steps. A
+// duplicate owner in one product (O05) and a stale predecessor taken after
+// its discharge (O06) refuse at the sequence analysis.
+#[test]
+fn l1_r4_duplicate_and_stale_owners_inside_a_step_refuse() {
+    let duplicate = concat!(
+        "fn{main,{n},p0_drop{p0_take{dup{{n,p0_zero{n}}},1}}}\n",
+        "fn{dup,{f},if{eq{p0_field{f,0},0},{0,p0_take{f,1}},",
+        "dup{{p0_length{p0_field{{p0_field{f,1},p0_field{f,1}},0}},p0_take{f,1}}}}}"
+    );
+    let stale = concat!(
+        "fn{main,{n},p0_drop{p0_take{st{{n,p0_zero{n}}},1}}}\n",
+        "fn{st,{f},if{eq{p0_field{f,0},0},{0,p0_take{f,1}},",
+        "st{{p0_field{{sub{p0_field{f,0},1},p0_drop{p0_take{f,1}}},0},p0_take{f,1}}}}}"
+    );
+    let error = sequence_error(duplicate);
+    assert!(
+        error.contains("private sequence duplicate-own product or argument"),
+        "{error}"
+    );
+    let error = sequence_error(stale);
+    assert!(
+        error.contains("private sequence use after discharge or transfer"),
+        "{error}"
+    );
+}
+
+// L1R4-T22 (G05): the loop entry moves custody into the header parameter.
+// The first header step sees the carried arena one generation after the
+// entry record's ticket, so every pre-loop alias is stale inside the loop.
+#[test]
+fn l1_r4_loop_entry_bumps_the_carried_generation() {
+    let analysis = sequence(HOLD).unwrap();
+    let report = analysis.report();
+    let entry = report
+        .loop_edges
+        .iter()
+        .find(|edge| !edge.backedge)
+        .expect("one loop entry record");
+    let (_, ticket) = entry.carried.iter().next().expect("the carried arena");
+    let first = report
+        .steps
+        .iter()
+        .find(|step| step.definition == entry.definition && step.block == entry.header)
+        .expect("a step in the loop header");
+    assert_eq!(first.before.get(&ticket.root), Some(&(ticket.generation + 1)));
+    assert_eq!(entry.live.get(&ticket.root), Some(&ticket.generation));
+}
+
+// L1R5-T23 (F0007-02): a loop-class word reservation fails before or after its
+// actual acquisition. Every earlier buffer and S2a's four tables are released
+// by their provisional guards; nothing is entered and the receipt is unchanged.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r5_loop_word_reservation_faults_release_every_acquired_buffer() {
+    use crate::lir::interpreter::P0L1LoopFault;
+    for site in 0..2u8 {
+        for after in [false, true] {
+            let run = run_scan(4, 840, Some(P0L1LoopFault::Words { site, after }));
+            let error = run.result.unwrap_err();
+            assert!(error.contains("allocation"), "{site} {after}: {error}");
+            assert!(!run.trace.source_entered);
+            for table in &run.trace.prefix.records[..4] {
+                assert_eq!((table.acquired, table.released), (1, 1));
+            }
+            assert_eq!(run.trace.prefix.attempts & 16, 0);
+            let words = run.words.words;
+            assert_eq!(words.attempts, (1u16 << (site + 1)) - 1);
+            for k in 0..usize::from(site) {
+                assert_eq!((words.records[k].acquired, words.records[k].released), (1, 1));
+            }
+            let at = words.records[usize::from(site)];
+            assert_eq!((at.acquired, at.released), (u8::from(after), u8::from(after)));
+            assert_eq!(run.words.constructions, 0);
+            assert_eq!(run.state.0, run.state.1);
+            assert_eq!(run.receipt, run.prior);
+        }
+    }
+}
+
+// L1R5-T24 (F0007-02): an entered failure at the first and between the two
+// loop-class constructions. Each unconstructed buffer is released through its
+// own record by the post-call path (R4 reached S2a's site-4 assert here), and
+// a constructed one through the observed release; all roots close.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r5_entered_loop_construction_failure_releases_both_buffers() {
+    use crate::lir::interpreter::P0L1LoopFault;
+    for n in 0..2u8 {
+        let run = run_scan(4, 840, Some(P0L1LoopFault::Construction(n)));
+        let error = run.result.unwrap_err();
+        assert!(
+            error.starts_with("P0-S2 status ")
+                && error.ends_with("P0-S2 plan nonpass: prepared capture holder differs"),
+            "{n}: {error}"
+        );
+        assert!(run.trace.source_entered);
+        assert_eq!(run.words.construction_cut, Some(n));
+        assert_eq!(run.words.constructions, n);
+        assert_eq!(run.words.words.attempts, 0b1_0011);
+        for record in &run.words.words.records[..2] {
+            assert_eq!((record.acquired, record.released), (1, 1), "{n}");
+            assert_eq!(record.release_identity, record.identity);
+        }
+        let (published, released, live) = run.receipt.unwrap();
+        assert_eq!((published, live), (released, 0), "{n}");
+        // R10 (C227-01): the plan-nonpass status is fixed before the transfer
+        // buffer's cleanup begins.
+        assert_eq!(
+            run.words.transfer_cleanup_entry_failure,
+            Some(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass),
+            "{n}"
+        );
+    }
+}
+
+// L1R5-T25 (G07): until X6, a loop function joins only at its loop header and
+// exit. An owned arena routed through a value-position if inside the step, and
+// a scalar value-position if, pass the sequence analysis and refuse at the
+// emission gate.
+#[test]
+fn l1_r5_value_position_if_in_a_loop_function_is_held() {
+    // R6 (stated admission, Demo 1's F-2 form): a scalar-only value join is
+    // admitted and runs; an arena through a value-position join stays HELD.
+    let owned = concat!(
+        "fn{main,{n},fin{hold{{n,p0_zero{n}}}}}\n",
+        "fn{hold,{f},if{eq{p0_field{f,0},0},{p0_length{p0_field{f,1}},p0_take{f,1}},",
+        "hold{{sub{p0_field{f,0},1},if{eq{p0_field{f,0},2},p0_take{f,1},p0_take{f,1}}}}}}\n",
+        "fn{fin,{e},p0_field{{p0_field{e,0},p0_drop{p0_take{e,1}}},0}}"
+    );
+    let scalar = concat!(
+        "fn{main,{n},fin{hold{{n,p0_zero{n}}}}}\n",
+        "fn{hold,{f},if{eq{p0_field{f,0},0},{p0_length{p0_field{f,1}},p0_take{f,1}},",
+        "hold{{if{eq{p0_field{f,0},3},sub{p0_field{f,0},1},sub{p0_field{f,0},1}},p0_take{f,1}}}}}\n",
+        "fn{fin,{e},p0_field{{p0_field{e,0},p0_drop{p0_take{e,1}}},0}}"
+    );
+    assert!(sequence(owned).is_ok(), "{owned}");
+    let error = executable_error(owned);
+    assert!(
+        error.contains("private loop function value join carrying an arena is HELD"),
+        "{error}"
+    );
+    assert!(sequence(scalar).is_ok(), "{scalar}");
+    for n in [0, 3, 4] {
+        run_s1(scalar, n, &[n]);
+    }
+}
+
+// The R6 wide subject: a 15-value frame {S, a} with S 14 nested I64 (k and
+// v1..v13). It needs W1 (nested number tuples through P0 projection).
+const WIDE: &str = concat!(
+    "fn{main,{n},report{wide{{{p0_task_read{p0_import{1},0},{0,{0,{0,{0,{0,{0,{0,{0,{0,{0,{0,{0",
+    ",0}}}}}}}}}}}}},p0_zero{n}}}}}\n",
+    "fn{wide,{f},if{eq{p0_field{p0_field{f,0},0},0},{p0_take{f,1},p0_field{f,0}},wide{{{sub{p0_",
+    "field{p0_field{f,0},0},1},{add{p0_field{p0_field{p0_field{f,0},1},0},1},{p0_field{p0_field",
+    "{p0_field{p0_field{f,0},1},1},0},{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},",
+    "1},0},{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},1},1},0},{p0_field",
+    "{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},1},1},1},0},{p0_field{p0",
+    "_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},1},1},1},1},0},{p0",
+    "_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},",
+    "1},1},1},1},1},0},{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field",
+    "{p0_field{p0_field{f,0},1},1},1},1},1},1},1},1},0},{p0_field{p0_field{p0_field{p0_field{p0",
+    "_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},1},1},1},1},1},1},",
+    "1},0},{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0",
+    "_field{p0_field{p0_field{f,0},1},1},1},1},1},1},1},1},1},1},0},{p0_field{p0_field{p0_field",
+    "{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field",
+    "{f,0},1},1},1},1},1},1},1},1},1},1},1},0},{p0_field{p0_field{p0_field{p0_field{p0_field{p0",
+    "_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},",
+    "1},1},1},1},1},1},1},1},1},1},0},p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_",
+    "field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{p0_field{f,0},1},1},1},1},1},1",
+    "},1},1},1},1},1},1},1}}}}}}}}}}}}}},p0_take{f,1}}}}}\n",
+    "fn{report,{e},p0_field{{p0_field{p0_field{p0_field{e,1},1},0},p0_drop{p0_take{e,0}}},0}}",
+);
+
+// L1R6-T26 (C220-04; needs W1): a 15-value loop state runs 200 iterations
+// under the loop prepared class. Every block transfer moves through the one
+// buffer secured before entry (15 values: header and exit), which never
+// grows, so no transfer allocates after entry.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r6_wide_loop_state_transfers_allocate_nothing_after_entry() {
+    let module_setup = {
+        let run = run_prepared(WIDE, &[0], &[200], 4096, None);
+        run.setup
+    };
+    // Funding: the module's own S2a-class request is observed (this subject
+    // has no frozen plan); the transfer part is the independent literal
+    // 15 values x 16 B = 240 B, plus S2a's 8 B status slot.
+    let run = run_prepared(WIDE, &[0], &[200], module_setup + 8 + 240, None);
+    assert_eq!(run.result.unwrap(), vec![200]);
+    assert_eq!(run.receipt, Some((3, 3, 0)));
+    let buffer = run.words.words.records[4];
+    assert_eq!(buffer.requested_bytes, 240);
+    assert_eq!((buffer.acquired, buffer.released), (1, 1));
+    assert_eq!(buffer.release_identity, buffer.identity);
+    assert!(run.words.transfers >= 200, "{}", run.words.transfers);
+    assert_eq!(run.words.transfer_regrowths, 0);
+    // One byte short of the transfer funding refuses before any acquisition.
+    let short = run_prepared(WIDE, &[0], &[200], module_setup + 8 + 239, None);
+    assert_eq!(short.result.unwrap_err(), "P0-S1 setup request is not funded");
+    assert_eq!(short.words.words.attempts, 0);
+}
+
+// L1R7-T27 (F0007-04, F0009-03): the loop class's single-target rule, by a
+// unit mutation of the call association. Every call gains a duplicate of its
+// one target, so the first call on the entry's path has two. A textual
+// apply{inc} / apply{dec} subject would add two static construction plans and
+// stop earlier, at S2a's plan-slot bound (environment_plan_slots <= 4).
+#[test]
+fn l1_r7_alternative_call_targets_refuse_the_loop_class() {
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::types::P0S1Profile;
+    const REFUSAL: &str = "P0-S2 HELD: loop prepared class requires single-target calls";
+    let mut module = executable(HOLD).unwrap();
+    let entry = {
+        let mut interpreter = Interpreter::validate(&module).unwrap();
+        let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+        let initialized = interpreter
+            .initialize_p0_s1_root(
+                initializer,
+                fund(&interpreter, initializer, P0S1Profile::single(0).unwrap()),
+            )
+            .unwrap();
+        let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] =
+            initialized.as_slice()
+        else {
+            panic!("source root did not initialize a complete callable");
+        };
+        let entry = *entry;
+        interpreter.release_root(environment).unwrap();
+        interpreter.finish().unwrap();
+        entry
+    };
+    let source = module.private_p0_s1.as_mut().unwrap();
+    // Unmutated, the loop class does not take this refusal.
+    let before = source
+        .prepared_loop_capture_plans(entry)
+        .map_err(|error| error.to_string());
+    assert_ne!(before.as_ref().err().map(String::as_str), Some(REFUSAL));
+    let mut duplicated = 0usize;
+    for targets in source.abi_mut_for_test().calls.values_mut() {
+        assert_eq!(targets.len(), 1);
+        let copy = targets[0].clone();
+        targets.push(copy);
+        duplicated += 1;
+    }
+    assert!(duplicated > 0);
+    let error = source.prepared_loop_capture_plans(entry).unwrap_err();
+    assert_eq!(error.to_string(), REFUSAL);
+}
+
+// L1R7-T28 (F0009-02): the L1 observer is inside an explicit fixed allowance,
+// counted as S2a counts its own simultaneous copies: the loop-word prefix Cell
+// and one transient copy (2 x 512 B), the retained P0L1LoopWordTrace and the
+// copy returned to the harness (2 x 544 B), 2,112 B in all. With S2a's own
+// fixed observer it stays inside S2a's literal 16 KiB harness allowance; the
+// interpreter asserts the same sum at every prepared run.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r7_loop_observer_is_inside_the_fixed_allowance() {
+    use crate::lir::interpreter::{Interpreter, P0L1LoopWordTrace, P0S2PrefixTrace};
+    const L1_OBSERVER_BYTES: usize = 2_112;
+    const OBSERVER_BYTES: usize = 16_384;
+    assert_eq!(std::mem::size_of::<P0S2PrefixTrace>(), 512);
+    assert_eq!(std::mem::size_of::<P0L1LoopWordTrace>(), 544);
+    let l1 = 2 * std::mem::size_of::<P0S2PrefixTrace>()
+        + 2 * std::mem::size_of::<P0L1LoopWordTrace>();
+    assert_eq!(l1, Interpreter::p0_l1_observer_fixed_request_for_test());
+    assert_eq!(l1, L1_OBSERVER_BYTES);
+    assert!(Interpreter::p0_s2_observer_fixed_request_for_test() + l1 <= OBSERVER_BYTES);
+}
+
+// L1R8-T29 (Stop 1, the newly found site): two borrows of the same field of
+// one owner in one function. Each P0 projection borrow must name its own
+// source bundle (validator.rs validate_p0_project); before R8 the second
+// borrow reused the first's region and refused at link with "P0-S1
+// projection borrow lost its exact source component". Straight-line S1, no
+// loop and no nested number field, so it needs neither W1 nor the loop class.
+#[test]
+fn l1_r8_repeated_field_borrow_keeps_its_exact_source() {
+    let source = concat!(
+        "fn{main,{n},both{{n,p0_zero{n}}}}\n",
+        "fn{both,{e},p0_field{{add{p0_length{p0_field{e,1}},p0_length{p0_field{e,1}}},",
+        "p0_drop{p0_take{e,1}}},0}}"
+    );
+    for n in [0, 3] {
+        run_s1(source, n, &[2 * n]);
+    }
+}
+
+// L1R10-T30 (C227-01): the first status is fixed before the loop class's
+// transfer-buffer cleanup. A fixed fault skips LF-SCAN's one arena release, so
+// that owner stays live in the prepared store and the run returns normally into
+// S2a's defensive undisposed-root branch. The status recorded as the transfer
+// buffer's cleanup begins is already InterpreterUndisposedRoot; the buffer is
+// then released once, by identity, and every root closes.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_r10_undisposed_root_status_precedes_transfer_buffer_cleanup() {
+    use crate::lir::interpreter::P0L1LoopFault;
+    use crate::lir::types::p0_s2::P0S2Failure;
+    let run = run_scan(4, 840, Some(P0L1LoopFault::KeepOwner));
+    assert_eq!(
+        run.result.unwrap_err(),
+        P0S2Failure::InterpreterUndisposedRoot.to_string()
+    );
+    assert!(run.trace.source_entered);
+    assert_eq!(
+        run.words.transfer_cleanup_entry_failure,
+        Some(P0S2Failure::InterpreterUndisposedRoot)
+    );
+    let buffer = run.words.words.records[4];
+    assert_eq!((buffer.acquired, buffer.released), (1, 1));
+    assert_eq!(buffer.release_identity, buffer.identity);
+    let (published, released, live) = run.receipt.unwrap();
+    assert_eq!((published, live), (released, 0));
+}

@@ -15,11 +15,14 @@ use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
 use crate::lir::ids::{
     AbiSignatureId, BlockId, ClosureLayoutId, ClosurePlanId, ClosureSiteId, LirFunctionId,
-    OwnershipAtomId, ValueId,
+    OwnershipAtomId, OwnershipPhiId, ValueId,
 };
 use crate::lir::inst::{Instruction, IntCondition, Terminator};
 use crate::lir::module::{LirModule, OwnershipClass, Representation, RepresentationKind};
-use crate::lir::provenance::{BorrowRoot, OwnershipAtomOrigin, OwnershipAtomSource};
+use crate::lir::provenance::{
+    BorrowRoot, CfgEdgeId, EdgeOwnershipAction, OwnershipAtomOrigin, OwnershipAtomSource,
+    OwnershipPhiIncoming,
+};
 use crate::lir::types::{LirType, ParameterOwnership, PhysicalClosureLayout, ResultOwnership};
 use crate::pcg::arena::SourceAnchor;
 use crate::pcg::private_p0_s1::{PrivateP0MonoDefId as DefId, PrivateP0S1Operation as P};
@@ -105,12 +108,14 @@ impl PrivateExecutableSource {
                 .functions
                 .get(&definition)
                 .ok_or_else(|| anyhow!("private reserve source function missing"))?;
+            // L1: an admitted loop body constructs and calls nothing (owner Q2
+            // admission), so every static site is still counted once.
             ensure!(
-                function.blocks.len() == 1,
+                function.blocks.len() == 1 || loop_definition(&source.source, definition),
                 "private reserve requires a straight-line source body"
             );
             let mut bound = PrivateInterpreterBound::default();
-            for &ordinal in &function.blocks[0].instructions {
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
                 let instruction = function
                     .instructions
                     .get(ordinal as usize)
@@ -199,7 +204,7 @@ impl PrivateExecutableSource {
             if !seen.insert(def) { return Ok(()); }
             let function = transport(&source.source).transport().functions.get(&def)
                 .ok_or_else(|| anyhow!("prepared source definition absent"))?;
-            for &ordinal in &function.blocks[0].instructions {
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
                 match &function.instructions[ordinal as usize].operation {
                     Op::MakeClosure { .. } | Op::StaticReference { .. } => {
                         sites.insert(*source.plan.construction.get(&(def,ordinal))
@@ -230,6 +235,104 @@ impl PrivateExecutableSource {
         }
         Ok(site)
     }
+
+    /// L1 loop prepared class, consumer side. It applies only when the entry
+    /// reaches a loop that the sequence analysis admitted; otherwise it returns
+    /// `None` and S2a's fixed class above decides, unchanged. Every reachable
+    /// generated construction site must be a copy-only scalar RC layout built
+    /// once per invocation. Admitted loop bodies construct nothing, so the
+    /// reserve bound equals the site census.
+    #[cfg_attr(not(test), allow(dead_code))] // the S2 prepared route has no non-test caller yet
+    pub(crate) fn prepared_loop_capture_plans(
+        &self,
+        entry: LirFunctionId,
+    ) -> Result<Option<Vec<ClosurePlanId>>> {
+        fn visit(
+            source: &PrivateExecutableSource,
+            def: DefId,
+            seen: &mut BTreeSet<DefId>,
+            sites: &mut BTreeSet<ClosurePlanId>,
+            looped: &mut bool,
+            alternatives: &mut bool,
+        ) -> Result<()> {
+            if !seen.insert(def) {
+                return Ok(());
+            }
+            *looped |= loop_definition(&source.source, def);
+            let function = transport(&source.source)
+                .transport()
+                .functions
+                .get(&def)
+                .ok_or_else(|| anyhow!("prepared source definition absent"))?;
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
+                match &function.instructions[ordinal as usize].operation {
+                    Op::MakeClosure { .. } | Op::StaticReference { .. } => {
+                        sites.insert(*source.plan.construction.get(&(def, ordinal)).ok_or_else(
+                            || anyhow!("prepared construction association absent"),
+                        )?);
+                    }
+                    Op::Call { .. } | Op::ApplyStatic { .. } => {
+                        let targets = source
+                            .source
+                            .abi()
+                            .calls
+                            .get(&(def, ordinal))
+                            .ok_or_else(|| anyhow!("prepared call association absent"))?;
+                        // F0007-04: a call with alternative targets could build one
+                        // site twice and another never; only the loop class refuses.
+                        *alternatives |= targets.len() != 1;
+                        for target in targets {
+                            visit(source, target.definition, seen, sites, looped, alternatives)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        let def = self
+            .plan
+            .functions
+            .iter()
+            .find_map(|(def, f)| (*f == entry).then_some(*def))
+            .ok_or_else(|| anyhow!("prepared entry source association absent"))?;
+        let mut sites = BTreeSet::new();
+        let mut looped = false;
+        let mut alternatives = false;
+        visit(self, def, &mut BTreeSet::new(), &mut sites, &mut looped, &mut alternatives)?;
+        if !looped {
+            return Ok(None);
+        }
+        // The site census below equals the per-invocation construction count
+        // only when every reachable call has exactly one target.
+        ensure!(
+            !alternatives,
+            "P0-S2 HELD: loop prepared class requires single-target calls"
+        );
+        let bound = self.interpreter_bound(entry)?;
+        ensure!(
+            sites.len() == bound.environments,
+            "P0-S2 HELD: loop prepared class construction census differs"
+        );
+        let mut capture_values = 0usize;
+        for &site in &sites {
+            let closure = self
+                .closure(site)
+                .ok_or_else(|| anyhow!("prepared closure absent"))?;
+            ensure!(
+                self.copy_only_rc_layout(closure.layout).is_some(),
+                "P0-S2 HELD: loop prepared class has a non-scalar destruction closure"
+            );
+            capture_values = capture_values
+                .checked_add(closure.scalar_representations.len() + 1)
+                .ok_or_else(|| anyhow!("loop prepared capture population overflow"))?;
+        }
+        ensure!(
+            capture_values == bound.capture_values,
+            "loop prepared capture population differs"
+        );
+        Ok(Some(sites.into_iter().collect()))
+    }
     pub(crate) fn closures(&self) -> impl Iterator<Item = &PrivateExecutableClosure> {
         self.plan.closures.values()
     }
@@ -241,6 +344,12 @@ impl PrivateExecutableSource {
     }
     pub(crate) fn roots(&self) -> &[LirFunctionId] {
         &self.plan.roots
+    }
+    /// L1 R7 (F0009-03): test-only access to the call association, for the
+    /// loop class's single-target negative control. No production caller.
+    #[cfg(test)]
+    pub(crate) fn abi_mut_for_test(&mut self) -> &mut super::lir_abi::PrivateLirAbi {
+        self.source.abi_mut_for_test()
     }
     pub(crate) fn has_signature(&self, id: AbiSignatureId) -> bool {
         self.plan.signatures.values().any(|actual| *actual == id)
@@ -925,17 +1034,29 @@ fn emit_function(
     plan: &EmissionPlan,
     output: &mut LirFunction,
 ) -> Result<()> {
+    // L1: only a function whose loop the sequence analysis admitted emits more
+    // than one block. Acyclic CFG joins keep their explicit refusal.
+    let looped = loop_definition(source, function.definition);
     ensure!(
-        function.blocks.len() == 1,
+        function.blocks.len() == 1 || looped,
         "private executable CFG ownership joins/stack frame plans remain unfinished"
     );
+    if looped {
+        admit_loop_frames(source, transport, function)?;
+    }
     let private_block = &function.blocks[0];
     ensure!(
         private_block.parameter == Some(function.entry),
         "private executable entry lost its exact parameter"
     );
+    let order = private_order(function)?;
     let mut builder = LirFunctionBuilder::new(output);
-    let block = builder.create_block();
+    let blocks = function
+        .blocks
+        .iter()
+        .map(|_| builder.create_block())
+        .collect::<Vec<_>>();
+    let block = blocks[0];
     builder.set_entry_block(block)?;
     let anchor = builder.function().provenance.clone();
     let mut body = Body {
@@ -970,7 +1091,413 @@ fn emit_function(
         entry.push(value);
     }
     body.values.insert(function.entry, entry);
-    for &ordinal in &private_block.instructions {
+    // L1 join parameters: one LIR parameter per representation component, in
+    // path order. An owned sequence component is an owned phi; its incoming
+    // edges are recorded as each predecessor terminator is emitted, so a phi
+    // never takes a first-field bundle summary (C47-5). Environments, callables
+    // and task loans cannot cross a loop edge in the first profile (C47-6).
+    let mut phis = BTreeMap::new();
+    for (index, private) in function.blocks.iter().enumerate().skip(1) {
+        let Some(parameter) = private.parameter else {
+            continue;
+        };
+        let target = blocks[index];
+        let row = &transport.representations
+            [function.values[parameter.0 as usize].representation as usize];
+        let mut values = Bundle::new();
+        for (component, kind) in row.components.iter().enumerate() {
+            ensure!(
+                matches!(kind, C::I64 | C::Bool | C::SequenceOwner),
+                "private loop join carries an environment, callable or task loan"
+            );
+            let (representation, ty) = scalar(source, *kind, false)?;
+            let value =
+                body.builder
+                    .append_block_parameter(target, representation, ty, anchor.clone());
+            if *kind == C::SequenceOwner {
+                let phi = OwnershipPhiId::from_u32(u32::try_from(
+                    body.builder.function().ownership_provenance.phis.len(),
+                )?);
+                let atom = body
+                    .builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_owned_phi(representation, SmallVec::new());
+                let data = &mut body.builder.function_mut().values[value];
+                data.ownership = ValueOwnership::Owned {
+                    origin: OwnedOrigin::Retain,
+                };
+                data.ownership_atom = Some(atom).into();
+                body.builder
+                    .function_mut()
+                    .ownership_provenance
+                    .record_bundle(smallvec![value], representation, Some(atom));
+                body.owners.insert(atom, value);
+                phis.insert((u32::try_from(index)?, component), (phi, atom));
+            }
+            values.push(value);
+        }
+        body.values.insert(parameter, values);
+    }
+    let dominators = private_immediate_dominators(function, &order)?;
+    let mut consumed_after = BTreeMap::new();
+    // L1 R8 (Stop 2): the shared ownership validator transfers owners only
+    // explicitly. After every CFG edge the live owned atoms must be exactly the
+    // destination's owned parameters (ownership_validator.rs
+    // transfer_semantic_ownership_edge). Each live owner that no loop phi
+    // receives is carried by an identity parameter keeping its atom, which
+    // needs no edge action (derive_ownership_edge_actions). The defining block
+    // of each owner decides where it is live.
+    let mut atom_block: BTreeMap<OwnershipAtomId, u32> =
+        body.owners.keys().map(|atom| (*atom, 0)).collect();
+    for (&(index, _), &(_, atom)) in &phis {
+        atom_block.insert(atom, index);
+    }
+    let mut carries: BTreeMap<u32, Vec<OwnershipAtomId>> = BTreeMap::new();
+    for &private in &order {
+        body.block = blocks[private as usize];
+        // A branch consumes only on its own paths: each block starts from its
+        // immediate dominator's custody, never from a sibling branch's.
+        if private != 0 {
+            body.consumed = consumed_after
+                .get(&dominators[&private])
+                .cloned()
+                .ok_or_else(|| anyhow!("private block emitted before its dominator"))?;
+        }
+        emit_block(source, transport, function, plan, &mut body, private)?;
+        for atom in body.owners.keys() {
+            atom_block.entry(*atom).or_insert(private);
+        }
+        match &function.blocks[private as usize].terminator {
+            Some(PrivateTerminator::Return(value)) => {
+                let returned = body.bundle(*value)?;
+                let escaped = returned
+                    .iter()
+                    .filter_map(|value| {
+                        body.builder.function().values[*value]
+                            .ownership_atom
+                            .expand()
+                    })
+                    .collect::<BTreeSet<_>>();
+                let releases = body
+                    .owners
+                    .iter()
+                    .rev()
+                    .filter_map(|(atom, value)| {
+                        let data = &body.builder.function().values[*value];
+                        (!body.consumed.contains(atom)
+                            && !escaped.contains(atom)
+                            && !source.representations().entries[data.representation]
+                                .kind
+                                .is_p0_i64_sequence())
+                        .then_some(*value)
+                    })
+                    .collect::<Vec<_>>();
+                ensure!(
+                    releases.is_empty() || !looped,
+                    "private loop function releases a managed environment outside the first loop profile"
+                );
+                for value in releases {
+                    body.append(Instruction::Release { value }, &[], &anchor);
+                    body.consume(value)?;
+                }
+                body.builder.terminate(
+                    body.block,
+                    Terminator::Return { values: returned },
+                    anchor.clone(),
+                )?;
+            }
+            Some(PrivateTerminator::Jump { target, value }) => {
+                ensure!(looped, "private executable straight-line function has no return");
+                let mut args = body.bundle(*value)?;
+                let edge = CfgEdgeId {
+                    source: body.block,
+                    successor_ordinal: 0,
+                };
+                for (component, &argument) in args.iter().enumerate() {
+                    let Some(&(phi, result_phi)) = phis.get(&(*target, component)) else {
+                        continue;
+                    };
+                    let source_atom = body.builder.function().values[argument]
+                        .ownership_atom
+                        .expand()
+                        .ok_or_else(|| anyhow!("private loop owner transfer has no owned atom"))?;
+                    body.consume(argument)?;
+                    let destination_parameter = u16::try_from(component)?;
+                    let provenance = &mut body.builder.function_mut().ownership_provenance;
+                    provenance.phis[phi].incoming.push(OwnershipPhiIncoming {
+                        edge,
+                        atom: source_atom,
+                    });
+                    provenance.phis[phi].incoming.sort_by_key(|incoming| incoming.edge);
+                    provenance
+                        .record_edge_action(
+                            edge,
+                            blocks[*target as usize],
+                            EdgeOwnershipAction::MoveOwnedIntoPhi {
+                                source_atom,
+                                result_phi,
+                                destination_parameter,
+                            },
+                        )
+                        .map_err(|error| anyhow!("private loop edge ownership refused: {error}"))?;
+                }
+                // L1 R8 (Stop 2): every owner still live after the phi moves.
+                let live = live_owned_after(&body, &atom_block, &dominators, private)?;
+                args.extend(carry_into(
+                    &mut body, &mut carries, &phis, &blocks, *target, &live, &anchor,
+                )?);
+                body.builder.terminate(
+                    body.block,
+                    Terminator::Jump {
+                        target: blocks[*target as usize],
+                        args,
+                    },
+                    anchor.clone(),
+                )?;
+            }
+            Some(PrivateTerminator::Branch {
+                condition,
+                then_block,
+                else_block,
+            }) => {
+                ensure!(looped, "private executable straight-line function has no return");
+                let condition = body.bundle(*condition)?;
+                ensure!(
+                    condition.len() == 1,
+                    "private branch condition is not one Bool component"
+                );
+                // L1 R8 (Stop 2): both arms receive every live owner.
+                let live = live_owned_after(&body, &atom_block, &dominators, private)?;
+                let then_args = carry_into(
+                    &mut body, &mut carries, &phis, &blocks, *then_block, &live, &anchor,
+                )?;
+                let else_args = carry_into(
+                    &mut body, &mut carries, &phis, &blocks, *else_block, &live, &anchor,
+                )?;
+                body.builder.terminate(
+                    body.block,
+                    Terminator::Branch {
+                        condition: condition[0],
+                        then_target: blocks[*then_block as usize],
+                        then_args,
+                        else_target: blocks[*else_block as usize],
+                        else_args,
+                    },
+                    anchor.clone(),
+                )?;
+            }
+            None => bail!("private executable straight-line function has no return"),
+        }
+        consumed_after.insert(private, body.consumed.clone());
+    }
+    if looped {
+        check_loop_correspondence(
+            source,
+            transport,
+            function,
+            &blocks,
+            &phis,
+            body.builder.function(),
+        )?;
+    }
+    Ok(())
+}
+
+/// L1 R8: whether private block `dominator` dominates `block` (reflexive),
+/// walking the immediate-dominator tree up to the entry.
+fn dominates(dominators: &BTreeMap<u32, u32>, dominator: u32, mut block: u32) -> bool {
+    loop {
+        if block == dominator {
+            return true;
+        }
+        match dominators.get(&block) {
+            Some(&parent) if parent != block => block = parent,
+            _ => return false,
+        }
+    }
+}
+
+/// L1 R8 (Stop 2): the owned atoms live at the end of `block`: defined in a
+/// dominating block and not consumed on this path (the dominator-scoped
+/// `consumed` set), in atom order.
+fn live_owned_after(
+    body: &Body<'_, '_>,
+    atom_block: &BTreeMap<OwnershipAtomId, u32>,
+    dominators: &BTreeMap<u32, u32>,
+    block: u32,
+) -> Result<Vec<OwnershipAtomId>> {
+    let mut live = Vec::new();
+    for atom in body.owners.keys() {
+        let origin = *atom_block
+            .get(atom)
+            .ok_or_else(|| anyhow!("private loop owner has no defining block"))?;
+        if !body.consumed.contains(atom) && dominates(dominators, origin, block) {
+            live.push(*atom);
+        }
+    }
+    Ok(live)
+}
+
+/// L1 R8 (Stop 2): the identity-carried owners of one successor. They are
+/// created on its first incoming edge, with the same atoms, after any private
+/// join components; every later edge must carry exactly the same owners. A
+/// loop header or exit join takes owners only through its phis, so any other
+/// live owner there refuses.
+fn carry_into(
+    body: &mut Body<'_, '_>,
+    carries: &mut BTreeMap<u32, Vec<OwnershipAtomId>>,
+    phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
+    blocks: &[BlockId],
+    target: u32,
+    live: &[OwnershipAtomId],
+    anchor: &SourceAnchor,
+) -> Result<Bundle> {
+    if phis.keys().any(|(block, _)| *block == target) {
+        ensure!(
+            live.is_empty(),
+            "private loop edge leaves an owner outside its loop transfer"
+        );
+        return Ok(Bundle::new());
+    }
+    if let Some(existing) = carries.get(&target) {
+        ensure!(
+            existing.as_slice() == live,
+            "private loop join receives different owners on its incoming edges"
+        );
+    } else {
+        for &atom in live {
+            let original = *body
+                .owners
+                .get(&atom)
+                .ok_or_else(|| anyhow!("private carried owner has no SSA value"))?;
+            let data = &body.builder.function().values[original];
+            let (representation, ty, environment_origin) =
+                (data.representation, data.lir_type, data.environment_origin);
+            let value = body.builder.append_block_parameter(
+                blocks[target as usize],
+                representation,
+                ty,
+                anchor.clone(),
+            );
+            let carried = &mut body.builder.function_mut().values[value];
+            carried.ownership = ValueOwnership::Owned {
+                origin: OwnedOrigin::Retain,
+            };
+            carried.ownership_atom = Some(atom).into();
+            carried.environment_origin = environment_origin;
+            body.builder
+                .function_mut()
+                .ownership_provenance
+                .record_bundle(smallvec![value], representation, Some(atom));
+        }
+        carries.insert(target, live.to_vec());
+    }
+    live.iter()
+        .map(|atom| {
+            body.owners
+                .get(atom)
+                .copied()
+                .ok_or_else(|| anyhow!("private carried owner has no SSA value"))
+        })
+        .collect()
+}
+
+/// L1: before the module is committed, each emitted header owned phi's
+/// incoming source blocks must equal the sequence analysis's path-level log
+/// for that (header, slot), many-to-one (G02, F0008 N2). Exit phis, roots,
+/// the backedge flag and edge actions are not compared (G08).
+fn check_loop_correspondence(
+    source: &PrivateLirAbiProgram,
+    transport: &PrivateTransport,
+    function: &PrivateFunction,
+    blocks: &[BlockId],
+    phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
+    emitted: &LirFunction,
+) -> Result<()> {
+    let mut semantic: BTreeMap<(u32, usize), BTreeSet<BlockId>> = BTreeMap::new();
+    let mut headers = BTreeSet::new();
+    for edge in source
+        .source()
+        .source()
+        .source()
+        .report()
+        .loop_edges
+        .iter()
+        .filter(|edge| edge.definition == function.definition)
+    {
+        headers.insert(edge.header);
+        let parameter = function.blocks[edge.header as usize]
+            .parameter
+            .ok_or_else(|| anyhow!("private loop header lacks its state"))?;
+        let representation = function.values[parameter.0 as usize].representation;
+        for path in edge.carried.keys() {
+            let component = component_of(transport, representation, path)?;
+            semantic
+                .entry((edge.header, component))
+                .or_default()
+                .insert(blocks[edge.block as usize]);
+        }
+    }
+    for ((header, component), sources) in &semantic {
+        let (phi, _) = phis.get(&(*header, *component)).ok_or_else(|| {
+            anyhow!("private loop physical ownership plan lacks a carried slot")
+        })?;
+        let physical = emitted.ownership_provenance.phis[*phi]
+            .incoming
+            .iter()
+            .map(|incoming| incoming.edge.source)
+            .collect::<BTreeSet<_>>();
+        ensure!(
+            physical == *sources,
+            "private loop physical ownership plan differs from the semantic loop edges"
+        );
+    }
+    for (block, component) in phis.keys() {
+        ensure!(
+            !headers.contains(block) || semantic.contains_key(&(*block, *component)),
+            "private loop header phi carries a slot the sequence analysis did not"
+        );
+    }
+    Ok(())
+}
+
+/// The first physical component of a logical field path inside a complete
+/// private representation (the owner-location rule of sequence analysis).
+fn component_of(transport: &PrivateTransport, representation: u32, path: &[u16]) -> Result<usize> {
+    let mut representation = representation;
+    let mut component = 0usize;
+    for &ordinal in path {
+        let row = transport
+            .representations
+            .get(representation as usize)
+            .ok_or_else(|| anyhow!("private loop slot representation missing"))?;
+        component = component
+            .checked_add(
+                row.ranges
+                    .get(usize::from(ordinal))
+                    .ok_or_else(|| anyhow!("private loop slot range missing"))?
+                    .start as usize,
+            )
+            .ok_or_else(|| anyhow!("private loop slot component overflow"))?;
+        representation = *row
+            .fields
+            .get(usize::from(ordinal))
+            .ok_or_else(|| anyhow!("private loop slot field missing"))?;
+    }
+    Ok(component)
+}
+
+/// The former straight-line instruction body, applied to one private block.
+fn emit_block(
+    source: &PrivateLirAbiProgram,
+    transport: &PrivateTransport,
+    function: &PrivateFunction,
+    plan: &EmissionPlan,
+    body: &mut Body<'_, '_>,
+    private: u32,
+) -> Result<()> {
+    for &ordinal in &function.blocks[private as usize].instructions {
         let instruction = &function.instructions[ordinal as usize];
         let mono = super::executable_lir::transport(source)
             .source()
@@ -1158,16 +1685,24 @@ fn emit_function(
                                         (BorrowRoot::ImmortalStatic, None)
                                     }
                                 };
+                            // L1 R8 (Stop 1): the P0 projection rule binds each
+                            // borrow to its own source bundle and component
+                            // (validator.rs validate_p0_project). The
+                            // canonicalizing helper would reuse a repeated
+                            // component's first region, so a second borrow of the
+                            // same field named another bundle. Exact origin here.
                             let borrowed = body
                                 .builder
                                 .function_mut()
                                 .ownership_provenance
-                                .create_projection_borrowed_atom(
+                                .create_borrowed_atom(
                                     representation,
                                     root,
                                     parent,
-                                    whole,
-                                    u16::try_from(range.start + offset)?,
+                                    crate::lir::provenance::BorrowOrigin::Projection {
+                                        source: whole,
+                                        component: u16::try_from(range.start + offset)?,
+                                    },
                                 );
                             let out = &mut body.builder.function_mut().values[output];
                             out.ownership = ValueOwnership::Borrowed {
@@ -1395,39 +1930,209 @@ fn emit_function(
         );
         body.values.insert(instruction.result, result);
     }
-    let Some(PrivateTerminator::Return(value)) = &private_block.terminator else {
-        bail!("private executable straight-line function has no return");
-    };
-    let returned = body.bundle(*value)?;
-    let escaped = returned
-        .iter()
-        .filter_map(|value| {
-            body.builder.function().values[*value]
-                .ownership_atom
-                .expand()
-        })
-        .collect::<BTreeSet<_>>();
-    let releases = body
-        .owners
-        .iter()
-        .rev()
-        .filter_map(|(atom, value)| {
-            let data = &body.builder.function().values[*value];
-            (!body.consumed.contains(atom)
-                && !escaped.contains(atom)
-                && !source.representations().entries[data.representation]
-                    .kind
-                    .is_p0_i64_sequence())
-            .then_some(*value)
-        })
-        .collect::<Vec<_>>();
-    for value in releases {
-        body.append(Instruction::Release { value }, &[], &anchor);
-        body.consume(value)?;
-    }
-    body.builder
-        .terminate(block, Terminator::Return { values: returned }, anchor)?;
     Ok(())
+}
+
+/// Reverse postorder of a private CFG from its entry. The sequence analysis has
+/// already admitted only reducible loops; every block is reachable.
+fn private_order(function: &PrivateFunction) -> Result<Vec<u32>> {
+    let successors = |block: usize| -> Vec<u32> {
+        match &function.blocks[block].terminator {
+            Some(PrivateTerminator::Jump { target, .. }) => vec![*target],
+            Some(PrivateTerminator::Branch {
+                then_block,
+                else_block,
+                ..
+            }) => vec![*then_block, *else_block],
+            Some(PrivateTerminator::Return(_)) | None => vec![],
+        }
+    };
+    let mut seen = vec![false; function.blocks.len()];
+    let mut post = Vec::with_capacity(function.blocks.len());
+    let mut stack = vec![(0usize, 0usize)];
+    seen[0] = true;
+    while let Some(top) = stack.last_mut() {
+        let (block, cursor) = *top;
+        if let Some(&next) = successors(block).get(cursor) {
+            top.1 += 1;
+            let next = next as usize;
+            ensure!(next < seen.len(), "private executable block target missing");
+            if !seen[next] {
+                seen[next] = true;
+                stack.push((next, 0));
+            }
+        } else {
+            post.push(u32::try_from(block)?);
+            stack.pop();
+        }
+    }
+    ensure!(
+        post.len() == function.blocks.len(),
+        "private executable CFG has an unreachable block"
+    );
+    post.reverse();
+    Ok(post)
+}
+
+/// Immediate dominators over a reverse postorder (iterative dominator sets;
+/// the closest strict dominator is the one with the largest dominator set).
+fn private_immediate_dominators(
+    function: &PrivateFunction,
+    order: &[u32],
+) -> Result<BTreeMap<u32, u32>> {
+    let mut predecessors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (block, data) in function.blocks.iter().enumerate() {
+        let next = match &data.terminator {
+            Some(PrivateTerminator::Jump { target, .. }) => vec![*target],
+            Some(PrivateTerminator::Branch {
+                then_block,
+                else_block,
+                ..
+            }) => vec![*then_block, *else_block],
+            Some(PrivateTerminator::Return(_)) | None => vec![],
+        };
+        for target in next {
+            predecessors
+                .entry(target)
+                .or_default()
+                .push(u32::try_from(block)?);
+        }
+    }
+    let all: BTreeSet<u32> = order.iter().copied().collect();
+    let mut sets: BTreeMap<u32, BTreeSet<u32>> = order
+        .iter()
+        .map(|&block| {
+            (
+                block,
+                if block == 0 {
+                    BTreeSet::from([0])
+                } else {
+                    all.clone()
+                },
+            )
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for &block in order.iter().filter(|&&block| block != 0) {
+            let mut common: Option<BTreeSet<u32>> = None;
+            for pred in predecessors.get(&block).into_iter().flatten() {
+                let incoming = &sets[pred];
+                common = Some(match common {
+                    None => incoming.clone(),
+                    Some(common) => common.intersection(incoming).copied().collect(),
+                });
+            }
+            let mut next = common.unwrap_or_default();
+            next.insert(block);
+            if next != sets[&block] {
+                sets.insert(block, next);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (&block, dominators) in &sets {
+        if block == 0 {
+            continue;
+        }
+        let closest = dominators
+            .iter()
+            .filter(|&&dominator| dominator != block)
+            .max_by_key(|&&dominator| sets[&dominator].len())
+            .copied()
+            .ok_or_else(|| anyhow!("private block has no immediate dominator"))?;
+        result.insert(block, closest);
+    }
+    Ok(result)
+}
+
+/// L1 frame admission (the L1 first-profile frame, F-2: contract section 2.2
+/// without its optional task loan, which X1 adds in L2; G04, F0008-02), the
+/// gate before any loop is emitted: each loop header's state carries exactly
+/// one exclusive arena and at least one I64 (F0008-01), with I64/Bool scalars
+/// beside it. A scalar-only or two-arena frame refuses here; the sequence
+/// analysis stays analysis-only for such frames. Carried loans refuse in the
+/// sequence analysis, sums in transport, and callables, environments and task
+/// loans also at the join guard. A05 (no evolving state) is not enforced.
+fn admit_loop_frames(
+    source: &PrivateLirAbiProgram,
+    transport: &PrivateTransport,
+    function: &PrivateFunction,
+) -> Result<()> {
+    let headers = source
+        .source()
+        .source()
+        .source()
+        .report()
+        .loop_edges
+        .iter()
+        .filter(|edge| edge.definition == function.definition)
+        .map(|edge| edge.header)
+        .collect::<BTreeSet<_>>();
+    for &header in &headers {
+        let parameter = function.blocks[header as usize]
+            .parameter
+            .ok_or_else(|| anyhow!("private loop header lacks its state"))?;
+        let row = &transport.representations
+            [function.values[parameter.0 as usize].representation as usize];
+        let arenas = row
+            .components
+            .iter()
+            .filter(|kind| **kind == C::SequenceOwner)
+            .count();
+        ensure!(
+            arenas == 1
+                && row.components.iter().any(|kind| *kind == C::I64)
+                && row
+                    .components
+                    .iter()
+                    .all(|kind| matches!(kind, C::I64 | C::Bool | C::SequenceOwner)),
+            "private loop frame admission requires exactly one exclusive arena with scalar state and at least one I64"
+        );
+    }
+    // G07 (R6, stated admission): a loop function joins at its loop headers,
+    // their exit joins (transport allocates each exit join immediately after
+    // its header, transport.rs Iterate lowering) and, for a value-position
+    // `if` (Demo 1's F-2 indices), at a join whose value is scalar only. An
+    // arena through a value-position join stays HELD until X6.
+    for (index, block) in function.blocks.iter().enumerate().skip(1) {
+        let index = u32::try_from(index)?;
+        let Some(parameter) = block.parameter else {
+            continue;
+        };
+        if headers.contains(&index)
+            || index
+                .checked_sub(1)
+                .is_some_and(|header| headers.contains(&header))
+        {
+            continue;
+        }
+        let row = &transport.representations
+            [function.values[parameter.0 as usize].representation as usize];
+        ensure!(
+            row.components
+                .iter()
+                .all(|kind| matches!(kind, C::I64 | C::Bool)),
+            "private loop function value join carrying an arena is HELD (value-position if, X6)"
+        );
+    }
+    Ok(())
+}
+
+/// L1: the sequence analysis recorded a loop transfer in this definition.
+fn loop_definition(source: &PrivateLirAbiProgram, definition: DefId) -> bool {
+    source
+        .source()
+        .source()
+        .source()
+        .report()
+        .loop_edges
+        .iter()
+        .any(|edge| edge.definition == definition)
 }
 
 /// The S2a private source operations and their typed LIR store family. S1

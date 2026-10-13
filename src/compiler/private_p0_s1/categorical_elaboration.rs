@@ -590,6 +590,27 @@ impl<'a> ElabCtx<'a> {
         Ok(matches!(generated, CatNode::Constant(name) if name.is_empty()))
     }
 
+    /// L1: a generated grouping or product in tail position still leaves the
+    /// loop through `inl`. These forms return before the shared tail wrapper.
+    fn tail_exit(
+        &mut self,
+        value: CatId,
+        tail_context: Option<BoundId>,
+        anchor: &SourceAnchor,
+    ) -> CatId {
+        if tail_context.is_none() {
+            return value;
+        }
+        let inl = self.add_cat(CatNode::Inl, anchor.clone());
+        self.add_cat(
+            CatNode::Compose {
+                outer: inl,
+                inner: value,
+            },
+            anchor.clone(),
+        )
+    }
+
     fn abstract_right_associated_product(
         &mut self,
         children: &[BoundId],
@@ -690,12 +711,17 @@ impl<'a> ElabCtx<'a> {
 
                 // Multi-parameter selected entries keep their public unary
                 // Curry spine. Iterate is optional, not a public tuple ABI.
+                // L1 (E05-1): the private route admits only the contract's
+                // selected unary root. This narrows the base formula, which
+                // also admitted a nested tail-recursive lambda; before L1 the
+                // private route ran no TCO, so nothing here was Iterate. A
+                // nested lambda now takes the recursive Curry below.
                 let use_iterate = is_tail_recursive
-                    && (!selected_root
-                        || (params.len() == 1
-                            && crate::pcg::phases::tco_detector::has_only_saturated_tail_self_calls(
-                                self.src, node_id,
-                            )));
+                    && selected_root
+                    && params.len() == 1
+                    && crate::pcg::phases::tco_detector::has_only_saturated_tail_self_calls(
+                        self.src, node_id,
+                    );
                 let target_tail_id = if use_iterate { Some(node_id) } else { None };
                 let abs_body = self.abstract_node_with_tail(
                     body,
@@ -1055,7 +1081,7 @@ impl<'a> ElabCtx<'a> {
                         )
                     } else {
                         if self.generated_is_empty_constant(node_id, abs_head)? {
-                            return Ok(unit);
+                            return Ok(self.tail_exit(unit, tail_context, &anchor));
                         }
                         self.add_cat(
                             CatNode::Eval {
@@ -1081,7 +1107,7 @@ impl<'a> ElabCtx<'a> {
                         )
                     } else {
                         if self.generated_is_empty_constant(node_id, abs_head)? {
-                            return Ok(abs_arg);
+                            return Ok(self.tail_exit(abs_arg, tail_context, &anchor));
                         }
                         self.add_cat(
                             CatNode::Eval {
@@ -1103,7 +1129,7 @@ impl<'a> ElabCtx<'a> {
                             )?
                             .ok_or(ElaborationError::MissingBoundNode { node: head })?;
                         if is_product {
-                            return Ok(current_product);
+                            return Ok(self.tail_exit(current_product, tail_context, &anchor));
                         }
                         self.add_cat(
                             CatNode::Compose {
