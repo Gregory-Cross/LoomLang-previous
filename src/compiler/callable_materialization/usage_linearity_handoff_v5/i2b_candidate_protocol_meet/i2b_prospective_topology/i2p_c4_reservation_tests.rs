@@ -63,6 +63,28 @@ fn source(positive: bool, retained: bool) -> (MonoCatModule, Vec<(DefId, u32)>) 
     (module, ordinals)
 }
 
+/// S4-HMETA-WIRE (090f876) Operation on the early route before the B12
+/// authorizer (prepare_early -> query_early_checked -> acquire_metadata),
+/// reached past the U03 gate under the card 0067 test permit. Plain 56 and
+/// loom_c4_m2_link 60, plus the metadata kernel (PIN_JUSTIFICATIONS.md P1/P2).
+fn hmeta_early_operations(positive: bool) -> usize {
+    use super::hmeta_wire as w;
+    // source_shape_metadata Operation = 29N + 15E + 2V + P + 21 over the
+    // fixture's callable_signatures.objects: empty has none; positive is [I64]
+    // (N 1, no child positions, P 1).
+    let (n, e, v, p): (usize, usize, usize, usize) =
+        if positive { (1, 0, 0, 1) } else { (0, 0, 0, 0) };
+    let kernel = 29 * n + 15 * e + 2 * v + p + 21;
+    w::CONTEXT // "hmeta context" (after_policy_checks)
+        + w::A_INPUTS // "hmeta A caller arguments"
+        + w::LAYOUT // "hmeta U03 layout hold", paid before the test permit passes
+        + w::WINDOW // "hmeta exclusive C-J window"
+        + w::R_SETUP // "hmeta A setup"
+        + kernel // the metadata kernel itself
+        + w::PUBLISH // "hmeta A publication"
+        + w::EARLY_DELTA // the whole EarlyInputs transfer is now 65 + EARLY_DELTA
+}
+
 fn run(positive: bool, retained: bool, early: bool, short: bool) {
     let (module, ordinals) = source(positive, retained);
     let d = if positive { 2 } else { 0 };
@@ -159,8 +181,11 @@ fn run(positive: bool, retained: bool, early: bool, short: bool) {
         );
         if early {
             assert!(trace.computed.is_none());
-            // Original prefixes205/229 plus Allowance1 and expanded input65.
-            let operations = if positive { 295 } else { 271 } + usize::from(retained);
+            // Original prefixes205/229 plus Allowance1 and expanded input65,
+            // plus the H-META early route (plain 77/107, loom_c4_m2_link 81/111).
+            let operations = if positive { 295 } else { 271 }
+                + usize::from(retained)
+                + hmeta_early_operations(positive);
             assert_eq!(terminal.borrow().unwrap().reconstruction_work, operations);
         } else {
             assert!(trace.checked);
@@ -422,12 +447,14 @@ fn c4_owning_both_frame_allowances_exact_and_one_short_recover_source() {
                 assert!(!t.protected_entered && !t.frozen_inputs_derived && !t.prospective_derived);
                 let spent = terminal.borrow().unwrap().reconstruction_work;
                 // Q prefix296 + entry6 + elements16 + scalars12 + headers20
-                // + seed metadata1 + Pending guard16. No growth/copy follows.
+                // + seed metadata1 + Pending guard16, plus the H-META early
+                // route before the B12 authorizer. No growth/copy follows.
+                let producer_refusal = 367 + hmeta_early_operations(true); // plain 474, M2 478
                 if !checker {
-                    assert_eq!(spent, 367);
+                    assert_eq!(spent, producer_refusal);
                 } else {
                     assert!(
-                        spent > 367,
+                        spent > producer_refusal,
                         "producer expenditure must survive checker refusal"
                     );
                 }

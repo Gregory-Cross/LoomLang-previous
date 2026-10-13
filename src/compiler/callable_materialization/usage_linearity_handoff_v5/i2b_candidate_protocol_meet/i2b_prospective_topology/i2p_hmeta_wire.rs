@@ -87,6 +87,12 @@ impl<'a> CheckedMetaProfileAnchorV1<'a> {
 
     fn layout_gate(&self, observer: &AuthorityObservationV1) -> Result<(), Error> {
         charge(observer, "hmeta U03 layout hold", LAYOUT)?;
+        // U03 TEST PERMIT, cfg(test) only (see `U03_TEST_PERMIT_WITHHOLD_DEPTH`):
+        // the charge above is paid, and no layout, capacity or price claim rests here.
+        #[cfg(test)]
+        if U03_TEST_PERMIT_WITHHOLD_DEPTH.get() == 0 {
+            return Ok(());
+        }
         #[cfg(all(test, loom_c4_m2_link))]
         if self.diagnostic_layouts.is_some() {
             return Ok(());
@@ -99,6 +105,47 @@ impl<'a> CheckedMetaProfileAnchorV1<'a> {
                 receiver: C12ReceiverV1::Producer4a,
             }),
         )))
+    }
+}
+
+// U03 TEST PERMIT (owner decision 2026-10-13, card 0067). In cfg(test) builds
+// only, the ordinary private route passes `layout_gate` after paying its U03
+// charge, so tests exercise the route's logic past the hold. It certifies no
+// layout and issues no Scope authority, and no capacity, layout or price claim
+// rests on it: the 27 whole layouts stay unmeasured, and non-test builds still
+// refuse with the named hold. A named-hold control withholds it on its own
+// thread with `withhold_u03_test_permit()`. Withholding nests: the thread's
+// depth counts live guards, and the permit returns only at depth 0, whatever
+// the drop order (R1, C0232-01).
+#[cfg(test)]
+thread_local! {
+    static U03_TEST_PERMIT_WITHHOLD_DEPTH: std::cell::Cell<u32> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// The explicit no-permit path: while any such guard lives on this thread, the
+/// thread's ordinary route refuses at `layout_gate` exactly as non-test builds
+/// do. The guard is neither `Send` nor `Sync`, so it always drops on the thread
+/// whose depth it raised (R1, C0232-02).
+#[cfg(test)]
+pub(in super::super) struct WithheldU03TestPermitV1 {
+    _thread_bound: std::marker::PhantomData<*const ()>,
+}
+#[cfg(test)]
+impl Drop for WithheldU03TestPermitV1 {
+    fn drop(&mut self) {
+        let depth = U03_TEST_PERMIT_WITHHOLD_DEPTH.get();
+        debug_assert_ne!(depth, 0, "U03 test permit withheld depth underflow");
+        U03_TEST_PERMIT_WITHHOLD_DEPTH.set(depth.saturating_sub(1));
+    }
+}
+#[cfg(test)]
+pub(in super::super) fn withhold_u03_test_permit() -> WithheldU03TestPermitV1 {
+    let depth = U03_TEST_PERMIT_WITHHOLD_DEPTH.get();
+    let raised = depth.checked_add(1).expect("U03 test permit withheld depth overflow");
+    U03_TEST_PERMIT_WITHHOLD_DEPTH.set(raised);
+    WithheldU03TestPermitV1 {
+        _thread_bound: std::marker::PhantomData,
     }
 }
 

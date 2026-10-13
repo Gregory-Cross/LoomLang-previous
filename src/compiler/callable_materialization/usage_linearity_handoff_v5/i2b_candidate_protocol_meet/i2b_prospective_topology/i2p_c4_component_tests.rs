@@ -511,22 +511,34 @@ fn c4_early_inline_metadata_transfer_exact_and_one_short() {
     // + transport22 + module/original/mode/allowance5.
     let transfer = 1 + 3 + 1 + 17 + 16 + 22 + 5;
     assert_eq!((before, transfer), (34, 65));
-    let (observer, trace) = operation_limit(before + transfer);
+    // S4-HMETA-WIRE terms, reached past the U03 gate under the card 0067 test
+    // permit (PIN_JUSTIFICATIONS.md L1). Before the old queries: raw adapter,
+    // Baseline profile check 1, mode operation 1 and the context. Between
+    // them and the transfer: caller arguments, the paid U03 charge, window,
+    // A setup, the empty-table kernel (Operation 21, META-02) and publication.
+    // The transfer itself carries the H-META EARLY_DELTA.
+    use super::super::complete::hmeta_wire as hm;
+    let context = hm::RAW_ADAPTER + 1 + 1 + hm::CONTEXT;
+    let metadata = hm::A_INPUTS + hm::LAYOUT + hm::WINDOW + hm::R_SETUP + 21 + hm::PUBLISH;
+    let transfer = transfer + hm::EARLY_DELTA;
+    let exact = context + before + metadata + transfer;
+    assert_eq!(exact, if cfg!(loom_c4_m2_link) { 188 } else { 184 });
+    let (observer, trace) = operation_limit(exact);
     let acquired =
         super::super::query_early(&module, None, &mode, &observer, SCRATCH, &hmeta_profile)
             .unwrap();
     assert_eq!(acquired.extents.source_records, 1);
-    assert_eq!(trace.borrow().0, before + transfer);
+    assert_eq!(trace.borrow().0, exact);
     assert_eq!(trace.borrow().1.last(), Some(&transfer));
-    let (observer, trace) = operation_limit(before + transfer - 1);
+    let (observer, trace) = operation_limit(exact - 1);
     assert!(matches!(
         super::super::query_early(&module, None, &mode, &observer, SCRATCH, &hmeta_profile),
         Err(Error::Observed(I2paErrorV1::ResourceLimitExceeded {
             resource: RESOURCE,
-            limit: 98
-        }))
+            limit
+        })) if limit == exact - 1
     ));
-    assert_eq!(trace.borrow().0, before);
+    assert_eq!(trace.borrow().0, exact - transfer);
     assert_eq!(trace.borrow().1.last(), Some(&transfer));
 }
 

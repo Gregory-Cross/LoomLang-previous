@@ -421,7 +421,11 @@ fn c4_slice2_nonempty_direct_emission_exact_and_one_short_are_bound() {
             // Header64; array/node initialization184; cleanup19; owner12;
             // forward visits helper Identity first, reverse starts caller_b.
             // Prefix includes Pending old/new overlap and the child reversal9.
-            let expected_prefix = if reverse { 794 } else { 1054 };
+            // Plus 1 per path frame before this row since S4-EVID-01 R3 (4f2966d:
+            // the per-path charge 192 -> 193): forward target, caller_a root and
+            // call (3); reverse caller_b root and call (2). Masked by U03 until
+            // card 0067.
+            let expected_prefix = if reverse { 794 + 2 } else { 1054 + 3 };
             for short in [false, true] {
                 let (o, trace) = window_observer("c4 direct row", if short { 1 } else { 2 });
                 let result = scan(a, reverse, b, 2, &o, ALLOWANCE, 0);
@@ -452,19 +456,23 @@ fn c4_slice2_final_source_sort_exact_and_one_short_are_bound() {
             (2, 4, 2, 0, 0)
         );
         // 2 keys * (ceil(log2(2))+1) * (16*2+16) = 192.
-        // The independent full schedule before this last operation is 2510.
+        // The independent full schedule before this last operation is 2510,
+        // plus 1 per path frame since S4-EVID-01 R3 (4f2966d: the per-path
+        // charge 192 -> 193 dispatches the static-Evidence source guard); four
+        // frames here. The U03 hold masked this until card 0067.
+        let schedule = 2510 + 4;
         let sort = 2 * 2 * (16 * 2 + 16);
         for reverse in [false, true] {
-            let (exact, spent) = operation_limit(2510 + sort);
+            let (exact, spent) = operation_limit(schedule + sort);
             let parts = scan(a, reverse, b, 2, &exact, ALLOWANCE, 0).unwrap();
             assert_eq!(parts.constructions.len(), 2);
-            assert_eq!(spent.borrow().0, 2702);
-            let (short, spent) = operation_limit(2510 + sort - 1);
+            assert_eq!(spent.borrow().0, 2706);
+            let (short, spent) = operation_limit(schedule + sort - 1);
             assert!(matches!(
                 scan(a, reverse, b, 2, &short, ALLOWANCE, 0),
                 Err(Error::Observed(_))
             ));
-            assert_eq!(spent.borrow().0, 2510);
+            assert_eq!(spent.borrow().0, schedule);
             assert_eq!(spent.borrow().1.last(), Some(&sort));
         }
     });

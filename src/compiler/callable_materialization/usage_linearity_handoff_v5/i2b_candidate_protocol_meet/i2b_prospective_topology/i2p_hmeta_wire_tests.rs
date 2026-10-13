@@ -48,6 +48,9 @@ fn boundary_observer(
 
 #[test]
 fn s4_hmeta_wire_u03_named_hold_and_context_exact_one_short() {
+    // The explicit no-permit path: this control proves the refusal that
+    // non-test builds keep, so it runs without the U03 test permit.
+    let _withheld = withhold_u03_test_permit();
     let profile = SelectedProfile::default();
     let source = ObjectTable::new();
     let price = if cfg!(loom_c4_m2_link) { 9 } else { 7 };
@@ -105,6 +108,84 @@ fn s4_hmeta_wire_u03_named_hold_and_context_exact_one_short() {
             assert_eq!(s[2], 5);
             assert_eq!((s[0], s[1], s[6]), (s[3], s[4], s[7]));
         }
+    }
+}
+
+// U03 test permit (card 0067): in this test build the ordinary route passes the
+// gate, the gate's own U03 charge is still paid and still bounds it, and the
+// withheld scope restores the named refusal until its guard drops.
+#[test]
+fn s4_hmeta_wire_u03_test_permit_pays_the_charge_and_can_be_withheld() {
+    let profile = SelectedProfile::default();
+    let source = ObjectTable::new();
+    let disabled = AuthorityObservationV1::disabled();
+    let context = raw_context(&profile, EntryDerivationModeV1::Baseline, &disabled)
+        .unwrap_or_else(|_| panic!("context"));
+    assert!(acquire_metadata(&context, &source, 0, &disabled).is_ok());
+    let (observer, counts) = boundary_observer("hmeta U03 layout hold", 4);
+    assert!(matches!(
+        acquire_metadata(&context, &source, 0, &observer),
+        Err(Error::Observed(I2paErrorV1::ResourceLimitExceeded {
+            resource: "hmeta exact boundary",
+            limit: 4
+        }))
+    ));
+    assert_eq!(counts.get()[2], 5);
+    {
+        let _withheld = withhold_u03_test_permit();
+        assert!(matches!(
+            acquire_metadata(&context, &source, 0, &disabled),
+            Err(Error::Observed(I2paErrorV1::SourceRelationship(
+                C12ErrorV1::ProtectedFeedUnavailable {
+                    receiver: C12ReceiverV1::Producer4a
+                }
+            )))
+        ));
+    }
+    assert!(acquire_metadata(&context, &source, 0, &disabled).is_ok());
+}
+
+// U03 test permit R1 (C0232-01/02): withholding nests on one thread. With two
+// live guards, dropping either one first keeps the named refusal, and the permit
+// returns only after the last drops. The guard is not `Send` (compile-time check:
+// the call below is ambiguous, and so refused, if the guard type were `Send`).
+#[test]
+fn s4_hmeta_wire_u03_test_permit_withholding_nests_in_either_drop_order() {
+    trait AmbiguousIfSend<A> {
+        fn not_send() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSend<()> for T {}
+    impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
+    <WithheldU03TestPermitV1 as AmbiguousIfSend<_>>::not_send();
+    fn is_named_hold<T>(result: Result<T, Error>) -> bool {
+        matches!(
+            result,
+            Err(Error::Observed(I2paErrorV1::SourceRelationship(
+                C12ErrorV1::ProtectedFeedUnavailable {
+                    receiver: C12ReceiverV1::Producer4a
+                }
+            )))
+        )
+    }
+    let profile = SelectedProfile::default();
+    let source = ObjectTable::new();
+    let disabled = AuthorityObservationV1::disabled();
+    let context = raw_context(&profile, EntryDerivationModeV1::Baseline, &disabled)
+        .unwrap_or_else(|_| panic!("context"));
+    for (first, second) in [(0, 1), (1, 0)] {
+        assert!(acquire_metadata(&context, &source, 0, &disabled).is_ok());
+        let mut guards = [
+            Some(withhold_u03_test_permit()),
+            Some(withhold_u03_test_permit()),
+        ];
+        assert!(is_named_hold(acquire_metadata(&context, &source, 0, &disabled)));
+        drop(guards[first].take());
+        assert!(
+            is_named_hold(acquire_metadata(&context, &source, 0, &disabled)),
+            "guard {second} is still live after guard {first} dropped"
+        );
+        drop(guards[second].take());
+        assert!(acquire_metadata(&context, &source, 0, &disabled).is_ok());
     }
 }
 

@@ -30,6 +30,106 @@ fn c4s3_r2_ooi_prefix_diagnostic() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Card 0067: the two charge changes after these 10-05 papers, which the U03
+// hold masked (PIN_JUSTIFICATIONS.md P4-P9). Both precede every window here:
+// prepare_early and acquire_from_early finish before F.
+// ---------------------------------------------------------------------------
+
+use super::super::super::hmeta_wire as hw;
+
+/// S4-HMETA-WIRE (090f876) Operation on the owning route, in route order,
+/// reached past the U03 gate under the card 0067 test permit. Plain 208,
+/// loom_c4_m2_link 214. The two metadata kernel calls are priced separately.
+fn hmeta_route_operations() -> usize {
+    let acquire = hw::LAYOUT + hw::WINDOW + hw::R_SETUP + hw::PUBLISH; // acquire_metadata
+    let requery = hw::R_SETUP + hw::LAYOUT + hw::WINDOW + hw::R_RETURN + 6 * hw::EXTERNAL_CHECK;
+    hw::CONTEXT // after_policy_checks
+        + hw::A_INPUTS
+        + acquire
+        + hw::EARLY_DELTA // EarlyInputs transfer 65 + delta
+        + 2 * hw::TOKEN_DELTA // CheckedEarlyCensus publication and consumption
+        + hw::EXTRACT_DELTA
+        + hw::ACQUIRED_DELTA
+        + hw::ATTACH_DELTA // checked B12 attachment
+        + hw::PREFIX // CAT prefix publication (read_unchecked)
+        + (1 + 2) // CAT prefix custody (catalogue check)
+        + 1 // retained prefix access
+        + hw::R_INPUTS
+        + requery
+        + hw::TRANSFER
+        + hw::RESERVATION
+        + 2 // the receiver's cfg(test) term (i2p_complete_reservation.rs:840)
+}
+
+/// S4-META-01 R1: one source_shape_metadata call, Operation = 29N + 15E + 2V
+/// + P + 21 (N objects, E child positions, V children with a smaller id,
+/// P objects that are no valid child).
+fn meta_kernel_operations((n, e, v, p): (usize, usize, usize, usize)) -> usize {
+    29 * n + 15 * e + 2 * v + p + 21
+}
+
+/// The kernel operands counted from the object table, independently of the
+/// kernel's own traversal.
+fn meta_operands(module: &MonoCatModule) -> (usize, usize, usize, usize) {
+    let objects = &module.callable_signatures.objects;
+    let mut referenced = vec![false; objects.len()];
+    let (mut e, mut v) = (0, 0);
+    for (id, object) in objects.iter() {
+        let children: &[SemanticObjectId] = match object {
+            SemanticObject::Product(c) | SemanticObject::Sum(c) => &c[..],
+            _ => &[],
+        };
+        for child in children {
+            e += 1;
+            if child.index() < id.index() {
+                v += 1;
+                referenced[child.index()] = true;
+            }
+        }
+    }
+    (objects.len(), e, v, referenced.iter().filter(|r| !**r).count())
+}
+
+/// Each subject's kernel operands (N, E, V, P) and source-catalogue paths O
+/// (census_walk occurrences); `c4s3_r2_post_wire_operands_match_fixtures`
+/// checks them against the fixtures.
+fn post_wire_operands(subject: &str) -> ((usize, usize, usize, usize), usize) {
+    match subject {
+        "N5" => ((2, 0, 0, 2), 8),
+        "N14" => ((2, 0, 0, 2), 26),
+        "R-W2" => ((6, 7, 7, 3), 35),
+        "RC" => ((5, 5, 5, 2), 6),
+        "OOI" => ((3, 2, 2, 1), 3),
+        "CA" => ((4, 5, 5, 2), 4),
+        "W1" => ((95, 28, 28, 67), 40),
+        _ => panic!("unpriced post-wire subject {subject}"),
+    }
+}
+
+/// [H-META route + its two kernel calls (A and the catalogue check's R),
+///  S4-EVID-01 R3 (4f2966d): +1 per path in the forward (read_unchecked) and
+///  reverse (check) catalogue scans, the per-path charge 192 -> 193].
+fn post_wire_stages(subject: &str) -> [usize; 2] {
+    let (meta, paths) = post_wire_operands(subject);
+    [hmeta_route_operations() + 2 * meta_kernel_operations(meta), 2 * paths]
+}
+
+#[test]
+fn c4s3_r2_post_wire_operands_match_fixtures() {
+    let check = |subject: &str, module: &MonoCatModule| {
+        let (meta, paths) = post_wire_operands(subject);
+        assert_eq!(meta_operands(module), meta, "{subject} kernel operands");
+        assert_eq!(census_walk(module).occurrences, paths, "{subject} catalogue paths");
+    };
+    check("N5", &fixtures::n5().module);
+    check("N14", &fixtures::n14().module);
+    check("R-W2", &h5::tests::occurrence_origin_fixture(0).0);
+    check("RC", &h5::tests::recursive_current_origin_fixture().0);
+    check("OOI", &h5::tests::open_ordinary_indirect_origin_fixture().0);
+    check("CA", &fixtures::ca(false).0);
+}
+
 /// W1's immutable producer operands, independent of any P meter reading.
 /// The finite acquisition ledger and every post-acquisition term are in
 /// W1_PREFIX_DERIVATION.md. The requested hit Operation 4 is excluded.
@@ -70,9 +170,14 @@ pub(super) fn w1_prefix(module: &MonoCatModule) -> usize {
         transport + 1745,
         transport + 263,
     ];
-    let expected = stages.into_iter().sum();
+    // Card 0067: W1's frontend-built table and paths, checked here because
+    // only this function holds the module.
+    assert_eq!(meta_operands(module), post_wire_operands("W1").0);
+    assert_eq!(census_walk(module).occurrences, post_wire_operands("W1").1);
+    let post = post_wire_stages("W1");
+    let expected = stages.into_iter().sum::<usize>() + post.into_iter().sum::<usize>();
     println!(
-        "C4S3_R2_PREFIX subject=W1 boundary=protocol_hit bound_lengths={bound_lengths:?} stages={stages:?} independent_start={expected}"
+        "C4S3_R2_PREFIX subject=W1 boundary=protocol_hit bound_lengths={bound_lengths:?} stages={stages:?} post={post:?} independent_start={expected}"
     );
     expected
 }
@@ -107,9 +212,11 @@ pub(super) fn a_prefix(subject: &str, boundary: &str) -> usize {
         ("CA", "c4 protocol construction") => ([14_109, 5, i1, 219, 238], 0),
         _ => panic!("unpriced A boundary {subject}/{boundary}"),
     };
-    let expected = stages.into_iter().sum::<usize>() + prior_request;
+    let post = post_wire_stages(subject);
+    let expected =
+        stages.into_iter().sum::<usize>() + post.into_iter().sum::<usize>() + prior_request;
     println!(
-        "C4S3_R2_PREFIX subject={subject} boundary={boundary:?} stages={stages:?} prior_request={prior_request} independent_start={expected}"
+        "C4S3_R2_PREFIX subject={subject} boundary={boundary:?} stages={stages:?} post={post:?} prior_request={prior_request} independent_start={expected}"
     );
     expected
 }
@@ -127,9 +234,12 @@ pub(super) fn helper_prefix(name: &str, row: &str) -> usize {
             "N14" => [52_495, 5, fixture_i1_work(name), 1161, 1161, 26, 245],
             _ => panic!("unpriced helper source {name}"),
         };
-        let expected = stages.into_iter().sum::<usize>() + usize::from(row == "X9-Op4");
+        let post = post_wire_stages(name);
+        let expected = stages.into_iter().sum::<usize>()
+            + post.into_iter().sum::<usize>()
+            + usize::from(row == "X9-Op4");
         println!(
-            "C4S3_R2_PREFIX subject={name} row={row} stages={stages:?} independent_start={expected}"
+            "C4S3_R2_PREFIX subject={name} row={row} stages={stages:?} post={post:?} independent_start={expected}"
         );
         return expected;
     }

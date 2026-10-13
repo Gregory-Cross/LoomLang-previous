@@ -198,15 +198,27 @@ fn fpre_countdown_derives_positional_unit_and_observes_paired_routes() {
         let relation = f::Correspondence::from_v5(&view, &mut meter).unwrap();
         let mut l = v4.full_projection(&relation, &mut meter).unwrap();
         let mut r = view.full_projection(&relation, &mut meter).unwrap();
+        // One genuine Iterate gives two common rows on both routes: its header
+        // (coordinate role 3) and its detached step equation (the same key plus
+        // tag 1); control_equations_v4.rs:594-601, full_v5.rs:1511-1513, 2035-2044.
+        // The U03 hold kept this unreached until the card 0067 test permit.
         for projection in [&l, &r] {
             let controls = projection
                 .records
                 .iter()
                 .filter(|row| row.channel == f::Channel::ControlEquations)
                 .collect::<Vec<_>>();
-            assert_eq!(controls.len(), 1, "genuine Iterate common row reached");
+            assert_eq!(controls.len(), 2, "genuine Iterate header and step rows reached");
+            let (header, step) = if controls[0].key.len() < controls[1].key.len() {
+                (controls[0], controls[1])
+            } else {
+                (controls[1], controls[0])
+            };
+            let mut step_key = header.key.clone();
+            step_key.push(1);
+            assert_eq!(step.key, step_key, "step row keyed under the genuine Iterate header");
             assert_eq!(
-                controls[0].value.first(),
+                header.value.first(),
                 Some(&4),
                 "hidden common-row discriminator"
             );
