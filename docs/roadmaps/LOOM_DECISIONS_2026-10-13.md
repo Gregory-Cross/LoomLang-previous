@@ -87,3 +87,15 @@ SOURCE extraction files under `C:\Users\grego\.codex\reviews\_relay\inputs`; ori
 | U03 parent context | assistant, context only | 73023 | `9c473dc76045174017323e93db9ea91bb812833ea4127c5b303898cb88d9fd1d` |
 
 SOURCE scope: this records only the verified decisions above; it supplies no implementation, account qualification, milestone completion, automatic next-phase permission or new demo target. Actual implementation and qualification results require separate evidence.
+
+## Q1: distinct borrowed-table representation (P-B)
+
+SOURCE exact owner answer: **“Own kind of value (Recommended)”**, at `2026-10-13T22:47:08.170Z`.
+
+SOURCE decision / INFERENCE scope: borrowed task tables have a distinct representation. This changes S2a's committed `Import` representation and S2b native's acceptance of it. No loop-parameter representation exception is added to preserve the former S2 representation. The separate loop-helper admission and existing scope rules still apply.
+
+SOURCE proposed design mapping: X1 + W2 R4 §3.2 gives every task loan its own P0 entry of class `BorrowableReference`, distinct from the `Managed` owned-arena entry. This records Q1's choice; it does not accept the design or implementation.
+
+SOURCE decision / INFERENCE evidence boundary: **retain the S2a/S2b milestones**, but obtain fresh S2a/S2b source and account reviews, rerun their required tests and re-measure the changed representation on exact integrated bytes. **Old passes, reviews and measurements do not transfer.** Proposed reruns and re-measurement are **NOT RUN** by this record. Existing milestone/full-qualification, native L2/full `U_N` and official-demo holds remain.
+
+SOURCE bindings: `owner-record-2026-10-13-q1-p-b-representation.jsonl` in the extraction root above has whole-file SHA-256 `a72998ef582c711a5e940f938701a25454e384f13525de4a8b09c482af73ea1b`. In the same original session `05db4389-6c9f-4205-80ce-f7b1bc844d93`, question line **73327** has raw SHA-256 `b1b1214afebacf05b2ec386879cee673d8715366bd29337a5a597d5bc9b30ea7`; answer line **73332** has raw SHA-256 `37a231c3cc300f5bdda6f8db25e4d65cfbfa6dbe7eb5957add21eecb4e17b0a7`. Raw hashes exclude terminal LF only. The complete role/parent/question/answer/tool joins are bound in `C:\Users\grego\.codex\reviews\2026-10-13-CODEX-D-Q1-DECISION-RECORD\OWNER_BINDINGS.json`; design R4 §3.2 is bound at SHA-256 `7998834556c4e4b068f1da9ccf5fd004b0e8ec4903a8f15b65f7e224becf3841`.
