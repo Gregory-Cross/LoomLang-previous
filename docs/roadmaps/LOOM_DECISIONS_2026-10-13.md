@@ -1,0 +1,89 @@
+# Owner decisions — 2026-10-13
+
+SOURCE owner decisions. This record supplies no implementation result, review acceptance or phase advancement. Exact owner answers control; assistant context and estimates supply no measured evidence or numerical budget.
+
+## U03 test-only permit
+
+SOURCE owner answer: **“b”**. Its pinned extraction contains only that user answer. Separately verified assistant question/options **CONTEXT**, not an owner quotation:
+
+> **Needs you, when convenient:** what to do about those 346 tests.
+> - **(a)** Measure the 27 internal sizes properly and lift the stop for real. That's several agent-days, and worth it only if that part of the compiler comes back into focus soon.
+> - **(b) Recommended:** let tests, never production code, run past the stop, with a clearly labelled test permit. That's about a day plus reviews. It brings back roughly 330 tests that have been dark for four days, and the production route keeps refusing.
+
+SOURCE decision / INFERENCE scope: tests alone may pass the U03 stop with a clearly labelled test permit; production continues to refuse. This does not lift the production stop, accept the 27-size account or adopt the contextual estimates. The context is the answer's conversation parent, not the physically previous JSONL row.
+
+## Native L1 and W2 + X1
+
+SOURCE bound question:
+
+> Native loops: the loop contract you installed says compiled (native) loops wait until both loop stages (L1, done tonight, and L2, not started) are accepted on the Interpreter, plus a separate acceptance of the native memory bound. Should we make an exception, like 'start L1 now', and start native code for the first loop stage (L1) now as reviewed drafts? That is the path to the comb finder running as machine code instead of on the slow Interpreter.
+
+SOURCE exact answer: **“Start native L1 now (Recommended)”**.
+
+SOURCE decision / INFERENCE scope: native L1 reviewed drafts and the native side of the tuple fix may start, as an exception to the installed loop contract's native order. Usual reviews, Claude B measurements and the milestone bar still gate commit. **Native L2 and full native U_N stay held.**
+
+SOURCE bound question:
+
+> L2 and the carried table (X1): the loop contract's own examples carry a borrowed table inside the loop state, which needs tuples that hold the arena or a borrowed table (W2). You allowed only number tuples so far (W1), and said to decide W2 together with X1. Should we start designing and building W2 + X1 now?
+
+SOURCE exact answer: **“Start W2 + X1 (Recommended)”**.
+
+SOURCE decision / INFERENCE scope: design and build W2 + X1 together, with design review before code and the soundness and memory reviews. This permits starting the work toward Interpreter L2; it does not declare L2 accepted or lift native L2/U_N holds.
+
+## T1-4b: narrow borrowed-table take
+
+SOURCE bound question:
+
+> In two of the loop contract's examples (LF-SCAN and LF-FIND), the loop state starts with a pair: the borrowed lookup table plus the arena (the program's working memory). When the loop ends, the program takes the arena out to hand it back, which means pulling the whole pair out first. Our safety rule for the borrowed table currently allows it only in operations that look at things, never in a 'take', so it refuses that step even though only the arena moves. The comb finder isn't affected either way.
+
+SOURCE exact answer: **“Allow it, narrowly (Recommended)”**.
+
+SOURCE decision / INFERENCE scope: the borrowed task table may accompany a take when **only the arena is taken**; it emerges as the **same borrow, still confined to the loop**. All three checks enforce this, with inside-loop, outside-loop and forged-case tests. **LF-SCAN and LF-FIND stay as written.** This supplies no general borrowed-table take/export/escape permission.
+
+## No demo target
+
+SOURCE exact owner text, in timestamp order:
+
+> I kinda want to skip demo 1 and just work towards a more impressive Demo, do you think Demo 1 will impress anyone?
+
+> actually I think we should decide later
+
+> I think I don't want to do any of those demo's I want to wait until we can do something more impressive
+
+SOURCE decision / INFERENCE scope: **no demo target; capability first**. The Demo 1/Demo 2 target clauses are superseded as targets; choosing a future demo is deferred. No replacement audience, workload, date or official-demo qualification is selected. Existing development review/milestone and full official-demo/real-workload/stage-completion gates remain.
+
+## Superseded history only
+
+SOURCE historical bound question:
+
+> Which demo should replace Demo 1 as the first real target? Codex D's paper recommends the technical audience first. One caution in its own words: Loom doesn't yet prove a general memory bound for any program, so the claim would cover this one program and its declared family of inputs. That is still unusual and checkable.
+
+SOURCE historical exact answer: **“Technical audience (Recommended)” — SUPERSEDED; not adopted as an operative target.** The selected answer at `2026-10-13T01:49:06.700Z` was reversed by “actually I think we should decide later” at `2026-10-13T01:51:02.671Z`, then followed by the later no-demo text. Preserve the `2026-10-12` filename; timestamps are quoted in UTC. Codex D0171's options paper is historical input, not a current target or accepted capability.
+
+## Exact bindings
+
+SOURCE extraction files under `C:\Users\grego\.codex\reviews\_relay\inputs`; original session `05db4389-6c9f-4205-80ce-f7b1bc844d93` under `C:\Users\grego\.claude\projects\c--Users-grego-Loom-release-repair`. Raw-line hashes below exclude only terminal LF. Question/tool/answer joins were verified; U03 question is separately bound context. Full physical-line/offset/UUID/role/tool receipts are in `C:\Users\grego\.codex\reviews\2026-10-13-CODEX-D-DECISION-RECORDS-R1\OWNER_BINDING.json`.
+
+| Extraction | Whole-file SHA-256 |
+|---|---|
+| `owner-record-2026-10-13-u03-test-only-permit.jsonl` | `d2e2c6a24629ea39f494169e7a4223a5c83352f5e685fe2741b1aeb7b2abf26e` |
+| `owner-record-2026-10-13-native-l1-and-w2-x1-start.jsonl` | `a58eebc37f304ee788e1e7cf7b9c436344319662fa5d067d668b053b9b98187f` |
+| `owner-record-2026-10-13-oq1-t1-narrow-take.jsonl` | `11d34f0c42ed049b41cd4e910290308de93987a2a1109aa3e2fe7cbbabe05392` |
+| `owner-record-2026-10-13-no-demo-target.jsonl` | `e0293fedef35bbba2fb5b075d53fc1b33b30f0b160c5b2598b0d2cd7b7828a5b` |
+| `owner-record-2026-10-12-demo-target-technical-audience.jsonl` | `98a4bb460bfca6bcf4039a31947fd58c50efc86aec6c5f96622b606fad2141a0` |
+
+| Extraction row | Type | Original physical line | Raw-line SHA-256 |
+|---|---|---:|---|
+| u03/1 | user | 73026 | `1170b5b962d96369f34bca0aefa745fb7834b3205208f76c799f31f7536d1d5c` |
+| start/1 | assistant | 72891 | `21fbc4c259d4f226e067e944d25e10709691397d74d83452e57a5d30315af89d` |
+| start/2 | user | 72892 | `aeca3ea8b391a7a067810c5bc895cb0ba00975bd621206ad9ff368ff6639d9a2` |
+| take/1 | assistant | 73100 | `74c38235f67c5ebc7cabe10949be5f40b9dd7f5ff05e898211d787738ef75ee8` |
+| take/2 | user | 73101 | `6d6d620c3c6112fcc837792c060a4f7903788400dd2f0bae91186d164e62935b` |
+| no_demo/1 | user | 71495 | `2c408dccf07b442111ffa8d2ff7dbe4b046e73a0a7b2a83e6d54abd331f0f270` |
+| no_demo/2 | user | 71765 | `10da1dfd4eefeac820d6d73671d7bbd881ce31eee855a93ad1460dd974ba9ed2` |
+| no_demo/3 | user | 72846 | `e0a83410f8301905222a8b6d4311d8e5f9e9d4f50914c5c7621e5259815174fe` |
+| history/1 | assistant | 71737 | `2299485a8a3193ca1ba9812add0306ef3b409920ea81dc8d87968c91098d7cd1` |
+| history/2 | user | 71738 | `5a316d61123639f975d86e7a3d4c1a100af4ebbe0d332882b93e6d0b4a7a7471` |
+| U03 parent context | assistant, context only | 73023 | `9c473dc76045174017323e93db9ea91bb812833ea4127c5b303898cb88d9fd1d` |
+
+SOURCE scope: this records only the verified decisions above; it supplies no implementation, account qualification, milestone completion, automatic next-phase permission or new demo target. Actual implementation and qualification results require separate evidence.

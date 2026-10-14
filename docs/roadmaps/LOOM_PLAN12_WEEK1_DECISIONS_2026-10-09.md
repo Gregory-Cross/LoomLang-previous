@@ -64,6 +64,8 @@ Its members cited here:
 
 `DECISION_SHEET.md` holds each question under “Choices needed this week”, with one recommendation and three options. This record adopts neither the plan nor any other part of the packet.
 
+**SOURCE — 2026-10-13 successor:** [owner decisions](LOOM_DECISIONS_2026-10-13.md#no-demo-target) supersede the referenced plan's Demo 1/Demo 2 targets: no demo target; capability first. Future demo selection is deferred; independent capabilities, recorded decisions and existing qualification gates remain.
+
 **INFERENCE — the match.** Each owner question restated one D115 question in plain words, and its option marked Recommended restated D115's recommended option. The changes below are stated from the owner's selected words, or for D2 the owner's own words.
 
 ## D1. Week three is a capped checkpoint, not a hard stop

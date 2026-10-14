@@ -51,6 +51,8 @@ The unselected options were “Maintenance windows” and “Let the round compa
 
 **SOURCE — what changes.** The near-term horizon is about three weeks of compiler work, as good as can be done in that time without distracting from the LoomLab goals, and a LoomLab demo in about seven to eight weeks that will “blow people away”. PD-4 says what that demo is.
 
+**SOURCE — 2026-10-13 successor:** [owner decisions](LOOM_DECISIONS_2026-10-13.md#no-demo-target) supersede only the demo target here: no demo target; capability first. Future demo selection is deferred; independent capability work, research/reporting decisions and existing qualification gates remain.
+
 **SOURCE — still open.** “3 weeks” is the owner's target. Whether week three is a hard stop for compiler work or an investment checkpoint is not decided. The outside reviewers recommend the checkpoint; for example, web Chat 2's answer carried at line 54046 proposes to “make the week-three checkpoint a usable research-toolchain freeze—not an artificial Foundation acceptance”. That recommendation is unreviewed input and selects nothing.
 
 **SOURCE — 2026-10-09 amendment:** the owner's [week-1 plan decisions](LOOM_PLAN12_WEEK1_DECISIONS_2026-10-09.md#d1-week-three-is-a-capped-checkpoint-not-a-hard-stop) answer this question with D1. Week three, ending about October 29, is a capped checkpoint for compiler spending, not a hard stop. Any continuation needs a named reason, a new cap and a review date; nothing extends automatically.
@@ -65,6 +67,8 @@ The unselected options were “Maintenance windows” and “Let the round compa
 
 **SOURCE — what changes.** Demo 2 is an impressive TSP result. The owner accepts that it may take about twelve weeks and “might reconsider” if it is not done by then. At line 54410 the owner confirms TSP, because a genuinely impressive TSP result would show that much of the system could be adapted to more commercial problems.
 
+**SOURCE — 2026-10-13 successor:** [owner decisions](LOOM_DECISIONS_2026-10-13.md#no-demo-target) supersede only the demo target here: no demo target; capability first. Future demo selection is deferred; independent capability work, research/reporting decisions and existing qualification gates remain.
+
 **SOURCE — retained.** The [October 7 deferral](LOOM_LOOMLAB_DEMO_DEFERRAL_2026-10-07.md#1-defer-the-public-demo-use-the-new-to-the-system-bar)'s bar for a public LoomLab demo, a structure-to-algorithm connection the system was not given, is unchanged. Whether a given demo meets it is a later evidence question.
 
 ## PD-4. Demo 1 is a staged TSP demo
@@ -72,6 +76,8 @@ The unselected options were “Maintenance windows” and “Let the round compa
 **SOURCE — what changes.** Demo 1, in weeks seven to eight, is the first TSP result: a certificate the lab discovers itself makes a real run better. Demo 2 is the big test on unseen instances. A tiny six-customer delivery-route example shows the engine carries over to other problems. There is one research track. This replaces the maintenance-window Demo 1 that the outside reviewers proposed.
 
 **SOURCE — supersession.** [Plans-round D3](LOOM_PLANS_ROUND_DECISIONS_2026-10-08.md#d3-first-useful-sre-result-is-deferred) selected no first consumer or real problem. TSP is now the real problem and Demo 1's result is the first target; D3 carries a pointer here. These answers select no plan-data contract or compiler rewrite beyond PD-7's storage priority, and neither the F6 conditional-forest proposal nor the certified-bound/heuristic example. [OD-SRE-2](LOOM_SRE_ARCHITECTURE_DECISIONS_2026-10-07.md#od-sre-2-checked-facts-with-explicit-permitted-uses)'s permitted-use distinctions remain. A demo target asserts no result.
+
+**SOURCE — 2026-10-13 successor:** [owner decisions](LOOM_DECISIONS_2026-10-13.md#no-demo-target) supersede only the demo target here: no demo target; capability first. Future demo selection is deferred; independent capability work, research/reporting decisions and existing qualification gates remain.
 
 ## PD-5. Headline claim: reusable recipes, with a fallback ladder
 

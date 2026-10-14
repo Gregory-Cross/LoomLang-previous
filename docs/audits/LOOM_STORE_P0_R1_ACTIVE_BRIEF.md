@@ -186,6 +186,8 @@ The contract's sections 0 and 9 restate them technically: fuel is ordinary check
 
 **SOURCE — L1 authoring exception.** As an exception to "loops wait for accepted S2", like the earlier S2 code-start exception, the owner selected: "Claude C writes an outside L1 patch on the S2a postimages; it gets reviewed and is applied only after S2 is accepted." The exception covers outside authoring and review only. It supplies no application, build, execution, writer dispatch or acceptance, and it relaxes no STORE-LANE-S2 staging boundary: an S2a Interpreter milestone opens no loops.
 
+**SOURCE — 2026-10-13 successor:** [owner decisions](../roadmaps/LOOM_DECISIONS_2026-10-13.md) permit native L1 reviewed drafts (native L2/full native `U_N` held), W2 + X1 start toward Interpreter L2, and T1-4b's arena-only take with the same borrow still confined to the loop; existing review, measurement and milestone gates remain.
+
 **SOURCE — retained entry holds.** Every section 8 stop in the contract still applies to implementation or profile admission, among them: missing accepted S2 or no-loop bytes; unresolved C47-5/C47-6; a let or capture that needs C1 without it; an incomplete source/generated/helper/cleanup census; a missing, stale or mismatched semantic or physical backedge witness; unprepared covered backing or possible covered growth; unknown provider, bound, layout, work, event, history, driver or cleanup fit; and an unresolved required independent review. Source fuel stays distinct from Interpreter instruction exhaustion, and the lab and default step/depth limits are unchanged. No termination, H1, probe, Foundation, UL/pipeline or phase claim follows. `profiles: {}` stays unchanged; no code, run or phase follows from route registration.
 
 ## STORE-LANE-PATHS
