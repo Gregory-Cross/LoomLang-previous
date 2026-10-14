@@ -390,6 +390,10 @@ pub(crate) enum P0L1LoopFault {
     /// release, so that owner stays live in the store and the run returns
     /// normally into S2a's defensive undisposed-root branch.
     KeepOwner,
+    /// W2-C11 (C229-03): the entered run's first prepared taking projection
+    /// reaches `source_transfer`'s checked generation increment at its
+    /// exhausted bound (`source_transfer_exhausted_for_test`).
+    ExhaustTransfer,
 }
 
 /// L1 loop prepared class: one record per construction ordinal for the
@@ -2839,9 +2843,13 @@ impl<'a> Interpreter<'a> {
                         }
                         #[cfg(target_pointer_width = "64")]
                         Some(RuntimeValue::P0S2Owner(token)) if self.p0_s2_prepared.is_some() => {
+                            // W2 WP-I (C229-03): a typed store error fixes the first
+                            // status, as the S2a primitive path does; the outer path
+                            // formats it only after the required cleanup.
+                            let failure = &mut self.p0_s2_first_failure;
                             self.p0_s2_prepared.as_ref()
                                 .ok_or_else(|| "P0-S2 arena missing".to_string())?
-                                .source_length(token).map_err(|e| e.to_string())?;
+                                .source_length(token).map_err(|e| { failure.get_or_insert(e); String::new() })?;
                         }
                         _ => return Err("P0 taking selection has no runtime owner".into()),
                     }
@@ -2849,8 +2857,20 @@ impl<'a> Interpreter<'a> {
                 #[cfg(target_pointer_width = "64")]
                 let successor = if let Some(owner) = owner {
                     if let Some(RuntimeValue::P0S2Owner(token)) = frame.values[*owner].clone() {
-                        Some((token, self.p0_s2_prepared.as_mut().unwrap().source_transfer(token)
-                            .map_err(|e| e.to_string())?))
+                        let failure = &mut self.p0_s2_first_failure;
+                        let store = self.p0_s2_prepared.as_mut().unwrap();
+                        // W2-C11: the fixed fault reaches the actual checked
+                        // generation increment at its exhausted bound, once.
+                        #[cfg(test)]
+                        let transfer = if self.p0_l1_loop_fault == Some(P0L1LoopFault::ExhaustTransfer) {
+                            self.p0_l1_loop_fault = None;
+                            store.source_transfer_exhausted_for_test(token)
+                        } else {
+                            store.source_transfer(token)
+                        };
+                        #[cfg(not(test))]
+                        let transfer = store.source_transfer(token);
+                        Some((token, transfer.map_err(|e| { failure.get_or_insert(e); String::new() })?))
                     } else { None }
                 } else { None };
                 for (&input, &result) in values.iter().zip(&inst_data.results) {

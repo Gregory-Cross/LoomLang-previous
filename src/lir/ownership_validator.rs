@@ -5183,9 +5183,19 @@ fn apply_instruction_ownership(
                     .expand()
                     .ok_or_else(|| anyhow!("P0-S1 selected owner atom missing"))?;
                 output.consume(instruction, atom)?;
+                // W2-T: the fresh owner sits at the owned leaf's position in
+                // the selected field; a loan leaf's result is a borrow and a
+                // scalar's is trivial. One whole component keeps results[0].
+                let mut owned = data.results.iter().copied().filter(|result| {
+                    matches!(function.values[*result].ownership, ValueOwnership::Owned { .. })
+                });
+                let result = owned.next().unwrap_or(data.results[0]);
+                if owned.next().is_some() {
+                    return Err(anyhow!("P0-S1 take published more than one owner"));
+                }
                 require_owned_atom_source(
                     function,
-                    data.results[0],
+                    result,
                     OwnershipAtomSource::CallResult,
                 )?;
             }

@@ -1598,16 +1598,55 @@ fn emit_block(
                         .get(range.clone())
                         .ok_or_else(|| anyhow!("private selector whole source range missing"))?;
                     let owner = if taking {
-                        ensure!(
-                            selected_values.len() == 1,
-                            "private take requires one nominal owner"
-                        );
-                        let atom = body.builder.function().values[selected_values[0]]
-                            .ownership_atom
-                            .expand()
-                            .ok_or_else(|| {
-                                anyhow!("private selected owner has no lifetime atom")
-                            })?;
+                        // W2-T (owner record 2026-10-13, "Start W2 + X1"): one whole
+                        // component keeps its exact rule. A field of several
+                        // components holds exactly one owned leaf, an owner or an
+                        // arena borrow, and that leaf's root owner is consumed; its
+                        // loan leaves are borrowed below and its scalars copied.
+                        let (position, atom) = if selected_values.len() == 1 {
+                            (
+                                0,
+                                body.builder.function().values[selected_values[0]]
+                                    .ownership_atom
+                                    .expand()
+                                    .ok_or_else(|| {
+                                        anyhow!("private selected owner has no lifetime atom")
+                                    })?,
+                            )
+                        } else {
+                            let lir = body.builder.function();
+                            let mut owned = None;
+                            let mut loan = false;
+                            for (position, value) in selected_values.iter().enumerate() {
+                                let Some(atom) = lir.values[*value].ownership_atom.expand() else {
+                                    continue;
+                                };
+                                // The validator's leaf classes: a loan is rooted at
+                                // a task import or an external parameter.
+                                match lir.ownership_provenance.atoms[atom].origin {
+                                    OwnershipAtomOrigin::Borrowed { region }
+                                        if matches!(
+                                            lir.ownership_provenance.regions[region].root,
+                                            BorrowRoot::P0TaskImport { .. }
+                                                | BorrowRoot::ExternalParameter { .. }
+                                        ) =>
+                                    {
+                                        loan = true;
+                                    }
+                                    _ => {
+                                        ensure!(
+                                            owned.replace((position, atom)).is_none(),
+                                            "private take requires one nominal owner"
+                                        );
+                                    }
+                                }
+                            }
+                            match owned {
+                                Some(owned) => owned,
+                                None if loan => bail!("private take cannot promote an external loan"),
+                                None => bail!("private take requires one nominal owner"),
+                            }
+                        };
                         let root = match body.builder.function().ownership_provenance.atoms[atom]
                             .origin
                         {
@@ -1622,9 +1661,12 @@ fn emit_block(
                             }
                             _ => bail!("private take cannot promote static authority"),
                         };
-                        Some(*body.owners.get(&root).ok_or_else(|| {
-                            anyhow!("private take has no original owner SSA value")
-                        })?)
+                        Some((
+                            position,
+                            *body.owners.get(&root).ok_or_else(|| {
+                                anyhow!("private take has no original owner SSA value")
+                            })?,
+                        ))
                     } else {
                         None
                     };
@@ -1642,74 +1684,80 @@ fn emit_block(
                             primitive: *operation,
                             field,
                             values: selected_values.iter().copied().collect(),
-                            owner,
+                            owner: owner.map(|(_, owner)| owner),
                         },
                         &selected_shape,
                         &anchor,
                     );
-                    if let Some(owner) = owner {
+                    if let Some((position, owner)) = owner {
                         body.consume(owner)?;
                         body.owned(
-                            result[0],
+                            result[position],
                             OwnershipAtomSource::CallResult,
                             OwnedOrigin::CallResult,
                         );
-                    } else {
-                        for (offset, (&input, &output)) in
-                            selected_values.iter().zip(&result).enumerate()
-                        {
-                            let data = &body.builder.function().values[input];
-                            if source.representations().entries[data.representation].ownership
-                                == OwnershipClass::Trivial
-                            {
-                                continue;
-                            }
-                            let representation = data.representation;
-                            let atom = data.ownership_atom.expand().ok_or_else(|| {
-                                anyhow!("private selected loan lacks an owner atom")
-                            })?;
-                            let (root, parent) =
-                                match body.builder.function().ownership_provenance.atoms[atom]
-                                    .origin
-                                {
-                                    OwnershipAtomOrigin::Owned { .. } => {
-                                        (BorrowRoot::OwnedAtom(atom), None)
-                                    }
-                                    OwnershipAtomOrigin::Borrowed { region } => (
-                                        body.builder.function().ownership_provenance.regions
-                                            [region]
-                                            .root,
-                                        Some(region),
-                                    ),
-                                    OwnershipAtomOrigin::ImmortalStatic => {
-                                        (BorrowRoot::ImmortalStatic, None)
-                                    }
-                                };
-                            // L1 R8 (Stop 1): the P0 projection rule binds each
-                            // borrow to its own source bundle and component
-                            // (validator.rs validate_p0_project). The
-                            // canonicalizing helper would reuse a repeated
-                            // component's first region, so a second borrow of the
-                            // same field named another bundle. Exact origin here.
-                            let borrowed = body
-                                .builder
-                                .function_mut()
-                                .ownership_provenance
-                                .create_borrowed_atom(
-                                    representation,
-                                    root,
-                                    parent,
-                                    crate::lir::provenance::BorrowOrigin::Projection {
-                                        source: whole,
-                                        component: u16::try_from(range.start + offset)?,
-                                    },
-                                );
-                            let out = &mut body.builder.function_mut().values[output];
-                            out.ownership = ValueOwnership::Borrowed {
-                                source: crate::lir::types::BorrowSource::Projection,
-                            };
-                            out.ownership_atom = Some(borrowed).into();
+                    }
+                    // W2-B/W2-T: every other non-trivial component is borrowed:
+                    // all of them for a borrowing projection, the loan leaves of a
+                    // taken W2 field. A taken whole component has none left.
+                    let taken = owner.map(|(position, _)| position);
+                    for (offset, (&input, &output)) in
+                        selected_values.iter().zip(&result).enumerate()
+                    {
+                        if taken == Some(offset) {
+                            continue;
                         }
+                        let data = &body.builder.function().values[input];
+                        if source.representations().entries[data.representation].ownership
+                            == OwnershipClass::Trivial
+                        {
+                            continue;
+                        }
+                        let representation = data.representation;
+                        let atom = data.ownership_atom.expand().ok_or_else(|| {
+                            anyhow!("private selected loan lacks an owner atom")
+                        })?;
+                        let (root, parent) =
+                            match body.builder.function().ownership_provenance.atoms[atom]
+                                .origin
+                            {
+                                OwnershipAtomOrigin::Owned { .. } => {
+                                    (BorrowRoot::OwnedAtom(atom), None)
+                                }
+                                OwnershipAtomOrigin::Borrowed { region } => (
+                                    body.builder.function().ownership_provenance.regions
+                                        [region]
+                                        .root,
+                                    Some(region),
+                                ),
+                                OwnershipAtomOrigin::ImmortalStatic => {
+                                    (BorrowRoot::ImmortalStatic, None)
+                                }
+                            };
+                        // L1 R8 (Stop 1): the P0 projection rule binds each
+                        // borrow to its own source bundle and component
+                        // (validator.rs validate_p0_project). The
+                        // canonicalizing helper would reuse a repeated
+                        // component's first region, so a second borrow of the
+                        // same field named another bundle. Exact origin here.
+                        let borrowed = body
+                            .builder
+                            .function_mut()
+                            .ownership_provenance
+                            .create_borrowed_atom(
+                                representation,
+                                root,
+                                parent,
+                                crate::lir::provenance::BorrowOrigin::Projection {
+                                    source: whole,
+                                    component: u16::try_from(range.start + offset)?,
+                                },
+                            );
+                        let out = &mut body.builder.function_mut().values[output];
+                        out.ownership = ValueOwnership::Borrowed {
+                            source: crate::lir::types::BorrowSource::Projection,
+                        };
+                        out.ownership_atom = Some(borrowed).into();
                     }
                     body.values.insert(instruction.result, result);
                     continue;

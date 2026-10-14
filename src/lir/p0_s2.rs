@@ -728,6 +728,24 @@ impl P0S2PreparedBacking {
     pub(crate) fn source_transfer(&mut self, token: super::P0S2Token) -> Result<super::P0S2Token,P0S2Failure> {
         self.store.as_mut().unwrap().s2_transfer(token)
     }
+    /// W2-C11 (C229-03): reach `s2_transfer`'s actual checked generation
+    /// increment at its exhausted bound for this one owner, as the kernel's
+    /// bounded corruption control does, without four billion writes. The
+    /// refusal is before any mutation, so the saved generation is restored and
+    /// the caller's predecessor token stays exact for its cleanup.
+    #[cfg(test)]
+    pub(crate) fn source_transfer_exhausted_for_test(&mut self, token: super::P0S2Token) -> Result<super::P0S2Token,P0S2Failure> {
+        self.source_length(token)?;
+        let store=self.store.as_mut().unwrap();
+        let generation=unsafe {
+            let root=&mut *store.roots.as_ptr().add(token.ordinal() as usize);
+            std::mem::replace(&mut root.s2_generation,u32::MAX)
+        };
+        let result=store.s2_transfer(super::P0S2Token::new(token.ordinal(),u32::MAX));
+        unsafe { (*store.roots.as_ptr().add(token.ordinal() as usize)).s2_generation=generation };
+        assert!(result.is_err(),"an exhausted generation cannot transfer");
+        result
+    }
     #[cfg(test)]
     pub(crate) fn source_payload_identity_for_test(&self, token: super::P0S2Token) -> Result<(usize,u32),P0S2Failure> {
         // Validate the actual owner before reading its metadata. No payload

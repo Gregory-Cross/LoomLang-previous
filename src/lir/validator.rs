@@ -5064,15 +5064,19 @@ mod tests {
 
 /// Recomputes the whole logical witness, including zero-width and multi-register
 /// fields. Consumers use the validated range, never a register ordinal supplied
-/// by source syntax. This profile refuses callable/opaque/mixed managed fields.
+/// by source syntax. This profile refuses callable/opaque fields; W2 admits a
+/// product field of numbers and P0 sequence leaves (`validate_p0_project`
+/// bounds its owned leaves).
 pub(crate) fn p0_project_range(
     module: &LirModule,
     schema: RepresentationId,
     field: u16,
 ) -> Result<std::ops::Range<usize>> {
     /// W1: a plain I64/Bool scalar, or a binary product of such components
-    /// at any depth. A product child must precede its parent, so this ends.
-    fn number_child(
+    /// at any depth. W2 (owner record 2026-10-13, "Start W2 + X1"): a leaf may
+    /// also be one nominal P0 sequence component, the arena or a task loan.
+    /// A product child must precede its parent, so this ends.
+    fn product_child(
         module: &LirModule,
         child: RepresentationId,
         parent: RepresentationId,
@@ -5081,11 +5085,15 @@ pub(crate) fn p0_project_range(
             return false;
         };
         match &r.aggregate {
-            None => matches!(r.components.as_slice(), [LirType::I64] | [LirType::Bool]),
+            None => {
+                matches!(r.components.as_slice(), [LirType::I64] | [LirType::Bool])
+                    || (r.kind.is_p0_i64_sequence()
+                        && r.components.as_slice() == [LirType::EnvironmentRef])
+            }
             Some(a) => {
                 child.as_u32() < parent.as_u32()
                     && a.fields.len() == 2
-                    && a.fields.iter().all(|f| number_child(module, *f, child))
+                    && a.fields.iter().all(|f| product_child(module, *f, child))
             }
         }
     }
@@ -5097,12 +5105,14 @@ pub(crate) fn p0_project_range(
             .ok_or_else(|| anyhow!("P0-S1 missing schema"))?;
         if let Some(a) = &r.aggregate {
             // W1 (owner record 2026-10-12, "Allow number tuples"): a field may
-            // be a binary product of plain I64/Bool scalars at any depth. A
-            // product field holding the arena, a task loan or any other carrier
-            // still refuses, and the message names that boundary (C222-01).
-            if a.fields.len() != 2 || a.fields.iter().any(|f| !number_child(module, *f, id)) {
+            // be a binary product of plain I64/Bool scalars at any depth. W2
+            // (owner record 2026-10-13, "Start W2 + X1") adds P0 sequence
+            // leaves, the arena or a task loan. A product field holding any
+            // other carrier still refuses, and the message names that boundary
+            // (C222-01).
+            if a.fields.len() != 2 || a.fields.iter().any(|f| !product_child(module, *f, id)) {
                 return Err(anyhow!(
-                    "P0-S1 multi-register field is not a binary I64/Bool number product"
+                    "P0-S1 multi-register field is not a binary product of I64/Bool numbers and P0 sequences"
                 ));
             }
             if a.fields.iter().any(|f| f.as_u32() >= id.as_u32()) {
@@ -5153,8 +5163,8 @@ pub(crate) fn p0_project_range(
             "P0-S1 retained logical ranges differ from whole fields"
         ));
     }
-    // W1: an admitted multi-register field is a number product of any width;
-    // a managed field is always one whole component, so no cap remains.
+    // W1/W2: an admitted multi-register field is a binary product tree of any
+    // width; each P0 leaf is one whole component, so no cap remains.
     Ok(ranges[field as usize].clone())
 }
 
@@ -5252,16 +5262,62 @@ fn validate_p0_project(
             "P0-S1 selected runtime operands differ from source witness"
         ));
     }
-    if selected.len() > 1
-        && selected.iter().any(|v| {
-            module.representations.entries[function.values[*v].representation]
-                .kind
-                .is_p0_i64_sequence()
-        })
-    {
-        return Err(anyhow!(
-            "P0-S1 nested managed selected field is unsupported"
-        ));
+    // W2 (owner record 2026-10-13, "Start W2 + X1"; design R4 section 2.2). A
+    // P0 leaf is owned (an owner, or a borrow rooted at an owned atom: the
+    // arena) or a loan (an external or task-import root). Before P-B its class
+    // lives only in provenance, so these rules read values, not representations.
+    enum Leaf {
+        Scalar,
+        Owned(crate::lir::ids::OwnershipAtomId),
+        Loan {
+            root: BorrowRoot,
+            region: crate::lir::ids::BorrowRegionId,
+        },
+    }
+    let leaf = |value: ValueId| -> Result<Leaf> {
+        let data = &function.values[value];
+        if !module.representations.entries[data.representation]
+            .kind
+            .is_p0_i64_sequence()
+        {
+            return Ok(Leaf::Scalar);
+        }
+        let atom = data
+            .ownership_atom
+            .expand()
+            .ok_or_else(|| anyhow!("P0-S1 missing root atom"))?;
+        match function.ownership_provenance.atoms[atom].origin {
+            OwnershipAtomOrigin::Owned { .. } => Ok(Leaf::Owned(atom)),
+            OwnershipAtomOrigin::Borrowed { region } => {
+                match function.ownership_provenance.regions[region].root {
+                    BorrowRoot::OwnedAtom(root) => Ok(Leaf::Owned(root)),
+                    root @ (BorrowRoot::ExternalParameter { .. }
+                    | BorrowRoot::P0TaskImport { .. }) => Ok(Leaf::Loan { root, region }),
+                    _ => Err(anyhow!("P0-S1 P0 leaf has no owned or loan root")),
+                }
+            }
+            _ => Err(anyhow!("P0-S1 P0 leaf has no owned or loan root")),
+        }
+    };
+    // W2-S: a newly admitted field (several components, at least one a P0
+    // leaf) holds at most one owned leaf, so one take moves one owner. Every
+    // shape admitted before W2, an all-number field or one whole component,
+    // keeps its exact rules (C229-01).
+    for k in [0, 1] {
+        let components = &whole_values[p0_project_range(module, *schema, k)?];
+        if components.len() > 1 {
+            let mut owned = 0usize;
+            for &value in components {
+                if matches!(leaf(value)?, Leaf::Owned(_)) {
+                    owned += 1;
+                }
+            }
+            if owned > 1 {
+                return Err(anyhow!(
+                    "P0-S1 product field holds more than one owned P0 leaf"
+                ));
+            }
+        }
     }
     if instruction.results.len() != selected.len() {
         return Err(anyhow!("P0-S1 whole-field result arity differs"));
@@ -5282,22 +5338,63 @@ fn validate_p0_project(
             _ => Err(anyhow!("P0-S1 immortal root cannot be taken")),
         }
     };
+    // W2-T: the result position of the selected field's one owned leaf. One
+    // whole component keeps its exact rule. In a W2 field every other P0 leaf
+    // is a loan, borrowed exactly as W2-B below, and scalars are copied.
+    let mut taken = None;
     if let Some(owner) = owner {
-        if selected.len() != 1
-            || !module.representations.entries[function.values[selected[0]].representation]
+        if selected.len() == 1 {
+            if !module.representations.entries[function.values[selected[0]].representation]
                 .kind
                 .is_p0_i64_sequence()
-            || !matches!(
+                || !matches!(
+                    function.values[*owner].ownership,
+                    ValueOwnership::Owned { .. }
+                )
+                || root_of(selected[0])? != root_of(*owner)?
+            {
+                return Err(anyhow!("P0-S1 selected field has no exact exclusive owner"));
+            }
+            taken = Some(0);
+        } else {
+            let mut found = None;
+            let mut loans = 0usize;
+            for (offset, &value) in selected.iter().enumerate() {
+                match leaf(value)? {
+                    Leaf::Owned(root) => {
+                        if found.replace((offset, root)).is_some() {
+                            return Err(anyhow!(
+                                "P0-S1 selected field has no exact exclusive owner"
+                            ));
+                        }
+                    }
+                    Leaf::Loan { .. } => loans += 1,
+                    Leaf::Scalar => {}
+                }
+            }
+            let Some((offset, root)) = found else {
+                return Err(if loans > 0 {
+                    anyhow!("P0-S1 task loan cannot be taken")
+                } else {
+                    anyhow!("P0-S1 selected field has no exact exclusive owner")
+                });
+            };
+            if !matches!(
                 function.values[*owner].ownership,
                 ValueOwnership::Owned { .. }
-            )
-            || root_of(selected[0])? != root_of(*owner)?
-        {
-            return Err(anyhow!("P0-S1 selected field has no exact exclusive owner"));
+            ) || root != root_of(*owner)?
+            {
+                return Err(anyhow!("P0-S1 selected field has no exact exclusive owner"));
+            }
+            taken = Some(offset);
         }
+        // W2-R3: only an equal owned root overlaps, as before. A loan's root
+        // is never an owned atom, and a distinct owned root stays a live
+        // obligation in the frame (C229-01).
         for (index, &value) in whole_values.iter().enumerate() {
             if !range.contains(&index)
                 && function.values[value].ownership_atom.expand().is_some()
+                && !matches!(leaf(value), Ok(Leaf::Loan { .. }))
                 && root_of(value)? == root_of(*owner)?
             {
                 return Err(anyhow!(
@@ -5312,7 +5409,7 @@ fn validate_p0_project(
         if i.representation != o.representation || i.lir_type != o.lir_type {
             return Err(anyhow!("P0-S1 projection changed a complete field carrier"));
         }
-        if taking {
+        if taken == Some(offset) {
             if !matches!(
                 o.ownership,
                 ValueOwnership::Owned {
@@ -5328,6 +5425,14 @@ fn validate_p0_project(
             .kind
             .is_p0_i64_sequence()
         {
+            // W2-B: the borrow keeps the leaf's own root, OwnedAtom for an
+            // owned leaf and the region root for a loan. Its parent is the
+            // input's own region whenever the input leaf is itself a borrow (a
+            // loan or an arena borrow), and none for an owner (C0234-01).
+            let loan = match leaf(input) {
+                Ok(Leaf::Loan { root, region }) => Some((root, region)),
+                _ => None,
+            };
             let atom = o
                 .ownership_atom
                 .expand()
@@ -5338,7 +5443,22 @@ fn validate_p0_project(
                 return Err(anyhow!("P0-S1 non-owning projection created an owner"));
             };
             let borrow = &function.ownership_provenance.regions[region];
-            if borrow.root != BorrowRoot::OwnedAtom(root_of(input)?)
+            let (root, parent) = match loan {
+                Some((root, region)) => (root, Some(region)),
+                None => (
+                    BorrowRoot::OwnedAtom(root_of(input)?),
+                    match i
+                        .ownership_atom
+                        .expand()
+                        .map(|input_atom| function.ownership_provenance.atoms[input_atom].origin)
+                    {
+                        Some(OwnershipAtomOrigin::Borrowed { region }) => Some(region),
+                        _ => None,
+                    },
+                ),
+            };
+            if borrow.root != root
+                || borrow.parent.expand() != parent
                 || borrow.origin
                     != (BorrowOrigin::Projection {
                         source: *source,
@@ -5358,9 +5478,10 @@ fn validate_p0_project(
 
 /// W1 (owner record 2026-10-12, "Allow number tuples"): a P0 projection field
 /// may be a binary product of plain I64/Bool scalars at any depth, on the
-/// Interpreter route. A product field that holds the arena or a task loan
-/// still refuses, and native legality keeps its first-profile refusal until
+/// Interpreter route. Native legality keeps its first-profile refusal until
 /// L-b. Controls are NOT RUN by the outside author (Claude G card 0004).
+/// W2 round 1 (Claude C card 0068) rebinds W1-N1/N2: a product field holding
+/// the arena or a task loan is now admitted on the Interpreter route.
 #[cfg(test)]
 mod w1_nested_number_projection_tests {
     use super::RepresentationId;
@@ -5375,9 +5496,9 @@ mod w1_nested_number_projection_tests {
     use std::io::Write;
 
     /// The shared validator's refusal (`p0_project_range`) for a product field
-    /// that W1 still refuses; C222-01 corrected its text.
+    /// holding another carrier; C222-01 corrected its text, and W2 widened it.
     const NOT_NUMBER_PRODUCT: &str =
-        "P0-S1 multi-register field is not a binary I64/Bool number product";
+        "P0-S1 multi-register field is not a binary product of I64/Bool numbers and P0 sequences";
     /// Native `backend_legal`'s first-profile message, unchanged until L-b.
     const NATIVE_PAIR: &str = "P0-S1 admits only a scalar pair as a multi-register field";
 
@@ -5612,12 +5733,14 @@ mod w1_nested_number_projection_tests {
         (components, ownership)
     }
 
-    // W1-N1: the rule itself. A product field holding the nominal sequence
-    // (the arena; a task loan installs the same representation) still refuses
-    // with the shared validator's message at depth 1 and depth 2, while all-number
-    // fields of the same depths are admitted with their complete ranges.
+    // W1-N1' (W2 round 1 rebinds W1-N1): the rule itself. A product field
+    // holding the nominal sequence (the arena; a task loan installs the same
+    // representation) is admitted with its complete range at depth 1 and
+    // depth 2, as are all-number fields; a non-binary product field still
+    // refuses with the shared validator's message. Two sequences in one field
+    // pass this representation rule; W2-S bounds them on values (W2-C05).
     #[test]
-    fn w1_rule_refuses_a_managed_leaf_inside_a_field_and_admits_number_trees() {
+    fn w1_n1_rebound_admits_p0_leaves_inside_a_field_under_w2() {
         let mut module = link("fn{main,{n},p0_drop{p0_zero{n}}}").unwrap();
         let sequence = module
             .representations
@@ -5628,7 +5751,7 @@ mod w1_nested_number_projection_tests {
             .expect("the private module installs the nominal sequence");
         let number = module.representations.builtins.machine_i64;
         let mut table = module.representations.to_builder();
-        let [mixed_one, mixed_two, numbers_two, numbers_three] = {
+        let [mixed_one, mixed_two, numbers_two, numbers_three, two_sequences, with_triple] = {
             let layout = module.selected_target.layout();
             let mut push = |fields: &[RepresentationId]| -> RepresentationId {
                 let (components, ownership) = product_shape(&table.entries, fields);
@@ -5641,19 +5764,26 @@ mod w1_nested_number_projection_tests {
             let number_pair = push(&[number, number]);
             let number_deep = push(&[number, number_pair]);
             let number_deeper = push(&[number, number_deep]);
+            let sequence_pair = push(&[sequence, sequence]);
+            let number_triple = push(&[number, number, number]);
             [
                 push(&[pair_with_sequence, number]),
                 push(&[deep_with_sequence, number]),
                 push(&[number_deep, sequence]),
                 push(&[number_deeper, number_deep]),
+                push(&[sequence_pair, number]),
+                push(&[number_triple, number]),
             ]
         };
         module.representations = table.freeze().unwrap();
-        for schema in [mixed_one, mixed_two] {
-            for field in [0, 1] {
-                let error = super::p0_project_range(&module, schema, field).unwrap_err();
-                assert!(format!("{error:#}").contains(NOT_NUMBER_PRODUCT), "{error:#}");
-            }
+        assert_eq!(super::p0_project_range(&module, mixed_one, 0).unwrap(), 0..2);
+        assert_eq!(super::p0_project_range(&module, mixed_one, 1).unwrap(), 2..3);
+        assert_eq!(super::p0_project_range(&module, mixed_two, 0).unwrap(), 0..3);
+        assert_eq!(super::p0_project_range(&module, mixed_two, 1).unwrap(), 3..4);
+        assert_eq!(super::p0_project_range(&module, two_sequences, 0).unwrap(), 0..2);
+        for field in [0, 1] {
+            let error = super::p0_project_range(&module, with_triple, field).unwrap_err();
+            assert!(format!("{error:#}").contains(NOT_NUMBER_PRODUCT), "{error:#}");
         }
         assert_eq!(super::p0_project_range(&module, numbers_two, 0).unwrap(), 0..3);
         assert_eq!(super::p0_project_range(&module, numbers_two, 1).unwrap(), 3..4);
@@ -5661,18 +5791,20 @@ mod w1_nested_number_projection_tests {
         assert_eq!(super::p0_project_range(&module, numbers_three, 1).unwrap(), 4..7);
     }
 
-    // W1-N2: real source. A product field holding a task loan beside a number
-    // still refuses at link with the shared validator's message (first stop expected
-    // at the shared validator; INFERENCE until run).
+    // W1-N2' (W2 round 1 rebinds W1-N2): W1-N2's real source, a product field
+    // holding a task loan beside a number, now links, and the ownership
+    // validator admits it. Its run is not reached here: with no generated
+    // environment it stays outside S2a's prepared class, which refuses it
+    // before any entry effect (s2_source_tests, zero-environment control).
     #[test]
-    fn w1_task_loan_inside_a_field_still_refuses_at_link() {
-        let error = match link(
+    fn w1_n2_rebound_task_loan_inside_a_field_links_under_w2() {
+        let module = link(
             "fn{main,{n},p0_field{{p0_field{{{p0_import{0},1},2},1},p0_drop{p0_zero{n}}},0}}",
-        ) {
-            Ok(_) => panic!("a task loan inside a projected field was admitted"),
-            Err(error) => format!("{error:#}"),
-        };
-        assert!(error.contains(NOT_NUMBER_PRODUCT), "{error}");
+        )
+        .unwrap();
+        assert!(projects(&module, 1, 1, false));
+        assert!(projects(&module, 0, 1, false));
+        Interpreter::validate(&module).unwrap();
     }
 
     // W1-N3: native legality is unchanged (L-b): the same nested all-number

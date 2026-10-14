@@ -1235,3 +1235,33 @@ fn l1_r10_undisposed_root_status_precedes_transfer_buffer_cleanup() {
     let (published, released, live) = run.receipt.unwrap();
     assert_eq!((published, live), (released, 0));
 }
+
+// W2-C11 (C229-03; W2 round 1, WP-I): a prepared taking projection fails
+// before effects. A fixed fault drives LF-SCAN's first take into
+// source_transfer's checked generation increment at its exhausted bound. The
+// typed first status Store(RequestOverflow) is fixed before the frame cleanup
+// (phase 1 before the last phase 2) and is still the status when the transfer
+// buffer's cleanup begins; the predecessor arena is discharged once and every
+// root closes; the message is formatted once, after cleanup (phases 4, 5).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn w2_c11_prepared_take_failure_status_is_fixed_before_cleanup() {
+    use crate::lir::interpreter::P0L1LoopFault;
+    use crate::lir::types::P0S1Failure;
+    use crate::lir::types::p0_s2::P0S2Failure;
+    let failure = P0S2Failure::Store(P0S1Failure::RequestOverflow);
+    let run = run_scan(4, 840, Some(P0L1LoopFault::ExhaustTransfer));
+    assert_eq!(
+        run.result.unwrap_err(),
+        format!("P0-S2 status {}: {failure}", failure.status())
+    );
+    assert!(run.trace.source_entered);
+    let phases = &run.trace.phases[..usize::from(run.trace.phase_count)];
+    let fixed = phases.iter().position(|p| *p == 1).unwrap();
+    let cleanup = phases.iter().rposition(|p| *p == 2).unwrap();
+    let store = phases.iter().position(|p| *p == 3).unwrap();
+    assert!(fixed < cleanup && cleanup < store, "{phases:?}");
+    assert_eq!(&phases[phases.len() - 2..], &[4, 5]);
+    assert_eq!(run.words.transfer_cleanup_entry_failure, Some(failure));
+    assert_eq!(run.receipt, Some((3, 3, 0)));
+}
