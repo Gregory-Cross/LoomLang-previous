@@ -188,6 +188,8 @@ The contract's sections 0 and 9 restate them technically: fuel is ordinary check
 
 **SOURCE — 2026-10-13 successor:** [owner decisions](../roadmaps/LOOM_DECISIONS_2026-10-13.md) permit native L1 reviewed drafts (native L2/full native `U_N` held), W2 + X1 start toward Interpreter L2, and T1-4b's arena-only take with the same borrow still confined to the loop; existing review, measurement and milestone gates remain.
 
+**SOURCE — exits/L2 successor:** [exits-then-L2 decision](../roadmaps/LOOM_DECISIONS_2026-10-13.md#private-l1-exits-now-then-interpreter-l2) commissions private L1 full exits now; Interpreter L2 follows once X1 and the S2 re-measurement land, retaining its own entry gate with no extension of the milestone entry exception. Native L2/full native `U_N` remain held.
+
 **SOURCE — retained entry holds.** Every section 8 stop in the contract still applies to implementation or profile admission, among them: missing accepted S2 or no-loop bytes; unresolved C47-5/C47-6; a let or capture that needs C1 without it; an incomplete source/generated/helper/cleanup census; a missing, stale or mismatched semantic or physical backedge witness; unprepared covered backing or possible covered growth; unknown provider, bound, layout, work, event, history, driver or cleanup fit; and an unresolved required independent review. Source fuel stays distinct from Interpreter instruction exhaustion, and the lab and default step/depth limits are unchanged. No termination, H1, probe, Foundation, UL/pipeline or phase claim follows. `profiles: {}` stays unchanged; no code, run or phase follows from route registration.
 
 ## STORE-LANE-PATHS
