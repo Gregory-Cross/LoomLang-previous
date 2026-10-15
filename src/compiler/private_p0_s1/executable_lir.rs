@@ -589,6 +589,12 @@ fn scalar(
 }
 
 fn derive(source: &PrivateLirAbiProgram) -> Result<(LirModule, EmissionPlan)> {
+    derive_with_exit_fault(source, #[cfg(test)] None)
+}
+fn derive_with_exit_fault(
+    source: &PrivateLirAbiProgram,
+    #[cfg(test)] exit_fault: Option<ExitFault>,
+) -> Result<(LirModule, EmissionPlan)> {
     let source_transport = transport(source);
     let program = source_transport.transport();
     let mono = source_transport
@@ -708,7 +714,7 @@ fn derive(source: &PrivateLirAbiProgram) -> Result<(LirModule, EmissionPlan)> {
     module.entry_point = plan.roots.first().copied();
     for (&definition, function) in &program.functions {
         let id = plan.functions[&definition];
-        emit_function(source, program, function, &plan, &mut module.functions[id])?;
+        emit_function(source, program, function, &plan, &mut module.functions[id], #[cfg(test)] exit_fault)?;
     }
     Ok((module, plan))
 }
@@ -1033,6 +1039,7 @@ fn emit_function(
     function: &PrivateFunction,
     plan: &EmissionPlan,
     output: &mut LirFunction,
+    #[cfg(test)] exit_fault: Option<ExitFault>,
 ) -> Result<()> {
     // L1: only a function whose loop the sequence analysis admitted emits more
     // than one block. Acyclic CFG joins keep their explicit refusal.
@@ -1242,6 +1249,26 @@ fn emit_function(
                         )
                         .map_err(|error| anyhow!("private loop edge ownership refused: {error}"))?;
                 }
+                #[cfg(test)]
+                if exit_fault == Some(ExitFault::UntransferredOwner)
+                    && function.loop_exit_origins.iter().any(|origin| origin.block == private)
+                {
+                    if let Some(write) = function.blocks[private as usize].instructions.iter()
+                        .map(|ordinal| &function.instructions[*ordinal as usize])
+                        .find(|instruction| matches!(instruction.operation, Op::Store { operation: P::Write, .. }))
+                    {
+                        let predecessor = body.bundle(write.inputs[0])?[0];
+                        let atom = body.builder.function().values[predecessor].ownership_atom.expand()
+                            .ok_or_else(|| anyhow!("exit test predecessor has no atom"))?;
+                        ensure!(body.consumed.remove(&atom), "exit test predecessor was not consumed");
+                    }
+                }
+                #[cfg(test)]
+                if exit_fault == Some(ExitFault::IdentityMismatch)
+                    && !phis.keys().any(|(block, _)| block == target)
+                {
+                    if let Some(previous) = carries.get_mut(target) { previous.pop(); }
+                }
                 // L1 R8 (Stop 2): every owner still live after the phi moves.
                 let live = live_owned_after(&body, &atom_block, &dominators, private)?;
                 args.extend(carry_into(
@@ -1300,6 +1327,12 @@ fn emit_function(
             &phis,
             body.builder.function(),
         )?;
+        #[cfg(test)]
+        if let Some(fault) = exit_fault {
+            mutate_exit_for_test(function, &blocks, &phis, body.builder.function_mut(), fault)?;
+        }
+        check_loop_exit_correspondence(source, transport, function, &blocks, &phis,
+            &body.values, body.builder.function())?;
     }
     Ok(())
 }
@@ -1458,6 +1491,166 @@ fn check_loop_correspondence(
             !headers.contains(block) || semantic.contains_key(&(*block, *component)),
             "private loop header phi carries a slot the sequence analysis did not"
         );
+    }
+    Ok(())
+}
+
+/// Source-bound, many-to-one exit witness check, before successful commitment.
+/// Scalar positions are compared by actual source value, including equal-width
+/// I64 lanes. Owned positions additionally bind current tickets, phis and actions.
+fn check_loop_exit_correspondence(
+    source: &PrivateLirAbiProgram,
+    transport: &PrivateTransport,
+    function: &PrivateFunction,
+    blocks: &[BlockId],
+    phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
+    values: &BTreeMap<PrivateValueId, Bundle>,
+    emitted: &LirFunction,
+) -> Result<()> {
+    let records = &source.source().source().source().report().exit_transfers;
+    let mut normalized = BTreeMap::new();
+    let mut incoming: BTreeMap<(u32, usize), BTreeMap<CfgEdgeId, OwnershipAtomId>> = BTreeMap::new();
+    let mut exits = BTreeSet::new();
+    for origin in &function.loop_exit_origins {
+        ensure!(origin.definition == function.definition, "private physical exit declaration differs");
+        exits.insert(origin.exit);
+        let matches = records.iter().filter(|record| record.origin == *origin).collect::<Vec<_>>();
+        ensure!(!matches.is_empty(), "private physical exit lacks a semantic transfer");
+        for record in matches {
+            ensure!(record.active_loans.is_empty(), "private physical exit keeps a loan");
+            ensure!(record.returned.values().all(|ticket| ticket.loan.is_none()
+                && record.live.get(&ticket.root) == Some(&ticket.generation)),
+                "private physical exit ticket is borrowed or stale");
+            ensure!(record.returned.values().map(|ticket| ticket.root.clone()).collect::<BTreeSet<_>>()
+                == record.live.keys().cloned().collect::<BTreeSet<_>>(),
+                "private physical exit has an untransferred obligation");
+            let association = (&record.returned, &record.live, &record.locations);
+            if let Some(previous) = normalized.insert(origin.block, association) {
+                ensure!(previous == association, "private semantic paths disagree on an exit transfer");
+            }
+            let bundle = values.get(&origin.value)
+                .ok_or_else(|| anyhow!("private physical exit has no source bundle"))?;
+            let row = &transport.representations[origin.result_representation as usize];
+            let source_block = blocks[origin.block as usize];
+            let destination = blocks[origin.exit as usize];
+            let Some(Terminator::Jump { target, args }) = emitted.blocks[source_block]
+                .terminator.as_ref().map(|terminator| &terminator.operation) else {
+                bail!("private physical exit is not its actual Jump");
+            };
+            ensure!(*target == destination && args == bundle && args.len() == row.components.len()
+                && emitted.blocks[destination].params.len() == row.components.len(),
+                "private physical exit result components differ from source packing");
+            let edge = CfgEdgeId { source: source_block, successor_ordinal: 0 };
+            let mut actions = Vec::new();
+            for (component, kind) in row.components.iter().enumerate() {
+                let (representation, ty) = scalar(source, *kind, false)?;
+                let argument = emitted.values[args[component]].representation;
+                let parameter = emitted.blocks[destination].params[component];
+                ensure!(argument == representation && emitted.values[args[component]].lir_type == ty
+                    && emitted.values[parameter].representation == representation
+                    && emitted.values[parameter].lir_type == ty,
+                    "private physical exit component representation differs");
+                if *kind != C::SequenceOwner { continue; }
+                let (path, ticket) = record.returned.iter().find(|(path, _)|
+                    component_of(transport, origin.result_representation, path).ok() == Some(component))
+                    .ok_or_else(|| anyhow!("private physical exit owned slot has no semantic ticket"))?;
+                let location = record.locations.get(&ticket.root)
+                    .ok_or_else(|| anyhow!("private physical exit owner location absent"))?;
+                ensure!(location.value == origin.value && &location.field == path
+                    && location.component as usize == component
+                    && transport.storage_layouts[origin.result_representation as usize]
+                        .component_offsets.get(component) == Some(&location.byte_offset),
+                    "private physical exit owner location differs from its result field");
+                let atom = emitted.values[args[component]].ownership_atom.expand()
+                    .ok_or_else(|| anyhow!("private physical exit owner atom absent"))?;
+                let (phi, result_phi) = phis.get(&(origin.exit, component))
+                    .ok_or_else(|| anyhow!("private physical exit owned phi absent"))?;
+                ensure!(emitted.ownership_provenance.phis[*phi].result == *result_phi
+                    && emitted.values[parameter].ownership_atom.expand() == Some(*result_phi),
+                    "private physical exit phi result differs from its destination slot");
+                if let Some(previous) = incoming.entry((origin.exit, component)).or_default().insert(edge, atom) {
+                    ensure!(previous == atom, "private physical exit source atom differs between paths");
+                }
+                actions.push(EdgeOwnershipAction::MoveOwnedIntoPhi {
+                    source_atom: atom, result_phi: *result_phi,
+                    destination_parameter: u16::try_from(component)?,
+                });
+            }
+            let plans = emitted.ownership_provenance.edge_plans.iter().filter(|plan| plan.edge == edge).collect::<Vec<_>>();
+            if actions.is_empty() {
+                ensure!(plans.is_empty() || (plans.len() == 1 && plans[0].destination == destination
+                    && plans[0].actions.is_empty()), "private scalar exit has unexpected ownership actions");
+            } else {
+                ensure!(plans.len() == 1 && plans[0].destination == destination && plans[0].actions == actions,
+                    "private physical exit ownership actions differ from semantic transfer");
+            }
+        }
+    }
+    ensure!(records.iter().filter(|record| record.origin.definition == function.definition)
+        .all(|record| function.loop_exit_origins.contains(&record.origin)),
+        "private semantic exit names an unmatched source origin");
+    for ((exit, component), expected) in &incoming {
+        let (phi, _) = phis[&(*exit, *component)];
+        let actual = &emitted.ownership_provenance.phis[phi].incoming;
+        let actual_set = actual.iter().map(|item| (item.edge, item.atom)).collect::<BTreeMap<_, _>>();
+        ensure!(actual.len() == actual_set.len() && actual_set == *expected,
+            "private physical exit phi incoming edges differ from semantic transfers");
+    }
+    for (block, component) in phis.keys() {
+        ensure!(!exits.contains(block) || incoming.contains_key(&(*block, *component)),
+            "private physical exit phi has no semantic owned field");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExitFault {
+    MissingIncoming, ExtraIncoming, WrongAtom, WrongSlot, WrongPhi,
+    MissingAction, WrongComponent, DuplicatePlan, UntransferredOwner, IdentityMismatch,
+}
+#[cfg(test)]
+pub(super) fn emit_with_exit_fault_for_test(module: &LirModule, fault: ExitFault) -> Result<()> {
+    let source = module.private_p0_s1.as_ref().ok_or_else(|| anyhow!("exit test source absent"))?;
+    source.source.validate_target(&module.selected_target)?;
+    derive_with_exit_fault(&source.source, Some(fault))?;
+    Ok(())
+}
+#[cfg(test)]
+fn mutate_exit_for_test(
+    function: &PrivateFunction, blocks: &[BlockId],
+    phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
+    emitted: &mut LirFunction, fault: ExitFault,
+) -> Result<()> {
+    let Some(origin) = function.loop_exit_origins.iter().find(|origin|
+        phis.keys().any(|(block, _)| *block == origin.exit)) else { return Ok(()); };
+    let (&(_, component), &(phi, result)) = phis.iter().find(|((block, _), _)| *block == origin.exit).unwrap();
+    let edge = CfgEdgeId { source: blocks[origin.block as usize], successor_ordinal: 0 };
+    let index = emitted.ownership_provenance.phis[phi].incoming.iter().position(|item| item.edge == edge).unwrap();
+    let alternate = *phis.iter().find(|((block, _), _)| *block == origin.header).unwrap().1;
+    match fault {
+        ExitFault::MissingIncoming => { emitted.ownership_provenance.phis[phi].incoming.remove(index); }
+        ExitFault::ExtraIncoming => {
+            let item = emitted.ownership_provenance.phis[phi].incoming[index];
+            emitted.ownership_provenance.phis[phi].incoming.push(item);
+        }
+        ExitFault::WrongAtom => emitted.ownership_provenance.phis[phi].incoming[index].atom = alternate.1,
+        ExitFault::WrongPhi => emitted.ownership_provenance.phis[phi].result = alternate.1,
+        ExitFault::WrongComponent => {
+            if let Terminator::Jump { args, .. } = &mut emitted.blocks[edge.source].terminator.as_mut().unwrap().operation {
+                args.swap(component + 1, component + 2);
+            }
+        }
+        ExitFault::WrongSlot | ExitFault::MissingAction | ExitFault::DuplicatePlan => {
+            let plan = emitted.ownership_provenance.edge_plans.iter_mut().find(|plan| plan.edge == edge).unwrap();
+            if fault == ExitFault::MissingAction { plan.actions.clear(); }
+            else if fault == ExitFault::WrongSlot {
+                let source_atom = emitted.ownership_provenance.phis[phi].incoming[index].atom;
+                plan.actions[0] = EdgeOwnershipAction::MoveOwnedIntoPhi { source_atom, result_phi: result,
+                    destination_parameter: u16::try_from(component + 1)? };
+            } else { let duplicate = plan.clone(); emitted.ownership_provenance.edge_plans.push(duplicate); }
+        }
+        ExitFault::UntransferredOwner | ExitFault::IdentityMismatch => {}
     }
     Ok(())
 }
@@ -2143,8 +2336,7 @@ fn admit_loop_frames(
         );
     }
     // G07 (R6, stated admission): a loop function joins at its loop headers,
-    // their exit joins (transport allocates each exit join immediately after
-    // its header, transport.rs Iterate lowering) and, for a value-position
+    // their explicitly source-bound exit joins and, for a value-position
     // `if` (Demo 1's F-2 indices), at a join whose value is scalar only. An
     // arena through a value-position join stays HELD until X6.
     for (index, block) in function.blocks.iter().enumerate().skip(1) {
@@ -2153,9 +2345,7 @@ fn admit_loop_frames(
             continue;
         };
         if headers.contains(&index)
-            || index
-                .checked_sub(1)
-                .is_some_and(|header| headers.contains(&header))
+            || function.loop_exit_origins.iter().any(|origin| origin.exit == index)
         {
             continue;
         }

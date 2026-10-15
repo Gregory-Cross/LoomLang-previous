@@ -133,6 +133,18 @@ pub(crate) struct PrivateSequenceLoopEdge {
     pub(crate) carried: Fields,
     pub(crate) live: Live,
 }
+/// Per-analysis-path exit transfer, distinct from a final function Return.
+/// Locations select the actual Jump value, rather than a convenient alias.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PrivateSequenceExitTransfer {
+    pub(crate) origin: super::transport::PrivateLoopExitOrigin,
+    pub(crate) path: Vec<u32>,
+    pub(crate) returned: Fields,
+    pub(crate) live: Live,
+    pub(crate) locations: Locations,
+    pub(crate) active_loans: BTreeSet<PrivateSequenceLoan>,
+    pub(crate) ended_loans: BTreeSet<PrivateSequenceLoan>,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateSequenceOwnershipReport {
     pub(crate) native_target_bytes: Box<[u8]>,
@@ -143,6 +155,7 @@ pub(crate) struct PrivateSequenceOwnershipReport {
     pub(crate) control_boundaries: Vec<PrivateSequenceControlBoundary>,
     pub(crate) exits: Vec<PrivateSequenceExit>,
     pub(crate) loop_edges: Vec<PrivateSequenceLoopEdge>,
+    pub(crate) exit_transfers: Vec<PrivateSequenceExitTransfer>,
     pub(crate) path_states: usize,
 }
 pub(crate) struct PrivateSequenceOwnershipProgram {
@@ -1028,10 +1041,17 @@ fn derive(
         control_boundaries: Vec::new(),
         exits: Vec::new(),
         loop_edges: Vec::new(),
+        exit_transfers: Vec::new(),
         path_states: 0,
     };
     let mut step_count = 0usize;
     for (definition, function) in &program.functions {
+        let mut exit_origins = BTreeMap::new();
+        for origin in &function.loop_exit_origins {
+            charge(&mut step_count, limits.steps, "exit-origin")?;
+            ensure!(exit_origins.insert(origin.block, origin).is_none(),
+                "private semantic exit has duplicate source origins");
+        }
         let (before_values, after_values, control_values) = liveness(function)?;
         let dominance = dominators(function)?;
         let headers = loop_headers(function, &dominance)?;
@@ -1423,6 +1443,49 @@ fn derive(
                 }
                 Term::Jump { target, value } => {
                     charge(&mut report.path_states, limits.path_states, "path-state")?;
+                    if let Some(origin) = exit_origins.get(&state.block) {
+                        ensure!(origin.exit == *target && origin.value == *value,
+                            "private semantic exit differs from its source Jump");
+                        let returned = &state.values[value];
+                        check_live(returned, &state.live)?;
+                        let active_loans = loans(&state.values, &control_values[&state.block]);
+                        let mut outstanding = BTreeSet::new();
+                        for loan in &active_loans {
+                            charge(&mut step_count, limits.steps, "exit-loan-root")?;
+                            outstanding.insert(loan.root.clone());
+                        }
+                        let mut remaining = state.live.clone();
+                        consume(returned, &mut remaining, &outstanding)?;
+                        ensure!(active_loans.is_empty(), "private loop exit keeps a sequence loan active");
+                        ensure!(remaining.is_empty(), "private loop exit leaves an undisposed owner");
+                        // Charge record/field/path units before materializing new proof data.
+                        // This uses the caller's existing limits, never an increased default.
+                        charge(&mut report.path_states, limits.path_states, "exit-witness")?;
+                        for _ in &state.path { charge(&mut step_count, limits.steps, "exit-witness")?; }
+                        for field in returned.keys() {
+                            charge(&mut step_count, limits.steps, "exit-witness")?;
+                            for _ in field { charge(&mut step_count, limits.steps, "exit-witness")?; }
+                        }
+                        let mut ended_loans = BTreeSet::new();
+                        for step in &report.steps {
+                            charge(&mut step_count, limits.steps, "exit-witness-scan")?;
+                            if step.definition != *definition || !state.path.starts_with(&step.path) {
+                                continue;
+                            }
+                            for loan in &step.ended_loans {
+                                charge(&mut step_count, limits.steps, "exit-witness-loan")?;
+                                ended_loans.insert(loan.clone());
+                            }
+                        }
+                        let exit_values = BTreeMap::from([(*value, returned.clone())]);
+                        let locations = owner_locations(program, function, &dominance,
+                            &exit_values, &state.live, state.block, block.instructions.len())?;
+                        report.exit_transfers.push(PrivateSequenceExitTransfer {
+                            origin: (**origin).clone(), path: state.path.clone(),
+                            returned: returned.clone(), live: state.live.clone(), locations,
+                            active_loans, ended_loans,
+                        });
+                    }
                     if headers.contains(target) {
                         // L1 header transfer (P0-L-v1 R2 section 3.4): the complete
                         // loop state, loan-free, with nothing else live.

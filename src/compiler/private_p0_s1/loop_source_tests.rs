@@ -1265,3 +1265,280 @@ fn w2_c11_prepared_take_failure_status_is_fixed_before_cleanup() {
     assert_eq!(run.words.transfer_cleanup_entry_failure, Some(failure));
     assert_eq!(run.receipt, Some((3, 3, 0)));
 }
+
+// PROPOSED EX fixture: F={a,{b,{i,q}}}, E={a,{i,{s,{q,reason}}}}. NOTRUN.
+const EXIT_SUCCESSORS: &str = r#"fn{main,{n},report{exits{{p0_zero{n},{p0_task_read{p0_import{0},0},{0,p0_task_read{p0_import{1},0}}}}}}}
+fn{exits,{f},if{eq{p0_field{p0_field{p0_field{f,1},1},1},0},{p0_take{f,0},{p0_field{p0_field{p0_field{f,1},1},0},{0,{0,2}}}},if{eq{p0_field{p0_field{f,1},0},0},{p0_write{p0_take{f,0},0,73},{10,{20,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},if{eq{p0_field{p0_field{f,1},0},1},{p0_write{p0_take{f,0},0,91},{30,{40,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},exits{{p0_take{f,0},{2,{add{p0_field{p0_field{p0_field{f,1},1},0},1},sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}}}
+fn{report,{e},p0_field{{{p0_read{p0_field{e,0},0},{p0_field{p0_field{e,1},0},{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},p0_field{p0_field{p0_field{p0_field{e,1},1},1},1}}}}},p0_drop{p0_take{e,0}}},0}}"#;
+const EXIT_MISMATCH: &str = r#"fn{main,{n},report{exits{{p0_zero{n},{p0_task_read{p0_import{0},0},{0,p0_task_read{p0_import{1},0}}}}}}}
+fn{exits,{f},if{eq{p0_field{p0_field{p0_field{f,1},1},1},0},{p0_take{f,0},{p0_field{p0_field{p0_field{f,1},1},0},{0,{0,2}}}},if{eq{p0_field{p0_field{f,1},0},0},{p0_write{p0_take{f,0},0,73},{10,{20,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},if{eq{p0_field{p0_field{f,1},0},1},{p0_write{p0_take{f,0},0,91},{30,{40,1}}},exits{{p0_take{f,0},{2,{add{p0_field{p0_field{p0_field{f,1},1},0},1},sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}}}
+fn{report,{e},p0_field{{{p0_read{p0_field{e,0},0},{p0_field{p0_field{e,1},0},{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},p0_field{p0_field{p0_field{p0_field{e,1},1},1},1}}}}},p0_drop{p0_take{e,0}}},0}}"#;
+const EXIT_ARENA_LOAN: &str = r#"fn{main,{n},report{exits{{p0_zero{n},{p0_task_read{p0_import{0},0},{0,p0_task_read{p0_import{1},0}}}}}}}
+fn{exits,{f},if{eq{p0_field{p0_field{p0_field{f,1},1},1},0},{p0_field{f,0},{p0_field{p0_field{p0_field{f,1},1},0},{0,{0,2}}}},if{eq{p0_field{p0_field{f,1},0},0},{p0_write{p0_take{f,0},0,73},{10,{20,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},if{eq{p0_field{p0_field{f,1},0},1},{p0_write{p0_take{f,0},0,91},{30,{40,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},exits{{p0_take{f,0},{2,{add{p0_field{p0_field{p0_field{f,1},1},0},1},sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}}}
+fn{report,{e},p0_field{{{p0_read{p0_field{e,0},0},{p0_field{p0_field{e,1},0},{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},p0_field{p0_field{p0_field{p0_field{e,1},1},1},1}}}}},p0_drop{p0_take{e,0}}},0}}"#;
+const EXIT_BEFORE_WRITE_FAILURE: &str = r#"fn{main,{n},report{exits{{p0_zero{n},{p0_task_read{p0_import{0},0},{0,p0_task_read{p0_import{1},0}}}}}}}
+fn{exits,{f},if{eq{p0_field{p0_field{p0_field{f,1},1},1},0},{p0_take{f,0},{p0_field{p0_field{p0_field{f,1},1},0},{0,{0,2}}}},if{eq{p0_field{p0_field{f,1},0},0},{p0_write{p0_take{f,0},0,add{9223372036854775807,p0_field{p0_field{p0_field{f,1},1},1}}},{10,{20,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},if{eq{p0_field{p0_field{f,1},0},1},{p0_write{p0_take{f,0},0,91},{30,{40,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},exits{{p0_take{f,0},{2,{add{p0_field{p0_field{p0_field{f,1},1},0},1},sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}}}
+fn{report,{e},p0_field{{{p0_read{p0_field{e,0},0},{p0_field{p0_field{e,1},0},{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},p0_field{p0_field{p0_field{p0_field{e,1},1},1},1}}}}},p0_drop{p0_take{e,0}}},0}}"#;
+const EXIT_AFTER_WRITE_FAILURE: &str = r#"fn{main,{n},report{exits{{p0_zero{n},{p0_task_read{p0_import{0},0},{0,p0_task_read{p0_import{1},0}}}}}}}
+fn{exits,{f},if{eq{p0_field{p0_field{p0_field{f,1},1},1},0},{p0_take{f,0},{p0_field{p0_field{p0_field{f,1},1},0},{0,{0,2}}}},if{eq{p0_field{p0_field{f,1},0},0},{p0_write{p0_take{f,0},0,73},{add{9223372036854775807,p0_field{p0_field{p0_field{f,1},1},1}},{20,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},if{eq{p0_field{p0_field{f,1},0},1},{p0_write{p0_take{f,0},0,91},{30,{40,{p0_field{p0_field{p0_field{f,1},1},1},1}}}},exits{{p0_take{f,0},{2,{add{p0_field{p0_field{p0_field{f,1},1},0},1},sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}}}
+fn{report,{e},p0_field{{{p0_read{p0_field{e,0},0},{p0_field{p0_field{e,1},0},{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},p0_field{p0_field{p0_field{p0_field{e,1},1},1},1}}}}},p0_drop{p0_take{e,0}}},0}}"#;
+
+// PROPOSED: a separate one-cell profile. 4096 is an excess test allowance,
+// never an inferred exact setup tariff, covered threshold or U_I qualification.
+#[cfg(target_pointer_width = "64")]
+fn run_exit_fixture(source: &str, b: i64, q: i64) -> ScanRun {
+    assert!((0..=2).contains(&b) && (0..=1).contains(&q));
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::types::P0S1Profile;
+    let module = executable(source).unwrap();
+    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+    let initialized = interpreter.initialize_p0_s1_root(initializer, P0S1Profile {
+        root_records: 1, setup_request_bytes: 1024, payload_request_bytes: 0,
+        initialization_words: 0, terminal_records: 1,
+    }).unwrap();
+    let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] = initialized.as_slice()
+        else { panic!("exit fixture initializer is not a complete callable"); };
+    let (entry, environment) = (*entry, environment.clone());
+    let setup = interpreter.p0_s1_setup_request(entry, 3).unwrap();
+    let closed = |receipt: Option<crate::lir::types::P0S1Receipt>| {
+        receipt.map(|r| (r.published_roots, r.released_roots, r.live_roots))
+    };
+    let prior = closed(interpreter.p0_s1_receipt());
+    let before = interpreter.p0_s1_entry_state_for_test();
+    let result = interpreter.execute_with_p0_s2_tasks(entry,
+        &[environment.clone(), RuntimeValue::I64(1)], P0S1Profile {
+            root_records: 3, setup_request_bytes: 4096,
+            payload_request_bytes: 24, initialization_words: 5, terminal_records: 3,
+        }, &[&[b], &[q]])
+        .map(|values| values.iter().map(|value| value.as_i64().unwrap()).collect());
+    let receipt = closed(interpreter.p0_s1_receipt());
+    let after = interpreter.p0_s1_entry_state_for_test();
+    let trace = interpreter.p0_s2_source_trace_for_test();
+    let words = interpreter.p0_l1_loop_trace_for_test();
+    interpreter.release_root(&environment).unwrap();
+    interpreter.finish().unwrap();
+    ScanRun { result, receipt, prior, setup, state: (before, after), trace, words }
+}
+
+// EX01. PROPOSED independent recurrence oracle; all six cases NOTRUN.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_exits_complete_schema_and_distinct_successors() {
+    let program = transport(EXIT_SUCCESSORS).unwrap();
+    program.validate_transport(program.transport()).unwrap();
+    let function = loop_function(&program);
+    assert_eq!(function.loop_exit_origins.len(), 3);
+    let expected = SemanticType::Product(vec![SemanticType::P0I64Sequence,
+        SemanticType::Product(vec![SemanticType::I64,
+            SemanticType::Product(vec![SemanticType::I64,
+                SemanticType::Product(vec![SemanticType::I64, SemanticType::I64])])])]);
+    for origin in &function.loop_exit_origins {
+        assert_eq!(function.values[origin.value.0 as usize].semantic, expected);
+    }
+    assert_eq!(function.loop_exit_origins.iter().map(|origin| origin.exit)
+        .collect::<std::collections::BTreeSet<_>>().len(), 1);
+    let writes = function.instructions.iter().filter(|instruction| matches!(instruction.operation,
+        super::transport::PrivateOperation::Store { operation: crate::pcg::private_p0_s1::PrivateP0S1Operation::Write, .. }))
+        .map(|instruction| (instruction.node, instruction.result)).collect::<Vec<_>>();
+    assert_eq!(writes.len(), 2);
+    assert_ne!(writes[0].0, writes[1].0);
+    assert_ne!(writes[0].1, writes[1].1);
+    let ownership = sequence(EXIT_SUCCESSORS).unwrap();
+    ownership.validate_report(ownership.report()).unwrap();
+    assert_eq!(ownership.report().exit_transfers.len(), 3);
+    for exit in &ownership.report().exit_transfers {
+        assert_eq!(exit.returned.len(), 1);
+        assert_eq!(exit.returned.keys().next().unwrap(), &[0]);
+        let ticket = exit.returned.values().next().unwrap();
+        assert_eq!(exit.live.get(&ticket.root), Some(&ticket.generation));
+        assert!(ticket.loan.is_none() && exit.active_loans.is_empty());
+        let location = &exit.locations[&ticket.root];
+        assert_eq!((location.value, location.component), (exit.origin.value, 0));
+        let row = &ownership.source().transport().representations[exit.origin.result_representation as usize];
+        assert_eq!(row.components, [super::transport::PrivateComponent::SequenceOwner,
+            super::transport::PrivateComponent::I64, super::transport::PrivateComponent::I64,
+            super::transport::PrivateComponent::I64, super::transport::PrivateComponent::I64]);
+    }
+    let module = executable(EXIT_SUCCESSORS).unwrap();
+    // The production checker binds these actual physical edges to source origins.
+    let phis = module.functions.iter().flat_map(|(_, function)| function.ownership_provenance.phis.values())
+        .filter(|phi| phi.incoming.len() == 3).collect::<Vec<_>>();
+    assert_eq!(phis.len(), 1);
+    assert_eq!(phis[0].incoming.iter().map(|incoming| incoming.atom)
+        .collect::<std::collections::BTreeSet<_>>().len(), 3);
+    for b in 0..=2 {
+        for q in 0..=1 {
+            let expected = match (b, q) {
+                (_, 0) => vec![0, 0, 0, 0, 2],
+                (0, 1) => vec![73, 10, 20, 1, 1],
+                (1, 1) => vec![91, 30, 40, 1, 1],
+                (2, 1) => vec![0, 1, 0, 0, 2],
+                _ => unreachable!(),
+            };
+            let run = run_exit_fixture(EXIT_SUCCESSORS, b, q);
+            assert_eq!(run.result.unwrap(), expected, "b={b}, q={q}");
+            assert_eq!(run.receipt, Some((3, 3, 0)));
+            assert!(run.trace.source_entered);
+            let buffer = run.words.words.records[4];
+            assert_eq!((buffer.acquired, buffer.released), (1, 1));
+            assert_eq!(buffer.identity, buffer.release_identity);
+        }
+    }
+}
+
+// EX02. PROPOSED source replay mutations. LR schema diagnostic still needs measurement.
+#[test]
+fn l1_exits_origin_and_schema_mutations_refuse() {
+    let program = transport(EXIT_SUCCESSORS).unwrap();
+    program.validate_transport(program.transport()).unwrap();
+    let definition = loop_function(&program).definition;
+    for mutation in 0..9 {
+        let mut changed = program.transport().clone();
+        let other = *changed.functions.keys().find(|key| **key != definition).unwrap();
+        let function = changed.functions.get_mut(&definition).unwrap();
+        match mutation {
+            0 => { function.loop_exit_origins.pop(); }
+            1 => { let duplicate = function.loop_exit_origins[0].clone(); function.loop_exit_origins.push(duplicate); }
+            2 => function.loop_exit_origins[0].definition = other,
+            3 => function.loop_exit_origins[0].iterate = function.loop_exit_origins[0].inl,
+            4 => function.loop_exit_origins[0].inl = function.loop_exit_origins[0].iterate,
+            5 => function.loop_exit_origins[0].header = function.loop_exit_origins[0].exit,
+            6 => function.loop_exit_origins[0].exit = function.loop_exit_origins[0].header,
+            7 => function.loop_exit_origins[0].value = function.entry,
+            8 => function.loop_exit_origins[0].result_representation = function.values[function.entry.0 as usize].representation,
+            _ => unreachable!(),
+        }
+        let error = program.validate_transport(&changed).unwrap_err().to_string();
+        assert!(error.contains("replay"), "mutation={mutation}: {error}");
+    }
+    // Missing q only in branch B changes E. Homogeneous scalar swaps are tested
+    // through physical association and the runtime oracle, never as type errors.
+    let error = match transport(EXIT_MISMATCH) { Ok(_) => panic!("branch B's missing q admitted"), Err(error) => format!("{error:#}") };
+    assert!(error.contains("type") || error.contains("signature") || error.contains("constraint"), "{error}");
+}
+
+// EX03. PROPOSED call-local malformed emission; positive precedes each own checker.
+#[test]
+fn l1_exits_physical_transfer_mutations_refuse() {
+    use super::executable_lir::{ExitFault as F, emit_with_exit_fault_for_test};
+    let module = executable(EXIT_SUCCESSORS).unwrap();
+    crate::lir::interpreter::Interpreter::validate(&module).unwrap();
+    for fault in [F::MissingIncoming, F::ExtraIncoming, F::WrongAtom, F::WrongSlot,
+        F::WrongPhi, F::MissingAction, F::WrongComponent, F::DuplicatePlan] {
+        let error = emit_with_exit_fault_for_test(&module, fault).unwrap_err().to_string();
+        assert!(error.contains("private physical exit"), "{fault:?}: {error}");
+    }
+}
+
+// EX04. PROPOSED semantic-loan and separately reached R8 owner guards.
+#[test]
+fn l1_exits_arena_loan_and_extra_owner_refuse() {
+    use super::executable_lir::{ExitFault as F, emit_with_exit_fault_for_test};
+    transport(EXIT_ARENA_LOAN).unwrap();
+    let loan = sequence_error(EXIT_ARENA_LOAN);
+    assert!(loan.contains("private sequence borrowed field cannot be consumed or returned"), "{loan}");
+    let module = executable(EXIT_SUCCESSORS).unwrap();
+    let error = emit_with_exit_fault_for_test(&module, F::UntransferredOwner).unwrap_err().to_string();
+    assert_eq!(error, "private loop edge leaves an owner outside its loop transfer");
+    let scalar = concat!(
+        "fn{main,{n},fin{hold{{n,p0_zero{n}}}}}\n",
+        "fn{hold,{f},if{eq{p0_field{f,0},0},{p0_length{p0_field{f,1}},p0_take{f,1}},",
+        "hold{{if{eq{p0_field{f,0},3},sub{p0_field{f,0},1},sub{p0_field{f,0},1}},p0_take{f,1}}}}}\n",
+        "fn{fin,{e},p0_field{{p0_field{e,0},p0_drop{p0_take{e,1}}},0}}"
+    );
+    let module = executable(scalar).unwrap();
+    let error = emit_with_exit_fault_for_test(&module, F::IdentityMismatch).unwrap_err().to_string();
+    assert_eq!(error, "private loop join receives different owners on its incoming edges");
+    let ownership = sequence(EXIT_SCALAR_DISCHARGE).unwrap();
+    assert!(!ownership.report().exit_transfers.is_empty());
+    for exit in &ownership.report().exit_transfers {
+        assert!(exit.returned.is_empty() && exit.live.is_empty() && exit.locations.is_empty());
+    }
+    let module = executable(EXIT_SCALAR_DISCHARGE).unwrap();
+    crate::lir::interpreter::Interpreter::validate(&module).unwrap();
+    #[cfg(target_pointer_width = "64")]
+    {
+        let run = run_exit_fixture(EXIT_SCALAR_DISCHARGE, 2, 1);
+        assert_eq!(run.result.unwrap(), [1]);
+        assert_eq!(run.receipt, Some((3, 3, 0)));
+    }
+}
+
+// EX05. PROPOSED two actual runtime overflow operands, NOTRUN.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_exits_current_successor_failure_cleans_once() {
+    for source in [EXIT_BEFORE_WRITE_FAILURE, EXIT_AFTER_WRITE_FAILURE] {
+        let run = run_exit_fixture(source, 0, 1);
+        let failure = crate::lir::types::p0_s2::P0S2Failure::IntegerOverflow;
+        assert_eq!(run.result.unwrap_err(), failure.to_string());
+        assert!(run.trace.source_entered);
+        assert_eq!(run.receipt, Some((3, 3, 0)));
+        let buffer = run.words.words.records[4];
+        assert_eq!((buffer.acquired, buffer.released), (1, 1));
+        assert_eq!(buffer.identity, buffer.release_identity);
+        assert_eq!(run.words.transfer_cleanup_entry_failure, Some(failure));
+        let phases = &run.trace.phases[..usize::from(run.trace.phase_count)];
+        assert!(phases.iter().position(|phase| *phase == 1).unwrap()
+            < phases.iter().rposition(|phase| *phase == 2).unwrap());
+    }
+}
+
+// EX07. PROPOSED sparse site-4 prefix and construction-cut buffer identities.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn l1_exits_site4_acquisition_and_entered_releases() {
+    use crate::lir::interpreter::P0L1LoopFault;
+    for after in [false, true] {
+        let run = run_scan(4, 840, Some(P0L1LoopFault::Words { site: 4, after }));
+        assert!(run.result.unwrap_err().contains("allocation"));
+        assert_eq!(run.words.words.attempts, 0b1_0011);
+        for record in &run.words.words.records[..2] {
+            assert_eq!((record.acquired, record.released), (1, 1));
+            assert_eq!(record.identity, record.release_identity);
+        }
+        let buffer = run.words.words.records[4];
+        assert_eq!((buffer.acquired, buffer.released), (u8::from(after), u8::from(after)));
+        if after { assert_eq!(buffer.identity, buffer.release_identity); }
+        assert!(!run.trace.source_entered);
+        assert_eq!(run.words.constructions, 0);
+        assert_eq!(run.state.0, run.state.1);
+        assert_eq!(run.receipt, run.prior);
+    }
+    for cut in 0..2 {
+        let run = run_scan(4, 840, Some(P0L1LoopFault::Construction(cut)));
+        assert!(run.result.is_err());
+        assert!(run.trace.source_entered);
+        let buffer = run.words.words.records[4];
+        assert_eq!((buffer.acquired, buffer.released), (1, 1));
+        assert_eq!(buffer.identity, buffer.release_identity);
+        assert_eq!(run.words.transfer_cleanup_entry_failure,
+            Some(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass));
+        let (published, released, live) = run.receipt.unwrap();
+        assert_eq!((published, live), (released, 0));
+    }
+}
+
+// EX08. PROPOSED actual source/sequence positives before the existing I64 guard.
+#[test]
+fn l1_exits_arena_only_and_bool_arena_frames_refuse() {
+    let arena = concat!("fn{main,{n},p0_drop{hold{p0_zero{n}}}}\n",
+        "fn{hold,{a},if{eq{p0_length{a},0},a,hold{a}}}");
+    let boolean = concat!("fn{main,{n},p0_drop{hold{{eq{n,0},p0_zero{n}}}}}\n",
+        "fn{hold,{f},if{p0_field{f,0},p0_take{f,1},hold{{p0_field{f,0},p0_take{f,1}}}}}");
+    for source in [arena, boolean] {
+        transport(source).unwrap();
+        sequence(source).unwrap();
+        let error = executable_error(source);
+        assert!(error.contains("private loop frame admission requires exactly one exclusive arena with scalar state and at least one I64"), "{error}");
+    }
+}
+
+const EXIT_SCALAR_DISCHARGE: &str = concat!(
+    "fn{main,{n},closed{{p0_zero{n},{p0_task_read{p0_import{0},0},{0,p0_task_read{p0_import{1},0}}}}}}\n",
+    "fn{closed,{f},if{eq{p0_field{p0_field{p0_field{f,1},1},1},0},",
+    "p0_field{{p0_field{p0_field{p0_field{f,1},1},0},p0_drop{p0_take{f,0}}},0},",
+    "closed{{p0_take{f,0},{p0_field{p0_field{f,1},0},{add{p0_field{p0_field{p0_field{f,1},1},0},1},",
+    "sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}"
+);

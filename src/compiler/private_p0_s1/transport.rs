@@ -201,6 +201,19 @@ pub(crate) struct PrivateBlock {
     pub(crate) instructions: Vec<u32>,
     pub(crate) terminator: Option<PrivateTerminator>,
 }
+/// The actual declaring source and Inl occurrence that created an exit Jump.
+/// Complete owned-source replay binds node identities to this subject.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PrivateLoopExitOrigin {
+    pub(crate) definition: DefId,
+    pub(crate) iterate: NodeId,
+    pub(crate) inl: NodeId,
+    pub(crate) header: u32,
+    pub(crate) exit: u32,
+    pub(crate) block: u32,
+    pub(crate) value: PrivateValueId,
+    pub(crate) result_representation: u32,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateFunction {
     pub(crate) definition: DefId,
@@ -209,6 +222,7 @@ pub(crate) struct PrivateFunction {
     pub(crate) values: Vec<PrivateValue>,
     pub(crate) instructions: Vec<PrivateInstruction>,
     pub(crate) blocks: Vec<PrivateBlock>,
+    pub(crate) loop_exit_origins: Vec<PrivateLoopExitOrigin>,
 }
 /// Target geometry for a complete private representation. These offsets do not
 /// issue an ownership token or choose stack/heap storage for an environment.
@@ -555,6 +569,7 @@ fn derive(source: &PrivateSolvedProgram, target: &SelectedTarget) -> Result<Priv
                 origin: PrivateValueOrigin::Parameter,
             }],
             instructions: vec![],
+            loop_exit_origins: vec![],
             blocks: vec![PrivateBlock {
                 parameter: Some(entry),
                 instructions: vec![],
@@ -887,6 +902,7 @@ struct Builder<'a, 'b> {
 /// L1: one lowered `iterate`. The header carries the complete declared state
 /// and the exit join the complete result; neither edge carries a Sum value.
 struct IterateTargets {
+    iterate: NodeId,
     header: u32,
     exit: u32,
     result: SemanticType,
@@ -1307,6 +1323,7 @@ impl Builder<'_, '_> {
                     header,
                 )?;
                 let targets = IterateTargets {
+                    iterate: id,
                     header,
                     exit,
                     result: signature.output.clone(),
@@ -1388,7 +1405,17 @@ impl Builder<'_, '_> {
                         target: targets.exit,
                         value: input,
                     },
-                )?
+                )?;
+                self.function.loop_exit_origins.push(PrivateLoopExitOrigin {
+                    definition: self.function.definition,
+                    iterate: targets.iterate,
+                    inl: id,
+                    header: targets.header,
+                    exit: targets.exit,
+                    block,
+                    value: input,
+                    result_representation: self.function.values[input.0 as usize].representation,
+                });
             }
             Node::Inr => {
                 ensure!(
@@ -1468,6 +1495,55 @@ fn validate_cfg(program: &PrivateTransport) -> Result<()> {
                 && entry.semantic == function.contract.signature.input,
             "private entry origin or semantic type changed"
         );
+        let mut exit_blocks = BTreeSet::new();
+        let mut exit_targets = BTreeMap::new();
+        for origin in &function.loop_exit_origins {
+            ensure!(
+                origin.definition == *definition && origin.header != origin.exit
+                    && exit_blocks.insert(origin.block),
+                "private loop exit origin has a wrong declaration or duplicate source block"
+            );
+            let source = function.blocks.get(origin.block as usize)
+                .ok_or_else(|| anyhow!("private loop exit origin source block absent"))?;
+            ensure!(
+                source.terminator == Some(PrivateTerminator::Jump {
+                    target: origin.exit, value: origin.value,
+                }),
+                "private loop exit origin differs from its actual Jump"
+            );
+            let result = function.values.get(origin.value.0 as usize)
+                .ok_or_else(|| anyhow!("private loop exit origin result absent"))?;
+            let destination = function.blocks.get(origin.exit as usize)
+                .and_then(|block| block.parameter)
+                .and_then(|value| function.values.get(value.0 as usize))
+                .ok_or_else(|| anyhow!("private loop exit origin join absent"))?;
+            ensure!(
+                result.representation == origin.result_representation
+                    && destination.representation == origin.result_representation
+                    && result.semantic == destination.semantic
+                    && destination.origin == PrivateValueOrigin::Join(origin.exit),
+                "private loop exit origin result schema differs from its join"
+            );
+            ensure!(
+                function.blocks.get(origin.header as usize).and_then(|block| block.parameter)
+                    .is_some_and(|value| function.values[value.0 as usize].origin
+                        == PrivateValueOrigin::Join(origin.header)),
+                "private loop exit origin header absent"
+            );
+            let association = (origin.iterate, origin.header, origin.result_representation);
+            if let Some(previous) = exit_targets.insert(origin.exit, association) {
+                ensure!(previous == association, "private loop exit join names different loops");
+            }
+        }
+        for target in exit_targets.keys() {
+            let actual = function.blocks.iter().enumerate().filter_map(|(block, data)| {
+                matches!(data.terminator, Some(PrivateTerminator::Jump { target: to, .. }) if to == *target)
+                    .then_some(block as u32)
+            }).collect::<BTreeSet<_>>();
+            let recorded = function.loop_exit_origins.iter().filter(|origin| origin.exit == *target)
+                .map(|origin| origin.block).collect::<BTreeSet<_>>();
+            ensure!(actual == recorded, "private loop exit origin set differs from incoming Jumps");
+        }
         let mut locations = BTreeMap::new();
         for (block_id, block) in function.blocks.iter().enumerate() {
             if let Some(parameter) = block.parameter {
