@@ -20,6 +20,8 @@ Retain exact declaration/occurrence/product association; reject same-spelled use
 
 ## STORE-LANE-S1
 
+**SOURCE — owner sign-off, 2026-10-14.** The [S1 qualification decision record](../roadmaps/LOOM_DECISIONS_2026-10-14.md) accepts the bounded H0006/E0018 evidence for `058977782ce85d706a7673e6b0504831e24565cf` plus G04 test-only controls; qualified capacity/protection domains **NONE**; no demo, production use or phase advance. Historical proposal/staging text below is retained.
+
 **PROPOSED; all controls NOT RUN.** Start with S1/minimal F1: A01 NEW_ZERO, A02 LENGTH, A06 explicit owning DROP and restricted A08 static binary-product selection. Construct a fully initialized fixed-length zero I64 owner, borrow length, end the loan, discharge once and return the admitted small scalar report. S1 excludes indexed READ, WRITE and typed task import.
 
 A08 admits only a retained exact binary product with genuine static literal ordinal 0 or 1 and complete selected-field paths. Preserve remaining obligations on borrow; consuming the owning field requires its complete remainder/discharge plan. Negative, dynamic, out-of-range, numeral-looking binder, duplicate-own, unsupported wider/nested product or unavailable-schema cases refuse. Preserve generated Curry acquisition, guards, strict evaluation and cleanup. Unsupported capture stops at the actual source consumer; generic capture and saturated-call shortcuts are outside S1.
