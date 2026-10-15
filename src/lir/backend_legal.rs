@@ -1,3 +1,6 @@
+#[path = "native_l1_plan.rs"]
+pub(crate) mod native_l1_plan;
+
 #[path = "native_s2_plan.rs"]
 pub(crate) mod native_s2_plan;
 
@@ -165,6 +168,7 @@ pub(crate) struct BackendLegalRetainedAuthority {
     result_ownership: SecondaryMap<LirFunctionId, Option<Box<[ResultOwnership]>>>,
     private_p0_s1_source: Option<Box<crate::lir::module::LirModule>>,
     native_s2_plans: Vec<native_s2_plan::NativeS2SourcePlan>,
+    native_l1_plans: Vec<native_l1_plan::NativeL1SourcePlan>,
 }
 
 impl BackendLegalRetainedAuthority {
@@ -477,6 +481,7 @@ impl BackendLegalLirModule {
     }
 
     pub(crate) fn into_retained_authority(self) -> anyhow::Result<BackendLegalRetainedAuthority> {
+        let native_l1_plans = self.native_l1_plans()?;
         let native_s2_plans = self.native_s2_plans()?;
         if self.private_p0_s1_source.is_some() {
             self.validate_for_target(&self.selected_target)?;
@@ -504,6 +509,7 @@ impl BackendLegalLirModule {
             result_ownership,
             private_p0_s1_source: self.private_p0_s1_source,
             native_s2_plans,
+            native_l1_plans,
         })
     }
 }
@@ -3072,18 +3078,27 @@ pub(crate) fn validate_p0_backend_instruction(
                 a.fields.len() == 2 && r.components.len() == whole_values.len(),
                 "P0-S1 backend binary census differs"
             );
+            // Native W1 mirrors the committed logical gate: only recursively
+            // binary I64/Bool fields widen. Managed arena/task tuples stay refused.
+            fn number_child(
+                module: &BackendLegalLirModule,
+                child: RepresentationId,
+                parent: RepresentationId,
+            ) -> bool {
+                let Some(r) = module.representations.get(child) else {
+                    return false;
+                };
+                match &r.aggregate {
+                    None => matches!(r.components.as_slice(), [LirType::I64] | [LirType::Bool]),
+                    Some(product) => child.as_u32() < parent.as_u32()
+                        && product.fields.len() == 2
+                        && product.fields.iter().all(|field| number_child(module, *field, child)),
+                }
+            }
             for &field_representation in &a.fields {
-                if let Some(pair) = &module.representations[field_representation].aggregate {
+                if module.representations[field_representation].aggregate.is_some() {
                     anyhow::ensure!(
-                        pair.fields.len() == 2
-                            && pair.fields.iter().all(|r| {
-                                let r = &module.representations[*r];
-                                r.aggregate.is_none()
-                                    && matches!(
-                                        r.components.as_slice(),
-                                        [LirType::I64] | [LirType::Bool]
-                                    )
-                            }),
+                        number_child(module, field_representation, *schema),
                         "P0-S1 admits only a scalar pair as a multi-register field"
                     );
                 }
@@ -3106,7 +3121,7 @@ pub(crate) fn validate_p0_backend_instruction(
                 "P0-S1 nested managed selected field is unsupported"
             );
             anyhow::ensure!(
-                count <= 2 && whole_values.get(start..start + count) == Some(values.as_slice()),
+                whole_values.get(start..start + count) == Some(values.as_slice()),
                 "P0-S1 backend selection is not the complete logical field"
             );
             fn check(
@@ -3247,15 +3262,17 @@ impl BackendLegalLirModule {
     pub(crate) fn native_s2_plans(&self) -> anyhow::Result<Vec<native_s2_plan::NativeS2SourcePlan>> {
         if !self.has_native_s2_operations() { return Ok(Vec::new()); }
         self.validate_for_target(&self.selected_target)?;
+        let loop_plans = self.native_l1_plans()?;
         let mut plans=Vec::new();
         for (id, _) in self.functions.iter() {
-            if self.private_p0_s1_scalar_export(id) {
+            if self.private_p0_s1_scalar_export(id) && !loop_plans.iter().any(|p| p.entry == id) {
                 if let Some(plan)=native_s2_plan::NativeS2SourcePlan::derive(self,id)? { plans.push(plan); }
             }
         }
         for (id,function) in self.functions.iter() {
             if function.instructions.values().any(|i| matches!(i.operation,BackendInstruction::P0S2 { .. })) {
-                anyhow::ensure!(plans.iter().any(|p| p.function_occurrences.iter().any(|(f,_)| *f==id)),
+                anyhow::ensure!(plans.iter().any(|p| p.function_occurrences.iter().any(|(f,_)| *f==id))
+                    || loop_plans.iter().any(|p| p.call_occurrences.iter().any(|(f,_)| *f == id)),
                     "native S2 worker has no retained scalar-entry plan");
             }
         }
@@ -3292,4 +3309,37 @@ fn validate_native_s2_instruction(module:&BackendLegalLirModule,function:&Backen
     });
     anyhow::ensure!(exact,"native S2 exact source/operand/result association differs");
     Ok(())
+}
+
+
+impl BackendLegalLirModule {
+    pub(crate) fn native_l1_plans(&self) -> anyhow::Result<Vec<native_l1_plan::NativeL1SourcePlan>> {
+        let Some(source) = self.private_p0_s1_source() else { return Ok(Vec::new()); };
+        let private = source.private_p0_s1.as_ref()
+            .ok_or_else(|| anyhow::anyhow!("native L1 retained source is absent"))?;
+        if !private.has_native_l1_loops() { return Ok(Vec::new()); }
+        self.validate_for_target(&self.selected_target)?;
+        let mut plans = Vec::new();
+        for (id, _) in self.functions.iter() {
+            if self.private_p0_s1_scalar_export(id) {
+                if let Some(plan) = native_l1_plan::NativeL1SourcePlan::derive(self, id)? {
+                    plans.push(plan);
+                }
+            }
+        }
+        anyhow::ensure!(!plans.is_empty(),
+            "native L1 R0 requires one constructor-bearing flat scalar entry and one loop");
+        Ok(plans)
+    }
+}
+impl BackendLegalRetainedAuthority {
+    pub(crate) fn has_native_l1_plan(&self) -> bool { !self.native_l1_plans.is_empty() }
+    pub(crate) fn has_native_l1_s2_helpers(&self) -> bool {
+        self.native_l1_plans.iter().any(|plan| plan.requires_s2_helpers)
+    }
+    #[cfg(test)]
+    pub(crate) fn native_l1_plan(&self, entry: LirFunctionId)
+        -> Option<&native_l1_plan::NativeL1SourcePlan> {
+        self.native_l1_plans.iter().find(|plan| plan.entry == entry)
+    }
 }

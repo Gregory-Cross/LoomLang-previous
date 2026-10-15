@@ -5500,7 +5500,6 @@ mod w1_nested_number_projection_tests {
     const NOT_NUMBER_PRODUCT: &str =
         "P0-S1 multi-register field is not a binary product of I64/Bool numbers and P0 sequences";
     /// Native `backend_legal`'s first-profile message, unchanged until L-b.
-    const NATIVE_PAIR: &str = "P0-S1 admits only a scalar pair as a multi-register field";
 
     /// Depth-2 all-number field `{n,{7,9}}` beside the arena, through a helper.
     const DEPTH_TWO: &str = concat!(
@@ -5807,24 +5806,18 @@ mod w1_nested_number_projection_tests {
         Interpreter::validate(&module).unwrap();
     }
 
-    // W1-N3: native legality is unchanged (L-b): the same nested all-number
-    // field that the Interpreter admits refuses on the native route with the
-    // pinned first-profile message.
+    // W1-N3: native W1 now admits the same nested all-number field as the
+    // Interpreter. Positive legalization and JIT compilation replace the
+    // former native refusal control; managed fields remain refused.
     #[test]
-    fn w1_native_legality_still_refuses_a_nested_number_field() {
+    fn w1_native_legality_accepts_a_nested_number_field() {
         let module = link(DEPTH_TWO).unwrap();
         let target = module.selected_target.clone();
         let validated =
             crate::lir::validated::OwnershipValidatedLirModule::validate(module).unwrap();
-        let refusal = match crate::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+        let legal = crate::compiler::storage_legalizer::legalize_private_p0_s1_storage(
             validated, &target,
-        ) {
-            Err(error) => format!("{error:?}"),
-            Ok(legal) => match crate::codegen::native_jit::compile(legal) {
-                Err(error) => format!("{error:?}"),
-                Ok(_) => panic!("native admitted a nested all-number P0 field before L-b"),
-            },
-        };
-        assert!(refusal.contains(NATIVE_PAIR), "{refusal}");
+        ).unwrap();
+        crate::codegen::native_jit::compile(legal).unwrap();
     }
 }

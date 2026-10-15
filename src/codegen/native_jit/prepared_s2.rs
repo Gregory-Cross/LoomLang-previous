@@ -63,6 +63,8 @@ struct PreparedTickets<'o> {
     length: usize,
     #[cfg(test)]
     trace: Option<&'o Cell<Trace>>,
+    #[cfg(test)]
+    l1_control: Option<NonNull<super::l1_control::NativeL1Control>>,
     marker: PhantomData<&'o ()>,
 }
 impl PreparedTickets<'_> {
@@ -88,9 +90,9 @@ impl std::ops::IndexMut<usize> for PreparedTickets<'_> {
 }
 impl Drop for PreparedTickets<'_> {
     fn drop(&mut self) {
-        unsafe {
-            dealloc(self.base.as_ptr().cast(), self.layout);
-        }
+        #[cfg(test)] if let Some(control) = self.l1_control { unsafe { control.as_ref() }.before_release(5); }
+        unsafe { dealloc(self.base.as_ptr().cast(), self.layout); }
+        #[cfg(test)] if let Some(control) = self.l1_control { unsafe { control.as_ref() }.released(5, self.base.as_ptr() as usize); }
         #[cfg(test)]
         if let Some(trace) = self.trace {
             Trace::released(trace, 0, self.base.as_ptr() as usize);
@@ -143,9 +145,13 @@ pub(crate) struct NativePreparedS2<'o> {
     tickets: PreparedTickets<'o>,
     next_ticket: usize,
     capture: Option<ProvisionalCapture<'o>>,
+    #[cfg(test)]
+    capture_transferred: bool,
     first_failure: Option<P0S2Failure>,
     #[cfg(test)]
     trace: Option<&'o Cell<Trace>>,
+    #[cfg(test)]
+    l1_control: Option<NonNull<super::l1_control::NativeL1Control>>,
     marker: PhantomData<&'o ()>,
 }
 
@@ -311,6 +317,7 @@ impl<'o> NativePreparedS2<'o> {
             length: ticket_slots,
             #[cfg(test)]
             trace,
+            #[cfg(test)] l1_control: None,
             marker: PhantomData,
         };
         #[cfg(test)]
@@ -370,9 +377,12 @@ impl<'o> NativePreparedS2<'o> {
             tickets,
             next_ticket: 0,
             capture: Some(capture),
+            #[cfg(test)]
+            capture_transferred: false,
             first_failure: None,
             #[cfg(test)]
             trace,
+            #[cfg(test)] l1_control: None,
             marker: PhantomData,
         };
         // All six native preparation sites have succeeded before an import root.
@@ -486,6 +496,14 @@ impl<'o> NativePreparedS2<'o> {
             }
             7 => {
                 let (index, token) = self.decode(a, true)?;
+                #[cfg(test)] if let Some(control) = self.l1_control {
+                    let control = unsafe { control.as_ref() };
+                    control.prefix_cleanup_status.set(Some(control.first_status.get()));
+                    let mut observed = control.prefix.get();
+                    let result = self.backing.as_mut().unwrap().source_release_recorded(token, &mut observed);
+                    control.prefix.set(observed); result?;
+                    self.tickets[index].live = false; return Ok(0);
+                }
                 #[cfg(test)]
                 if let Some(trace) = self.trace {
                     let mut observed = trace.get();
@@ -565,7 +583,10 @@ impl<'o> NativePreparedS2<'o> {
     }
     pub(super) fn take_capture_for_runtime(&mut self) -> Result<ProvisionalCapture<'o>,P0S2Failure> {
         self.capture_for_runtime()?;
-        self.capture.take().ok_or(P0S2Failure::PreparedShape)
+        let capture = self.capture.take().ok_or(P0S2Failure::PreparedShape)?;
+        #[cfg(test)]
+        { self.capture_transferred = true; }
+        Ok(capture)
     }
     pub(super) fn note_native_constructor_refusal(&mut self) {
         self.first_failure.get_or_insert(P0S1Failure::Allocation.into());
@@ -573,14 +594,21 @@ impl<'o> NativePreparedS2<'o> {
 
     #[cfg(test)] // public S2 native admission is HELD; reached only from tests
     pub(crate) fn finish(mut self) -> NativeS2Completion {
-        let capture_activated=self.capture.is_none();
+        let capture_activated=self.capture_transferred;
         if self.backing.as_ref().unwrap().source_incomplete() {
             self.first_failure
                 .get_or_insert(P0S2Failure::UndischargedOwner);
         }
         drop(self.capture.take()); // unused raw grant; active runtime record was discharged by context
         #[cfg(test)]
-        let store = if let Some(trace) = self.trace {
+        let store = if let Some(control) = self.l1_control {
+            let control = unsafe { control.as_ref() };
+            if let Some(error) = self.first_failure { control.select(error.status()); }
+            control.prefix_cleanup_status.set(Some(control.first_status.get()));
+            let mut trace = control.prefix.get();
+            let receipt = self.backing.take().unwrap().finish_source_observed_for_test(&mut trace);
+            control.prefix.set(trace); receipt
+        } else if let Some(trace) = self.trace {
             let mut observed = trace.get();
             let receipt = self
                 .backing
@@ -607,8 +635,17 @@ impl Drop for NativePreparedS2<'_> {
         // Every abandoned scope still consumes the actual prepared owner.
         drop(self.capture.take());
         if self.backing.is_some() {
+            #[cfg(test)] if let Some(control) = self.l1_control {
+                let control = unsafe { control.as_ref() };
+                if let Some(error) = self.first_failure { control.select(error.status()); }
+                else if self.backing.as_ref().unwrap().source_incomplete() { control.select(P0S2Failure::UndischargedOwner.status()); }
+                control.prefix_cleanup_status.set(Some(control.first_status.get()));
+                let mut trace = control.prefix.get();
+                self.backing.take().unwrap().finish_source_observed_for_test(&mut trace);
+                control.prefix.set(trace);
+            }
             #[cfg(test)]
-            if let Some(trace) = self.trace {
+            if let Some(trace) = self.trace && self.backing.is_some() {
                 let mut observed = trace.get();
                 self.backing
                     .take()
@@ -661,6 +698,151 @@ pub(crate) unsafe extern "C" fn native_s2_call(
         Err(error) => {
             state.first_failure.get_or_insert(error);
             error.status()
+        }
+    }
+}
+
+impl NativePreparedS2<'static> {
+    /// L1 test entrance: secure the same ticket/store core without inventing
+    /// a legacy scalar capture grant. Actual L1 grants are separately bound to
+    /// the retained descriptor census before task activation/native entry.
+    #[cfg(test)]
+    pub(crate) fn prepare_l1_core(profile: P0S1Profile, tasks: [&[i64]; 2],
+        arena: i64, ticket_slots: usize) -> Result<Self, PreparationFailure> {
+        unsafe { Self::prepare_l1_controlled(profile, tasks, arena, ticket_slots, None) }
+    }
+    #[cfg(test)]
+    /// # Safety
+    /// A nonnull external controller must outlive the returned owner and tickets.
+    /// The internal synchronous caller retains it through all disposal paths.
+    pub(crate) unsafe fn prepare_l1_controlled(profile: P0S1Profile, tasks: [&[i64]; 2],
+        arena: i64, ticket_slots: usize, control: Option<&super::l1_control::NativeL1Control>) -> Result<Self, PreparationFailure> {
+        let refuse = |error: P0S2Failure| (error, None);
+        if profile.root_records != 3 || ticket_slots < 3
+            || std::mem::size_of::<Ticket>() != NATIVE_S2_TICKET_BYTES
+            || std::mem::align_of::<Ticket>() != 8
+            || (std::mem::size_of::<Self>() + std::mem::size_of::<P0S1Profile>()
+                + std::mem::size_of::<NativeS2Completion>()) as u64 > NATIVE_S2_HOLDER_ENVELOPE {
+            return Err(refuse(P0S2Failure::PreparedShape));
+        }
+        let layout = Layout::array::<Ticket>(ticket_slots)
+            .map_err(|_| refuse(P0S1Failure::RequestOverflow.into()))?;
+        let ticket_bytes = u64::try_from(layout.size())
+            .map_err(|_| refuse(P0S1Failure::RequestOverflow.into()))?;
+        let setup = NATIVE_S2_HOLDER_ENVELOPE.checked_add(3 * 32)
+            .and_then(|n| n.checked_add(ticket_bytes))
+            .ok_or_else(|| refuse(P0S1Failure::RequestOverflow.into()))?;
+        if profile.setup_request_bytes < setup { return Err(refuse(P0S1Failure::SetupBudget.into())); }
+        if profile.terminal_records < 4 { return Err(refuse(P0S1Failure::TerminalBudget.into())); }
+        let work = u64::try_from(ticket_slots).ok().and_then(|n| n.checked_mul(9))
+            .ok_or_else(|| refuse(P0S1Failure::RequestOverflow.into()))?;
+        let specs = [P0S2BackingSpec::task(i64::try_from(tasks[0].len())
+            .map_err(|_| refuse(P0S1Failure::RequestOverflow.into()))?),
+            P0S2BackingSpec::task(i64::try_from(tasks[1].len())
+            .map_err(|_| refuse(P0S1Failure::RequestOverflow.into()))?),
+            P0S2BackingSpec::arena(arena)];
+        let sequence_profile = P0S1Profile {
+            setup_request_bytes: profile.setup_request_bytes - ticket_bytes,
+            initialization_words: profile.initialization_words.checked_sub(work)
+                .ok_or_else(|| refuse(P0S1Failure::InitializationBudget.into()))?,
+            terminal_records: profile.terminal_records - 1,
+            ..profile
+        };
+        P0S2PreparedBacking::source_fit(sequence_profile, &specs).map_err(refuse)?;
+        let base = if let Some(control) = control { control.acquire_ticket_storage(layout).map(NonNull::cast)
+            .map_err(|error| refuse(error.into()))? }
+        else { NonNull::new(unsafe { alloc(layout) }.cast::<Ticket>())
+            .ok_or_else(|| refuse(P0S1Failure::Allocation.into()))? };
+        let tickets = PreparedTickets { base, layout, length: ticket_slots,
+            trace: None, l1_control: control.map(NonNull::from), marker: PhantomData };
+        for index in 0..ticket_slots { unsafe { base.as_ptr().add(index).write(Ticket::default()); } }
+        let prepared = if let Some(control) = control {
+            let select = |error| control.prefix_cleanup(error);
+            P0S2PreparedBacking::prepare_l1_controlled_for_test(sequence_profile, &specs,
+                control.cuts.backing, &control.prefix, &select)?
+        } else { P0S2PreparedBacking::prepare(sequence_profile, &specs)? };
+        let mut owner = Self { backing: Some(prepared), tickets, next_ticket: 0,
+            capture: None, capture_transferred: false, first_failure: None, trace: None, l1_control: control.map(NonNull::from), marker: PhantomData };
+        for (slot, words) in tasks.into_iter().enumerate() {
+            if let Err(error) = owner.backing.as_mut().unwrap().source_import(words) {
+                owner.first_failure.get_or_insert(error);
+                let done = owner.finish();
+                return Err((error, Some(done.store)));
+            }
+            let token = owner.backing.as_ref().unwrap().source_task(slot as i64)
+                .expect("typed L1 import activated its exact task slot");
+            owner.issue(token, false);
+        }
+        Ok(owner)
+    }
+}
+
+#[cfg(test)]
+mod controlled_ticket_initialization_r6 {
+    use super::*;
+    use super::super::l1_control::{NativeL1Control, NativeL1Cuts};
+
+    #[test]
+    fn native_l1_small_controlled_ticket_populations_initialize_before_use_and_dispose() {
+        let profile = P0S1Profile { root_records: 3, setup_request_bytes: 8_388_608,
+            payload_request_bytes: 4096, initialization_words: 1_048_576, terminal_records: 20 };
+        for slots in [3usize, 4, 7, 8] {
+            assert!(4 * slots + 8 <= 9 * slots); // complete defaults plus two task issues
+            let control = NativeL1Control::new(NativeL1Cuts::default());
+            let mut owner = unsafe { NativePreparedS2::prepare_l1_controlled(profile,
+                [&[], &[]], 0, slots, Some(&control)) }.unwrap_or_else(|_| panic!("funded ticket preparation"));
+            assert_eq!(owner.next_ticket, 2); assert_eq!(owner.tickets.len(), slots);
+            assert_eq!(owner.tickets.layout.size(), NATIVE_S2_TICKET_BYTES * slots);
+            assert_eq!(owner.tickets.layout.align(), 8);
+            let default = Ticket::default();
+            for index in 2..slots {
+                let ticket = &owner.tickets[index];
+                assert_eq!(ticket.scope, default.scope); assert_eq!(ticket.token, default.token);
+                assert_eq!(ticket.live, default.live); assert_eq!(ticket.writable, default.writable);
+                assert_eq!(ticket.reserved, default.reserved);
+            }
+            for index in 0..2 {
+                assert!(owner.tickets[index].live); assert!(!owner.tickets[index].writable);
+                assert_eq!(owner.tickets[index].scope, owner.tickets.as_ptr() as usize);
+            }
+            let mut current = 0;
+            assert_eq!(unsafe { native_s2_call(std::ptr::from_mut(&mut owner).cast(),
+                4, 0, 0, 0, &mut current) }, 0);
+            while owner.next_ticket < slots {
+                let mut successor = 0;
+                assert_eq!(unsafe { native_s2_call(std::ptr::from_mut(&mut owner).cast(),
+                    6, current, 0, 0, &mut successor) }, 0);
+                current = successor;
+            }
+            let mut untouched = -1;
+            let status = unsafe { native_s2_call(std::ptr::from_mut(&mut owner).cast(),
+                6, current, 0, 0, &mut untouched) };
+            assert_eq!(status, P0S2Failure::PreparedPopulation.status()); assert_eq!(untouched, -1);
+            assert!(owner.decode(current, true).is_ok());
+            control.select(status); // selected before required component disposal
+            owner.release_for_required_cleanup(current).unwrap();
+            let done = owner.finish();
+            assert_eq!(done.first_failure, Some(P0S2Failure::PreparedPopulation));
+            assert_eq!(done.store.published_roots, 3); assert_eq!(done.store.released_roots, 3);
+            assert_eq!(done.store.live_roots, 0);
+            assert_eq!(done.store.metadata_released_bytes, done.store.metadata_request_bytes);
+            control.assert_disposed();
+            let record = control.records.get()[5];
+            assert_eq!(record.attempts, 1); assert_eq!(record.acquisitions, 1); assert_eq!(record.returns, 1);
+            assert_eq!(record.request, NATIVE_S2_TICKET_BYTES * slots); assert_eq!(record.alignment, 8);
+            assert_eq!(record.status_before_release, status);
+            for after in [false, true] {
+                let cut = NativeL1Control::new(NativeL1Cuts { acquisition: Some((5, after)), ..Default::default() });
+                let failure = unsafe { NativePreparedS2::prepare_l1_controlled(profile,
+                    [&[], &[]], 0, slots, Some(&cut)) }.err().expect("ticket acquisition cut");
+                assert_eq!(failure.0, P0S2Failure::from(P0S1Failure::Allocation));
+                assert!(failure.1.is_none()); assert_eq!(cut.first_status.get(), failure.0.status());
+                let record = cut.records.get()[5];
+                assert_eq!(record.attempts, 1); assert_eq!(record.acquisitions, usize::from(after));
+                assert_eq!(record.returns, usize::from(after));
+                assert_eq!(record.request, NATIVE_S2_TICKET_BYTES * slots); assert_eq!(record.alignment, 8);
+                cut.assert_disposed();
+            }
         }
     }
 }

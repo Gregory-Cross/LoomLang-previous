@@ -307,6 +307,13 @@ pub(crate) struct NativeInvocationContext {
     fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
     p0_s1: Option<crate::lir::types::P0S1Store>,
     p0_s1_program: Option<NativeP0S1ProgramReservation>,
+    // Borrowed only during a synchronous, source-bound prepared L1 call.
+    // The entrance owns and clears this allocation before disposal.
+    native_l1_words: *mut i64,
+    #[cfg(all(test, target_pointer_width="64"))]
+    native_l1_captures: Option<l1_capture::PreparedCaptures>,
+    #[cfg(all(test, target_pointer_width="64"))]
+    native_l1_control: Option<NonNull<l1_control::NativeL1Control>>,
     #[cfg(target_pointer_width="64")]
     p0_s2: Option<Box<NativeS2InvocationState>>,
     _not_send_sync: PhantomData<Rc<()>>,
@@ -360,6 +367,11 @@ impl NativeInvocationContext {
             fatal_evidence,
             p0_s1: None,
             p0_s1_program: None,
+            native_l1_words: std::ptr::null_mut(),
+            #[cfg(all(test, target_pointer_width="64"))]
+            native_l1_captures: None,
+            #[cfg(all(test, target_pointer_width="64"))]
+            native_l1_control: None,
             #[cfg(target_pointer_width="64")]
             p0_s2: None,
             _not_send_sync: PhantomData,
@@ -442,6 +454,9 @@ impl NativeInvocationContext {
     }
 
     pub(crate) fn finish(&self) -> Result<(), &'static str> {
+        if !self.native_l1_words.is_null() { return Err("native L1 frame remains borrowed"); }
+        #[cfg(all(test, target_pointer_width="64"))]
+        if self.native_l1_captures.is_some() { return Err("native L1 captures remain undisposed"); }
         #[cfg(target_pointer_width="64")]
         if self.p0_s2.is_some() { return Err("native S2 preparation remains undisposed"); }
         if self.recursion.current_depth != 0 {
@@ -536,6 +551,29 @@ impl NativeRuntimeContext {
             state: UnsafeCell::new(NativeRuntimeState::default()),
             objects: UnsafeCell::new(HashMap::new()),
             immortal_environments: UnsafeCell::new(HashSet::new()),
+            freed_environments: UnsafeCell::new(HashSet::new()),
+            _not_send_sync: PhantomData,
+        }
+    }
+
+    /// Fresh mutable domain for serial L1 cut cases sharing this artifact's code.
+    /// The caller must own the artifact uniquely; never erase an outstanding root.
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn fresh_for_l1_test(&mut self) -> Self {
+        assert!(self.objects.get_mut().is_empty(), "previous case retained an RC allocation");
+        let state = self.state.get_mut();
+        assert_eq!(state.live_objects, 0);
+        assert_eq!(state.live_roots, 0);
+        assert_eq!(state.current_recursion_depth, 0);
+        assert_eq!(state.current_drop_depth, 0);
+        Self {
+            // Installed descriptors/drop glue and immutable static addresses
+            // still refer to the same live JIT module; no mutable registry is shared.
+            descriptors: self.descriptors.clone(),
+            recursion_limit: Cell::new(DEFAULT_NATIVE_RECURSION_LIMIT),
+            state: UnsafeCell::new(NativeRuntimeState::default()),
+            objects: UnsafeCell::new(HashMap::new()),
+            immortal_environments: UnsafeCell::new(self.immortal_environments.get_mut().clone()),
             freed_environments: UnsafeCell::new(HashSet::new()),
             _not_send_sync: PhantomData,
         }
@@ -748,6 +786,11 @@ impl NativeRuntimeContext {
     }
 }
 
+pub(crate) fn native_l1_words_offset() -> i32 {
+    i32::try_from(std::mem::offset_of!(NativeInvocationContext, native_l1_words))
+        .expect("native L1 word pointer offset exceeds i32")
+}
+
 pub(crate) fn recursion_current_depth_offset() -> i32 {
     i32::try_from(
         std::mem::offset_of!(NativeInvocationContext, recursion)
@@ -799,6 +842,33 @@ pub(crate) unsafe extern "C" fn allocate(
         invariant_failure();
     }
     let context = unsafe { &mut *invocation };
+    #[cfg(all(test, target_pointer_width="64"))]
+    if context.native_l1_captures.is_some() {
+        let control = context.native_l1_control.map(|pointer| unsafe { pointer.as_ref() });
+        let ordinal = control.map(|control| { let n = control.constructor_calls.get();
+            control.constructor_calls.set(n + 1); n });
+        if control.is_some_and(|control| control.cuts.constructor == ordinal.map(|n| (n, false))) {
+            context.l1_fix_status(crate::lir::types::P0S1Failure::Allocation.status());
+            if let Some(state) = context.p0_s2.as_mut() { state.owner.note_native_constructor_refusal(); }
+            return std::ptr::null_mut();
+        }
+        let allocated = context.allocate_prepared_l1_capture(descriptor);
+        if let Ok(environment) = allocated {
+            if control.is_some_and(|control| control.cuts.constructor == ordinal.map(|n| (n, true))) {
+                context.l1_fix_status(crate::lir::types::P0S1Failure::Allocation.status());
+                if let Some(state) = context.p0_s2.as_mut() { state.owner.note_native_constructor_refusal(); }
+                unsafe { destroy_unpublished(invocation, environment); }
+                return std::ptr::null_mut();
+            }
+        }
+        return match allocated {
+            Ok(payload) => payload,
+            Err(_) => {
+                context.p0_s2.as_mut().unwrap().owner.note_native_constructor_refusal();
+                std::ptr::null_mut()
+            }
+        };
+    }
     #[cfg(target_pointer_width="64")]
     if context.p0_s2.is_some() {
         return match context.allocate_prepared_s2_capture(descriptor) {
@@ -856,6 +926,18 @@ pub(crate) unsafe extern "C" fn observe_cleanup_event(
     if invocation.is_null() {
         return;
     }
+    #[cfg(all(test, target_pointer_width="64"))]
+    if tag == L1_STATUS_BEFORE_CLEANUP
+        && unsafe { &*invocation }.native_l1_captures.is_some() {
+        // Private L1 status binding, not an observer event. It precedes the
+        // first cleanup action and cannot consume a diagnostic horizon slot.
+        unsafe { &mut *invocation }.l1_fix_status(first as i32);
+        return;
+    }
+    #[cfg(all(test, target_pointer_width="64"))]
+    if tag == super::observation::EVENT_FAILURE_SELECTED {
+        unsafe { &mut *invocation }.l1_fix_status(first as i32);
+    }
     let Some(observer) = (unsafe { &mut *invocation }).observer_mut() else {
         return;
     };
@@ -894,12 +976,21 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
             .checked_sub(1)
             .unwrap_or_else(|| invariant_failure());
     }
+    #[cfg(all(test, target_pointer_width="64"))]
+    unsafe { &mut *invocation }.l1_capture_release_entered(environment);
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
     #[cfg(all(test,target_pointer_width="64"))]
     unsafe {&*invocation}.observe_prepared_capture_deallocation(record.base,record.allocation);
     #[cfg(target_pointer_width="64")]
-    if unsafe {&*invocation}.prepared_s2_capture().map(|pointer|pointer.as_ptr())==Some(environment) {
+    let prepared_capture = unsafe {&*invocation}.prepared_s2_capture()
+        .map(|pointer|pointer.as_ptr())==Some(environment);
+    #[cfg(all(test, target_pointer_width="64"))]
+    let prepared_capture = prepared_capture || unsafe {&*invocation}.l1_capture_active(environment);
+    #[cfg(target_pointer_width="64")]
+    if prepared_capture {
         unsafe {&mut *invocation}.forget_prepared_s2_capture(environment);
+        #[cfg(all(test, target_pointer_width="64"))]
+        unsafe {&mut *invocation}.l1_capture_deallocated(environment);
         unsafe {&mut *runtime.freed_environments.get()}.insert(environment as usize);
         let state=unsafe {&mut *runtime.state.get()};
         state.live_objects=state.live_objects.checked_sub(1).unwrap_or_else(||invariant_failure());
@@ -979,6 +1070,8 @@ pub(crate) unsafe extern "C" fn release(
     // Decode only after excluding every registered immutable environment.
     if (environment as usize) & 1 != 0 {
         let context = unsafe { &mut *invocation };
+        #[cfg(all(test, target_pointer_width="64"))]
+        context.l1_sequence_cleanup_entered();
         #[cfg(target_pointer_width="64")]
         if let Some(owner)=context.p0_s2.as_mut() {
             owner.owner.release_for_required_cleanup(environment as usize as i64)
@@ -1085,9 +1178,13 @@ pub(crate) unsafe extern "C" fn release(
         .live_objects
         .checked_sub(1)
         .unwrap_or_else(|| invariant_failure());
+    #[cfg(all(test, target_pointer_width="64"))]
+    unsafe { &mut *invocation }.l1_capture_release_entered(environment);
     unsafe { dealloc(record.base.as_ptr(), record.allocation) };
     #[cfg(all(test,target_pointer_width="64"))]
     unsafe {&*invocation}.observe_prepared_capture_deallocation(record.base,record.allocation);
+    #[cfg(all(test, target_pointer_width="64"))]
+    unsafe {&mut *invocation}.l1_capture_deallocated(environment);
     state.events.push(NormalizedOwnershipEvent::Free { object });
 }
 
@@ -1580,6 +1677,10 @@ pub(crate) unsafe extern "C" fn p0_s2_context_call(
     a: i64, b: i64, c: i64, output: *mut i64,
 ) -> i32 {
     if invocation.is_null() { return crate::lir::types::P0S1Failure::RuntimeIdentity.status(); }
+    #[cfg(all(test, target_pointer_width="64"))]
+    if unsafe { &*invocation }.native_l1_control.is_some() {
+        return unsafe { &mut *invocation }.l1_controlled_helper(operation, a, b, c, output);
+    }
     #[cfg(target_pointer_width="64")]
     if let Some(owner)=unsafe { &mut *invocation }.p0_s2.as_mut() {
         return unsafe { prepared_s2::native_s2_call(std::ptr::from_mut(&mut owner.owner).cast(),operation,a,b,c,output) };
@@ -1598,17 +1699,31 @@ impl NativeInvocationContext {
         if !identity.supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
             || self.p0_s1.is_some() || self.p0_s1_program.is_some() || self.p0_s2.is_some()
  {
+            #[cfg(test)] if let Some(control) = self.native_l1_control {
+                unsafe { control.as_ref() }.select(P0S1Failure::RuntimeIdentity.status());
+            }
             return Err(P0S1Failure::RuntimeIdentity);
         }
         let runtime=unsafe {self.runtime.as_ref()};
         if unsafe {&*runtime.immortal_environments.get()}.iter()
             .any(|address| owner.ticket_domain_contains(*address)) {
+            #[cfg(test)] if let Some(control) = self.native_l1_control {
+                unsafe { control.as_ref() }.select(P0S1Failure::InvalidOwner.status());
+            }
             return Err(P0S1Failure::InvalidOwner);
         }
         // Box allocation is before invocation entry and is explicitly outside
         // the old 648-byte local component envelope. No whole-program fit is
         // inferred from successful installation. Global allocator abort/OOM is
         // still an unqualified provider, as for the original boxed context.
+        #[cfg(test)] if let Some(control) = self.native_l1_control {
+            let control = unsafe { control.as_ref() };
+            let layout = std::alloc::Layout::new::<NativeS2InvocationState>();
+            let raw = control.acquire(super::runtime::l1_control::STATE_SITE, layout)?.cast::<NativeS2InvocationState>();
+            unsafe { raw.as_ptr().write(NativeS2InvocationState { owner, capture: None, descriptor: None,
+                deallocation_observer: None }); self.p0_s2 = Some(Box::from_raw(raw.as_ptr())); }
+            return Ok(());
+        }
         self.p0_s2=Some(Box::new(NativeS2InvocationState {
             owner, capture:None, descriptor:None,
             #[cfg(test)] deallocation_observer:None,
@@ -1619,6 +1734,15 @@ impl NativeInvocationContext {
         -> Result<prepared_s2::NativeS2Completion,crate::lir::types::P0S1Failure> {
         if self.prepared_s2_capture().is_some() { return Err(crate::lir::types::P0S1Failure::InvalidOwner); }
         self.p0_s2.take().map(|state| {
+            if let Some(control) = self.native_l1_control {
+                let control = unsafe { control.as_ref() };
+                let raw = Box::into_raw(state);
+                control.before_release(l1_control::STATE_SITE);
+                let NativeS2InvocationState { owner, .. } = unsafe { raw.read() };
+                unsafe { std::alloc::dealloc(raw.cast(), std::alloc::Layout::new::<NativeS2InvocationState>()); }
+                control.released(l1_control::STATE_SITE, raw as usize);
+                return owner.finish();
+            }
             let NativeS2InvocationState { owner,.. }=*state;
             owner.finish()
         })
@@ -1657,9 +1781,9 @@ mod s2_capture;
 #[cfg(all(test,target_pointer_width="64"))]
 pub(crate) use s2_capture::prepared_rc_activation_for_test;
 
-// This reference layout uses the exact R9 preimage context fields with current
-// R9 field types. It is not a historical compiled-size receipt. The owning B08
-// fixture records GNU sizeof/alignment when a writer is separately commissioned.
+// This current-layout reference includes the common L1 additions on both
+// sides; the assertion isolates the nullable S2 owner pointer only. It is not
+// a historical R9 size receipt or a complete native L1 allocation account.
 #[cfg(all(test,target_pointer_width="64"))]
 pub(super) fn native_s2_context_layout_for_test() -> (usize,usize,usize,usize) {
     #[allow(dead_code)]
@@ -1673,6 +1797,10 @@ pub(super) fn native_s2_context_layout_for_test() -> (usize,usize,usize,usize) {
         fatal_evidence: Option<NonNull<NativeFatalEvidenceSink>>,
         p0_s1: Option<crate::lir::types::P0S1Store>,
         p0_s1_program: Option<NativeP0S1ProgramReservation>,
+        native_l1_words: *mut i64,
+        native_l1_captures: Option<l1_capture::PreparedCaptures>,
+    #[cfg(all(test, target_pointer_width="64"))]
+    native_l1_control: Option<NonNull<l1_control::NativeL1Control>>,
         _not_send_sync: PhantomData<Rc<()>>,
     }
     let before=std::mem::size_of::<BeforeS2>();
@@ -1682,3 +1810,14 @@ pub(super) fn native_s2_context_layout_for_test() -> (usize,usize,usize,usize) {
     assert_eq!(std::mem::offset_of!(BeforeS2,recursion),std::mem::offset_of!(NativeInvocationContext,recursion));
     (before,after,std::mem::size_of::<NativeS2InvocationState>(),std::mem::align_of::<NativeS2InvocationState>())
 }
+
+#[cfg(all(test, target_pointer_width="64"))]
+#[path="l1_capture.rs"]
+mod l1_capture;
+#[cfg(all(test, target_pointer_width="64"))]
+#[path="l1_control.rs"]
+pub(crate) mod l1_control;
+// Outside the shared observer event protocol (which remains 1..=10).
+// Only generated L1 test cleanup pads with an active L1 holder use this selector.
+#[cfg(all(test, target_pointer_width="64"))]
+pub(super) const L1_STATUS_BEFORE_CLEANUP: u32 = 0;

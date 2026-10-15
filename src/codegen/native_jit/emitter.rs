@@ -22,6 +22,9 @@ use crate::lir::backend_legal::{
     BackendLegalFunction, BackendLegalLirModule, BackendTerminator, BackendValueKind,
     FlatMemoryPlan,
 };
+use crate::lir::backend_legal::native_l1_plan::{
+    NativeL1EdgeTransfer, NativeL1FrameLayout, NativeL1SourcePlan, NativeL1ValueSlot,
+};
 use crate::lir::function::{FunctionOrigin, NativeEnvironmentOrigin};
 use crate::lir::ids::{
     BackendBlockId, BackendValueId, LirFunctionId, StackDictionarySlot, StackEnvironmentSlot,
@@ -59,6 +62,37 @@ enum NativeEnvironmentState {
     ImmortalStatic,
     PublishedExternal,
     EndedStack { slot: StackEnvironmentSlot },
+}
+
+// Compiler-local indexes over one immutable, validated frame. Lookup preserves
+// the first match; incoming edge vectors preserve every occurrence and order.
+struct NativeL1EmissionLayout<'a> {
+    layout: &'a NativeL1FrameLayout,
+    slots_by_value: HashMap<BackendValueId, &'a NativeL1ValueSlot>,
+    edges_by_source: HashMap<(BackendBlockId, u16, BackendBlockId), &'a NativeL1EdgeTransfer>,
+    edges_by_target: HashMap<BackendBlockId, Vec<&'a NativeL1EdgeTransfer>>,
+}
+
+impl<'a> NativeL1EmissionLayout<'a> {
+    fn new(layout: &'a NativeL1FrameLayout) -> Self {
+        let mut slots_by_value = HashMap::new();
+        for slot in &layout.slots {
+            slots_by_value.entry(slot.value).or_insert(slot);
+        }
+        let mut edges_by_source = HashMap::new();
+        let mut edges_by_target: HashMap<_, Vec<_>> = HashMap::new();
+        for edge in &layout.edges {
+            edges_by_source.entry((edge.source_block, edge.successor_ordinal, edge.target_block))
+                .or_insert(edge);
+            edges_by_target.entry(edge.target_block).or_default().push(edge);
+        }
+        Self { layout, slots_by_value, edges_by_source, edges_by_target }
+    }
+}
+
+impl std::ops::Deref for NativeL1EmissionLayout<'_> {
+    type Target = NativeL1FrameLayout;
+    fn deref(&self) -> &Self::Target { self.layout }
 }
 
 struct NativeFrameState {
@@ -219,6 +253,7 @@ impl CleanupLandingPads {
         witness: &mut NativeEmissionWitness,
         observation_mode: NativeObservationMode,
         function_id: LirFunctionId,
+        #[cfg(all(test, target_pointer_width="64"))] bind_l1_status: bool,
     ) -> NativeJitResult<()> {
         if self.ordered.is_empty() {
             return Ok(());
@@ -239,6 +274,15 @@ impl CleanupLandingPads {
             let mut realizations = Vec::with_capacity(pad.actions.len());
             for (index, action) in pad.actions.iter().enumerate() {
                 let before = builder.func.dfg.num_insts();
+                #[cfg(all(test, target_pointer_width="64"))]
+                if index == 0 && bind_l1_status {
+                    // Capture this call in the first action's exact instruction
+                    // interval; do not add an unwitnessed pad prefix or move the
+                    // shared EVENT_FAILURE_SELECTED observation from trap_exit.
+                    let _ = emit_observer_event(builder, module, declarations,
+                        observation_mode, runtime_context, runtime::L1_STATUS_BEFORE_CLEANUP,
+                        function_id, status, 0, 0);
+                }
                 emit_observer_event_const(
                     builder,
                     module,
@@ -742,6 +786,9 @@ fn compile_with_hooks(
     let mut clif = SecondaryMap::new();
     let mut audits = SecondaryMap::new();
     let mut cleanup_emission_report = NativeCleanupEmissionReport::new();
+    // The source stays immutable throughout this emission. Initialize lazily at
+    // the original per-function validation point, after declaration/ABI checks.
+    let mut l1_plan_cache = None;
     for (function_id, function) in source.functions.iter() {
         if declarations.functions[function_id].is_none() {
             continue;
@@ -791,6 +838,7 @@ fn compile_with_hooks(
                 &declarations,
                 pending.get_mut(),
                 observation_mode,
+                &mut l1_plan_cache,
             )?,
         };
         clif[function_id] = Some(text);
@@ -964,6 +1012,7 @@ fn emit_function(
     declarations: &NativeDeclarations,
     module: &mut JITModule,
     observation_mode: NativeObservationMode,
+    l1_plan_cache: &mut Option<Vec<NativeL1SourcePlan>>,
 ) -> NativeJitResult<(
     String,
     NativeFunctionAudit,
@@ -976,6 +1025,24 @@ fn emit_function(
         NativeJitError::MissingDeclaration(format!("ABI for function {}", function_id.as_u32()))
     })?;
     debug_assert_eq!(native_abi.function, function_id);
+    if l1_plan_cache.is_none() {
+        *l1_plan_cache = Some(source.native_l1_plans().map_err(|error|
+            NativeJitError::NativeEmissionValidation(format!("native L1 maps: {error:#}")))?);
+    }
+    let l1_plans = l1_plan_cache.as_ref().expect("native L1 plans were checked above");
+    let mut l1_layout = None;
+    for plan in l1_plans {
+        for candidate in &plan.frames {
+            if candidate.function == function_id {
+                if l1_layout.as_ref().is_some_and(|previous| *previous != candidate) {
+                    return Err(NativeJitError::NativeEmissionValidation(
+                        "native L1 entries disagree on the shared function frame".into()));
+                }
+                l1_layout = Some(candidate);
+            }
+        }
+    }
+    let l1_layout = l1_layout.map(NativeL1EmissionLayout::new);
     let cleanup_authority = super::emission_validation::function_authority(
         source.cleanup_validation_report(),
         function_id,
@@ -1155,6 +1222,14 @@ fn emit_function(
                     runtime::recursion_maximum_depth_offset(),
                 );
             }
+            // Entry parameters and selected incoming phis are committed before
+            // the block consumes them. All incoming words reach scratch first.
+            // The retained edge map checks the exact parameter order/extent;
+            // Cranelift's selected predecessor supplies the corresponding words.
+            if let Some(layout) = l1_layout.as_ref() {
+                emit_l1_parameters(layout, function, block, old_block, old_block == entry,
+                    runtime_context, module, &mut builder, &mut values)?;
+            }
             for instruction_id in &block.instructions {
                 let instruction = &function.instructions[*instruction_id];
                 let first_native_instruction = builder.func.dfg.num_insts();
@@ -1175,6 +1250,12 @@ fn emit_function(
                     &mut cleanup_landing_pads,
                     &mut witness,
                 )?;
+                if let Some(layout) = l1_layout.as_ref() {
+                    for &result in &instruction.results {
+                        emit_l1_value(layout, function, result, runtime_context,
+                            module, &mut builder, &mut values)?;
+                    }
+                }
                 witness.record_instruction_expansion(
                     *instruction_id,
                     first_native_instruction,
@@ -1208,6 +1289,7 @@ fn emit_function(
                 &mut witness,
                 observation_mode,
                 function_id,
+                l1_layout.as_ref(),
             )?;
         }
         if !frame.active_stack_environments.is_empty() {
@@ -1230,6 +1312,7 @@ fn emit_function(
             &mut witness,
             observation_mode,
             function_id,
+            #[cfg(all(test, target_pointer_width="64"))] !l1_plans.is_empty(),
         )?;
         builder.switch_to_block(trap_exit);
         let status = builder.block_params(trap_exit)[0];
@@ -3685,10 +3768,13 @@ fn emit_terminator(
     witness: &mut NativeEmissionWitness,
     observation_mode: NativeObservationMode,
     function_id: LirFunctionId,
+    l1_layout: Option<&NativeL1EmissionLayout<'_>>,
 ) -> NativeJitResult<()> {
     match terminator {
         BackendTerminator::Return { values: returned } => {
-            let logical_results = flatten(values, returned)?;
+            let logical_results = if let Some(layout) = l1_layout {
+                emit_l1_return_values(layout, values, returned, runtime_context, module, builder)?
+            } else { flatten(values, returned)? };
             if logical_results.len() != native_abi.logical_results.len() {
                 return Err(NativeJitError::UnsupportedValueShape(
                     "native return scalarization mismatch".into(),
@@ -3747,7 +3833,10 @@ fn emit_terminator(
             builder.ins().return_(&[]);
         }
         BackendTerminator::Jump { target, args } => {
-            let flattened = flatten(values, args)?;
+            let flattened = if let Some(layout) = l1_layout {
+                emit_l1_edge_values(layout, backend_block, 0, *target, values, args,
+                    runtime_context, module, builder)?
+            } else { flatten(values, args)? };
             audit.max_edge_argument_components =
                 audit.max_edge_argument_components.max(flattened.len());
             let arguments = block_arguments(flattened);
@@ -3761,8 +3850,14 @@ fn emit_terminator(
             else_target,
             else_args,
         } => {
-            let then_flattened = flatten(values, then_args)?;
-            let else_flattened = flatten(values, else_args)?;
+            let then_flattened = if let Some(layout) = l1_layout {
+                emit_l1_edge_values(layout, backend_block, 0, *then_target, values, then_args,
+                    runtime_context, module, builder)?
+            } else { flatten(values, then_args)? };
+            let else_flattened = if let Some(layout) = l1_layout {
+                emit_l1_edge_values(layout, backend_block, 1, *else_target, values, else_args,
+                    runtime_context, module, builder)?
+            } else { flatten(values, else_args)? };
             audit.max_edge_argument_components = audit
                 .max_edge_argument_components
                 .max(then_flattened.len())
@@ -5565,4 +5660,143 @@ fn emit_p0_s2_status_call(
         cleanup_block: authority.cleanup.as_ref().map(|_| failure),
     });
     Ok(result)
+}
+
+// L1 word storage is supplied only by the synchronous prepared entrance.
+// This code emits no allocator/helper call and creates no iteration container.
+fn l1_word_offset(word: usize) -> NativeJitResult<i32> {
+    word.checked_mul(8).and_then(|bytes| i32::try_from(bytes).ok())
+        .ok_or_else(|| NativeJitError::UnsupportedValueShape("native L1 word offset overflow".into()))
+}
+fn l1_word_base(builder: &mut FunctionBuilder<'_>, module: &JITModule, context: Value) -> Value {
+    builder.ins().load(module.target_config().pointer_type(), MemFlagsData::trusted(),
+        context, runtime::native_l1_words_offset())
+}
+fn l1_slot<'a>(layout: &NativeL1EmissionLayout<'a>,
+    value: BackendValueId) -> NativeJitResult<&'a NativeL1ValueSlot> {
+    layout.slots_by_value.get(&value).copied()
+        .ok_or_else(|| NativeJitError::NativeEmissionValidation("native L1 value has no secured slot".into()))
+}
+fn emit_l1_value(layout: &NativeL1EmissionLayout<'_>,
+    function: &BackendLegalFunction, value: BackendValueId, context: Value,
+    module: &JITModule, builder: &mut FunctionBuilder<'_>, values: &mut NativeValueState)
+    -> NativeJitResult<()> {
+    let slot = l1_slot(layout, value)?;
+    let components = direct(values, value)?.to_vec();
+    if components.len() != slot.words { return Err(NativeJitError::NativeEmissionValidation(
+        "native L1 value width differs from secured storage".into())); }
+    let base = l1_word_base(builder, module, context);
+    let mut loaded = SmallVec::<[Value; 4]>::new();
+    for (index, component) in components.into_iter().enumerate() {
+        let ty = builder.func.dfg.value_type(component);
+        if ty != types::I64 && ty != types::I8 { return Err(NativeJitError::UnsupportedValueShape(
+            "native L1 cells admit only 64-bit pointers/I64 and canonical Bool".into())); }
+        let offset = l1_word_offset(slot.offset_words + index)?;
+        let word = if ty == types::I64 { component } else { builder.ins().uextend(types::I64, component) };
+        builder.ins().store(MemFlagsData::trusted(), word, base, offset);
+        let word = builder.ins().load(types::I64, MemFlagsData::trusted(), base, offset);
+        loaded.push(if ty == types::I64 { word } else { builder.ins().ireduce(ty, word) });
+    }
+    values.native_values[value] = Some(NativeValueBundle::direct(loaded, function.values[value].representation));
+    Ok(())
+}
+fn emit_l1_parameters(layout: &NativeL1EmissionLayout<'_>,
+    function: &BackendLegalFunction, block: &crate::lir::backend_legal::BackendBlock,
+    block_id: BackendBlockId, entry: bool, context: Value, module: &JITModule,
+    builder: &mut FunctionBuilder<'_>, values: &mut NativeValueState) -> NativeJitResult<()> {
+    if entry {
+        for &value in &block.params { emit_l1_value(layout, function, value, context, module, builder, values)?; }
+        return Ok(());
+    }
+    let count: usize = block.params.iter().map(|value| l1_slot(layout, *value).map(|slot| slot.words))
+        .collect::<NativeJitResult<Vec<_>>>()?.into_iter().sum();
+    if count > layout.transfer_words { return Err(NativeJitError::NativeEmissionValidation(
+        "native L1 phi transfer exceeds the secured scratch".into())); }
+    let expected_destinations: Vec<_> = block.params.iter().flat_map(|value| {
+        let slot = layout.slots_by_value.get(value).copied()
+            .expect("all parameter slots were checked above");
+        slot.offset_words..slot.offset_words + slot.words
+    }).collect();
+    let incoming = layout.edges_by_target.get(&block_id).map(Vec::as_slice).unwrap_or(&[]);
+    if incoming.is_empty() || incoming.iter().any(|edge|
+        edge.cells.iter().map(|&(_, target)| target).collect::<Vec<_>>() != expected_destinations) {
+        return Err(NativeJitError::NativeEmissionValidation("native L1 exact target-cell map differs".into()));
+    }
+    let destinations: Vec<_> = incoming[0].cells.iter().map(|&(_, target)| target).collect();
+    let base = l1_word_base(builder, module, context);
+    let mut cursor = 0;
+    // No destination changes until every incoming source is saved. The phi
+    // arguments already correspond to the branch actually selected by native code.
+    for &value in &block.params {
+        let slot = l1_slot(layout, value)?;
+        let components = direct(values, value)?.to_vec();
+        if components.len() != slot.words { return Err(NativeJitError::NativeEmissionValidation(
+            "native L1 phi width differs".into())); }
+        for component in components {
+            let ty = builder.func.dfg.value_type(component);
+            if ty != types::I64 && ty != types::I8 { return Err(NativeJitError::UnsupportedValueShape(
+                "native L1 phi cell has an unsupported type".into())); }
+            let word = if ty == types::I64 { component } else { builder.ins().uextend(types::I64, component) };
+            builder.ins().store(MemFlagsData::trusted(), word, base,
+                l1_word_offset(layout.frame_words + cursor)?);
+            cursor += 1;
+        }
+    }
+    cursor = 0;
+    for &value in &block.params {
+        let component_types: Vec<_> = direct(values, value)?.iter().map(|component| builder.func.dfg.value_type(*component)).collect();
+        let mut loaded = SmallVec::<[Value; 4]>::new();
+        for ty in component_types {
+            let word = builder.ins().load(types::I64, MemFlagsData::trusted(), base,
+                l1_word_offset(layout.frame_words + cursor)?);
+            let offset = l1_word_offset(destinations[cursor])?;
+            builder.ins().store(MemFlagsData::trusted(), word, base, offset);
+            let committed = builder.ins().load(types::I64, MemFlagsData::trusted(), base, offset);
+            loaded.push(if ty == types::I64 { committed } else { builder.ins().ireduce(ty, committed) });
+            let zero = builder.ins().iconst(types::I64, 0);
+            builder.ins().store(MemFlagsData::trusted(), zero, base,
+                l1_word_offset(layout.frame_words + cursor)?);
+            cursor += 1;
+        }
+        values.native_values[value] = Some(NativeValueBundle::direct(loaded, function.values[value].representation));
+    }
+    Ok(())
+}
+
+fn emit_l1_cell_load(base: Value, offset: usize, ty: cranelift_codegen::ir::Type,
+    builder: &mut FunctionBuilder<'_>) -> NativeJitResult<Value> {
+    if ty != types::I64 && ty != types::I8 { return Err(NativeJitError::UnsupportedValueShape(
+        "native L1 selected edge cell has an unsupported type".into())); }
+    let word = builder.ins().load(types::I64, MemFlagsData::trusted(), base, l1_word_offset(offset)?);
+    Ok(if ty == types::I64 { word } else { builder.ins().ireduce(ty, word) })
+}
+fn emit_l1_edge_values(layout: &NativeL1EmissionLayout<'_>,
+    source: BackendBlockId, ordinal: u16, target: BackendBlockId, values: &NativeValueState,
+    args: &[BackendValueId], context: Value, module: &JITModule,
+    builder: &mut FunctionBuilder<'_>) -> NativeJitResult<Vec<Value>> {
+    let edge = layout.edges_by_source.get(&(source, ordinal, target)).copied()
+        .ok_or_else(|| NativeJitError::NativeEmissionValidation("native L1 exact selected edge absent".into()))?;
+    let expected = flatten(values, args)?;
+    if expected.len() != edge.cells.len() { return Err(NativeJitError::NativeEmissionValidation(
+        "native L1 selected edge width differs".into())); }
+    let base = l1_word_base(builder, module, context);
+    edge.cells.iter().zip(expected).map(|(&(source, _), value)|
+        emit_l1_cell_load(base, source, builder.func.dfg.value_type(value), builder)).collect()
+}
+fn emit_l1_return_values(layout: &NativeL1EmissionLayout<'_>,
+    values: &NativeValueState, returned: &[BackendValueId], context: Value, module: &JITModule,
+    builder: &mut FunctionBuilder<'_>) -> NativeJitResult<Vec<Value>> {
+    let base = l1_word_base(builder, module, context);
+    let mut loaded = Vec::new();
+    for &value in returned {
+        let slot = l1_slot(layout, value)?;
+        let components = direct(values, value)?;
+        if slot.words != components.len() { return Err(NativeJitError::NativeEmissionValidation(
+            "native L1 return width differs".into())); }
+        for (index, component) in components.iter().enumerate() {
+            loaded.push(emit_l1_cell_load(base, slot.offset_words + index,
+                builder.func.dfg.value_type(*component), builder)?);
+        }
+    }
+    Ok(loaded)
 }

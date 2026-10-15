@@ -1436,10 +1436,10 @@ fn carry_into(
         .collect()
 }
 
-/// L1: before the module is committed, each emitted header owned phi's
-/// incoming source blocks must equal the sequence analysis's path-level log
-/// for that (header, slot), many-to-one (G02, F0008 N2). Exit phis, roots,
-/// the backedge flag and edge actions are not compared (G08).
+/// L1: bind semantic latest-generation/header/backedge records, then every
+/// emitted owned phi (including exit joins) to exact source arguments/actions.
+/// The path-level root log is many-to-one; it is not a numeric runtime generation
+/// equality or a machine-stack/spill qualification.
 fn check_loop_correspondence(
     source: &PrivateLirAbiProgram,
     transport: &PrivateTransport,
@@ -1448,6 +1448,8 @@ fn check_loop_correspondence(
     phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
     emitted: &LirFunction,
 ) -> Result<()> {
+    let order = private_order(function)?;
+    let dominators = private_immediate_dominators(function, &order)?;
     let mut semantic: BTreeMap<(u32, usize), BTreeSet<BlockId>> = BTreeMap::new();
     let mut headers = BTreeSet::new();
     for edge in source
@@ -1459,6 +1461,14 @@ fn check_loop_correspondence(
         .iter()
         .filter(|edge| edge.definition == function.definition)
     {
+        ensure!(matches!(&function.blocks[edge.block as usize].terminator,
+            Some(PrivateTerminator::Jump { target, .. }) if *target == edge.header),
+            "private loop semantic edge does not name its exact jump");
+        ensure!(edge.backedge == dominates(&dominators, edge.header, edge.block),
+            "private loop backedge flag differs from the exact CFG dominance");
+        ensure!(edge.carried.values().all(|ticket| ticket.loan.is_none()
+            && edge.live.get(&ticket.root) == Some(&ticket.generation)),
+            "private loop carried ticket is not the latest loan-free generation");
         headers.insert(edge.header);
         let parameter = function.blocks[edge.header as usize]
             .parameter
@@ -1485,6 +1495,55 @@ fn check_loop_correspondence(
             physical == *sources,
             "private loop physical ownership plan differs from the semantic loop edges"
         );
+    }
+    // Index all edges once without inspecting arguments. Vectors retain the
+    // original block/successor order and every action, including duplicates.
+    let mut incoming_edges: BTreeMap<BlockId, Vec<(CfgEdgeId, &[ValueId])>> = BTreeMap::new();
+    for (source_block, block) in emitted.blocks.iter() {
+        match block.terminator.as_ref().map(|t| &t.operation) {
+            Some(Terminator::Jump { target, args }) => {
+                incoming_edges.entry(*target).or_default().push((
+                    CfgEdgeId { source: source_block, successor_ordinal: 0 }, args));
+            }
+            Some(Terminator::Branch { then_target, then_args, else_target, else_args, .. }) => {
+                incoming_edges.entry(*then_target).or_default().push((
+                    CfgEdgeId { source: source_block, successor_ordinal: 0 }, then_args));
+                incoming_edges.entry(*else_target).or_default().push((
+                    CfgEdgeId { source: source_block, successor_ordinal: 1 }, else_args));
+            }
+            _ => {}
+        }
+    }
+    let mut phi_actions: BTreeMap<(CfgEdgeId, BlockId, usize), Vec<&EdgeOwnershipAction>> = BTreeMap::new();
+    for plan in &emitted.ownership_provenance.edge_plans {
+        for action in &plan.actions {
+            if let EdgeOwnershipAction::MoveOwnedIntoPhi { destination_parameter, .. } = action {
+                phi_actions.entry((plan.edge, plan.destination, usize::from(*destination_parameter)))
+                    .or_default().push(action);
+            }
+        }
+    }
+    // No path is sampled: enumerate all emitted predecessors of every owned
+    // header/exit phi, including selected successor ordinals and source atoms.
+    for (&(target, component), &(phi_id, result_atom)) in phis {
+        let destination = blocks[target as usize];
+        let phi = &emitted.ownership_provenance.phis[phi_id];
+        ensure!(phi.result == result_atom, "private loop phi result atom differs");
+        let mut expected = BTreeSet::new();
+        for &(edge, args) in incoming_edges.get(&destination).into_iter().flatten() {
+            let argument = *args.get(component).ok_or_else(|| anyhow!("private loop phi argument absent"))?;
+            let source_atom = emitted.values[argument].ownership_atom.expand()
+                .ok_or_else(|| anyhow!("private loop phi source atom absent"))?;
+            ensure!(expected.insert((edge, source_atom)), "private loop phi edge repeats");
+            let actions = phi_actions.get(&(edge, destination, component))
+                .map(Vec::as_slice).unwrap_or(&[]);
+            ensure!(actions.len() == 1 && *actions[0] == EdgeOwnershipAction::MoveOwnedIntoPhi {
+                source_atom, result_phi: result_atom, destination_parameter: u16::try_from(component)? },
+                "private loop phi exact ownership edge action differs");
+        }
+        let actual: BTreeSet<_> = phi.incoming.iter().map(|incoming| (incoming.edge, incoming.atom)).collect();
+        ensure!(!expected.is_empty() && actual == expected && phi.incoming.len() == expected.len(),
+            "private loop header/exit phi latest source arguments differ");
     }
     for (block, component) in phis.keys() {
         ensure!(
@@ -2505,5 +2564,61 @@ impl PrivateExecutableSource {
         let definition = self.plan.functions.iter().find_map(|(def, id)| (*id == entry).then_some(*def))
             .ok_or_else(|| anyhow!("native S2 entry source association absent"))?;
         Ok(visit(self, definition, &mut BTreeSet::new(), &mut BTreeMap::new())?.into_iter().collect())
+    }
+}
+
+
+impl PrivateExecutableSource {
+    /// Native L1 static call-site census. Backedges are CFG edges, not calls.
+    /// Counts do not bound runtime trips, WRITE generations or cumulative work.
+    /// The separately prepared native entrance remains held in this R0 draft.
+    pub(crate) fn native_l1_function_occurrences(&self, entry: LirFunctionId)
+        -> Result<(Vec<(LirFunctionId, usize)>, Vec<LirFunctionId>)> {
+        type Census = BTreeMap<LirFunctionId, usize>;
+        fn visit(source: &PrivateExecutableSource, definition: DefId,
+            active: &mut BTreeSet<DefId>, memo: &mut BTreeMap<DefId, Census>, loops: &mut BTreeSet<LirFunctionId>) -> Result<Census> {
+            if let Some(found) = memo.get(&definition) { return Ok(found.clone()); }
+            ensure!(active.insert(definition), "native L1 source call graph is recursive");
+            let function = transport(&source.source).transport().functions.get(&definition)
+                .ok_or_else(|| anyhow!("native L1 source worker absent"))?;
+            ensure!(function.blocks.len() == 1 || loop_definition(&source.source, definition),
+                "native L1 requires an admitted first-profile CFG");
+            let id = *source.plan.functions.get(&definition)
+                .ok_or_else(|| anyhow!("native L1 source/function association absent"))?;
+            if loop_definition(&source.source, definition) { loops.insert(id); }
+            let mut result = Census::from([(id, 1)]);
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
+                let instruction = function.instructions.get(ordinal as usize)
+                    .ok_or_else(|| anyhow!("native L1 source instruction absent"))?;
+                if matches!(instruction.operation, Op::Call { .. } | Op::ApplyStatic { .. }) {
+                    let targets = source.source.abi().calls.get(&(definition, ordinal))
+                        .ok_or_else(|| anyhow!("native L1 retained call binding absent"))?;
+                    ensure!(targets.len() == 1, "native L1 requires single-target retained calls");
+                    let mut maximum = Census::new();
+                    for target in targets {
+                        for (function, count) in visit(source, target.definition, active, memo, loops)? {
+                            let value = maximum.entry(function).or_insert(0usize);
+                            *value = (*value).max(count);
+                        }
+                    }
+                    for (function, count) in maximum {
+                        let value = result.entry(function).or_insert(0usize);
+                        *value = value.checked_add(count).ok_or_else(|| anyhow!("native L1 call occurrence overflow"))?;
+                    }
+                }
+            }
+            active.remove(&definition);memo.insert(definition, result.clone());Ok(result)
+        }
+        let definition = self.plan.functions.iter().find_map(|(def, id)| (*id == entry).then_some(*def))
+            .ok_or_else(|| anyhow!("native L1 entry source association absent"))?;
+        let mut loops = BTreeSet::new();
+        let occurrences = visit(self, definition, &mut BTreeSet::new(), &mut BTreeMap::new(), &mut loops)?;
+        Ok((occurrences.into_iter().collect(), loops.into_iter().collect()))
+    }
+}
+
+impl PrivateExecutableSource {
+    pub(crate) fn has_native_l1_loops(&self) -> bool {
+        !self.source.source().source().source().report().loop_edges.is_empty()
     }
 }

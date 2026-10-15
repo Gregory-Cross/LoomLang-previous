@@ -19,6 +19,10 @@ mod managed_vector_trace_kernel;
 mod observation;
 mod preflight;
 mod runtime;
+#[cfg(all(test, target_pointer_width="64"))]
+pub(crate) use runtime::l1_control::{NativeL1Control, NativeL1Cuts, WordMutation};
+#[cfg(all(test, target_pointer_width="64"))]
+pub(crate) use artifact::native_l1_entry::NativeL1RunEvidence;
 mod target;
 #[cfg(feature = "heap-vector-pilot")]
 mod vector_kernel;
@@ -190,3 +194,12 @@ pub(crate) use runtime::prepared_rc_activation_for_test;
 
 #[cfg(all(test, target_pointer_width = "64"))]
 pub(crate) use preflight::validate;
+
+// R0 preparation component only; the generated-native loop entrance remains held.
+#[cfg(all(test, target_pointer_width = "64"))]
+mod native_l1_frames;
+
+// R1: actual prepared task/arena/ticket operations composed with the word
+// component. This is still a test component, not generated-source admission.
+#[cfg(all(test, target_pointer_width = "64"))]
+mod native_l1_prepared;

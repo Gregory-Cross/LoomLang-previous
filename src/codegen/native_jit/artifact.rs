@@ -605,6 +605,10 @@ impl JitArtifact {
     /// Compare the actual artifact authority before invocation preparation,
     /// ownership transfer, observer allocation, or native execution.
     fn validate_invocation_profile(&self, has_profile: bool) -> NativeJitResult<()> {
+        if self.inner.backend_authority.has_native_l1_plan() {
+            return Err(NativeJitError::InvalidInvocation(
+                "native L1 prepared entrance/caller/provider/terminal correspondence is not installed".into()));
+        }
         if self.inner.backend_authority.has_native_s2_plan() {
             return Err(NativeJitError::InvalidInvocation(
                 "native S2 complete source/caller/provider/U_N admission is not installed".into()));
@@ -622,6 +626,18 @@ impl JitArtifact {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// Retain compiled code/authority, but replace the complete mutable domain.
+    /// Unique ownership rules out escaped artifact clones and closure handles;
+    /// the mutable borrow also excludes an outstanding synchronous invocation.
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(crate) fn replace_runtime_for_l1_test(&mut self) {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("fresh L1 case requires unique artifact ownership");
+        assert!(inner.backend_authority.has_native_l1_plan());
+        inner.runtime = Box::new(inner.runtime.fresh_for_l1_test());
+        assert_eq!(inner.runtime.snapshot(), NativeRuntimeState::default());
     }
 
     pub fn runtime_state(&self) -> NativeRuntimeState {
@@ -758,7 +774,9 @@ impl JitArtifact {
             ));
         }
 
-        if self.inner._declarations.p0_s2_call.is_some()!=self.inner.backend_authority.has_native_s2_plan() {
+        if self.inner._declarations.p0_s2_call.is_some() !=
+            (self.inner.backend_authority.has_native_s2_plan()
+                || self.inner.backend_authority.has_native_l1_s2_helpers()) {
             return Err(NativeArtifactAuthorityError::InvalidTarget("native S2 declaration/retained plan differs".into()));
         }
         let logical = self.logical_ownership_report();
@@ -2685,3 +2703,15 @@ impl JitArtifact {
         self.inner.backend_authority.native_s2_plan(entry)
     }
 }
+
+impl JitArtifact {
+    #[cfg(test)]
+    pub(crate) fn native_l1_plan_for_test(&self, entry: LirFunctionId)
+        -> Option<&crate::lir::backend_legal::native_l1_plan::NativeL1SourcePlan> {
+        self.inner.backend_authority.native_l1_plan(entry)
+    }
+}
+
+#[cfg(all(test, target_pointer_width="64"))]
+#[path="native_l1_entry.rs"]
+pub(crate) mod native_l1_entry;

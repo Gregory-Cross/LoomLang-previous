@@ -501,14 +501,15 @@ impl P0S2PreparedBacking {
             store.allocation_fault=Some(if after {super::P0S1AllocationFault::AfterAllocation {constructor}}
                 else {super::P0S1AllocationFault::NullBacking {constructor}});
         }
-        Self::acquire_observed(store,specs,Some(prefix))
+        Self::acquire_observed(store,specs,Some(prefix), None)
     }
 
     fn acquire(store: P0S1Store, specs: &[P0S2BackingSpec]) -> Result<Self, PreparationFailure> {
-        Self::acquire_observed(store,specs, #[cfg(test)] None)
+        Self::acquire_observed(store,specs, #[cfg(test)] None, #[cfg(test)] None)
     }
     fn acquire_observed(store: P0S1Store, specs: &[P0S2BackingSpec],
         #[cfg(test)] prefix: Option<&std::cell::Cell<crate::lir::interpreter::P0S2PrefixTrace>>,
+        #[cfg(test)] before_cleanup: Option<&dyn Fn(P0S2Failure)>,
     ) -> Result<Self, PreparationFailure> {
         let mut owner = Self { store: Some(store), prepared: 0, next: 0 };
         for spec in specs {
@@ -516,11 +517,11 @@ impl P0S2PreparedBacking {
             // with the same guard-owned failure cleanup as an allocator refusal.
             let length = match usize::try_from(spec.length) {
                 Ok(length) => length,
-                Err(_) => return Err(owner.fail_observed(P0S1Failure::InvalidLength.into(), #[cfg(test)] prefix)),
+                Err(_) => return Err(owner.fail_observed(P0S1Failure::InvalidLength.into(), #[cfg(test)] prefix, #[cfg(test)] before_cleanup)),
             };
             let layout = match std::alloc::Layout::array::<i64>(length) {
                 Ok(layout) => layout,
-                Err(_) => return Err(owner.fail_observed(P0S1Failure::RequestOverflow.into(), #[cfg(test)] prefix)),
+                Err(_) => return Err(owner.fail_observed(P0S1Failure::RequestOverflow.into(), #[cfg(test)] prefix, #[cfg(test)] before_cleanup)),
             };
             let ordinal = owner.prepared;
             let store = owner.store.as_mut().unwrap();
@@ -557,7 +558,7 @@ impl P0S2PreparedBacking {
                 let payload = if null_fault { std::ptr::null_mut() } else {
                     unsafe { std::alloc::alloc(layout) }.cast::<i64>()
                 };
-                if payload.is_null() { return Err(owner.fail_observed(P0S1Failure::Allocation.into(), #[cfg(test)] prefix)); }
+                if payload.is_null() { return Err(owner.fail_observed(P0S1Failure::Allocation.into(), #[cfg(test)] prefix, #[cfg(test)] before_cleanup)); }
                 unsafe { (*store.roots.as_ptr().add(ordinal as usize)).payload = payload; }
                 store.backing_allocations += 1;
                 #[cfg(test)]
@@ -571,7 +572,7 @@ impl P0S2PreparedBacking {
                     store.allocation_trace.peak_live_payload_request_bytes = store.allocation_trace
                         .peak_live_payload_request_bytes.max(store.allocation_trace.live_payload_request_bytes);
                 }
-                if after_fault { return Err(owner.fail_observed(P0S1Failure::Allocation.into(), #[cfg(test)] prefix)); }
+                if after_fault { return Err(owner.fail_observed(P0S1Failure::Allocation.into(), #[cfg(test)] prefix, #[cfg(test)] before_cleanup)); }
             }
         }
         Ok(owner)
@@ -579,7 +580,9 @@ impl P0S2PreparedBacking {
 
     fn fail_observed(mut self, error: P0S2Failure,
         #[cfg(test)] prefix: Option<&std::cell::Cell<crate::lir::interpreter::P0S2PrefixTrace>>,
+        #[cfg(test)] before_cleanup: Option<&dyn Fn(P0S2Failure)>,
     ) -> PreparationFailure {
+        #[cfg(test)] if let Some(select) = before_cleanup { select(error); }
         self.release_unused_observed(#[cfg(test)] prefix);
         #[cfg(test)] let identity=self.store.as_ref().unwrap().roots.as_ptr() as usize;
         let receipt = self.store.take().unwrap().finish();
@@ -946,5 +949,37 @@ impl P0S1Store {
             let root = unsafe { &*self.roots.as_ptr().add(ordinal as usize) };
             root.live && (!root.s2_read_only || root.s2_read_loans != 0)
         })
+    }
+}
+
+impl P0S2PreparedBacking {
+    /// Uses the same raw acquire/cleanup consumer; selects first status at each
+    /// failing allocator boundary before prefix cleanup begins.
+    #[cfg(all(test, target_pointer_width="64"))]
+    pub(crate) fn prepare_l1_controlled_for_test(profile: P0S1Profile, specs: &[P0S2BackingSpec],
+        fault: Option<(u8, bool)>, prefix: &std::cell::Cell<crate::lir::interpreter::P0S2PrefixTrace>,
+        select: &dyn Fn(P0S2Failure)) -> Result<Self, PreparationFailure> {
+        use crate::lir::interpreter::P0S2PrefixTrace as Trace;
+        Self::check_store_limits(profile, specs).map_err(|error| { select(error); (error, None) })?;
+        let store = P0S1Store::new_with_metadata_allocator(profile, |layout| {
+            Trace::attempt(prefix, 5, layout.size(), layout.align());
+            if fault == Some((5, false)) { select(P0S1Failure::Allocation.into()); return Err(P0S1Failure::Allocation); }
+            let base = std::ptr::NonNull::new(unsafe { std::alloc::alloc_zeroed(layout) }.cast::<P0S1Root>())
+                .ok_or_else(|| { select(P0S1Failure::Allocation.into()); P0S1Failure::Allocation })?;
+            Trace::acquired(prefix, 5, base.as_ptr() as usize, None);
+            if fault == Some((5, true)) {
+                select(P0S1Failure::Allocation.into());
+                unsafe { std::alloc::dealloc(base.as_ptr().cast(), layout); }
+                Trace::released(prefix, 5, base.as_ptr() as usize);
+                return Err(P0S1Failure::Allocation);
+            }
+            Ok(base)
+        }).map_err(|error| (error.into(), None))?;
+        let mut store = store;
+        if let Some((site, after)) = fault && (6..=8).contains(&site) {
+            store.allocation_fault = Some(if after { super::P0S1AllocationFault::AfterAllocation { constructor: u32::from(site - 6) } }
+                else { super::P0S1AllocationFault::NullBacking { constructor: u32::from(site - 6) } });
+        }
+        Self::acquire_observed(store, specs, Some(prefix), Some(select))
     }
 }

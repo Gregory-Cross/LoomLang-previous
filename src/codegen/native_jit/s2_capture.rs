@@ -150,6 +150,20 @@ impl NativeInvocationContext {
 
 impl Drop for NativeInvocationContext {
     fn drop(&mut self) {
+        #[cfg(test)]
+        if self.native_l1_captures.is_some() {
+            let status = crate::lir::types::p0_s2::P0S2Failure::UndischargedOwner.status();
+            self.l1_fix_status(status);
+            let status = self.native_l1_control.map_or(status, |control| {
+                let selected = unsafe { control.as_ref() }.first_status.get();
+                if selected == 0 { status } else { selected }
+            });
+            self.finish_l1_captures(status).unwrap_or_else(|_| super::invariant_failure());
+            self.native_l1_words = std::ptr::null_mut();
+        }
+        #[cfg(test)] if self.native_l1_control.is_some() && self.p0_s2.is_some() {
+            self.finish_prepared_s2_core().unwrap_or_else(|_| super::invariant_failure());
+        }
         let Some(environment)=self.prepared_s2_capture() else {return;};
         let state=unsafe {&*self.runtime.as_ref().objects.get()}
             .get(&(environment.as_ptr() as usize)).map(|record|record.state)

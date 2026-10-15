@@ -11994,3 +11994,790 @@ mod s2b_source {
         }
     }
 }
+
+
+/// Native W1 and L1 R0/R1 author controls. Every control is NOT RUN by this author.
+/// L1 compilation uses the committed phi/edge producer and native emitter;
+/// public loop execution remains refused until the prepared entrance is wired.
+#[cfg(target_pointer_width = "64")]
+mod native_l1_r0 {
+    use super::*;
+    const HELD: &str = "native L1 prepared entrance/caller/provider/terminal correspondence is not installed";
+    const DEPTH_TWO: &str = "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_field{{{n,{7,9}},b},0},p0_drop{b}},0}}}";
+    const DEPTH_THREE: &str = "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_field{p0_field{{{n,{7,{9,11}}},b},0},1},p0_drop{b}},0}}}";
+    const BOTH: &str = "fn{main,{n},let{b,p0_zero{n},p0_field{{p0_field{p0_field{{{1,{2,3}},{4,{5,6}}},1},1},p0_drop{b}},0}}}";
+    // R1: each header carries exactly one exclusive arena; each exit
+    // returns that same owner for main to drop once. Fuel is ordinary data.
+    const COUNT: &str = concat!(
+        "fn{main,{n},let{e,count{{{n,0},p0_zero{n}}},p0_field{{p0_field{e,1},p0_drop{p0_take{e,0}}},0}}}\n",
+        "fn{count,{f},if{eq{p0_field{p0_field{f,0},0},0},",
+        "{p0_take{f,1},p0_field{p0_field{f,0},1}},",
+        "count{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},p0_take{f,1}}}}}"
+    );
+    const WALK: &str = concat!(
+        "fn{main,{n},let{e,walk{{{{n,0},{0,1}},p0_zero{n}}},p0_field{{p0_field{e,1},p0_drop{p0_take{e,0}}},0}}}\n",
+        "fn{walk,{f},if{eq{p0_field{p0_field{p0_field{f,0},0},0},0},",
+        "{p0_take{f,1},p0_field{p0_field{p0_field{f,0},1},0}},",
+        "walk{{{{sub{p0_field{p0_field{p0_field{f,0},0},0},1},p0_field{p0_field{p0_field{f,0},0},1}},",
+        "{add{p0_field{p0_field{p0_field{f,0},1},0},p0_field{p0_field{p0_field{f,0},1},1}},",
+        "p0_field{p0_field{p0_field{f,0},1},1}}},p0_take{f,1}}}}}"
+    );
+    const FIND: &str = concat!(
+        "fn{main,{n},let{e,find{{{n,0},p0_zero{n}}},p0_field{{p0_field{e,1},p0_drop{p0_take{e,0}}},0}}}\n",
+        "fn{find,{f},if{eq{p0_field{p0_field{f,0},0},0},{p0_take{f,1},0},",
+        "if{eq{p0_field{p0_field{f,0},0},p0_field{p0_field{f,0},1}},{p0_take{f,1},1},",
+        "find{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},p0_take{f,1}}}}}}"
+    );
+    // Preserve the former inadmissible COUNT as a source-gate negative.
+    const SCALAR_ONLY_COUNT: &str = concat!(
+        "fn{main,{n},p0_field{{count{{n,0}},p0_drop{p0_zero{n}}},0}}\n",
+        "fn{count,{f},if{eq{p0_field{f,0},0},p0_field{f,1},",
+        "count{{sub{p0_field{f,0},1},add{p0_field{f,1},1}}}}}"
+    );
+    const COMB: &str = include_str!("../../../tests/fixtures/demo1/COMB_FINDER_F2.loom");
+    const COMB_QL: &str = include_str!("../../../tests/fixtures/demo1/COMB_FINDER_F2QL.loom");
+
+    fn legal(source: &str) -> Loom::lir::backend_legal::BackendLegalLirModule {
+        let module = p0_s1_source_module(source);
+        let target = module.selected_target.clone();
+        Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(), &target,
+        ).unwrap()
+    }
+    fn run_w1(source: &str, n: i64, expected: &[i64]) {
+        let module = p0_s1_source_module(source);
+        let profile = Loom::lir::types::P0S1Profile::single(n).unwrap();
+        let (mut interpreter, entry, environment) = p0_s1_interpreter(&module,
+            Loom::lir::interpreter::InterpreterLimits::default()).unwrap();
+        let interpreted = interpreter.execute_with_p0_s1_profile(entry,
+            &[environment, RuntimeValue::I64(n)],
+            p0_s1_interpreter_profile(&interpreter, entry, profile)).unwrap();
+        assert_eq!(interpreted.iter().map(|v|v.as_i64().unwrap()).collect::<Vec<_>>(), expected);
+        p0_s1_closed(interpreter.p0_s1_receipt().unwrap(), 1);
+        let (artifact, entry) = p0_s1_native(module);
+        // Diagnostic funding for functional oracles only. No independent
+        // numeric fit/capacity oracle is claimed by these W1 controls.
+        let (setup, initialization, terminal) = artifact.p0_s1_native_request_for_test(entry, 1).unwrap();
+        let mut output = vec![NativeScalar::I64(-923); expected.len()];
+        let (outcome, receipt) = artifact.invoke_into_with_p0_s1_profile(entry,
+            &[NativeScalar::I64(n)], &mut output, Loom::lir::types::P0S1Profile {
+                setup_request_bytes: setup,
+                initialization_words: profile.initialization_words.checked_add(initialization).unwrap(),
+                terminal_records: terminal, ..profile
+            }).unwrap();
+        assert!(matches!(outcome, ExecutionOutcome::Returned(_)));
+        assert_eq!(output, expected.iter().map(|n|NativeScalar::I64(*n)).collect::<Vec<_>>());
+        p0_s1_closed(receipt, 1);
+    }
+    #[test]
+    fn native_w1_depth_two_whole_field_executes() {
+        for n in [0, 5] { run_w1(DEPTH_TWO, n, &[n, 7, 9]); }
+    }
+    #[test]
+    fn native_w1_depth_three_subfield_executes() {
+        for n in [0, 4] { run_w1(DEPTH_THREE, n, &[7, 9, 11]); }
+    }
+    #[test]
+    fn native_w1_both_number_fields_execute() {
+        for n in [0, 3] { run_w1(BOTH, n, &[5, 6]); }
+    }
+    #[test]
+    fn native_w1_nested_number_helper_argument_executes() {
+        const SOURCE: &str = concat!(
+            "fn{main,{n},let{b,p0_zero{n},p0_field{{pick{{n,{7,9}}},p0_drop{b}},0}}}\n",
+            "fn{pick,{x},p0_field{x,1}}"
+        );
+        for n in [0, 5] { run_w1(SOURCE, n, &[7, 9]); }
+    }
+    fn nested_projection(module: &Loom::lir::backend_legal::BackendLegalLirModule)
+        -> (Loom::lir::ids::LirFunctionId, Loom::lir::ids::BackendInstId,
+            Loom::compiler::lowering_plan::RepresentationId) {
+        module.functions.iter().find_map(|(function, body)|
+            body.instructions.iter().find_map(|(instruction, data)| {
+                if let BackendInstruction::P0Project { schema, field:0, values, .. } = &data.operation {
+                    if values.len() == 3 { return Some((function, instruction, *schema)); }
+                }
+                None
+            })).expect("reached three-leaf whole-field projection")
+    }
+    #[test]
+    fn native_w1_managed_leaf_refuses_at_actual_backend_gate() {
+        let mut module = legal(DEPTH_TWO);
+        let (function, instruction, schema) = nested_projection(&module);
+        let sequence = module.representations.iter().find(|(_, r)|r.kind.is_p0_i64_sequence())
+            .map(|(id, _)|id).unwrap();
+        let child = module.representations[schema].aggregate.as_ref().unwrap().fields[0];
+        module.representations[child].aggregate.as_mut().unwrap().fields[1] = sequence;
+        let error = Loom::lir::backend_legal::validate_p0_backend_instruction(&module,
+            &module.functions[function], &module.functions[function].instructions[instruction]).unwrap_err();
+        assert!(error.to_string().contains("P0-S1 admits only a scalar pair as a multi-register field"));
+    }
+    #[test]
+    fn native_w1_partial_number_field_refuses_at_actual_backend_gate() {
+        let module = legal(DEPTH_TWO);
+        let (function, instruction, _) = nested_projection(&module);
+        let mut changed = module.functions[function].instructions[instruction].clone();
+        let BackendInstruction::P0Project { values, .. } = &mut changed.operation else { unreachable!() };
+        values.pop(); changed.results.pop();
+        let error = Loom::lir::backend_legal::validate_p0_backend_instruction(&module,
+            &module.functions[function], &changed).unwrap_err();
+        assert!(error.to_string().contains("P0-S1 backend selection is not the complete logical field"));
+    }
+    #[test]
+    fn native_w1_task_tuple_refuses_at_native_storage_boundary() {
+        let source = "fn{main,{n},p0_field{{p0_field{{{p0_import{0},1},2},1},p0_drop{p0_zero{n}}},0}}";
+        let file = P0S1SourceFile::new(source);
+        let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+            .with_private_p0_s1_runtime().unwrap();
+        let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+            vec!["codex".into(), "native-w1-negative".into()],vec!["main".into()],vec![]).unwrap();
+        // Committed logical W2 admits this task-loan field. Native W2 stays
+        // held: require the actual storage boundary's refusal, before a native
+        // artifact can be compiled or invoked.
+        let module = Linker::new().link_p0_s1_executable_lir_for_target(file.path(),context,target.clone(),
+            Loom::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+                path_states:4096,steps:100_000 }).expect("committed W2 task tuple must link");
+        let validated = OwnershipValidatedLirModule::validate(module)
+            .expect("committed W2 task tuple must pass logical ownership validation");
+        let error = Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(validated, &target)
+            .err().expect("native W2 task tuple must refuse before native compilation");
+        assert!(matches!(&error, Loom::compiler::storage_legalizer::LegalizationError::Validation(_)));
+        assert_eq!(error.to_string(), "P0-S1 admits only a scalar pair as a multi-register field");
+    }
+
+    #[test]
+    fn native_l1_scalar_only_frame_still_refuses_before_native_compilation() {
+        let file = P0S1SourceFile::new(SCALAR_ONLY_COUNT);
+        let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+            .with_private_p0_s1_runtime().unwrap();
+        let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+            vec!["codex".into(), "native-l1-scalar-negative".into()], vec!["main".into()], vec![]).unwrap();
+        let error = Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context, target,
+            Loom::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+                path_states:16_384, steps:1_048_576 }).err().expect("scalar-only header must refuse");
+        assert!(format!("{error:#}").contains(
+            "private loop frame admission requires exactly one exclusive arena"));
+    }
+
+    fn compile_loop(source: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+        let file = P0S1SourceFile::new(source);
+        let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+            .with_private_p0_s1_runtime().unwrap();
+        let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+            vec!["codex".into(), "native-l1-r0".into()],vec!["main".into()],vec![]).unwrap();
+        let module = Linker::new().link_p0_s1_executable_lir_for_target(file.path(),context,target.clone(),
+            Loom::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+                path_states:16_384,steps:1_048_576 }).unwrap();
+        let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+        let entry = {
+            let mut interpreter = Interpreter::validate(&module).unwrap();
+            let root_profile = p0_s1_interpreter_profile(&interpreter, initializer,
+                Loom::lir::types::P0S1Profile::single(0).unwrap());
+            let values = interpreter.initialize_p0_s1_root(initializer, root_profile).unwrap();
+            let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] = values.as_slice()
+                else { panic!("complete private source callable") };
+            let entry = *entry; interpreter.release_root(environment).unwrap();
+            interpreter.finish().unwrap(); entry
+        };
+        let legal = Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(), &target).unwrap();
+        (native_jit::compile(legal).unwrap(), entry)
+    }
+    fn mapped_frame(plan: &Loom::lir::backend_legal::native_l1_plan::NativeL1SourcePlan) {
+        for frame in &plan.frames {
+            assert!(!frame.slots.is_empty());
+            assert!(!frame.edges.is_empty());
+            assert_eq!(frame.slots.last().unwrap().offset_words + frame.slots.last().unwrap().words,
+                frame.frame_words);
+            assert_eq!(frame.edges.iter().map(|edge| edge.cells.len()).max(), Some(frame.transfer_words));
+        }
+    }
+    fn held_entry(artifact: &native_jit::JitArtifact, entry: Loom::lir::ids::LirFunctionId, n: i64) {
+        let before = artifact.runtime_state();
+        let mut output = [NativeScalar::I64(-923)];
+        let error = artifact.invoke_into_with_p0_s1_profile(entry, &[NativeScalar::I64(n)],
+            &mut output, Loom::lir::types::P0S1Profile::single(n).unwrap()).err().unwrap();
+        assert!(error.to_string().contains(HELD), "{error}");
+        assert_eq!(output, [NativeScalar::I64(-923)]);
+        assert_eq!(artifact.runtime_state(), before);
+    }
+    #[test]
+    fn native_l1_countdown_cfg_compiles_and_refuses_unprepared_entry() {
+        let (artifact, entry) = compile_loop(COUNT);
+        let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+        assert!(!plan.requires_s2_helpers);
+        mapped_frame(plan);
+        assert_eq!(plan.frames.len(), 1);
+        assert!(plan.frames[0].transfer_words >= 3);
+        held_entry(&artifact, entry, 5);
+    }
+    #[test]
+    fn native_l1_nested_frame_cfg_compiles_and_refuses_unprepared_entry() {
+        let (artifact, entry) = compile_loop(WALK);
+        let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+        assert!(!plan.requires_s2_helpers);
+        mapped_frame(plan);
+        assert_eq!(plan.frames.len(), 1);
+        assert!(plan.frames[0].transfer_words >= 5);
+        held_entry(&artifact, entry, 4);
+    }
+    #[test]
+    fn native_l1_multiple_exit_join_compiles_and_refuses_unprepared_entry() {
+        let (artifact, entry) = compile_loop(FIND);
+        let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+        assert!(!plan.requires_s2_helpers);
+        mapped_frame(plan);
+        assert_eq!(plan.frames.len(), 1);
+        held_entry(&artifact, entry, 4);
+    }
+    #[test]
+    fn native_l1_demo1_f2_and_f2ql_compile_and_refuse_unprepared_entry() {
+        // Meaningful R0 coverage: the two actual compiled programs. The seven
+        // value/structural native cases remain a separate NOT AUTHORED catalogue,
+        // because this R0 has no task-bearing prepared native entrance.
+        for source in [COMB, COMB_QL] {
+            let (artifact, entry) = compile_loop(source);
+            let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+            assert!(plan.requires_s2_helpers, "comb task/store helper declaration is source-bound");
+            mapped_frame(plan);
+            artifact.validate_retained_authority().unwrap();
+            assert_eq!(plan.frames.len(), 1);
+            assert!(plan.frames[0].transfer_words >= 15);
+            assert_eq!(plan.capture_sites.len(), 2);
+            held_entry(&artifact, entry, 224);
+        }
+    }
+
+    // R2 executes generated exports under an internal prepared test entrance.
+    // All assertions below are NOT RUN by the outside author.
+    mod execution_r2 {
+        use super::*;
+        use Loom::lir::types::P0S1Profile;
+        use Loom::lir::types::p0_s2::P0S2Failure;
+        const SCAN: &str = concat!(
+            "fn{main,{n},report{scan{{{0,{0,p0_task_read{p0_import{1},0}}},p0_zero{n}}}}}\n",
+            "fn{scan,{f},if{eq{p0_field{p0_field{f,0},0},p0_length{p0_field{f,1}}},",
+            "{p0_take{f,1},{p0_field{p0_field{f,0},0},{p0_field{p0_field{p0_field{f,0},1},0},",
+            "{p0_field{p0_field{p0_field{f,0},1},1},1}}}},",
+            "if{eq{p0_field{p0_field{p0_field{f,0},1},1},0},",
+            "{p0_take{f,1},{p0_field{p0_field{f,0},0},{p0_field{p0_field{p0_field{f,0},1},0},{0,2}}}},",
+            "scan{{{add{p0_field{p0_field{f,0},0},1},",
+            "{add{p0_field{p0_field{p0_field{f,0},1},0},p0_task_read{p0_import{0},p0_field{p0_field{f,0},0}}},",
+            "sub{p0_field{p0_field{p0_field{f,0},1},1},1}}},",
+            "p0_write{p0_take{f,1},p0_field{p0_field{f,0},0},",
+            "add{p0_field{p0_field{p0_field{f,0},1},0},p0_task_read{p0_import{0},p0_field{p0_field{f,0},0}}}}}}}}}\n",
+            "fn{report,{e},p0_field{{{p0_field{p0_field{p0_field{e,1},1},0},{p0_field{p0_field{e,1},0},",
+            "{p0_field{p0_field{p0_field{p0_field{e,1},1},1},1},{p0_field{p0_field{p0_field{p0_field{e,1},1},1},0},",
+            "add{add{p0_read{p0_field{e,0},0},mul{p0_read{p0_field{e,0},1},1000}},",
+            "add{mul{p0_read{p0_field{e,0},2},1000000},mul{p0_read{p0_field{e,0},3},1000000000}}}}}}},",
+            "p0_drop{p0_take{e,0}}},0}}"
+        );
+        const HOLD: &str = concat!(
+            "fn{main,{n},fin{hold{{n,p0_zero{n}}}}}\n",
+            "fn{hold,{f},if{eq{p0_field{f,0},0},{p0_length{p0_field{f,1}},p0_take{f,1}},",
+            "hold{{sub{p0_field{f,0},1},p0_take{f,1}}}}}\n",
+            "fn{fin,{e},p0_field{{p0_field{e,0},p0_drop{p0_take{e,1}}},0}}"
+        );
+        const FUNDED: P0S1Profile = P0S1Profile { root_records: 3,
+            setup_request_bytes: 8_388_608, payload_request_bytes: 4096,
+            initialization_words: 1_048_576, terminal_records: 20 };
+        const A_K2: [i64; 36] = [1, 1, 2, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 1, 2, 1, 2, 2, 2, 1, 2, 2, 2];
+        const A_K3: [i64; 66] = [1, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 2, 2, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 1];
+        const C_K2_M8: [i64; 36] = [1, 1, 8, 8, 8, 1, 8, 8, 1, 8, 8, 8, 8, 1, 8, 8, 8, 8, 8, 8, 1, 1, 1, 1, 8, 8, 1, 8, 1, 8, 8, 8, 1, 8, 8, 8];
+        const N2_A_K2_C03: [i64; 36] = [1, 1, 1, 2, 2, 1, 2, 2, 1, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 1, 2, 1, 2, 2, 2, 1, 2, 2, 2];
+
+        fn compile_observed_loop(source: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+            let (artifact, entry, _) = compile_observed_loop_with_source(source);
+            (artifact, entry)
+        }
+        fn compile_observed_loop_with_source(source: &str) -> (native_jit::JitArtifact,
+            Loom::lir::ids::LirFunctionId, (usize, usize, usize)) {
+            let file = P0S1SourceFile::new(source);
+            let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+                .with_private_p0_s1_runtime().unwrap();
+            let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+                vec!["codex".into(), "native-l1-r2".into()], vec!["main".into()], vec![]).unwrap();
+            let module = Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context, target.clone(),
+                Loom::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+                    path_states: 16_384, steps: 1_048_576 }).unwrap();
+            let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+            // The Interpreter identifies the source callable only; it never
+            // executes the loop/main body or supplies the result oracle.
+            let entry = {
+                let mut interpreter = Interpreter::validate(&module).unwrap();
+                let root_profile = p0_s1_interpreter_profile(&interpreter, initializer,
+                    P0S1Profile::single(0).unwrap());
+                let values = interpreter.initialize_p0_s1_root(initializer, root_profile).unwrap();
+                let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] = values.as_slice()
+                    else { panic!("complete private source callable") };
+                let entry = *entry; interpreter.release_root(environment).unwrap();
+                interpreter.finish().unwrap(); entry
+            };
+            // Capture only structural counts while the same logical authority
+            // is still owned here, then move that authority into legalization.
+            let mut source_facts = (0usize, 0usize, 0usize);
+            for function in module.functions.values().filter(|function| function.blocks.len() > 1) {
+                source_facts.0 += 1;
+                let block_of = |instruction| function.blocks.iter().find_map(|(block, data)|
+                    data.instructions.contains(&instruction).then_some(block));
+                for (id, instruction) in function.instructions.iter() {
+                    let Loom::lir::inst::Instruction::P0S2 { operation: Loom::lir::types::P0S2Operation::ReadTask,
+                        operands } = &instruction.operation else { continue; };
+                    let Loom::lir::function::ValueDefinition::InstructionResult { instruction: import, .. }
+                        = function.values[operands[0]].definition else { panic!("task read lacks Import source") };
+                    assert!(matches!(function.instructions[import].operation,
+                        Loom::lir::inst::Instruction::P0S2 { operation: Loom::lir::types::P0S2Operation::Import, .. }));
+                    source_facts.1 += 1;
+                    source_facts.2 += usize::from(block_of(import) != block_of(id));
+                }
+            }
+            let legal = Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+                OwnershipValidatedLirModule::validate(module).unwrap(), &target).unwrap();
+            (native_jit::compile_observed(legal).unwrap(), entry, source_facts)
+        }
+        fn loop_values(source: &str, cases: &[(i64, i64)]) {
+            let (artifact, entry) = compile_observed_loop(source);
+            let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+            for &(n, expected) in cases {
+                let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(n)],
+                    [&[], &[]], n, 1024, FUNDED).unwrap();
+                assert_eq!(done.status, 0); assert_eq!(done.values, [NativeScalar::I64(expected)]);
+                super::super::p0_s1_closed(done.store, 3);
+                assert_eq!(done.word_request, plan.frames[0].request_bytes().unwrap());
+                assert_eq!(done.frame_words, plan.frames[0].frame_words);
+                assert_eq!(done.transfer_words, plan.frames[0].transfer_words);
+                assert_eq!(done.word_cleanup_status, 0); assert_eq!(done.word_deallocation_returns, 1);
+                assert_ne!(done.word_base, 0); assert_eq!(done.word_alignment, 8);
+                assert_eq!(done.captures_deallocated, plan.capture_descriptors.len());
+                assert_eq!(done.runtime_capacities_before, done.runtime_capacities_after);
+                assert_eq!(done.ticket_slots, 1024); assert_ne!(done.ticket_base, 0);
+                assert!(done.tickets_issued <= done.ticket_slots); assert_eq!(done.helper_failure, None);
+                assert_eq!(done.first_status_before_fallback, 0);
+                assert_eq!(done.sequence_cleanup_status, Some(0)); assert_eq!(done.sequence_cleanup_calls, 1);
+                assert_eq!(artifact.runtime_state().live_objects, 0);
+                assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+            }
+            assert!(artifact.audit(plan.frames[0].function).unwrap().backward_edges > 0);
+        }
+        #[test]
+        fn native_l1_countdown_executes_generated_header_and_backedge() {
+            loop_values(COUNT, &[(0, 0), (1, 1), (5, 5), (224, 224)]);
+        }
+        #[test]
+        fn native_l1_nested_frame_executes_generated_parallel_phis() {
+            loop_values(WALK, &[(0, 0), (1, 1), (4, 4)]);
+        }
+        #[test]
+        fn native_l1_multiple_exits_execute_generated_join() {
+            loop_values(FIND, &[(0, 0), (1, 0), (4, 1)]);
+        }
+
+        fn check_comb(costs: &[i64], n: i64, q: i64, report: i64, q_left: i64) {
+            for (source, expected) in [(COMB, vec![NativeScalar::I64(report)]),
+                (COMB_QL, vec![NativeScalar::I64(report), NativeScalar::I64(q_left)])] {
+                let (artifact, entry) = compile_observed_loop(source);
+                let input = [n, q];
+                let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(224)],
+                    [costs, &input], 224, 65_536, FUNDED).unwrap();
+                assert_eq!(done.status, 0); assert_eq!(done.values, expected);
+                super::super::p0_s1_closed(done.store, 3);
+                assert_eq!(done.captures_deallocated, 2);
+                assert!(done.frame_words > 15); assert!(done.transfer_words >= 15);
+                assert_eq!(done.word_request, 8 * (done.frame_words + done.transfer_words));
+                assert_ne!(done.word_base, 0); assert_eq!(done.word_alignment, 8);
+                assert_eq!(done.word_cleanup_status, 0); assert_eq!(done.word_deallocation_returns, 1);
+                assert_eq!(done.runtime_capacities_before, done.runtime_capacities_after);
+                assert!(done.tickets_issued > 3); assert!(done.tickets_issued <= 65_536);
+                assert_eq!(done.ticket_slots, 65_536); assert_ne!(done.ticket_base, 0);
+                assert_eq!(done.helper_failure, None); assert_eq!(done.first_status_before_fallback, 0);
+                assert_eq!(done.sequence_cleanup_status, Some(0)); assert_eq!(done.sequence_cleanup_calls, 1);
+                assert_eq!(artifact.runtime_state().live_objects, 0);
+                assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+            }
+        }
+        #[test]
+        fn native_demo1_p1_a_k2_exact_report_and_q_left() {
+            check_comb(&A_K2, 9, 3061, 18683383668909059, 2749);
+        }
+        #[test]
+        fn native_demo1_p2_a_k3_exact_report_and_q_left() {
+            check_comb(&A_K3, 12, 9967, 19045439270899616, 9302);
+        }
+        #[test]
+        fn native_demo1_p3_c_k2_m8_exact_report_and_q_left() {
+            check_comb(&C_K2_M8, 9, 3061, 18683383668909059, 2749);
+        }
+        #[test]
+        fn native_demo1_f4_u_minus_1_suspends_as_program_data() {
+            check_comb(&A_K2, 9, 311, 6639944757198482, 0);
+        }
+        #[test]
+        fn native_demo1_f5_exact_u_completes_as_program_data() {
+            check_comb(&A_K2, 9, 312, 18683383668909059, 0);
+        }
+        #[test]
+        fn native_demo1_n2_c03_exact_no_recipe_match() {
+            check_comb(&N2_A_K2_C03, 9, 3061, 4426629838132321, 2788);
+        }
+        #[test]
+        fn native_demo1_p6_native_reads_cross_scalar_if_joins() {
+            let (artifact, entry, source_facts) = compile_observed_loop_with_source(COMB);
+            let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+            let audit = artifact.audit(plan.frames[0].function).unwrap();
+            assert!(audit.verified); assert!(audit.backward_edges > 0);
+            assert!(audit.branch_edges > 0); assert!(audit.max_block_parameter_components >= 15);
+            // All six numeric cases execute these joins; this selector also
+            // binds the exact native helper/source structural correspondence.
+            artifact.validate_retained_authority().unwrap();
+            assert_eq!(source_facts.0, 1); assert!(source_facts.1 >= 4); assert!(source_facts.2 > 0);
+            let input = [9, 3061];
+            let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(224)],
+                [&A_K2, &input], 224, 65_536, FUNDED).unwrap();
+            assert_eq!(done.status, 0); assert_eq!(done.values, [NativeScalar::I64(18683383668909059)]);
+            super::super::p0_s1_closed(done.store, 3);
+        }
+        #[test]
+        fn native_l1_deficient_setup_refuses_before_native_effects() {
+            let (artifact, entry) = compile_observed_loop(COUNT);
+            let before = artifact.runtime_state();
+            let short = P0S1Profile { setup_request_bytes: 0, ..FUNDED };
+            assert!(artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(5)],
+                [&[], &[]], 5, 1024, short).is_err());
+            assert_eq!(artifact.runtime_state(), before);
+        }
+        #[test]
+        fn native_l1_ticket_exhaustion_cleans_current_generation_after_first_status() {
+            let (artifact, entry) = compile_observed_loop(COUNT);
+            let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(5)],
+                [&[], &[]], 5, 3, FUNDED).unwrap();
+            assert_eq!(done.status, P0S2Failure::PreparedPopulation.status()); assert!(done.values.is_empty());
+            assert_eq!(done.first_status_before_fallback, done.status);
+            assert_eq!(done.sequence_cleanup_status, Some(done.status)); assert_eq!(done.sequence_cleanup_calls, 1);
+            assert_eq!(done.word_cleanup_status, done.status); assert_eq!(done.word_deallocation_returns, 1);
+            assert_eq!(done.helper_failure, Some(P0S2Failure::PreparedPopulation));
+            assert_eq!(done.tickets_issued, 3); super::super::p0_s1_closed(done.store, 3);
+            assert_eq!(done.runtime_capacities_before, done.runtime_capacities_after);
+            assert_eq!(artifact.runtime_state().live_objects, 0);
+        }
+        #[test]
+        fn native_l1_integer_failure_selects_status_before_native_cleanup() {
+            let source = COUNT.replace("add{p0_field{p0_field{f,0},1},1}",
+                "add{p0_field{p0_field{f,0},1},4611686018427387904}");
+            let (artifact, entry) = compile_observed_loop(&source);
+            let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(2)],
+                [&[], &[]], 2, 1024, FUNDED).unwrap();
+            assert_eq!(done.status, Loom::lir::status::STATUS_INTEGER_OVERFLOW); assert!(done.values.is_empty());
+            assert_eq!(done.first_status_before_fallback, done.status);
+            assert_eq!(done.sequence_cleanup_status, Some(done.status)); assert_eq!(done.sequence_cleanup_calls, 1);
+            assert_eq!(done.word_cleanup_status, done.status); assert_eq!(done.word_deallocation_returns, 1);
+            super::super::p0_s1_closed(done.store, 3); assert_eq!(artifact.runtime_state().live_objects, 0);
+        }
+
+        #[test]
+        fn native_l1_hold_moves_one_arena_through_header_and_exit() {
+            loop_values(HOLD, &[(0, 0), (1, 1), (4, 4)]);
+        }
+        #[test]
+        fn native_l1_scan_executes_task_reads_writes_and_fuel_as_data() {
+            let (artifact, entry) = compile_observed_loop(SCAN);
+            for (q, expected) in [(0, vec![0, 0, 2, 0, 0]),
+                (2, vec![34, 2, 2, 0, 34_011]), (5, vec![112, 4, 1, 1, 112_071_034_011])] {
+                let fuel = [q];
+                let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(4)],
+                    [&[11, 23, 37, 41], &fuel], 4, 1024, FUNDED).unwrap();
+                assert_eq!(done.status, 0);
+                assert_eq!(done.values, expected.into_iter().map(NativeScalar::I64).collect::<Vec<_>>());
+                super::super::p0_s1_closed(done.store, 3);
+                assert_eq!(done.captures_deallocated, 2);
+                assert_eq!(done.runtime_capacities_before, done.runtime_capacities_after);
+                assert_eq!(done.sequence_cleanup_status, Some(0)); assert_eq!(done.sequence_cleanup_calls, 1);
+                assert_eq!(done.word_deallocation_returns, 1); assert_eq!(artifact.runtime_state().live_objects, 0);
+            }
+        }
+        #[test]
+        fn native_l1_scan_index_failure_preserves_first_status_and_disposes_arena() {
+            let (artifact, entry) = compile_observed_loop(SCAN);
+            let done = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(4)],
+                [&[11, 23], &[5]], 4, 1024, FUNDED).unwrap();
+            assert_eq!(done.status, P0S2Failure::Index.status()); assert!(done.values.is_empty());
+            assert_eq!(done.helper_failure, Some(P0S2Failure::Index));
+            assert_eq!(done.sequence_cleanup_status, Some(done.status)); assert_eq!(done.sequence_cleanup_calls, 1);
+            assert_eq!(done.word_cleanup_status, done.status); assert_eq!(done.word_deallocation_returns, 1);
+            super::super::p0_s1_closed(done.store, 3); assert_eq!(artifact.runtime_state().live_objects, 0);
+            assert_eq!(done.runtime_capacities_before, done.runtime_capacities_after);
+        }
+
+        #[test]
+        fn native_l1_extent_mismatch_refuses_before_preparation() {
+            let (artifact, entry) = compile_observed_loop(COUNT);
+            let before = artifact.runtime_state();
+            let error = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(5)],
+                [&[], &[]], 4, 1024, FUNDED).err().expect("extent correspondence must refuse");
+            assert!(error.to_string().contains("outside the internal L1 test entrance shape"));
+            assert_eq!(artifact.runtime_state(), before);
+        }
+        #[test]
+        fn native_l1_unobserved_export_cannot_enter_prepared_test_scope() {
+            let (artifact, entry) = super::compile_loop(COUNT);
+            let before = artifact.runtime_state();
+            let error = artifact.invoke_native_l1_for_test(entry, &[NativeScalar::I64(5)],
+                [&[], &[]], 5, 1024, FUNDED).err().expect("failure-selection observation is required");
+            assert!(error.to_string().contains("requires observed failure selection"));
+            assert_eq!(artifact.runtime_state(), before);
+        }
+
+        mod cuts_r3 {
+            use super::*;
+            use Loom::lir::types::P0S1Failure;
+            use native_jit::{NativeL1Control, NativeL1Cuts, WordMutation};
+
+            // Each test owns its compiled module. Only code and retained proof
+            // metadata survive a case; every prefix gets a new runtime domain
+            // and the unchanged entrance constructs its own stores/controllers.
+            struct CompiledLoop {
+                artifact: native_jit::JitArtifact,
+                entry: Loom::lir::ids::LirFunctionId,
+            }
+            impl CompiledLoop {
+                fn new(source: &str) -> Self {
+                    let (artifact, entry) = compile_observed_loop(source);
+                    Self { artifact, entry }
+                }
+                fn fresh(&mut self) -> (&native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
+                    self.artifact.replace_runtime_for_l1_test();
+                    (&self.artifact, self.entry)
+                }
+            }
+            fn baseline() -> CompiledLoop {
+                let mut compiled = CompiledLoop::new(COMB);
+                let (artifact, entry) = compiled.fresh();
+                let control = NativeL1Control::new(NativeL1Cuts::default());
+                let input = [9, 3061];
+                let done = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(224)],
+                    [&A_K2, &input], 224, 65_536, FUNDED, Some(&control)).unwrap();
+                assert_eq!(done.status, 0); assert_eq!(done.values, [NativeScalar::I64(18683383668909059)]);
+                assert_eq!(control.constructor_calls.get(), 2); assert!(control.helper_calls.get() > 3);
+                assert!(control.generated_returned.get()); assert_eq!(control.first_status.get(), 0);
+                assert_eq!(done.sequence_cleanup_status, Some(0));
+                super::super::super::p0_s1_closed(done.store, 3); control.assert_disposed();
+                assert_eq!(artifact.runtime_state().live_objects, 0);
+                compiled
+            }
+            fn check_failure(artifact: &native_jit::JitArtifact,
+                done: &native_jit::NativeL1RunEvidence,
+                control: &NativeL1Control) {
+                assert_ne!(done.status, 0); assert!(done.values.is_empty());
+                assert!(control.generated_returned.get()); assert_eq!(control.first_status.get(), done.status);
+                assert_eq!(done.first_status_before_fallback, done.status);
+                assert_eq!(done.word_cleanup_status, done.status); assert_eq!(done.word_deallocation_returns, 1);
+                if let Some(status) = done.sequence_cleanup_status { assert_eq!(status, done.status); }
+                assert_eq!(control.prefix_cleanup_status.get(), Some(done.status));
+                control.assert_disposed(); assert_eq!(artifact.runtime_state().live_objects, 0);
+                assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+            }
+            #[test]
+            fn native_l1_individual_acquisition_faults_release_exact_prefix_after_first_status() {
+                let mut compiled = baseline();
+                for site in 0..=5 { for after in [false, true] {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts { acquisition: Some((site, after)), ..Default::default() });
+                    let input = [9, 3061];
+                    let error = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(224)],
+                        [&A_K2, &input], 224, 65_536, FUNDED, Some(&control)).err().expect("named acquisition refuses");
+                    assert!(error.to_string().contains("preparation")); assert!(!control.generated_returned.get());
+                    assert_eq!(control.first_status.get(), P0S1Failure::Allocation.status());
+                    let record = control.records.get()[site]; assert_eq!(record.attempts, 1);
+                    assert_eq!(record.acquisitions, usize::from(after)); control.assert_disposed();
+                    assert_eq!(artifact.runtime_state().live_objects, 0);
+                } }
+                for site in 5..=8 { for after in [false, true] {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts { backing: Some((site, after)), ..Default::default() });
+                    let input = [9, 3061];
+                    let error = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(224)],
+                        [&A_K2, &input], 224, 65_536, FUNDED, Some(&control)).err().expect("named backing boundary refuses");
+                    assert!(error.to_string().contains("core preparation")); assert!(!control.generated_returned.get());
+                    assert_eq!(control.first_status.get(), P0S1Failure::Allocation.status());
+                    let record = control.prefix.get().records[site as usize]; assert_eq!(record.attempt_ordinal, site - 4);
+                    assert_eq!(record.acquired, u8::from(after));
+                    assert_eq!(control.prefix_cleanup_status.get(), Some(P0S1Failure::Allocation.status()));
+                    control.assert_disposed(); assert_eq!(artifact.runtime_state().live_objects, 0);
+                } }
+            }
+            fn constructor_cut(ordinal: usize) {
+                let mut compiled = baseline();
+                for (index, source) in [COMB, COMB_QL].into_iter().enumerate() {
+                    if index != 0 { compiled = CompiledLoop::new(source); }
+                    for after in [false, true] {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts { constructor: Some((ordinal, after)), ..Default::default() });
+                    let input = [9, 3061];
+                    let done = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(224)],
+                        [&A_K2, &input], 224, 65_536, FUNDED, Some(&control)).unwrap();
+                    assert_eq!(control.constructor_calls.get(), ordinal + 1);
+                    assert_eq!(done.status, P0S1Failure::Allocation.status());
+                    check_failure(&artifact, &done, &control);
+                    super::super::super::p0_s1_closed(done.store, 2);
+                } }
+            }
+            #[test]
+            fn native_comb_first_constructor_cut_fixes_status_before_raw_or_rc_disposal() { constructor_cut(0); }
+            #[test]
+            fn native_comb_second_constructor_cut_fixes_status_before_raw_or_rc_disposal() { constructor_cut(1); }
+            #[test]
+            fn native_l1_context_and_state_provider_faults_preserve_first_status() {
+                let mut compiled = baseline();
+                for site in [1, 2] { for after in [false, true] {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts { acquisition: Some((site, after)), ..Default::default() });
+                    let input = [9, 3061];
+                    assert!(artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(224)],
+                        [&A_K2, &input], 224, 65_536, FUNDED, Some(&control)).is_err());
+                    assert_eq!(control.first_status.get(), P0S1Failure::Allocation.status());
+                    assert_eq!(control.records.get()[site].attempts, 1); control.assert_disposed();
+                    assert!(!control.generated_returned.get()); assert_eq!(artifact.runtime_state().live_objects, 0);
+                } }
+            }
+            #[test]
+            fn native_l1_terminal_deficits_fix_exact_status_before_any_acquisition() {
+                baseline();
+                let mut compiled = CompiledLoop::new(COUNT);
+                for terminal_records in [0, 1, 19] {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts::default());
+                    let before = artifact.runtime_state();
+                    let error = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(0)],
+                        [&[], &[]], 0, 1024, P0S1Profile { terminal_records, ..FUNDED }, Some(&control))
+                        .err().expect("literal terminal deficit");
+                    assert!(error.to_string().contains("L1 preparation"));
+                    assert_eq!(control.first_status.get(), P0S1Failure::TerminalBudget.status());
+                    assert!(control.records.get().iter().all(|record| record.attempts == 0));
+                    assert_eq!(artifact.runtime_state(), before); control.assert_disposed();
+                }
+            }
+            fn corrupt_word(words: WordMutation, expected: P0S2Failure) {
+                baseline();
+                let mut compiled = CompiledLoop::new(COUNT);
+                let (artifact, entry) = compiled.fresh();
+                let control = NativeL1Control::new(NativeL1Cuts { words, ..Default::default() });
+                let done = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(5)],
+                    [&[], &[]], 5, 1024, FUNDED, Some(&control)).unwrap();
+                assert!(control.mutation_reached.get()); assert!(control.helper_calls.get() >= 2);
+                assert_eq!(done.helper_failure, Some(expected)); check_failure(&artifact, &done, &control);
+                super::super::super::p0_s1_closed(done.store, 3);
+            }
+            #[test]
+            fn native_l1_foreign_word_from_generated_helper_fails_without_dereference() { corrupt_word(WordMutation::Foreign, P0S2Failure::ForeignRoot); }
+            #[test]
+            fn native_l1_stale_word_from_generated_helper_keeps_current_owner_for_cleanup() { corrupt_word(WordMutation::Stale, P0S2Failure::StaleOwner); }
+            #[test]
+            fn native_l1_replayed_take_from_generated_helper_keeps_first_status() {
+                baseline();
+                let mut compiled = CompiledLoop::new(COUNT);
+                let (artifact, entry) = compiled.fresh();
+                let control = NativeL1Control::new(NativeL1Cuts { words: WordMutation::Replay, ..Default::default() });
+                let done = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(5)],
+                    [&[], &[]], 5, 1024, FUNDED, Some(&control)).unwrap();
+                assert!(control.mutation_reached.get()); assert!(control.retired_word.get().is_some());
+                assert!(control.helper_calls.get() >= 3); assert!(control.generated_returned.get());
+                assert_eq!(done.status, P0S2Failure::StaleOwner.status());
+                assert_eq!(done.helper_failure, Some(P0S2Failure::StaleOwner));
+                // Two task tickets, NewZero and one successful take. The replay
+                // fails before retiring the caller's installed fourth ticket.
+                assert_eq!(done.tickets_issued, 4);
+                // Required native release must return with a valid current owner
+                // before generated return and the host's terminal disposal.
+                assert_eq!(done.sequence_cleanup_calls, 1);
+                assert_eq!(done.sequence_cleanup_status, Some(done.status));
+                check_failure(&artifact, &done, &control);
+                super::super::super::p0_s1_closed(done.store, 3);
+            }
+            #[test]
+            fn native_l1_abandonment_after_generated_failure_disposes_current_scope() {
+                baseline();
+                let mut compiled = CompiledLoop::new(COUNT);
+                let (artifact, entry) = compiled.fresh();
+                let control = NativeL1Control::new(NativeL1Cuts { abandon_after_generated_return: true, ..Default::default() });
+                let error = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(5)],
+                    [&[], &[]], 5, 3, FUNDED, Some(&control)).err().expect("explicit abandonment cut");
+                assert!(error.to_string().contains("controlled abandonment"));
+                assert!(control.generated_returned.get()); assert!(control.abandonment_reached.get());
+                assert_eq!(control.first_status.get(), P0S2Failure::PreparedPopulation.status());
+                assert_eq!(control.prefix_cleanup_status.get(), Some(control.first_status.get()));
+                control.assert_disposed(); assert_eq!(artifact.runtime_state().live_objects, 0);
+                assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+            }
+            #[test]
+            fn native_l1_observer_horizons_and_panics_preserve_execution_status_before_cleanup() {
+                baseline();
+                let mut compiled = CompiledLoop::new(COUNT);
+                for (capacity, panic_at, failed) in [(1, None, true), (2, None, true), (4, None, true),
+                    (512, None, false), (512, Some(0), true), (512, Some(1), true), (512, Some(2), true)] {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts { observer_capacity: Some(capacity),
+                        observer_panic_at: panic_at, ..Default::default() });
+                    let done = artifact.invoke_native_l1_controlled_for_test(entry, &[NativeScalar::I64(5)],
+                        [&[], &[]], 5, 3, FUNDED, Some(&control)).unwrap();
+                    assert_eq!(done.status, P0S2Failure::PreparedPopulation.status());
+                    assert_eq!(control.observer_failed.get(), failed); check_failure(&artifact, &done, &control);
+                    super::super::super::p0_s1_closed(done.store, 3);
+                }
+            }
+            fn legal_loop_module(source: &str) -> (Loom::lir::backend_legal::BackendLegalLirModule,
+                Loom::lir::ids::LirFunctionId) {
+                let file = P0S1SourceFile::new(source);
+                let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
+                    .with_private_p0_s1_runtime().unwrap();
+                let identity = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+                    vec!["codex".into(), "native-l1-r3-direct".into()], vec!["main".into()], vec![]).unwrap();
+                let module = Linker::new().link_p0_s1_executable_lir_for_target(file.path(), identity, target.clone(),
+                    Loom::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+                        path_states: 16_384, steps: 1_048_576 }).unwrap();
+                let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+                let entry = {
+                    let mut interpreter = Interpreter::validate(&module).unwrap();
+                    let profile = p0_s1_interpreter_profile(&interpreter, initializer, P0S1Profile::single(0).unwrap());
+                    let values = interpreter.initialize_p0_s1_root(initializer, profile).unwrap();
+                    let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] = values.as_slice()
+                        else { panic!("complete private source callable") };
+                    let entry = *entry; interpreter.release_root(environment).unwrap(); interpreter.finish().unwrap(); entry
+                };
+                (Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+                    OwnershipValidatedLirModule::validate(module).unwrap(), &target).unwrap(), entry)
+            }
+            #[test]
+            fn native_l1_retained_frame_edge_slot_and_extent_mutations_refuse_correspondence() {
+                let (module, entry) = legal_loop_module(COMB);
+                let retained = module.native_l1_plans().unwrap().into_iter().find(|plan| plan.entry == entry).unwrap();
+                retained.validate(&module).unwrap();
+                for mutation in 0..=4 {
+                    let mut plan = retained.clone();
+                    match mutation {
+                        0 => plan.frames[0].edges[0].cells[0].0 = plan.frames[0].frame_words,
+                        1 => plan.frames[0].edges[0].cells[0].1 = plan.frames[0].frame_words,
+                        2 => plan.frames[0].edges[0].successor_ordinal ^= 1,
+                        3 => plan.frames[0].slots[0].offset_words += 1,
+                        4 => plan.arena_host_argument += 1,
+                        _ => unreachable!(),
+                    }
+                    let error = plan.validate(&module).unwrap_err().to_string();
+                    assert!(error.contains(if mutation == 4 { "exact source extent association" }
+                        else { "frame/transfer correspondence" }));
+                }
+            }
+            #[test]
+            fn native_l1_all_named_sources_recheck_header_exit_phi_and_action_plans() {
+                for source in [COUNT, WALK, FIND, HOLD, SCAN, COMB, COMB_QL] {
+                    let (artifact, entry) = compile_observed_loop(source);
+                    artifact.validate_retained_authority().unwrap();
+                    let (module, direct_entry) = legal_loop_module(source);
+                    for plan in module.native_l1_plans().unwrap() { plan.validate(&module).unwrap(); }
+                    assert!(module.native_l1_plans().unwrap().iter().any(|plan| plan.entry == direct_entry));
+                    let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+                    assert_eq!(plan.frames.len(), 1); assert!(!plan.frames[0].edges.is_empty());
+                    assert!(artifact.audit(plan.frames[0].function).unwrap().verified);
+                }
+            }
+        }
+    }
+}
