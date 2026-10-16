@@ -124,3 +124,91 @@ SOURCE — Paths below are relative to `C:\Users\grego\.codex\reviews\`. OUTPUT 
 SOURCE / PROPOSED installation — This is an outside exact-preimage docs package based on the dispatch's `6885d59` installation target. The selected docs/AGENTS preimages are byte-identical to the `5b6ad79-docs` export (manifest `82dfff035d773b3ce450b7505b0d339d6c6d8d73944fbdb899aadd8a8bd30bb0`) and live selected files at authoring. No Git HEAD/index/dirty check was run; those remain writer preflight, not an inferred fact from this document. Install only after non-author Codex E review, then Claude B's applicable writer gates; docs first, separately reviewed policy pin refresh second. No source/Rust, Cargo.lock, manifest/feature, ordinary-default or historical record change is proposed. No new demo target; the installed 10-13 demo deferral remains.
 
 SOURCE — The two store-brief pointers are insert-only; historical S2 proposal/staging and original10-15L1 acknowledgment text remain untouched. AGENTS gains one adjacent exception line only. The policy recommendation changes only existing whole-brief SHA leaves (and any existing AGENTS pin, if present); it adds no authority row, heading, command, profile, allowance or stop-rule change. Store profiles remain empty. All proposed installation, context, build, test and executable controls are **NOT RUN** by this package. The explicit owner answers do not themselves waive independent review or the remaining qualification/phase boundaries.
+
+## D16-NW15 — Native L1 finite-record sign-off
+
+SOURCE — At `2026-10-16T20:16:29.739Z`, the owner answered the following exact question:
+
+> Native L1 (NW15): sign off on the reviewed, bounded native L1 evidence record on 0e9a6f5, as with S1, L1 and S2 (open items stay open; not full native L1 qualification)?
+
+SOURCE — Chosen option: **Sign off (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Acknowledge this exact finite record and its limits; qualified domains none; no public entrance, demo, claim or phase change.
+
+### Signed operands and scope
+
+SOURCE — The acknowledged operand is Claude E0030's NW13 R1 packet, with Claude G0012's ACCEPTED NW14 final review **and** Claude D0036's ACCEPTED second reading of the recused W1 scope. **D0036's `OWNER_SUMMARY_FINAL.md` is the owner page in force**, SHA-256 `80d00ad3632be4c186a963a262cc8892ae189821b27ae752945f701362763e92`. It supersedes E's original page and G's variant-A replacement; D's final page uses variant B plus its three wording corrections. Historical statements that NW14 was not started or NW15 not provided remain historical in the sealed inputs; this new explicit answer supplies bounded owner acknowledgment.
+
+SOURCE — The exact source subject is `0e9a6f5ec398a2058a6255a904c69e6e55b38b4f`, tree `12911c3911260abf533c64c39d56196243399d2e`, export manifest SHA-256 `0b9054ea4b042af703887e859b883f517d51503be7ac1d52823d5b957e2b1b01`. Actual generated L1 loop execution is through the controlled 64-bit **test entrance only**; public L1/S2 contributes refusal-with-sentinel evidence. NR01–NR04 straight-line W1 public successes are separate. Shared `prepared_s2` code is not wholly test-only. This is not a statement that every native program or all W1 execution is test-only.
+
+SOURCE — G0012 explicitly recused C-N-W1, NR01–NR07 and NR54 with their account rows, six W1 preservation rows, and the W1 carve-outs in L1N-X03/NW11 because of G's W1 and readiness-paper authorship. D0036's second reading independently ACCEPTED that recused scope: C-N-W1 remains BOUND-WITH-LIMIT; the eight native rows close, and the six preservation rows close **as preservation only**. D disclosed comb/S2 work outside that recused scope. G is not credited with Codex F's native W1 implementation. The two reviews complement one another; neither becomes full native-L1 qualification.
+
+SOURCE / INFERENCE — The finite record reports 54 registered native-route tests passing in both required configurations, plus the separately measured NW05 R1 budget parent with its five cases on an uncommitted test-only overlay. C-N-BUDGETS is upheld BOUND-WITH-LIMIT **for COUNT only**; L2-M02/M03/M07 are not re-ruled. COUNT uses `n=1`, eight tickets, profile `{root_records:3, setup_request_bytes:3187424, payload_request_bytes:8, initialization_words:137289, terminal_records:20}`. Its four one-shorts are 3187423/7/137288/19 respectively. All refuse with status9 before tracked acquisition: the first three share SetupBudget; terminal uses TerminalBudget. These are literal entrance-guard allowances, **not physical prices or peaks**; attribution comes from case construction, not field-distinct diagnostics. They establish no fit for other fixtures or complete workloads.
+
+SOURCE — NW05 R1 patch SHA-256 is `2c7ba6abfef6d6211a696bd6ba87c8e32d008350c33cab4a71d26672f7276cfd`; its R0-to-R1 delta is `6dc62f7d12cfb2a7de13cbc35f4c67fd3ad44c78f1dbabe4b224e688eb3545d2`. It is an **uncommitted overlay** on the fixed source, not proof of installation or later ordinary-run coverage. The R1 test file is 514,812 bytes / SHA-256 `f1d72be00f70f704027923deecf14104fcb503d00426b6a1a68954ee5883772c`, with one 387-line insertion. R0 failed its first assertion in both configurations (two capture sites versus expected one); none of its five cases ran. R1 corrected eight expectations total, not one plus eight. The source sets up two closures, one empty, rather than “capturing two values.” R1 measured green does not erase R0's failure, interrupted T052/unrun remainder, earlier STOP/TIMEOUT/FAIL disclosures or the seven inherited suite failures. No R0 pass transfers to changed helpers.
+
+### Open items and non-claims
+
+SOURCE / INFERENCE — **Qualified capacity/protection domains: NONE. Full U_N remains HELD.** All 54 complete driver accounts remain HOLD, zero FIT; 702 cells comprise 663 HOLD and 39 N/A. Preserve:
+
+- **C264-N01 OPEN:** exact-domain terminal evidence for a late newly discovered undischarged-owner failure after state-container release; no admitted counterexample demonstrated. An admitted late nonpass would require separate bug repair/review.
+- **D172-02 and C262-04 OPEN:** strict failure-evidence obligations remain.
+- **All five QH holds:** QH-EVENT, QH-HOLDER-TERMINAL, QH-PREDECESSOR-PROVIDER, QH-OUTER-NATIVE and QH-MEASUREMENTS remain OPEN or narrowed/OPEN, not closed by COUNT.
+- The retained provider, compiler/JIT, stack/spill, usable-size, event/history, physical accounting and final-release limitations; broader source/caller/capture and NW10 structural/receipt/resource/recipe limits remain as named in the packet.
+
+SOURCE / INFERENCE — Runtime capacity equality compares after preparation with after owner finish. Fresh/pre-call restoration remains NOT MET/HELD; refused-call snapshots do not observe capacity or all host/hash/grant/event reservations. Capture callbacks repeat retained acquisition identities; they are not independent deallocation/Layout samples. Real OOM still stops the process. Machinery outside the tracking is NOT OBSERVED, never zero. The bounded source/account reviews do not prove universal failure-order, provider or cleanup coverage.
+
+SOURCE / INFERENCE — Later source bytes, **`5b6ad79` and onward**, remain excluded. `6885d59` also changed a native-L1 dependency; observing that HEAD during a measurement did not retarget the exported subject. NW12 retarget remains **NOT YET CLEARED**. `15c89dc` added documentation, not source coverage. There is no full native-L1 qualification/completion, positive real-workload safety/capacity/protection claim, public loop entrance, native W2/X1/L2 qualification, demo target, publication or phase change. Existing open items remain open. The owner acknowledges this finite record and its limits only.
+
+## D16-PACKET-TESTS — Commit packet-only controls after L2 R2
+
+SOURCE — The owner answered the following exact question:
+
+> Commit the packet-only tests (S2's 8 rejection tests, native L1's budget test, L1's 5 W06/W07 controls) so future runs include them?
+
+SOURCE — Chosen option: **Yes, after L2 R2 (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Rebase, smoke, review and measure each after L2 R2 commits, so L2 isn't slowed.
+
+SOURCE / INFERENCE — This is an **operational sequencing decision**: after L2 R2 commits, rebase, smoke-run, review and independently measure each existing packet-only test group, then commit through the authorized writer. The groups are S2's eight W18 controls, native L1's NW05 R1 budget parent, and L1's five W06/W07 controls. The owner's question calls the S2 group “8 rejection tests”; that quotation remains exact. As already recorded in D16-S2 above, the existing W18 group contains six selected rejection tests and two test-build layout observations. This decision schedules that existing group, not eight replacement rejection tests.
+
+SOURCE / INFERENCE — The owner did not choose “Yes, now” or “No.” Do not move this work ahead of L2 R2 or treat this answer as evidence the tests have been installed. The purpose is to make future normal runs include these controls after the required sequence. Their present packet-only results keep their original source/overlay subjects; rebasing and committing cannot transfer old passes to changed code. Later task cards must bind exact inventories/preimages and the changed-source review/account/measurement scope. Preserve shared build/run slots, serial selections, writer exclusivity, nonpasses, warnings and every independent gate. Author smoke evidence is not independent measurement/review/acceptance.
+
+SOURCE / INFERENCE — No source or test is changed or committed by this documentation package. No smoke, build, test, review or measurement of a rebased group is performed here. Those proposed actions are **NOT RUN**. This decision changes neither the native sign-off's exact `0e9a6f5` subject nor the earlier S2/L1 subjects, G04 exception or qualified-domains NONE; it creates no production entrance, budget/cleanup theorem, workload claim, demo, publication or phase authority.
+
+### Original owner evidence and joins for both decisions
+
+SOURCE — Session `05db4389-6c9f-4205-80ce-f7b1bc844d93`, original file `C:\Users\grego\.claude\projects\c--Users-grego-Loom-release-repair\05db4389-6c9f-4205-80ce-f7b1bc844d93.jsonl`, lines **81911** (questions/options) and **81912** (answers). Exact extraction: `C:\Users\grego\.codex\reviews\_relay\inputs\owner-record-2026-10-16-native-l1-signoff-commit-tests.jsonl`, 7,260 bytes / SHA-256 `619ab91976cddd5a32f25a849fda9075f6f983d335d02a7854ff0d9f8dead348`.
+
+| Original row | UUID | Raw-line SHA-256 including LF |
+|---|---|---|
+| 81911 | `2573bd9e-b127-4ac7-b55f-ada6743a40e6` | `eb4f1a2501c8efea0500b617a919591b074ebf4661e714d39c263cee02a153d4` |
+| 81912 | `fa7b4700-7588-4ec9-b6cf-4c477b0f6815` | `76a1d29c7884d568811c8a9f58c4bbb97f39e3f4af075e36e07723b173ed70b5` |
+
+SOURCE — Raw original rows equal the extraction without normalization; roles/session/parent/source-assistant and direct tool ID `toolu_01PrWJXhd6wym1fUnndvK6yb` join exactly. Both wire/presented questions, options, unique chosen labels, answer-map keys and rendered answers match. Explicit owner answers supply authority; the relay and coordination state do not. No repeat owner confirmation is required.
+
+### Immutable operands
+
+SOURCE — Folders below are relative to `C:\Users\grego\.codex\reviews\`. Existing verdicts are recorded, not newly re-reviewed or self-approved by this append.
+
+| Operand | OUTPUT_BINDINGS.json SHA-256 |
+|---|---|
+| `2026-10-16-CLAUDE-E-NATIVE-L1-PACKET-ASSEMBLY-R1` | `1c4c3d9db61442bef73040012af26fba50fe43d6a83bd7928cd9749197abd6d1` |
+| `2026-10-16-CLAUDE-G-NATIVE-L1-NW14-FINAL-REVIEW` | `799536abe6cd6e64ee63e9e032aac85e21b95d467be532d9c2cb250e58ceb055` |
+| `2026-10-16-CLAUDE-D-NATIVE-L1-NW14-W1-READING` | `c2b901998195963abd3c016afe66d9b130762aea8e5474371d946e4d7d0d782f` |
+
+| Selected member | SHA-256 |
+|---|---|
+| `2026-10-16-CLAUDE-E-NATIVE-L1-PACKET-ASSEMBLY-R1/HANDOFF.md` | `d001b9dd812cd837fe031dc971893a1fbdeeb3406bd8474f1f8dd338864d1a6a` |
+| `2026-10-16-CLAUDE-E-NATIVE-L1-PACKET-ASSEMBLY-R1/NATIVE_L1_PACKET.md` | `092763f8258d3012c50a7f874f4d222ebdea128f58bf7464770c91a499f29c10` |
+| `2026-10-16-CLAUDE-E-NATIVE-L1-PACKET-ASSEMBLY-R1/STATUS.json` | `86346e087b9547e1ac165f40852ef54f544f8330e25cc3775a7f74f56babc676` |
+| `2026-10-16-CLAUDE-G-NATIVE-L1-NW14-FINAL-REVIEW/HANDOFF.md` | `156044e84b3b20caefdb8aa24f09fea5cbca977c9091f781d1f4937de4d1eb2f` |
+| `2026-10-16-CLAUDE-G-NATIVE-L1-NW14-FINAL-REVIEW/NW14_FINAL_REVIEW.json` | `436942566dbb311805648e120f25da15591b8a6f5e54e721d5a9292fe63a8ff7` |
+| `2026-10-16-CLAUDE-D-NATIVE-L1-NW14-W1-READING/HANDOFF.md` | `42e9cf0b0c1f0661b35658483c620ecbb2109dfceacdc07fe76b725119611d84` |
+| `2026-10-16-CLAUDE-D-NATIVE-L1-NW14-W1-READING/OWNER_SUMMARY_FINAL.md` | `80d00ad3632be4c186a963a262cc8892ae189821b27ae752945f701362763e92` |
+
+SOURCE / PROPOSED installation — This append retains **every existing byte** of the four earlier10-16 decisions and their owner/provenance/installation text, including the S2/L1 acknowledgments, G04 exception, scope-A and author-run limits. The native-L1 pointer is one insertion in the brief's existing loops/native paragraph area; AGENTS.md is unchanged. The outside patch targets the dispatch's `15c89dc`; selected preimages match its docs export and live selected files, with no live Git HEAD/index/dirty claim. Non-author Codex E reviews the exact patch/postimages before Claude B commits through applicable writer gates. Docs first, separately reviewed brief-policy SHA refresh second; the live policy is untouched here. No authority row, heading, command, profile, allowance or stop rule is added or changed, and store profiles stay empty. All proposed installation/context/build/test/executable controls are **NOT RUN**.
