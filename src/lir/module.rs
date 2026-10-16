@@ -1344,7 +1344,10 @@ impl RepresentationTable {
             if representation.components.as_slice() != [LirType::EnvironmentRef]
                 || representation.aggregate.is_some()
                 || representation.passing != PassingMode::Direct
-                || representation.ownership != OwnershipClass::Managed
+                || !matches!(
+                    representation.ownership,
+                    OwnershipClass::Managed | OwnershipClass::BorrowableReference
+                )
                 || representation.size != scalar.size
                 || representation.alignment != scalar.alignment
             {

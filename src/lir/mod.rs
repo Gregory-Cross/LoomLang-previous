@@ -9,6 +9,7 @@ pub mod ownership_validator;
 pub mod printer;
 pub mod provenance;
 pub mod status;
+pub(crate) mod task_loop;
 pub mod types;
 pub mod validated;
 pub mod validator;

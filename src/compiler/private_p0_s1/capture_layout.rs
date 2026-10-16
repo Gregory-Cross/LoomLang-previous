@@ -63,7 +63,13 @@ impl PrivateCaptureLayoutProgram {
         &self.layouts
     }
     pub(crate) fn validate_target(&self, target: &SelectedTarget) -> Result<()> {
-        self.source.validate_target(target)?;
+        // R15: the raw validator below always validates the retained parent
+        // target before its complete local replay. Equal immutable targets
+        // need that parent replay once; unequal targets retain the original
+        // requested-target then retained-target order. No cached authority.
+        if target != self.source.source().target() {
+            self.source.validate_target(target)?;
+        }
         self.validate_layouts(&self.layouts)
     }
     pub(crate) fn validate_layouts(&self, raw: &PrivateCaptureLayouts) -> Result<()> {

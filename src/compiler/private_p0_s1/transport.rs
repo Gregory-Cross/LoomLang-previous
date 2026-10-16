@@ -243,6 +243,8 @@ pub(crate) struct PrivateTransport {
     pub(crate) closures: Vec<PrivateClosure>,
     pub(crate) functions: BTreeMap<DefId, PrivateFunction>,
     pub(crate) source_roots: Vec<DefId>,
+    /// Source-derived requirements, independently replayed; incomplete rows never authorize SCAN.
+    pub(crate) scan_preparations: BTreeMap<DefId, super::scan_preparation::PrivateScanPreparationRequirements>,
 }
 
 pub(crate) struct PrivateTransportProgram {
@@ -267,7 +269,13 @@ impl PrivateTransportProgram {
         &self.transport
     }
     pub(crate) fn validate_target(&self, target: &SelectedTarget) -> Result<()> {
-        self.source.validate_target(target)?;
+        // R15: the raw validator below always validates the retained parent
+        // target before its complete local replay. Equal immutable targets
+        // need that parent replay once; unequal targets retain the original
+        // requested-target then retained-target order. No cached authority.
+        if target != self.target() {
+            self.source.validate_target(target)?;
+        }
         self.validate_transport(&self.transport)
     }
     pub(crate) fn validate_transport(&self, raw: &PrivateTransport) -> Result<()> {
@@ -278,6 +286,7 @@ impl PrivateTransportProgram {
             "private transport differs from complete owned-source replay"
         );
         validate_cfg(raw)?;
+        super::scan_preparation::validate(raw, &raw.scan_preparations)?;
         Ok(())
     }
 }
@@ -355,6 +364,153 @@ fn parameters(input: SemanticType, count: usize) -> Result<Vec<SemanticType>> {
     result.reverse();
     Ok(result)
 }
+
+/// T1-1 identifies the selected unary source entry and its exact Iterate helper.
+/// It is not a test for a display name, an arbitrary cyclic CFG or a nested
+/// recursive lambda. The caller has validated the complete owned source first.
+fn task_loop_boundary(
+    module: &super::monomorphic_graph::PrivateMonoModule,
+    definition: DefId,
+) -> Result<Option<(DefId, DefId)>> {
+    use crate::pcg::source_entry::SourceEntryRealizationV1;
+    let mut selected = None;
+    for (&initializer, entry) in &module.source_entries {
+        if entry.realization != SourceEntryRealizationV1::SaturatedUnaryIterate
+            || (initializer != definition
+                && !entry.stages.iter().any(|stage| stage.helper == definition))
+        {
+            continue;
+        }
+        ensure!(
+            entry.parameter_binders.len() == 1 && entry.stages.len() == 1,
+            "X1 task loop entry must retain exactly one unary stage"
+        );
+        let stage = &entry.stages[0];
+        let initial = module
+            .definitions
+            .get(initializer)
+            .ok_or_else(|| anyhow!("X1 task loop initializer missing"))?;
+        let helper = module
+            .definitions
+            .get(stage.helper)
+            .ok_or_else(|| anyhow!("X1 task loop helper missing"))?;
+        ensure!(
+            module.source_root_binders.get(&initializer) == Some(&entry.source_binder)
+                && initial.kind == PrivateDefinitionKind::GlobalInitializer
+                && initial.root == entry.root
+                && stage.construction == entry.root
+                && stage.applied_parameters.is_empty()
+                && helper.kind == PrivateDefinitionKind::Closure
+                && helper.user_parameter_count == 1
+                && matches!(module.graph.nodes.get(stage.construction),
+                    Some(Node::Curry { func, .. }) if *func == stage.helper)
+                && matches!(module.graph.nodes.get(helper.root),
+                    Some(Node::Iterate { capture_components: 1, .. })),
+            "X1 task loop entry/construction/helper association differs"
+        );
+        ensure!(selected.is_none(), "X1 task loop boundary is ambiguous");
+        selected = Some((initializer, stage.helper));
+    }
+    Ok(selected)
+}
+
+/// Only the first-profile frame: one borrowed task, one arena and plain scalar
+/// state. This recursive count never treats a callable protocol or a capture
+/// environment as a carried task. Frame/edge invariance and the task endpoint
+/// are separate round-3 obligations, not issued by this admission check.
+fn task_frame_counts(semantic: &SemanticType) -> Option<(usize, usize, usize)> {
+    match semantic {
+        SemanticType::P0I64TaskLoan => Some((1, 0, 0)),
+        SemanticType::P0I64Sequence => Some((0, 1, 0)),
+        SemanticType::I64 => Some((0, 0, 1)),
+        SemanticType::Bool | SemanticType::Unit => Some((0, 0, 0)),
+        SemanticType::Product(fields) => fields.iter().try_fold(
+            (0usize, 0usize, 0usize),
+            |(tasks, arenas, integers), field| {
+                let (t, a, i) = task_frame_counts(field)?;
+                Some((tasks.checked_add(t)?, arenas.checked_add(a)?, integers.checked_add(i)?))
+            },
+        ),
+        _ => None,
+    }
+}
+
+fn admits_task_loop_signature(source: &PrivateSolvedProgram, definition: DefId) -> Result<bool> {
+    let Some((initializer, helper)) = task_loop_boundary(source.module(), definition)? else {
+        return Ok(false);
+    };
+    let helper_signature = source
+        .definition_signature(helper)
+        .ok_or_else(|| anyhow!("X1 task loop helper signature missing"))?;
+    let (captures, arguments) = super::semantic::closure_body_parameters(
+        helper_signature.input.clone(), 1,
+    )?;
+    let [state] = arguments.as_slice() else { return Ok(false); };
+    if captures.contains_task_loan() || helper_signature.output.contains_task_loan() {
+        return Ok(false);
+    }
+    if !matches!(task_frame_counts(state), Some((1, 1, integers)) if integers != 0) {
+        return Ok(false);
+    }
+    let initial_signature = source
+        .definition_signature(initializer)
+        .ok_or_else(|| anyhow!("X1 task loop initializer signature missing"))?;
+    let initial_contract = source
+        .definition_contract(initializer)
+        .ok_or_else(|| anyhow!("X1 task loop initializer contract missing"))?;
+    let helper_contract = source
+        .definition_contract(helper)
+        .ok_or_else(|| anyhow!("X1 task loop helper contract missing"))?;
+    use super::source_contract::PrivateDefinitionRole;
+    Ok(initial_signature.input == SemanticType::Unit
+        && matches!(&initial_signature.output, SemanticType::Callable { domain, codomain }
+            if domain.as_ref() == state && codomain.as_ref() == &helper_signature.output)
+        && initial_contract.role == PrivateDefinitionRole::Declaration
+        && helper_contract.role == (PrivateDefinitionRole::SourceStage { ordinal: 0 })
+        && initial_contract.source_declaration == helper_contract.source_declaration)
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod x1_task_boundary_tests {
+    use super::*;
+    use crate::pcg::source_entry::SourceEntryRealizationV1;
+
+    #[test]
+    fn x1_r2_task_boundary_requires_the_exact_retained_entry_and_helper() {
+        let module = super::super::x1_round2_tests::loop_mono_for_test();
+        let (&initializer, entry) = module.source_entries.iter().find(|(_, entry)|
+            entry.realization == SourceEntryRealizationV1::SaturatedUnaryIterate
+        ).unwrap();
+        let helper = entry.stages[0].helper;
+        let baseline = Some((initializer, helper));
+        assert_eq!(task_loop_boundary(&module, initializer).unwrap(), baseline);
+        assert_eq!(task_loop_boundary(&module, helper).unwrap(), baseline);
+        for mutation in 0..7 {
+            let mut altered = module.clone();
+            match mutation {
+                0 => altered.definitions[helper].kind = PrivateDefinitionKind::Function,
+                1 => altered.definitions[initializer].kind = PrivateDefinitionKind::Closure,
+                2 => altered.source_entries.get_mut(&initializer).unwrap().stages[0].construction
+                    = altered.definitions[helper].root,
+                3 => altered.source_entries.get_mut(&initializer).unwrap().stages[0].applied_parameters
+                    = vec![entry.parameter_binders[0]].into_boxed_slice(),
+                4 => { altered.source_root_binders.remove(&initializer); },
+                5 => altered.definitions[helper].root = altered.definitions[initializer].root,
+                _ => altered.definitions[helper].user_parameter_count = 2,
+            }
+            assert_eq!(task_loop_boundary(&altered, helper).unwrap_err().to_string(),
+                "X1 task loop entry/construction/helper association differs", "mutation {mutation}");
+        }
+        let mut ordinary = module.clone();
+        ordinary.source_entries.get_mut(&initializer).unwrap().realization
+            = SourceEntryRealizationV1::CurriedStages;
+        assert_eq!(task_loop_boundary(&ordinary, helper).unwrap(), None);
+        let mut absent = module.clone();
+        absent.source_entries.clear();
+        assert_eq!(task_loop_boundary(&absent, helper).unwrap(), None);
+    }
+}
+
 fn derive(source: &PrivateSolvedProgram, target: &SelectedTarget) -> Result<PrivateTransport> {
     source.validate()?;
     target.validate_integrity()?;
@@ -366,6 +522,7 @@ fn derive(source: &PrivateSolvedProgram, target: &SelectedTarget) -> Result<Priv
         closures: vec![],
         functions: BTreeMap::new(),
         source_roots: vec![],
+        scan_preparations: BTreeMap::new(),
     };
     for (definition, data) in source.module().definitions.iter() {
         let signature = source
@@ -373,7 +530,8 @@ fn derive(source: &PrivateSolvedProgram, target: &SelectedTarget) -> Result<Priv
             .ok_or_else(|| anyhow!("private transport missing definition signature"))?
             .clone();
         ensure!(
-            !signature.input.contains_task_loan() && !signature.output.contains_task_loan(),
+            (!signature.input.contains_task_loan() && !signature.output.contains_task_loan())
+                || admits_task_loop_signature(source, definition)?,
             "S2a task loan cannot cross a source callable boundary or enter a capture"
         );
         let source_contract = source
@@ -592,6 +750,8 @@ fn derive(source: &PrivateSolvedProgram, target: &SelectedTarget) -> Result<Priv
         out.storage_layouts.push(layout);
     }
     validate_cfg(&out)?;
+    out.scan_preparations = super::scan_preparation::derive(&out)?;
+    super::scan_preparation::validate(&out, &out.scan_preparations)?;
     Ok(out)
 }
 fn parameter_bindings(

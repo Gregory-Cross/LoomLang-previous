@@ -1228,7 +1228,11 @@ impl RepresentationClassifier {
                         let existing = representations
                             .entries
                             .iter()
-                            .find_map(|(id, r)| r.kind.is_p0_i64_sequence().then_some(id));
+                            .find_map(|(id, r)| {
+                                (r.kind.is_p0_i64_sequence()
+                                    && r.ownership == OwnershipClass::Managed)
+                                    .then_some(id)
+                            });
                         let representation = existing.unwrap_or_else(|| {
                             representations.entries.push(Representation {
                                 kind: RepresentationKind::P0_I64_SEQUENCE,

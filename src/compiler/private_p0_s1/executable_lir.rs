@@ -14,7 +14,7 @@ use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::builder::LirFunctionBuilder;
 use crate::lir::function::{EnvironmentOrigin, LirFunction, OwnedOrigin, ValueOwnership};
 use crate::lir::ids::{
-    AbiSignatureId, BlockId, ClosureLayoutId, ClosurePlanId, ClosureSiteId, LirFunctionId,
+    AbiSignatureId, BlockId, ClosureLayoutId, ClosurePlanId, ClosureSiteId, InstId, LirFunctionId,
     OwnershipAtomId, OwnershipPhiId, ValueId,
 };
 use crate::lir::inst::{Instruction, IntCondition, Terminator};
@@ -51,6 +51,11 @@ struct EmissionPlan {
     signatures: BTreeMap<DefId, AbiSignatureId>,
     closures: BTreeMap<ClosurePlanId, PrivateExecutableClosure>,
     construction: BTreeMap<(DefId, u32), ClosurePlanId>,
+    /// Source call occurrence -> actual emitted instruction, for task lending only.
+    task_calls: BTreeMap<(DefId, u32), InstId>,
+    // Fixed role/header/tail coordinates, reconstructed with the whole plan.
+    // They are physical associations, not a SCAN readiness certificate.
+    scan_slots: BTreeMap<DefId, scan_slots::PrivateScanPhysicalSlots>,
     roots: Vec<LirFunctionId>,
     representations: Vec<RepresentationId>,
 }
@@ -367,9 +372,80 @@ impl PrivateExecutableSource {
                 })
         })
     }
+    /// Join an actual instruction to the complete retained source population.
+    /// Full source reconstruction precedes consuming the private occurrence map;
+    /// matching ABI bytes or a convenient candidate never supplies this authority.
+    pub(crate) fn task_call_targets(&self, module: &LirModule,
+        function: &LirFunction, instruction: InstId) -> Result<Vec<LirFunctionId>> {
+        self.validate_module(module)?;
+        let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = function.origin else {
+            bail!("X1 lending caller has no private source owner");
+        };
+        let definition = origin.definition();
+        let physical = *self.plan.functions.get(&definition)
+            .ok_or_else(|| anyhow!("X1 lending caller source association absent"))?;
+        ensure!(module.functions.get(physical).is_some_and(|actual| std::ptr::eq(actual, function)),
+            "X1 lending instruction has a different actual owner");
+        let mut matches = self.plan.task_calls.iter().filter(|((owner, _), actual)|
+            *owner == definition && **actual == instruction);
+        let (&key, _) = matches.next().ok_or_else(|| anyhow!("X1 lending source occurrence absent"))?;
+        ensure!(matches.next().is_none(), "X1 lending source occurrence is ambiguous");
+        ensure!(function.instructions.get(instruction).is_some_and(|row|
+            matches!(row.operation, Instruction::CallStatic { .. } | Instruction::CallIndirect { .. })),
+            "X1 lending occurrence is not its actual call");
+        let candidates = self.source.abi().calls.get(&key)
+            .ok_or_else(|| anyhow!("X1 lending complete candidate population absent"))?;
+        ensure!(!candidates.is_empty(), "X1 lending complete candidate population is empty");
+        candidates.iter().map(|candidate| self.plan.functions.get(&candidate.definition).copied()
+            .ok_or_else(|| anyhow!("X1 lending candidate function association absent"))).collect()
+    }
+
+    /// Replay upstream source and the complete SCAN population, independently of stored LIR.
+    /// This predicate is a storage demand, never readiness. The physical
+    /// validator and prepared entry replay the whole source/module separately.
+    pub(crate) fn requires_scan_frame_storage(&self) -> bool {
+        !transport(&self.source).transport().scan_preparations.is_empty()
+    }
+
+    pub(crate) fn validate_scan_preparations(&self, target: &crate::compiler::target_layout::SelectedTarget) -> Result<()> {
+        self.source.validate_target(target)?;
+        super::scan_preparation::require_realized(transport(&self.source).transport())
+    }
+
+    /// This replays source before using the retained coordinates to authorize
+    /// any frame extent. It still reaches the source/physical SCAN holds.
+    pub(crate) fn check_scan_frame_slot_extents(&self, module: &LirModule, values: usize, owned: usize) -> Result<()> {
+        self.source.validate_target(&module.selected_target)?;
+        let population = &transport(&self.source).transport().scan_preparations;
+        ensure!(self.plan.scan_slots.keys().eq(population.keys()), "SCAN physical source population differs");
+        if population.is_empty() { return Ok(()); }
+        let (_, expected) = derive(&self.source)?;
+        ensure!(self.plan.scan_slots == expected.scan_slots && self.plan.functions == expected.functions,
+            "SCAN independently reconstructed physical associations differ");
+        for (definition, slots) in &self.plan.scan_slots {
+            let function = expected.functions.get(definition).and_then(|id| module.functions.get(*id))
+                .ok_or_else(|| anyhow!("SCAN physical function association absent"))?;
+            scan_slots::check(function, slots)?;
+            ensure!(function.values.len() <= values && function.ownership_provenance.atoms.len() <= owned,
+                "SCAN physical roles exceed secured frame maps");
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_module(&self, module: &LirModule) -> Result<()> {
         self.source.validate_target(&module.selected_target)?;
         let (expected, plan) = derive(&self.source)?;
+        // Inspect the reconstructed role coordinates against actual module
+        // extents before the unchanged physical readiness refusal. This is a
+        // real library consumer too, never a lint-only reference or readiness.
+        if self.requires_scan_frame_storage() {
+            let values = module.functions.values().map(|function| function.values.len()).max().unwrap_or(0);
+            let owned = module.functions.values().map(|function| function.ownership_provenance.atoms.len()).max().unwrap_or(0);
+            self.check_scan_frame_slot_extents(module, values, owned)?;
+        }
+        // R10's fixed maps do not discharge the remaining call/return, guard,
+        // loan, generation and cleanup obligations. Retain the physical hold.
+        ensure!(!self.requires_scan_frame_storage(), "SCAN preparation/commit HELD: physical holder/cleanup realization incomplete");
         ensure!(
             self.plan == plan,
             "private executable source associations changed"
@@ -570,11 +646,18 @@ fn scalar(
         C::I64 => (b.machine_i64, LirType::I64),
         C::Bool => (b.boolean, LirType::Bool),
         C::Function => (b.function_ref, LirType::FunctionRef),
-        C::SequenceOwner | C::TaskLoan => (
+        C::SequenceOwner => (
             program
                 .abi()
                 .sequence_representation
                 .ok_or_else(|| anyhow!("private executable sequence representation missing"))?,
+            LirType::EnvironmentRef,
+        ),
+        C::TaskLoan => (
+            program
+                .abi()
+                .task_loan_representation
+                .ok_or_else(|| anyhow!("private executable task-loan representation missing"))?,
             LirType::EnvironmentRef,
         ),
         C::Environment => (
@@ -597,6 +680,7 @@ fn derive_with_exit_fault(
 ) -> Result<(LirModule, EmissionPlan)> {
     let source_transport = transport(source);
     let program = source_transport.transport();
+    super::scan_preparation::require_realized(program)?;
     let mono = source_transport
         .source()
         .materialized()
@@ -610,6 +694,8 @@ fn derive_with_exit_fault(
         signatures: BTreeMap::new(),
         closures: BTreeMap::new(),
         construction: BTreeMap::new(),
+        task_calls: BTreeMap::new(),
+        scan_slots: BTreeMap::new(),
         roots: Vec::new(),
         representations: install_schemas(&mut module, source, program)?,
     };
@@ -712,10 +798,22 @@ fn derive_with_exit_fault(
         plan.roots.push(plan.functions[definition]);
     }
     module.entry_point = plan.roots.first().copied();
+    let mut task_calls = BTreeMap::new();
+    let mut scan_slots = BTreeMap::new();
     for (&definition, function) in &program.functions {
         let id = plan.functions[&definition];
-        emit_function(source, program, function, &plan, &mut module.functions[id], #[cfg(test)] exit_fault)?;
+        if let Some(slots) = emit_function(source, program, function, &plan, &mut module.functions[id], &mut task_calls, #[cfg(test)] exit_fault)? {
+            ensure!(scan_slots.insert(definition, slots).is_none(), "SCAN physical owner repeated");
+        }
     }
+    let expected_task_calls = source.abi().calls.iter().filter_map(|(key, targets)|
+        targets.iter().any(|target| target.arguments.iter().any(|arg|
+            arg.nominal_component == C::TaskLoan)).then_some(*key)).collect::<BTreeSet<_>>();
+    ensure!(task_calls.keys().copied().collect::<BTreeSet<_>>() == expected_task_calls,
+        "X1 task lending occurrence census differs from complete source calls");
+    plan.task_calls = task_calls;
+    ensure!(scan_slots.keys().eq(program.scan_preparations.keys()), "SCAN physical source population differs");
+    plan.scan_slots = scan_slots;
     Ok((module, plan))
 }
 
@@ -735,10 +833,14 @@ fn install_schemas(
             SemanticType::Unit => table.builtins.zero_sized,
             SemanticType::I64 => table.builtins.machine_i64,
             SemanticType::Bool => table.builtins.boolean,
-            SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan => source
+            SemanticType::P0I64Sequence => source
                 .abi()
                 .sequence_representation
                 .ok_or_else(|| anyhow!("private nominal schema missing"))?,
+            SemanticType::P0I64TaskLoan => source
+                .abi()
+                .task_loan_representation
+                .ok_or_else(|| anyhow!("private task-loan schema missing"))?,
             SemanticType::Environment(_) => table.builtins.borrowed_environment,
             SemanticType::Product(_) | SemanticType::Callable { .. } => {
                 let fields: SmallVec<[RepresentationId; 4]> =
@@ -858,6 +960,9 @@ fn install_schemas(
     module.representations = table.freeze()?;
     Ok(ids)
 }
+
+#[path = "scan_slots.rs"]
+mod scan_slots;
 
 type Bundle = SmallVec<[ValueId; 4]>;
 struct Body<'a, 'b> {
@@ -1039,8 +1144,11 @@ fn emit_function(
     function: &PrivateFunction,
     plan: &EmissionPlan,
     output: &mut LirFunction,
+    task_calls: &mut BTreeMap<(DefId, u32), InstId>,
     #[cfg(test)] exit_fault: Option<ExitFault>,
-) -> Result<()> {
+) -> Result<Option<scan_slots::PrivateScanPhysicalSlots>> {
+    let execution = super::scan_preparation::execution_function(transport,function)?;
+    let function = execution.as_ref();
     // L1: only a function whose loop the sequence analysis admitted emits more
     // than one block. Acyclic CFG joins keep their explicit refusal.
     let looped = loop_definition(source, function.definition);
@@ -1098,12 +1206,22 @@ fn emit_function(
         entry.push(value);
     }
     body.values.insert(function.entry, entry);
+    let task_loop = source.source().source().source().report().task_loops.iter()
+        .find(|plan| plan.definition == function.definition);
+    let task_lane = task_loop.map(|plan| {
+        let entry_component = component_of(transport, function.contract.input_representation, &plan.entry_path)?;
+        body.values[&function.entry].get(entry_component).copied()
+            .ok_or_else(|| anyhow!("X1 task entry lane is absent"))
+    }).transpose()?;
     // L1 join parameters: one LIR parameter per representation component, in
     // path order. An owned sequence component is an owned phi; its incoming
     // edges are recorded as each predecessor terminator is emitted, so a phi
     // never takes a first-field bundle summary (C47-5). Environments, callables
     // and task loans cannot cross a loop edge in the first profile (C47-6).
     let mut phis = BTreeMap::new();
+    // Keys remain complete logical component coordinates. Only the destination
+    // ABI/edge position uses the retained physical component map.
+    let mut retained = BTreeMap::new();
     for (index, private) in function.blocks.iter().enumerate().skip(1) {
         let Some(parameter) = private.parameter else {
             continue;
@@ -1113,11 +1231,21 @@ fn emit_function(
             [function.values[parameter.0 as usize].representation as usize];
         let mut values = Bundle::new();
         for (component, kind) in row.components.iter().enumerate() {
+            if *kind == C::TaskLoan {
+                let plan = task_loop.ok_or_else(|| anyhow!("X1 join task lacks source admission"))?;
+                ensure!(u32::try_from(index)? == plan.region.header
+                    && component == component_of(transport, function.values[parameter.0 as usize].representation, &plan.path)?,
+                    "X1 join task is not the declared invariant header component");
+                values.push(task_lane.ok_or_else(|| anyhow!("X1 task entry value is missing"))?);
+                continue;
+            }
             ensure!(
                 matches!(kind, C::I64 | C::Bool | C::SequenceOwner),
                 "private loop join carries an environment, callable or task loan"
             );
             let (representation, ty) = scalar(source, *kind, false)?;
+            retained.insert((u32::try_from(index)?, component),
+                body.builder.function().blocks[target].params.len());
             let value =
                 body.builder
                     .append_block_parameter(target, representation, ty, anchor.clone());
@@ -1171,7 +1299,7 @@ fn emit_function(
                 .cloned()
                 .ok_or_else(|| anyhow!("private block emitted before its dominator"))?;
         }
-        emit_block(source, transport, function, plan, &mut body, private)?;
+        emit_block(source, transport, function, plan, &mut body, private, task_calls)?;
         for atom in body.owners.keys() {
             atom_block.entry(*atom).or_insert(private);
         }
@@ -1230,7 +1358,8 @@ fn emit_function(
                         .expand()
                         .ok_or_else(|| anyhow!("private loop owner transfer has no owned atom"))?;
                     body.consume(argument)?;
-                    let destination_parameter = u16::try_from(component)?;
+                    let destination_parameter = u16::try_from(*retained.get(&(*target, component))
+                        .ok_or_else(|| anyhow!("X1 owner component has no retained position"))?)?;
                     let provenance = &mut body.builder.function_mut().ownership_provenance;
                     provenance.phis[phi].incoming.push(OwnershipPhiIncoming {
                         edge,
@@ -1248,6 +1377,12 @@ fn emit_function(
                             },
                         )
                         .map_err(|error| anyhow!("private loop edge ownership refused: {error}"))?;
+                }
+                if let Some(parameter) = function.blocks[*target as usize].parameter {
+                    let row = &transport.representations[function.values[parameter.0 as usize].representation as usize];
+                    ensure!(args.len() == row.components.len(), "X1 transfer lost its complete logical components");
+                    args = args.into_iter().enumerate().filter_map(|(component, value)|
+                        retained.contains_key(&(*target,component)).then_some(value)).collect();
                 }
                 #[cfg(test)]
                 if exit_fault == Some(ExitFault::UntransferredOwner)
@@ -1318,6 +1453,7 @@ fn emit_function(
         }
         consumed_after.insert(private, body.consumed.clone());
     }
+    let scan_slots = check_scan_emission(transport,function,&blocks,&body)?;
     if looped {
         check_loop_correspondence(
             source,
@@ -1325,6 +1461,7 @@ fn emit_function(
             function,
             &blocks,
             &phis,
+            &retained,
             body.builder.function(),
         )?;
         #[cfg(test)]
@@ -1334,7 +1471,7 @@ fn emit_function(
         check_loop_exit_correspondence(source, transport, function, &blocks, &phis,
             &body.values, body.builder.function())?;
     }
-    Ok(())
+    Ok(scan_slots)
 }
 
 /// L1 R8: whether private block `dominator` dominates `block` (reflexive),
@@ -1446,6 +1583,7 @@ fn check_loop_correspondence(
     function: &PrivateFunction,
     blocks: &[BlockId],
     phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
+    retained: &BTreeMap<(u32, usize), usize>,
     emitted: &LirFunction,
 ) -> Result<()> {
     let order = private_order(function)?;
@@ -1526,6 +1664,11 @@ fn check_loop_correspondence(
     // No path is sampled: enumerate all emitted predecessors of every owned
     // header/exit phi, including selected successor ordinals and source atoms.
     for (&(target, component), &(phi_id, result_atom)) in phis {
+        // X1 keeps schema components distinct from the actual parameter slots:
+        // a task-loan header lane is omitted, while exit bundles stay complete.
+        let source_component = component;
+        let component = *retained.get(&(target, source_component))
+            .ok_or_else(|| anyhow!("X1 correspondence lost a retained owner position"))?;
         let destination = blocks[target as usize];
         let phi = &emitted.ownership_provenance.phis[phi_id];
         ensure!(phi.result == result_atom, "private loop phi result atom differs");
@@ -1544,12 +1687,28 @@ fn check_loop_correspondence(
         let actual: BTreeSet<_> = phi.incoming.iter().map(|incoming| (incoming.edge, incoming.atom)).collect();
         ensure!(!expected.is_empty() && actual == expected && phi.incoming.len() == expected.len(),
             "private loop header/exit phi latest source arguments differ");
+        let expected = u16::try_from(*retained.get(&(target,source_component))
+            .ok_or_else(|| anyhow!("X1 correspondence lost a retained owner position"))?)?;
+        let atom = emitted.ownership_provenance.phis[phi_id].result;
+        for incoming in &emitted.ownership_provenance.phis[phi_id].incoming {
+            ensure!(emitted.ownership_provenance.edge_plans.iter().any(|plan|
+                plan.edge == incoming.edge && plan.destination == blocks[target as usize]
+                    && plan.actions.iter().any(|action| matches!(action,
+                        EdgeOwnershipAction::MoveOwnedIntoPhi { source_atom, result_phi, destination_parameter }
+                        if *source_atom == incoming.atom && *result_phi == atom && *destination_parameter == expected))),
+                "X1 physical owner action differs from its retained component position");
+        }
     }
     for (block, component) in phis.keys() {
         ensure!(
             !headers.contains(block) || semantic.contains_key(&(*block, *component)),
             "private loop header phi carries a slot the sequence analysis did not"
         );
+    }
+    if let Some(plan) = source.source().source().source().report().task_loops.iter()
+        .find(|plan| plan.definition == function.definition) {
+        let physical = crate::lir::task_loop::physical_region(emitted)?;
+        ensure!(physical == plan.region, "X1 physical step region differs from the semantic region");
     }
     Ok(())
 }
@@ -1748,6 +1907,7 @@ fn emit_block(
     plan: &EmissionPlan,
     body: &mut Body<'_, '_>,
     private: u32,
+    task_calls: &mut BTreeMap<(DefId, u32), InstId>,
 ) -> Result<()> {
     for &ordinal in &function.blocks[private as usize].instructions {
         let instruction = &function.instructions[ordinal as usize];
@@ -2178,7 +2338,15 @@ fn emit_block(
                         args,
                     }
                 };
+                let physical_call = InstId::from_u32(u32::try_from(body.builder.function().instructions.len())?);
                 let result = body.append(call, &shape, &anchor);
+                if first.arguments.iter().any(|arg| arg.nominal_component == C::TaskLoan) {
+                    ensure!(body.builder.function().instructions.get(physical_call).is_some_and(|row|
+                        matches!(row.operation, Instruction::CallStatic { .. } | Instruction::CallIndirect { .. })),
+                        "X1 task call lost its actual emitted instruction");
+                    ensure!(task_calls.insert((function.definition, ordinal), physical_call).is_none(),
+                        "X1 task call occurrence was emitted twice");
+                }
                 for (&value, returned) in result.iter().zip(&first.abi.returns) {
                     if returned.ownership == ResultOwnership::Produced {
                         body.owned(
@@ -2384,13 +2552,22 @@ fn admit_loop_frames(
             .iter()
             .filter(|kind| **kind == C::SequenceOwner)
             .count();
+        let tasks = row.components.iter().filter(|kind| **kind == C::TaskLoan).count();
+        let plan = source.source().source().source().report().task_loops.iter()
+            .find(|plan| plan.definition == function.definition && plan.region.header == header);
+        ensure!(tasks == usize::from(plan.is_some()), "X1 frame task census differs from its source admission");
+        if let Some(plan) = plan {
+            ensure!(row.components.get(component_of(transport,
+                function.values[parameter.0 as usize].representation, &plan.path)?) == Some(&C::TaskLoan),
+                "X1 frame task is at a different logical path");
+        }
         ensure!(
             arenas == 1
                 && row.components.iter().any(|kind| *kind == C::I64)
                 && row
                     .components
                     .iter()
-                    .all(|kind| matches!(kind, C::I64 | C::Bool | C::SequenceOwner)),
+                    .all(|kind| matches!(kind, C::I64 | C::Bool | C::SequenceOwner | C::TaskLoan)),
             "private loop frame admission requires exactly one exclusive arena with scalar state and at least one I64"
         );
     }
@@ -2621,4 +2798,90 @@ impl PrivateExecutableSource {
     pub(crate) fn has_native_l1_loops(&self) -> bool {
         !self.source.source().source().source().report().loop_edges.is_empty()
     }
+}
+
+
+/// Check the actual emitted population, not a remembered visit-order marker.
+/// Complete owned-source/module replay still checks all fields later. This
+/// skeleton and guard correspondence do not open the SCAN runtime hold.
+fn check_scan_emission(program:&PrivateTransport,function:&PrivateFunction,
+    blocks:&[BlockId],body:&Body<'_, '_>) -> Result<Option<scan_slots::PrivateScanPhysicalSlots>> {
+    let Some(row)=program.scan_preparations.get(&function.definition) else {return Ok(None);};
+    super::scan_preparation::validate(program,&program.scan_preparations)?;
+    let actual=body.builder.function();
+    let commit=*blocks.get(row.backedge_block as usize).ok_or_else(||anyhow!("SCAN physical commit block absent"))?;
+    let critical=actual.blocks[commit].instructions.iter().filter(|id|matches!(actual.instructions[**id].operation,
+        Instruction::P0S2 {operation:crate::lir::types::P0S2Operation::ReadTask | crate::lir::types::P0S2Operation::Write,..}
+        | Instruction::IAddChecked {..} | Instruction::ISubChecked {..}
+        | Instruction::P0Project {primitive:P::TakeField0 | P::TakeField1,..})).copied().collect::<Vec<_>>();
+    ensure!(critical.len()==9,"SCAN physical READ/CALC/TAKE/WRITE population differs");
+    for (&source_id,&physical) in row.required_schedule.iter().zip(&critical) {
+        let inst=&function.instructions[source_id as usize];
+        let result=body.bundle(inst.result)?;
+        let data=&actual.instructions[physical];
+        ensure!(data.results.as_slice()==result.as_slice(),"SCAN physical source result components differ");
+        let mut inputs=Bundle::new();
+        for &input in &inst.inputs {inputs.extend(body.bundle(input)?);}
+        let correct=match (&inst.operation,&data.operation) {
+            (Op::Core(primitive),operation)=>*operation==core(*primitive,&inputs)?,
+            (Op::Store {operation:P::ReadTask,..},Instruction::P0S2 {operation:crate::lir::types::P0S2Operation::ReadTask,operands})
+            | (Op::Store {operation:P::Write,..},Instruction::P0S2 {operation:crate::lir::types::P0S2Operation::Write,operands})=>operands.as_slice()==inputs.as_slice(),
+            (Op::Store {operation,contract},Instruction::P0Project {primitive,field,values,owner:Some(_),..})
+                if operation.takes_owner()=>{
+                let selected=contract.selected.as_ref().ok_or_else(||anyhow!("SCAN physical selected contract absent"))?;
+                *primitive==*operation && Some(*field)==operation.field()
+                    && inputs.get(selected.components.start as usize..selected.components.end as usize)==Some(values.as_slice())
+            }
+            _=>false,
+        };
+        ensure!(correct,"SCAN physical source operation/input association differs");
+    }
+    let header=row.task_loop.region.header;
+    let super::transport::PrivateTerminator::Branch {else_block:fuel,..}=function.blocks[header as usize].terminator.as_ref()
+        .ok_or_else(||anyhow!("SCAN source header terminator absent"))? else {bail!("SCAN source completion guard absent");};
+    for private in [header,*fuel] {
+        let source_block=&function.blocks[private as usize];
+        let super::transport::PrivateTerminator::Branch {condition,then_block,else_block}=source_block.terminator.as_ref()
+            .ok_or_else(||anyhow!("SCAN source guard terminator absent"))? else {bail!("SCAN source guard is not a branch");};
+        let condition=body.bundle(*condition)?;
+        let operation=&actual.blocks[blocks[private as usize]].terminator.as_ref()
+            .ok_or_else(||anyhow!("SCAN physical guard terminator absent"))?.operation;
+        ensure!(matches!(operation,Terminator::Branch {condition:got,then_target,else_target,..}
+            if condition.len()==1 && *got==condition[0] && *then_target==blocks[*then_block as usize]
+                && *else_target==blocks[*else_block as usize]),"SCAN physical guard/root/successor correspondence differs");
+    }
+    let single = |value| -> Result<ValueId> {
+        let bundle = body.bundle(value)?;
+        let [value] = bundle.as_slice() else { bail!("SCAN saved role is not one physical scalar"); };
+        Ok(*value)
+    };
+    let mut saved = [ValueId::from_u32(0); 6];
+    for (index, role) in row.saved.iter().enumerate() { saved[index] = single(role.result)?; }
+    let bundle = |value| -> Result<[ValueId; 5]> {
+        body.bundle(value)?.as_slice().try_into().map_err(|_| anyhow!("SCAN frame lost complete five components"))
+    };
+    let header_values = bundle(row.header)?;
+    let tail_values = bundle(row.tail_value)?;
+    let mut read_inputs = [[ValueId::from_u32(0); 2]; 2];
+    let mut calculation_inputs = [[ValueId::from_u32(0); 2]; 4];
+    for (index, target) in read_inputs.iter_mut().chain(calculation_inputs.iter_mut()).enumerate() {
+        let mut values = Bundle::new();
+        for input in &function.instructions[row.required_schedule[index] as usize].inputs {
+            values.extend(body.bundle(*input)?);
+        }
+        *target = values.as_slice().try_into().map_err(|_| anyhow!("SCAN source operation input width differs"))?;
+    }
+    let write_input = &function.instructions[row.write_instruction as usize].inputs;
+    let [write_input] = write_input.as_slice() else { bail!("SCAN WRITE lost its source argument"); };
+    let write_inputs = body.bundle(*write_input)?.as_slice().try_into()
+        .map_err(|_| anyhow!("SCAN WRITE lost its three source components"))?;
+    let slots = scan_slots::PrivateScanPhysicalSlots {
+        definition: function.definition, header: blocks[header as usize], commit,
+        representations: [scalar(body.program, C::TaskLoan, false)?.0,
+            scalar(body.program, C::SequenceOwner, false)?.0, scalar(body.program, C::I64, false)?.0],
+        header_values, tail_values, saved, read_inputs, calculation_inputs, write_inputs,
+        critical: critical.as_slice().try_into().map_err(|_| anyhow!("SCAN critical population differs"))?,
+    };
+    scan_slots::check(actual, &slots)?;
+    Ok(Some(slots))
 }

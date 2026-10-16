@@ -132,6 +132,7 @@ pub(crate) struct PrivateSequenceLoopEdge {
     /// Owner slots carried by the transfer, before the entry's custody move.
     pub(crate) carried: Fields,
     pub(crate) live: Live,
+    pub(crate) task: Option<(Vec<u16>, super::task_loans::PrivateTaskRoot)>,
 }
 /// Per-analysis-path exit transfer, distinct from a final function Return.
 /// Locations select the actual Jump value, rather than a convenient alias.
@@ -155,6 +156,8 @@ pub(crate) struct PrivateSequenceOwnershipReport {
     pub(crate) control_boundaries: Vec<PrivateSequenceControlBoundary>,
     pub(crate) exits: Vec<PrivateSequenceExit>,
     pub(crate) loop_edges: Vec<PrivateSequenceLoopEdge>,
+    pub(crate) task_loops: Vec<super::task_loans::PrivateTaskLoop>,
+    pub(crate) task_exits: Vec<super::task_loans::PrivateTaskLoopExit>,
     pub(crate) exit_transfers: Vec<PrivateSequenceExitTransfer>,
     pub(crate) path_states: usize,
 }
@@ -168,6 +171,7 @@ impl PrivateSequenceOwnershipProgram {
         limits: PrivateSequenceAnalysisLimits,
     ) -> Result<Self> {
         source.validate_target(source.target())?;
+        super::scan_preparation::require_realized(source.transport())?;
         let report = derive(source.transport(), limits)?;
         Ok(Self { source, report })
     }
@@ -178,11 +182,18 @@ impl PrivateSequenceOwnershipProgram {
         &self.report
     }
     pub(crate) fn validate_target(&self, target: &SelectedTarget) -> Result<()> {
-        self.source.validate_target(target)?;
+        // R15: the raw validator below always validates the retained parent
+        // target before its complete local replay. Equal immutable targets
+        // need that parent replay once; unequal targets retain the original
+        // requested-target then retained-target order. No cached authority.
+        if target != self.source.target() {
+            self.source.validate_target(target)?;
+        }
         self.validate_report(&self.report)
     }
     pub(crate) fn validate_report(&self, candidate: &PrivateSequenceOwnershipReport) -> Result<()> {
         self.source.validate_target(self.source.target())?;
+        super::scan_preparation::require_realized(self.source.transport())?;
         let expected = derive(self.source.transport(), self.report.limits)?;
         ensure!(
             candidate == &expected,
@@ -1016,6 +1027,7 @@ struct State {
     live: Live,
     /// L1: the declared header state of each loop entered on this path.
     loops: BTreeMap<u32, Fields>,
+    task_values: BTreeMap<ValueId, super::task_loans::TaskFields>,
 }
 fn charge(counter: &mut usize, capacity: usize, what: &str) -> Result<()> {
     ensure!(
@@ -1027,7 +1039,15 @@ fn charge(counter: &mut usize, capacity: usize, what: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("private sequence analysis counter overflow"))?;
     Ok(())
 }
-fn derive(
+fn derive(program:&PrivateTransport,limits:PrivateSequenceAnalysisLimits) -> Result<PrivateSequenceOwnershipReport> {
+    let report=reconstruct_scan_custody(program,limits)?;
+    super::scan_preparation::validate_custody_schedule(program,&report)?;
+    Ok(report)
+}
+
+// Complete source replay, without reading or validating the candidate report.
+// Its caller owns the independent comparison; do not recursively validate here.
+pub(super) fn reconstruct_scan_custody(
     program: &PrivateTransport,
     limits: PrivateSequenceAnalysisLimits,
 ) -> Result<PrivateSequenceOwnershipReport> {
@@ -1041,11 +1061,15 @@ fn derive(
         control_boundaries: Vec::new(),
         exits: Vec::new(),
         loop_edges: Vec::new(),
+        task_loops: Vec::new(),
+        task_exits: Vec::new(),
         exit_transfers: Vec::new(),
         path_states: 0,
     };
     let mut step_count = 0usize;
-    for (definition, function) in &program.functions {
+    for (definition, original_function) in &program.functions {
+        let execution = super::scan_preparation::execution_function(program,original_function)?;
+        let function = execution.as_ref();
         let mut exit_origins = BTreeMap::new();
         for origin in &function.loop_exit_origins {
             charge(&mut step_count, limits.steps, "exit-origin")?;
@@ -1056,6 +1080,10 @@ fn derive(
         let dominance = dominators(function)?;
         let headers = loop_headers(function, &dominance)?;
         admit_loop_bodies(function, &dominance, &headers)?;
+        let task_loop = super::task_loans::plan(function)?;
+        if let Some(plan) = &task_loop {
+            report.task_loops.push(plan.clone());
+        }
         charge(&mut report.path_states, limits.path_states, "path-state")?;
         let mut live = Live::new();
         let entry = fresh(
@@ -1071,12 +1099,20 @@ fn derive(
             values: BTreeMap::from([(function.entry, entry)]),
             live,
             loops: BTreeMap::new(),
+            task_values: task_loop.as_ref().map(|plan| {
+                BTreeMap::from([(function.entry, super::task_loans::seed(plan))])
+            }).unwrap_or_default(),
         }];
         while let Some(mut state) = pending.pop() {
             let block = &function.blocks[state.block as usize];
             for (position, &instruction) in block.instructions.iter().enumerate() {
                 charge(&mut step_count, limits.steps, "step")?;
                 let inst = &function.instructions[instruction as usize];
+                if let Some(plan) = &task_loop {
+                    let task = super::task_loans::instruction(function, plan, &state.task_values,
+                        state.block, instruction, inst)?;
+                    state.task_values.insert(inst.result, task);
+                }
                 let input = |i: usize| -> Result<Fields> {
                     state
                         .values
@@ -1433,6 +1469,11 @@ fn derive(
                 });
             match block.terminator.as_ref().unwrap() {
                 Term::Return(value) => {
+                    if task_loop.is_some() {
+                        ensure!(state.task_values[value].is_empty(), "X1 task loan escapes on return");
+                        ensure!(!task_loop.as_ref().unwrap().region.blocks.contains(&state.block),
+                            "X1 normal return bypasses the loop exit join");
+                    }
                     let returned = state.values[value].clone();
                     report.exits.push(PrivateSequenceExit {
                         definition: *definition,
@@ -1442,6 +1483,24 @@ fn derive(
                     });
                 }
                 Term::Jump { target, value } => {
+                    if let Some(plan) = &task_loop {
+                        let tasks = state.task_values.get(value)
+                            .ok_or_else(|| anyhow!("X1 jump lost task fields"))?.clone();
+                        if *target == plan.region.header {
+                            super::task_loans::header_transfer(plan, &tasks)?;
+                        } else {
+                            ensure!(tasks.is_empty(), "X1 task loan crosses a non-header semantic edge");
+                        }
+                        if plan.region.blocks.contains(&state.block) && *target == plan.region.exit {
+                            report.task_exits.push(super::task_loans::PrivateTaskLoopExit {
+                                definition: *definition, path: state.path.clone(), block: state.block,
+                                header: plan.region.header, exit: plan.region.exit, task_end: true,
+                            });
+                        }
+                        if let Some(parameter) = function.blocks[*target as usize].parameter {
+                            state.task_values.insert(parameter, tasks);
+                        }
+                    }
                     charge(&mut report.path_states, limits.path_states, "path-state")?;
                     if let Some(origin) = exit_origins.get(&state.block) {
                         ensure!(origin.exit == *target && origin.value == *value,
@@ -1516,6 +1575,7 @@ fn derive(
                             backedge,
                             carried: carried.clone(),
                             live: state.live.clone(),
+                            task: task_loop.as_ref().map(|plan| (plan.path.clone(), plan.root.clone())),
                         });
                         if backedge {
                             let declared = state.loops.get(target).ok_or_else(|| {
@@ -1613,4 +1673,10 @@ fn derive(
         }
     }
     Ok(report)
+}
+
+#[cfg(test)]
+pub(super) fn scan_custody_draft_for_test(program:&PrivateTransport) -> Result<PrivateSequenceOwnershipReport> {
+    super::scan_preparation::validate(program,&program.scan_preparations)?;
+    derive(program,PrivateSequenceAnalysisLimits {path_states:4096,steps:65_536})
 }

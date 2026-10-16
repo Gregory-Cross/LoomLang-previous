@@ -168,6 +168,35 @@ mod p0_nominal_materialization_tests {
         );
         assert_eq!(table.entries.len(), before);
     }
+
+    // The S1 nominal constructor still produces an owner when a P-B task row
+    // already precedes it. Equal pointer geometry cannot choose its class.
+    #[test]
+    fn x1_r2_nominal_owner_lookup_ignores_an_equal_shape_task_loan() {
+        use crate::compiler::lowering_plan::PassingMode;
+        use crate::lir::module::{OwnershipClass, Representation, RepresentationKind};
+        use crate::lir::types::LirType;
+        let mut structures = StructureGraph::new();
+        let nominal = materialize_test_sequence(&mut structures);
+        let target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
+        let mut table = crate::lir::module::RepresentationTableBuilder::bootstrap(target.layout()).unwrap();
+        let geometry = target.layout().scalar(&LirType::EnvironmentRef).unwrap();
+        let task = table.entries.push(Representation {
+            kind: RepresentationKind::P0_I64_SEQUENCE,
+            components: smallvec::smallvec![LirType::EnvironmentRef],
+            aggregate: None, size: geometry.size, alignment: geometry.alignment,
+            passing: PassingMode::Direct, ownership: OwnershipClass::BorrowableReference,
+        });
+        let owner = crate::compiler::representation_classifier::RepresentationClassifier::classify_vector_element(
+            nominal, &structures, &mut table, target.layout(),
+        ).unwrap();
+        assert_ne!(owner, task);
+        assert_eq!(table.entries[owner].ownership, OwnershipClass::Managed);
+        assert_eq!(table.entries[task].ownership, OwnershipClass::BorrowableReference);
+        assert_eq!((table.entries[owner].size, table.entries[owner].alignment),
+            (table.entries[task].size, table.entries[task].alignment));
+        table.freeze().unwrap();
+    }
 }
 
 pub(crate) mod capture_layout;
@@ -184,6 +213,14 @@ pub(crate) mod source_contract;
 
 pub(crate) mod semantic;
 pub(crate) mod sequence_ownership;
+mod scan_preparation;
+#[cfg(all(test, target_pointer_width = "64"))]
+mod scan_holder_tests;
+#[cfg(test)]
+mod x1_round9_tests;
+#[cfg(test)]
+mod x1_round10_tests;
+pub(crate) mod task_loans;
 #[cfg(test)]
 mod tests;
 pub(crate) mod transport;
@@ -199,3 +236,21 @@ mod demo1_comb_tests;
 
 #[cfg(test)]
 mod w2_projection_tests;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod x1_round2_tests;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod x1_round3_tests;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod x1_round4_tests;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[path = "private_p0_s1/x1_round6_tests.rs"]
+mod x1_round6_tests;
+
+#[cfg(test)]
+mod x1_round11_tests;
+#[cfg(test)]
+mod x1_perf_tests;

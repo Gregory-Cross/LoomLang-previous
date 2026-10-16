@@ -2510,6 +2510,7 @@ impl LirValidator {
 
         let cfg = ValidatedFunctionCfg::build(func, entry)?;
         Self::validate_ssa_uses(func, &cfg, &instruction_owners, &instruction_positions)?;
+        crate::lir::task_loop::validate_function(module, func)?;
 
         Ok(())
     }
@@ -2537,6 +2538,7 @@ impl LirValidator {
         match &instruction.operation {
             Instruction::P0Project { .. } => {
                 validate_p0_project(module, func, instruction)?;
+                crate::lir::task_loop::validate_instruction(module,func,instruction_id,instruction)?;
             }
             Instruction::P0S2 { operation, operands } => {
                 use crate::lir::types::P0S2Operation as P;
@@ -2564,7 +2566,10 @@ impl LirValidator {
                     let OwnershipAtomOrigin::Borrowed { region } = meta.origin else { return false; };
                     let Some(borrow) = func.ownership_provenance.regions.get(region) else { return false; };
                     let BorrowRoot::P0TaskImport { instruction: import } = borrow.root else { return false; };
-                    nominal(v) && matches!(d.ownership, ValueOwnership::Borrowed { .. })
+                    nominal(v)
+                        && module.representations.entries[d.representation].ownership
+                            == crate::lir::module::OwnershipClass::BorrowableReference
+                        && matches!(d.ownership, ValueOwnership::Borrowed { .. })
                         && meta.representation == Some(d.representation)
                         && borrow.parent.is_none()
                         && borrow.origin == (BorrowOrigin::P0TaskImport { instruction: import })
@@ -2576,7 +2581,10 @@ impl LirValidator {
                 };
                 let arena = |v: crate::lir::ids::ValueId| -> bool {
                     let d = &func.values[v];
-                    if !nominal(v) { return false; }
+                    if !nominal(v)
+                        || module.representations.entries[d.representation].ownership
+                            != crate::lir::module::OwnershipClass::Managed
+                    { return false; }
                     match d.ownership {
                         ValueOwnership::Owned { .. } => true,
                         ValueOwnership::Borrowed { .. } => {
@@ -2596,16 +2604,19 @@ impl LirValidator {
                         }
                     }
                     P::ReadTask => {
-                        if !task(operands[0]) || !scalar(operands[1]) || !scalar(result) {
+                        if !crate::lir::task_loop::is_task(module,func,operands[0])
+                            || crate::lir::task_loop::exact_root(func,operands[0]).is_err()
+                            || !scalar(operands[1]) || !scalar(result) {
                             return Err(anyhow!("P0-S2 task read has mismatched task/index/result"));
                         }
+                        crate::lir::task_loop::validate_instruction(module,func,instruction_id,instruction)?;
                     }
                     P::Read | P::Write => {
                         if !arena(operands[0]) || !scalar(operands[1]) {
                             return Err(anyhow!("P0-S2 indexed operand has wrong nominal carrier"));
                         }
                         if *operation == P::Write {
-                            if !scalar(operands[2]) || !nominal(result)
+                            if !scalar(operands[2]) || !arena(result)
                                 || !matches!(func.values[operands[0]].ownership, ValueOwnership::Owned { .. })
                                 || !matches!(func.values[result].ownership, ValueOwnership::Owned { origin: OwnedOrigin::CallResult }) {
                                 return Err(anyhow!("P0-S2 write lacks predecessor/successor ownership"));

@@ -19,7 +19,7 @@ use crate::lir::types::{
     ResultOwnership,
 };
 use crate::pcg::private_p0_s1::PrivateP0MonoDefId as DefId;
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, ensure};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +66,10 @@ pub(crate) struct PrivateLirCallTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PrivateLirAbi {
     pub(crate) native_target_bytes: Box<[u8]>,
+    /// S1 owners keep their existing managed entry and ordinal.
     pub(crate) sequence_representation: Option<RepresentationId>,
+    /// X1 P-B: every task-loan component has this distinct borrowable entry.
+    pub(crate) task_loan_representation: Option<RepresentationId>,
     pub(crate) declarations: BTreeMap<DefId, PrivateLirDeclaration>,
     pub(crate) calls: BTreeMap<(DefId, u32), Vec<PrivateLirCallTarget>>,
 }
@@ -102,7 +105,13 @@ impl PrivateLirAbiProgram {
         &mut self.abi
     }
     pub(crate) fn validate_target(&self, target: &SelectedTarget) -> Result<()> {
-        self.source.validate_target(target)?;
+        // R15: the raw validator below always validates the retained parent
+        // target before its complete local replay. Equal immutable targets
+        // need that parent replay once; unequal targets retain the original
+        // requested-target then retained-target order. No cached authority.
+        if target != self.source.source().source().source().target() {
+            self.source.validate_target(target)?;
+        }
         self.validate_abi(&self.abi)
     }
     pub(crate) fn validate_abi(&self, raw: &PrivateLirAbi) -> Result<()> {
@@ -139,6 +148,7 @@ fn physical(
     access: PrivateParameterAccess,
     table: &ValidatedRepresentationTable,
     sequence: Option<RepresentationId>,
+    task_loan: Option<RepresentationId>,
 ) -> Result<(LirType, RepresentationId, ParameterOwnership)> {
     let b = &table.builtins;
     Ok(match component {
@@ -149,7 +159,14 @@ fn physical(
             b.function_ref,
             ParameterOwnership::Trivial,
         ),
-        C::TaskLoan => bail!("S2a task loan cannot cross a source ABI"),
+        // Access describes the whole logical parameter. A mixed loop frame
+        // consumes its arena, while this individual component is always lent.
+        // The source-bound T1-1 check ran before the ABI was materialized.
+        C::TaskLoan => (
+            LirType::EnvironmentRef,
+            task_loan.ok_or_else(|| anyhow!("private task-loan representation missing"))?,
+            ParameterOwnership::Borrowed,
+        ),
         C::SequenceOwner => {
             ensure!(
                 access == PrivateParameterAccess::ConsumeOwner,
@@ -221,7 +238,7 @@ fn derive(
     let has_sequence = program
         .representations
         .iter()
-        .any(|r| r.components.iter().any(|c| matches!(c, C::SequenceOwner | C::TaskLoan)));
+        .any(|r| r.components.contains(&C::SequenceOwner));
     let sequence = if has_sequence {
         let geometry = target.layout().scalar(&LirType::EnvironmentRef)?;
         Some(table.entries.push(Representation {
@@ -236,10 +253,29 @@ fn derive(
     } else {
         None
     };
+    let has_task_loan = program
+        .representations
+        .iter()
+        .any(|r| r.components.contains(&C::TaskLoan));
+    let task_loan = if has_task_loan {
+        let geometry = target.layout().scalar(&LirType::EnvironmentRef)?;
+        Some(table.entries.push(Representation {
+            kind: RepresentationKind::P0_I64_SEQUENCE,
+            components: smallvec::smallvec![LirType::EnvironmentRef],
+            aggregate: None,
+            size: geometry.size,
+            alignment: geometry.alignment,
+            passing: PassingMode::Direct,
+            ownership: OwnershipClass::BorrowableReference,
+        }))
+    } else {
+        None
+    };
     let table = table.freeze()?;
     let mut result = PrivateLirAbi {
         native_target_bytes: program.native_target_bytes.clone(),
         sequence_representation: sequence,
+        task_loan_representation: task_loan,
         declarations: BTreeMap::new(),
         calls: BTreeMap::new(),
     };
@@ -272,7 +308,7 @@ fn derive(
             }
             for &component in components {
                 let (ty, representation, ownership) =
-                    physical(component, parameter.access, &table, sequence)?;
+                    physical(component, parameter.access, &table, sequence, task_loan)?;
                 abi.params.push(AbiParameter {
                     ty,
                     representation,
@@ -296,6 +332,7 @@ fn derive(
                 PrivateParameterAccess::ConsumeOwner,
                 &table,
                 sequence,
+                task_loan,
             )?;
             abi.returns.push(AbiResult {
                 ty,
@@ -437,7 +474,7 @@ fn derive(
                         ParameterOwnership::Trivial => PrivateParameterAccess::Trivial,
                     };
                     let (ty, representation, ownership) =
-                        physical(argument.nominal_component, access, &table, sequence)?;
+                        physical(argument.nominal_component, access, &table, sequence, task_loan)?;
                     ensure!(
                         ty == expected.ty
                             && representation == expected.representation
@@ -462,6 +499,7 @@ fn derive(
                         PrivateParameterAccess::ConsumeOwner,
                         &table,
                         sequence,
+                        task_loan,
                     )?;
                     ensure!(
                         ty == expected.ty && representation == expected.representation,

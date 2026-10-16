@@ -11846,6 +11846,42 @@ mod s2b_r0 {
         }
         native_jit::validate(&module).unwrap();
     }
+    // X1 round 2 P-B preserves S2b's existing straight-line source route.
+    // It grants no native loop, W2 projection or source invocation admission.
+    #[test]
+    fn native_x1_r2_import_uses_the_distinct_borrowable_p0_entry() {
+        use Loom::lir::module::OwnershipClass;
+        let module = native_r1_legal(NO_LOOP);
+        let plans = module.native_s2_plans().unwrap();
+        assert_eq!(plans.len(), 1);
+        let mut imports = 0;
+        let mut writes = 0;
+        for &(function, instruction) in &plans[0].operation_sites {
+            let data = &module.functions[function].instructions[instruction];
+            match &data.operation {
+                BackendInstruction::P0S2 { operation: Loom::lir::types::P0S2Operation::Import, .. } => {
+                    let result = &module.functions[function].values[data.results[0]];
+                    let representation = &module.representations[result.representation];
+                    assert!(representation.kind.is_p0_i64_sequence());
+                    assert_eq!(representation.ownership, OwnershipClass::BorrowableReference);
+                    assert!(matches!(result.ownership, Loom::lir::function::ValueOwnership::Borrowed { .. }));
+                    imports += 1;
+                }
+                BackendInstruction::P0S2 { operation: Loom::lir::types::P0S2Operation::Write, operands } => {
+                    let result = &module.functions[function].values[data.results[0]];
+                    let operand = &module.functions[function].values[operands[0]];
+                    assert_eq!(module.representations[result.representation].ownership, OwnershipClass::Managed);
+                    assert_eq!(result.representation, operand.representation);
+                    writes += 1;
+                }
+                _ => {}
+            }
+        }
+        // Six textual imports: two in the initializer body and four in the
+        // generated let helper. Distinct source occurrences are all retained.
+        assert_eq!((imports, writes), (6, 1));
+        native_jit::validate(&module).unwrap();
+    }
     #[test]
     fn native_r1_write_failure_binding_keeps_precommit_owner() {
         let module=native_r1_legal(NO_LOOP);let plans=module.native_s2_plans().unwrap();

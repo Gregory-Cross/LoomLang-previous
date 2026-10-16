@@ -13,6 +13,22 @@ use crate::lir::ownership_validator::{FailureSite, OwnershipValidationReport};
 use crate::lir::provenance::CleanupAction;
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
+#[cfg(target_pointer_width = "64")]
+mod scan_storage;
+#[cfg(target_pointer_width = "64")]
+mod scan_write;
+#[cfg(target_pointer_width = "64")]
+mod scan_project;
+#[cfg(target_pointer_width = "64")]
+mod scan_borrow;
+#[cfg(target_pointer_width = "64")]
+mod scan_transfer;
+#[cfg(target_pointer_width = "64")]
+mod scan_cleanup;
+#[cfg(all(test, target_pointer_width = "64"))]
+mod scan_selector_tests;
+#[cfg(all(test, target_pointer_width = "64"))]
+mod scan_runtime_tests;
 
 use cranelift_entity::entity_impl;
 
@@ -454,6 +470,9 @@ pub struct Interpreter<'a> {
     // L1 loop prepared class: the block-transfer buffer secured before entry.
     #[cfg(target_pointer_width = "64")]
     p0_l1_transfer: Option<Vec<RuntimeValue>>,
+    // R10: leased, fully initialized frame maps for the held SCAN class.
+    #[cfg(target_pointer_width = "64")]
+    p0_scan_frames: Option<scan_storage::PreparedFramePool>,
     p0_s1_receipt: Option<crate::lir::types::P0S1Receipt>,
     #[cfg(test)]
     p0_s1_initialization_receipt: Option<crate::lir::types::P0S1Receipt>,
@@ -526,6 +545,8 @@ impl<'a> Interpreter<'a> {
             p0_l1_loop_trace: P0L1LoopWordTrace::default(),
             #[cfg(target_pointer_width = "64")]
             p0_l1_transfer: None,
+            #[cfg(target_pointer_width = "64")]
+            p0_scan_frames: None,
             p0_s1_receipt: None,
             #[cfg(test)]
             p0_s1_initialization_receipt: None,
@@ -806,6 +827,11 @@ impl<'a> Interpreter<'a> {
         if loop_plans.as_ref().is_some_and(|plans| plans.len()>4) {
             return Err("P0-S2 HELD: loop prepared class exceeds its inline construction holders".into());
         }
+        scan_storage::preparation_functions!();
+        let scan_frames_plan=if source.requires_scan_frame_storage() {
+            Some(derive_scan_frame_map_plan(module,self.limits.max_call_depth as usize)
+                .map_err(|e| format!("SCAN frame-map preparation HELD: {e}"))?)
+        } else { None };
         let capture=if loop_plans.is_some() { None } else {
             source.prepared_s2_capture_plan(entry).map_err(|e| e.to_string())?
         };
@@ -861,6 +887,9 @@ impl<'a> Interpreter<'a> {
         let required=transfer_width.checked_mul(std::mem::size_of::<RuntimeValue>())
             .and_then(|bytes| u64::try_from(bytes).ok()).and_then(|bytes| required.checked_add(bytes))
             .ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
+        let required=scan_frames_plan.as_ref().map_or(Some(required),|plan|
+            u64::try_from(plan.requested).ok().and_then(|bytes| required.checked_add(bytes)))
+            .ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
         if profile.setup_request_bytes<required { return Err(P0S1Failure::SetupBudget.to_string()); }
         P0S2PreparedBacking::source_fit(profile,&specs).map_err(|e| e.to_string())?;
         let (reserve,environments,events,plans,_)=self.p0_s1_reservation(entry)?;
@@ -897,6 +926,12 @@ impl<'a> Interpreter<'a> {
         }
         let preparation_profile=crate::lir::types::P0S1Profile {root_records:metadata_roots as u32,..profile};
         self.p0_s2_first_failure=None;
+        let pending_scan_frames=match scan_frames_plan {
+            Some(plan)=>Some(acquire_scan_frame_pool(module,self.limits.max_call_depth as usize,
+                plan,plan.requested,&mut self.p0_s2_first_failure)
+                .map_err(|_| { self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass); String::new() })?),
+            None=>None,
+        };
         // All replacement backing is provisional until every acquisition and
         // capture buffer succeeds. Existing objects/payloads remain untouched.
         let mut envs=cranelift_entity::PrimaryMap::new();
@@ -1146,6 +1181,7 @@ impl<'a> Interpreter<'a> {
             self.p0_l1_loop_trace.transfer_identity=self.p0_l1_transfer.as_ref()
                 .map_or((0,0),|buffer| (buffer.as_ptr() as usize,buffer.capacity()));
         }
+        self.p0_scan_frames=pending_scan_frames;
         let mut result=self.call(entry,args);
         let prepared=self.p0_s2_prepared.take().unwrap();self.p0_s1_reserve=None;
         if result.is_ok() && prepared.source_incomplete() {
@@ -1160,6 +1196,9 @@ impl<'a> Interpreter<'a> {
             drop(buffer);
             #[cfg(test)] P0S2PrefixTrace::released_value(&mut self.p0_l1_loop_trace.words,4,identity);
         }
+        // Fixed map pool release follows the fixed first status and completed
+        // source/frame cleanup; it creates no logical ownership event.
+        self.p0_scan_frames=None;
         // Release an unused provisional environment without a logical event.
         for object in self.heap.environments.values_mut() {
             if !object.alive && object.strong_count==0 {
@@ -1900,6 +1939,12 @@ impl<'a> Interpreter<'a> {
 
         let frame_id = FrameId::from_u32(self.next_frame);
         self.next_frame += 1;
+        #[cfg(target_pointer_width = "64")]
+        let mut frame = if let Some(pool) = self.p0_scan_frames.as_mut() {
+            pool.take(self.call_depth as usize, frame_id, func_id, function)
+                .map_err(|_| { self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass); String::new() })?
+        } else { InterpreterFrame::new(frame_id, func_id) };
+        #[cfg(not(target_pointer_width = "64"))]
         let mut frame = InterpreterFrame::new(frame_id, func_id);
 
         let entry_block = function
@@ -1912,7 +1957,8 @@ impl<'a> Interpreter<'a> {
             frame.values[*param] = Some(arg.clone());
         }
 
-        let result = self.execute_block(function, entry_block, &mut frame);
+        let mut scan_cleanup_completed = false;
+        let result = self.execute_block(function, entry_block, &mut frame, &mut scan_cleanup_completed);
         // A scalar P0 invocation has no pre-entry sequence disposition to
         // restore. Only the root frame ends this arena on terminal failure;
         // nested exact failure-site cleanups run first. No ordinary fuel is used.
@@ -1929,11 +1975,17 @@ impl<'a> Interpreter<'a> {
                 #[cfg(not(test))] store.source_discharge();
             }
         }
-        for (_, handle) in frame.stack_environments.iter() {
-            if let Some(handle) = handle {
-                self.expire_stack_environment(*handle)?;
+        let stack_cleanup=(|| {
+            for (_, handle) in frame.stack_environments.iter() {
+                if let Some(handle) = handle { self.expire_stack_environment(*handle)?; }
             }
+            Ok::<(),String>(())
+        })();
+        #[cfg(target_pointer_width = "64")]
+        if self.p0_scan_frames.is_some() {
+            self.scan_recycle_frame(self.call_depth as usize, result.is_err(), scan_cleanup_completed, frame)?;
         }
+        stack_cleanup?;
         result
     }
 
@@ -2217,6 +2269,330 @@ impl<'a> Interpreter<'a> {
         Ok(())
     }
 
+    /// R16: SCAN block transport owns the complete checked SSA/atom batch.
+    /// Every refusal precedes movement and returns the secured scratch buffer.
+    #[cfg(target_pointer_width = "64")]
+    fn scan_edge_transfer(&mut self, function: &LirFunction,
+        edge: crate::lir::provenance::CfgEdgeId, target: BlockId, args: &[ValueId],
+        frame: &mut InterpreterFrame) -> Option<Result<(), String>>
+    {
+        self.p0_scan_frames.as_ref()?;
+        Some((|| {
+            let mut words = self.p0_l1_transfer.take().ok_or_else(|| self.scan_buffer_nonpass())?;
+            #[cfg(test)] {
+                self.p0_l1_loop_trace.transfers += 1;
+                if (words.as_ptr() as usize, words.capacity()) != self.p0_l1_loop_trace.transfer_identity {
+                    self.p0_l1_loop_trace.transfer_regrowths += 1;
+                }
+            }
+            let result = match self.p0_s2_prepared.as_ref() {
+                Some(store) => scan_transfer::CheckedScanEdgeTransfer::prepare(
+                    function, edge, target, args, frame, &mut words, store,
+                ).map(|guard| guard.commit()),
+                None => Err(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass),
+            };
+            self.p0_l1_transfer = Some(words);
+            result.map_err(|failure| {
+                self.p0_s2_first_failure.get_or_insert(failure);
+                String::new()
+            })
+        })())
+    }
+
+    // The caller fixes first status before this exact predecessor cleanup.
+    // No target SSA or atom was changed on an edge preparation refusal.
+    #[cfg(target_pointer_width = "64")]
+    fn scan_edge_refusal_cleanup(&mut self, function: &LirFunction, block: BlockId,
+        frame: &mut InterpreterFrame) -> Result<(), String>
+    {
+        #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+        self.cleanup_before_execution(function, FailureSite::Terminator { block }, frame)?;
+        #[cfg(test)] self.p0_s2_source_phase_for_test(2);
+        Ok(())
+    }
+
+    // R18: do not let the legacy Branch/Switch selector prefix construct a
+    // diagnostic or bypass exact terminator cleanup in checked SCAN mode.
+    #[cfg(target_pointer_width = "64")]
+    fn scan_selector_preflight(&self, operation: &Terminator,
+        frame: &InterpreterFrame) -> Option<Result<(), crate::lir::types::p0_s2::P0S2Failure>>
+    {
+        use crate::lir::types::p0_s2::P0S2Failure as Failure;
+        self.p0_scan_frames.as_ref()?;
+        let selector = match operation {
+            Terminator::Branch { condition, .. } => *condition,
+            Terminator::Switch { discriminant, .. } => *discriminant,
+            _ => return None,
+        };
+        let bad = Failure::InterpreterPlanNonpass;
+        // Exactly the legacy runtime selector contract. IR metadata remains
+        // with the unchanged checked-edge requery; this is no new type rule.
+        Some(if matches!(frame.values.get(selector), Some(Some(RuntimeValue::I64(_)))) {
+            Ok(())
+        } else { Err(bad) })
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_recycle_frame(&mut self, depth: usize, execution_failed: bool,
+        cleanup_completed: bool, frame: InterpreterFrame) -> Result<(), String>
+    {
+        // A checked failure may recycle only a discharged predecessor. Valid
+        // geometry alone says nothing about completed logical owner cleanup.
+        if execution_failed && (!cleanup_completed || frame.owned_values.values().any(Option::is_some)) {
+            self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+            drop(frame); // aliases only; store/terminal custody is not released here
+            return Err(String::new());
+        }
+        let Some(pool) = self.p0_scan_frames.as_mut() else { return Err(self.scan_buffer_nonpass()); };
+        if let Err((_, failed_frame)) = pool.recycle(depth, frame) {
+            self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+            drop(failed_frame);
+            return Err(String::new());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_write_owner_binding(function: &LirFunction, owner: ValueId, token: crate::lir::types::P0S2Token,
+        frame: &InterpreterFrame) -> Result<(), crate::lir::types::p0_s2::P0S2Failure>
+    {
+        use crate::lir::types::p0_s2::P0S2Failure as Failure;
+        let value = function.values.get(owner).ok_or(Failure::InterpreterPlanNonpass)?;
+        if !matches!(value.ownership, crate::lir::function::ValueOwnership::Owned { .. }) {
+            return Err(Failure::InterpreterPlanNonpass);
+        }
+        let atom = value.ownership_atom.expand().ok_or(Failure::InterpreterPlanNonpass)?;
+        if frame.owned_values.get(atom).and_then(|v| *v) != Some(owner)
+            || frame.values.get(owner).and_then(Option::as_ref) != Some(&RuntimeValue::P0S2Owner(token)) {
+            return Err(Failure::InterpreterPlanNonpass);
+        }
+        let mut bindings = 0usize;
+        for (bound_atom, location) in frame.owned_values.iter() {
+            if let Some(location) = location {
+                if let Some(Some(RuntimeValue::P0S2Owner(candidate))) = frame.values.get(*location) {
+                    if candidate.ordinal() == token.ordinal() {
+                        if bound_atom != atom || *location != owner || *candidate != token {
+                            return Err(Failure::InterpreterPlanNonpass);
+                        }
+                        bindings += 1;
+                    }
+                }
+            }
+        }
+        if bindings != 1 { return Err(Failure::InterpreterPlanNonpass); }
+        Ok(())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_write_preflight(&self, function: &LirFunction, instruction: InstId,
+        frame: &InterpreterFrame) -> Option<Result<(), crate::lir::types::p0_s2::P0S2Failure>>
+    {
+        use crate::lir::types::p0_s2::P0S2Failure as Failure;
+        self.p0_scan_frames.as_ref()?;
+        let Some(data) = function.instructions.get(instruction) else {
+            return Some(Err(Failure::InterpreterPlanNonpass));
+        };
+        if !matches!(&data.operation, Instruction::P0S2 {
+            operation: crate::lir::types::P0S2Operation::Write, ..
+        }) { return None; }
+        Some(if self.p0_s2_prepared.is_none() { Err(Failure::InterpreterPlanNonpass) }
+            else { scan_write::preflight(function, instruction, frame) })
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_write(&mut self, function: &LirFunction, instruction: InstId,
+        frame: &mut InterpreterFrame) -> Option<Result<(), String>>
+    {
+        self.p0_scan_frames.as_ref()?;
+        let data = function.instructions.get(instruction)?;
+        if !matches!(&data.operation, Instruction::P0S2 {
+            operation: crate::lir::types::P0S2Operation::Write, ..
+        }) { return None; }
+        Some((|| {
+            let guard = scan_write::CheckedScanWritePublication::prepare(function, instruction, frame)
+                .map_err(|error| { self.p0_s2_first_failure.get_or_insert(error); String::new() })?;
+            let store = self.p0_s2_prepared.as_mut().ok_or_else(|| {
+                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+                String::new()
+            })?;
+            #[cfg(test)] let before = store.source_payload_identity_for_test(guard.current_for_test()).ok();
+            let _successor = guard.commit(store).map_err(|error| {
+                self.p0_s2_first_failure.get_or_insert(error); String::new()
+            })?;
+            // Publication is already complete. This optional test-only identity
+            // observation cannot become a recoverable post-WRITE refusal.
+            #[cfg(test)] if let (Some(before), Ok(after)) = (before, store.source_payload_identity_for_test(_successor)) {
+                self.p0_s2_source_trace.write_identity = Some((before.0, before.1, after.0, after.1));
+            }
+            Ok(())
+        })())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_project_preflight(&self, function: &LirFunction, instruction: InstId,
+        frame: &InterpreterFrame) -> Option<Result<(), crate::lir::types::p0_s2::P0S2Failure>>
+    {
+        use crate::lir::types::p0_s2::P0S2Failure as Failure;
+        self.p0_scan_frames.as_ref()?;
+        let data = function.instructions.get(instruction)?;
+        if !matches!(&data.operation, Instruction::P0Project { owner: Some(_), .. }) { return None; }
+        Some(self.p0_s2_prepared.as_ref().ok_or(Failure::InterpreterPlanNonpass)
+            .and_then(|store| scan_project::preflight(self.module, function, instruction, frame, store)))
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_project(&mut self, function: &LirFunction, instruction: InstId,
+        frame: &mut InterpreterFrame) -> Option<Result<(), String>>
+    {
+        self.p0_scan_frames.as_ref()?;
+        let data = function.instructions.get(instruction)?;
+        if !matches!(&data.operation, Instruction::P0Project { owner: Some(_), .. }) { return None; }
+        Some((|| {
+            let store = self.p0_s2_prepared.as_mut().ok_or_else(|| {
+                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+                String::new()
+            })?;
+            let guard = scan_project::CheckedScanTakePublication::prepare(self.module, function,
+                instruction, frame, store).map_err(|error| {
+                self.p0_s2_first_failure.get_or_insert(error); String::new()
+            })?;
+            #[cfg(test)]
+            let exhaust_transfer = if self.p0_l1_loop_fault == Some(P0L1LoopFault::ExhaustTransfer) {
+                self.p0_l1_loop_fault = None; true
+            } else { false };
+            guard.commit(#[cfg(test)] exhaust_transfer).map_err(|error| {
+                self.p0_s2_first_failure.get_or_insert(error); String::new()
+            })?;
+            Ok(())
+        })())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_borrow_preflight(&self, function: &LirFunction, instruction: InstId,
+        frame: &InterpreterFrame) -> Option<Result<(), crate::lir::types::p0_s2::P0S2Failure>>
+    {
+        use crate::lir::types::p0_s2::P0S2Failure as Failure;
+        self.p0_scan_frames.as_ref()?;
+        let data = function.instructions.get(instruction)?;
+        if !matches!(&data.operation, Instruction::P0Project { owner: None, .. }) { return None; }
+        Some(self.p0_s2_prepared.as_ref().ok_or(Failure::InterpreterPlanNonpass)
+            .and_then(|store| scan_borrow::preflight(self.module, function, instruction, frame, store)))
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_borrow(&mut self, function: &LirFunction, instruction: InstId,
+        frame: &mut InterpreterFrame) -> Option<Result<(), String>>
+    {
+        self.p0_scan_frames.as_ref()?;
+        let data = function.instructions.get(instruction)?;
+        if !matches!(&data.operation, Instruction::P0Project { owner: None, .. }) { return None; }
+        Some((|| {
+            let store = self.p0_s2_prepared.as_ref().ok_or_else(|| {
+                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+                String::new()
+            })?;
+            let guard = scan_borrow::CheckedScanBorrowPublication::prepare(self.module, function,
+                instruction, frame, store).map_err(|error| {
+                self.p0_s2_first_failure.get_or_insert(error); String::new()
+            })?;
+            guard.commit();
+            Ok(())
+        })())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_call_preflight(&mut self, function: &LirFunction, instruction: InstId,
+        frame: &InterpreterFrame) -> Option<Result<(), crate::lir::types::p0_s2::P0S2Failure>>
+    {
+        use crate::lir::types::p0_s2::P0S2Failure as Failure;
+        let pool = self.p0_scan_frames.as_mut()?;
+        let data = &function.instructions[instruction];
+        let (callee, arguments) = match &data.operation {
+            Instruction::CallStatic { function, args } => (*function, args.as_slice()),
+            Instruction::CallIndirect { callee, arguments, .. } => {
+                let Some(Some(RuntimeValue::Function(target))) = frame.values.get(*callee) else {
+                    return Some(Err(Failure::InterpreterPlanNonpass));
+                };
+                (*target, arguments.as_slice())
+            }
+            _ => return None,
+        };
+        Some((|| {
+            let callee = self.module.functions.get(callee).ok_or(Failure::InterpreterPlanNonpass)?;
+            if callee.abi_signature.params.len() != arguments.len()
+                || callee.abi_signature.returns.len() != data.results.len()
+                || arguments.iter().any(|id| frame.values.get(*id).and_then(Option::as_ref).is_none())
+                || data.results.iter().any(|id| frame.values.get(*id).is_none()) {
+                return Err(Failure::InterpreterPlanNonpass);
+            }
+            pool.preflight_call(self.call_depth as usize, arguments.len(), data.results.len())
+                .map_err(|_| Failure::InterpreterPlanNonpass)
+        })())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_buffer_nonpass(&mut self) -> String {
+        self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+        String::new()
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_call(&mut self, callee: LirFunctionId, arguments: &[ValueId], results: &[ValueId],
+        frame: &mut InterpreterFrame) -> Option<Result<(), String>>
+    {
+        self.p0_scan_frames.as_ref()?;
+        Some((|| {
+            let depth = self.call_depth as usize;
+            let mut args = self.p0_scan_frames.as_mut().unwrap().take_arguments(depth, arguments.len())
+                .map_err(|_| self.scan_buffer_nonpass())?;
+            let collected = (|| {
+                for id in arguments {
+                    let value = frame.values.get(*id).and_then(Option::as_ref)
+                        .ok_or_else(|| self.scan_buffer_nonpass())?;
+                    // The complete population is checked before any push; the
+                    // explicit guard also prevents an accidental growing append.
+                    if args.len() == args.capacity() { return Err(self.scan_buffer_nonpass()); }
+                    args.push(value.clone());
+                }
+                Ok(())
+            })();
+            if let Err(error) = collected {
+                if self.p0_scan_frames.as_mut().unwrap().recycle_arguments(depth, args).is_err() {
+                    self.scan_buffer_nonpass();
+                }
+                return Err(error);
+            }
+            let called = self.call(callee, &args);
+            let recycled = self.p0_scan_frames.as_mut().unwrap().recycle_arguments(depth, args);
+            if recycled.is_err() {
+                // Preserve the original error and any callee-returned holder.
+                let error = self.scan_buffer_nonpass();
+                match called {
+                    Err(original) => return Err(original),
+                    Ok(words) => { let _ = self.p0_scan_frames.as_mut().unwrap().recycle_returns(depth + 1, words); }
+                }
+                return Err(error);
+            }
+            let words = called?;
+            if words.len() != results.len() {
+                let error = self.scan_buffer_nonpass();
+                let _ = self.p0_scan_frames.as_mut().unwrap().recycle_returns(depth + 1, words);
+                return Err(error);
+            }
+            let publication = self.p0_scan_frames.as_mut().unwrap()
+                .checked_return_publication(depth + 1, words, results, frame);
+            match publication {
+                Ok(guard) => { guard.publish(); Ok(()) }
+                Err((_, words)) => {
+                    // No caller result has been overwritten at this refusal.
+                    self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+                    let _ = self.p0_scan_frames.as_mut().unwrap().recycle_returns(depth + 1, words);
+                    Err(String::new())
+                }
+            }
+        })())
+    }
+
     fn bind_owned_values(
         function: &LirFunction,
         values: &[ValueId],
@@ -2318,6 +2694,45 @@ impl<'a> Interpreter<'a> {
         result
     }
 
+    #[cfg(target_pointer_width = "64")]
+    fn scan_cleanup(&mut self, function: &LirFunction, site: FailureSite,
+        before_execution: bool, frame: &mut InterpreterFrame) -> Option<Result<(), String>>
+    {
+        self.p0_scan_frames.as_ref()?;
+        let result = (|| {
+            use crate::lir::types::p0_s2::P0S2Failure as Failure;
+            let bad = Failure::InterpreterPlanNonpass;
+            // Bind the actual function/frame/report, never a same-shaped foreign
+            // function or a cached action row. Missing/duplicate sites fail typed.
+            if !self.module.functions.get(frame.function).is_some_and(|actual| std::ptr::eq(actual, function)) {
+                return Err(bad);
+            }
+            let report = self.ownership_report.function(frame.function).ok_or(bad)?;
+            if report.function_id() != frame.function { return Err(bad); }
+            let actions = if before_execution {
+                let mut rows = report.pre_execution_sites().iter().filter(|row| row.site == site);
+                let row = rows.next().ok_or(bad)?;
+                if rows.next().is_some() { return Err(bad); }
+                row.actions.as_slice()
+            } else {
+                let mut rows = report.failure_sites().iter().filter(|row| row.site() == site);
+                let first = rows.next();
+                if rows.next().is_some() { return Err(bad); }
+                // No handled cleanup is invented for an infallible site. An
+                // absent plan can pass only with no active owner obligations.
+                first.map_or(&[][..], |row| row.actions())
+            };
+            let store = self.p0_s2_prepared.as_mut().ok_or(bad)?;
+            let guard = scan_cleanup::CheckedScanCleanup::prepare(function, frame.function, actions, frame, store)?;
+            guard.commit(#[cfg(test)] &mut self.p0_s2_source_trace.prefix);
+            Ok(())
+        })();
+        Some(result.map_err(|failure| {
+            self.p0_s2_first_failure.get_or_insert(failure);
+            String::new()
+        }))
+    }
+
     fn execute_private_cleanup(
         &mut self,
         function: &LirFunction,
@@ -2325,6 +2740,8 @@ impl<'a> Interpreter<'a> {
         before_execution: bool,
         frame: &mut InterpreterFrame,
     ) -> Result<(), String> {
+        #[cfg(target_pointer_width = "64")]
+        if let Some(result) = self.scan_cleanup(function, site, before_execution, frame) { return result; }
         // Validate the complete immutable plan before mutating any owner. Copy
         // one scalar action at a time, instead of allocating a terminal Vec.
         let (row_index, count) = {
@@ -2487,7 +2904,10 @@ impl<'a> Interpreter<'a> {
         function: &LirFunction,
         mut current_block: BlockId,
         frame: &mut InterpreterFrame,
+        scan_cleanup_completed: &mut bool,
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        // By-construction local outcome, never a source/readiness authority bit.
+        *scan_cleanup_completed = false;
         loop {
             let block = function
                 .blocks
@@ -2513,6 +2933,7 @@ impl<'a> Interpreter<'a> {
                             },
                             frame,
                         )?;
+                        *scan_cleanup_completed = true;
                     }
                     #[cfg(all(test, target_pointer_width = "64"))]
                     if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(2);}
@@ -2540,6 +2961,7 @@ impl<'a> Interpreter<'a> {
                         },
                         frame,
                     )?;
+                    *scan_cleanup_completed = true;
                     #[cfg(target_pointer_width = "64")]
                     if self.p0_s2_prepared.is_some() {
                         return Err(String::new());
@@ -2548,6 +2970,47 @@ impl<'a> Interpreter<'a> {
                         "InterpreterRecursionLimit: maximum call depth {} exceeded",
                         self.limits.max_call_depth
                     ));
+                }
+                // R12: storage/census refusal precedes any callee argument
+                // acceptance. Route it through the actual pre-execution cleanup,
+                // rather than the post-call failure frame that excludes inputs.
+                #[cfg(target_pointer_width = "64")]
+                if let Some(Err(failure)) = self.scan_call_preflight(function, inst_id, frame) {
+                    self.p0_s2_first_failure.get_or_insert(failure);
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+                    self.cleanup_before_execution(function, FailureSite::Instruction { block: current_block, instruction: inst_id }, frame)?;
+                    *scan_cleanup_completed = true;
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(2);
+                    return Err(String::new());
+                }
+                // Refuse an invalid SCAN publication destination before the
+                // store sees WRITE, then unwind the actual predecessor frame.
+                #[cfg(target_pointer_width = "64")]
+                if let Some(Err(failure)) = self.scan_write_preflight(function, inst_id, frame) {
+                    self.p0_s2_first_failure.get_or_insert(failure);
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+                    self.cleanup_before_execution(function, FailureSite::Instruction { block: current_block, instruction: inst_id }, frame)?;
+                    *scan_cleanup_completed = true;
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(2);
+                    return Err(String::new());
+                }
+                #[cfg(target_pointer_width = "64")]
+                if let Some(Err(failure)) = self.scan_project_preflight(function, inst_id, frame) {
+                    self.p0_s2_first_failure.get_or_insert(failure);
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+                    self.cleanup_before_execution(function, FailureSite::Instruction { block: current_block, instruction: inst_id }, frame)?;
+                    *scan_cleanup_completed = true;
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(2);
+                    return Err(String::new());
+                }
+                #[cfg(target_pointer_width = "64")]
+                if let Some(Err(failure)) = self.scan_borrow_preflight(function, inst_id, frame) {
+                    self.p0_s2_first_failure.get_or_insert(failure);
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(1);
+                    self.cleanup_before_execution(function, FailureSite::Instruction { block: current_block, instruction: inst_id }, frame)?;
+                    *scan_cleanup_completed = true;
+                    #[cfg(test)] self.p0_s2_source_phase_for_test(2);
+                    return Err(String::new());
                 }
                 if let Err(error) = self.execute_instruction(function, inst_id, frame) {
                     // Typed S2 failures are fixed by the instruction before unwinding.
@@ -2565,13 +3028,27 @@ impl<'a> Interpreter<'a> {
                         .map_err(|cleanup| {
                             format!("{error}; interpreter cleanup failed: {cleanup}")
                         })?;
+                    *scan_cleanup_completed = true;
                     #[cfg(all(test, target_pointer_width = "64"))]
                     if self.p0_s2_prepared.is_some() {
                         self.p0_s2_source_phase_for_test(2);
                     }
                     return Err(error);
                 }
-                Self::bind_owned_values(function, &function.instructions[inst_id].results, frame)?;
+                // The SCAN WRITE/TAKE guard already published every checked
+                // result. Do not re-enter fallible/growing generic publication.
+                #[cfg(target_pointer_width = "64")]
+                let write_published = self.p0_scan_frames.is_some() && matches!(
+                    &function.instructions[inst_id].operation,
+                    Instruction::P0S2 { operation: crate::lir::types::P0S2Operation::Write, .. }
+                        | Instruction::P0Project { owner: Some(_), .. }
+                        | Instruction::P0Project { owner: None, .. }
+                );
+                #[cfg(not(target_pointer_width = "64"))]
+                let write_published = false;
+                if !write_published {
+                    Self::bind_owned_values(function, &function.instructions[inst_id].results, frame)?;
+                }
                 #[cfg(all(test, target_pointer_width = "64"))]
                 self.p0_s2_cut_after_instruction_for_test(frame.function,&function.instructions[inst_id].operation);
             }
@@ -2596,13 +3073,46 @@ impl<'a> Interpreter<'a> {
                         },
                         frame,
                     )?;
+                    *scan_cleanup_completed = true;
                 }
                 #[cfg(all(test, target_pointer_width = "64"))]
                 if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(2);}
                 return Err(error);
             }
+            #[cfg(target_pointer_width = "64")]
+            if let Some(Err(failure)) = self.scan_selector_preflight(&term_data.operation, frame) {
+                self.p0_s2_first_failure.get_or_insert(failure);
+                self.scan_edge_refusal_cleanup(function, current_block, frame)?;
+                *scan_cleanup_completed = true;
+                return Err(String::new());
+            }
             match &term_data.operation {
                 Terminator::Return { values } => {
+                    #[cfg(target_pointer_width = "64")]
+                    if self.p0_scan_frames.is_some() {
+                        let depth = self.call_depth as usize;
+                        let mut words = self.p0_scan_frames.as_mut().unwrap().take_returns(depth, values.len())
+                            .map_err(|_| self.scan_buffer_nonpass())?;
+                        let collected = (|| {
+                            for id in values {
+                                let value = frame.values.get(*id).and_then(Option::as_ref)
+                                    .ok_or_else(|| self.scan_buffer_nonpass())?;
+                                if words.len() == words.capacity() { return Err(self.scan_buffer_nonpass()); }
+                                words.push(value.clone());
+                            }
+                            Ok(())
+                        })();
+                        if let Err(error) = collected {
+                            if self.p0_scan_frames.as_mut().unwrap().recycle_returns(depth, words).is_err() {
+                                self.scan_buffer_nonpass();
+                            }
+                            return Err(error);
+                        }
+                        // The returned buffer itself owns the secured backing.
+                        // Nested callers drain then recycle it; the outer host
+                        // result retains it past pool cleanup (account still due).
+                        return Ok(words);
+                    }
                     let mut rets = SmallVec::new();
                     for vid in values {
                         rets.push(
@@ -2614,6 +3124,18 @@ impl<'a> Interpreter<'a> {
                     return Ok(rets);
                 }
                 Terminator::Jump { target, args } => {
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(moved) = self.scan_edge_transfer(function,
+                        crate::lir::provenance::CfgEdgeId { source: current_block, successor_ordinal: 0 },
+                        *target, args.as_slice(), frame) {
+                        if let Err(error) = moved {
+                            self.scan_edge_refusal_cleanup(function, current_block, frame)?;
+                            *scan_cleanup_completed = true;
+                            return Err(error);
+                        }
+                        current_block = *target;
+                        continue;
+                    }
                     let target_params = &function.blocks[*target].params;
                     if args.len() != target_params.len() {
                         return Err("Jump argument count mismatch".to_string());
@@ -2667,6 +3189,19 @@ impl<'a> Interpreter<'a> {
                         (else_target, else_args)
                     };
 
+                    #[cfg(target_pointer_width = "64")]
+                    if let Some(moved) = self.scan_edge_transfer(function,
+                        crate::lir::provenance::CfgEdgeId { source: current_block,
+                            successor_ordinal: if cond { 0 } else { 1 } },
+                        *target, args.as_slice(), frame) {
+                        if let Err(error) = moved {
+                            self.scan_edge_refusal_cleanup(function, current_block, frame)?;
+                            *scan_cleanup_completed = true;
+                            return Err(error);
+                        }
+                        current_block = *target;
+                        continue;
+                    }
                     let target_params = &function.blocks[*target].params;
                     // L1 (C220-04): as for Jump.
                     #[cfg(target_pointer_width = "64")]
@@ -2724,6 +3259,22 @@ impl<'a> Interpreter<'a> {
                     let (target, args) = selected
                         .map(|arm| (&arm.target, &arm.args))
                         .unwrap_or((default_target, default_args));
+                    #[cfg(target_pointer_width = "64")]
+                    if self.p0_scan_frames.is_some() {
+                        let ordinal = u64::try_from(tag).ok().and_then(|tag| arms.iter().position(|arm| arm.value == tag))
+                            .unwrap_or(arms.len());
+                        let moved = u16::try_from(ordinal).map_err(|_| self.scan_buffer_nonpass())
+                            .and_then(|successor_ordinal| self.scan_edge_transfer(function,
+                                crate::lir::provenance::CfgEdgeId { source: current_block, successor_ordinal },
+                                *target, args.as_slice(), frame).unwrap());
+                        if let Err(error) = moved {
+                            self.scan_edge_refusal_cleanup(function, current_block, frame)?;
+                            *scan_cleanup_completed = true;
+                            return Err(error);
+                        }
+                        current_block = *target;
+                        continue;
+                    }
                     let target_params = &function.blocks[*target].params;
                     if args.len() != target_params.len() {
                         return Err("Switch argument count mismatch".to_string());
@@ -2834,6 +3385,10 @@ impl<'a> Interpreter<'a> {
 
         match &inst_data.operation {
             Instruction::P0Project { values, owner, .. } => {
+                #[cfg(target_pointer_width = "64")]
+                if let Some(result) = self.scan_project(function, inst_id, frame) { return result; }
+                #[cfg(target_pointer_width = "64")]
+                if let Some(result) = self.scan_borrow(function, inst_id, frame) { return result; }
                 if let Some(owner) = owner {
                     match frame.values[*owner].clone() {
                         Some(RuntimeValue::P0Sequence(handle)) => {
@@ -2894,6 +3449,8 @@ impl<'a> Interpreter<'a> {
                 }
             }
             Instruction::P0S2 { operation, operands } => {
+                #[cfg(target_pointer_width = "64")]
+                if let Some(result) = self.scan_write(function, inst_id, frame) { return result; }
                 #[cfg(not(target_pointer_width = "64"))]
                 return Err("S2a requires the selected 64-bit interpreter ABI".into());
                 #[cfg(target_pointer_width = "64")]
@@ -2916,6 +3473,10 @@ impl<'a> Interpreter<'a> {
                         (P::ReadTask, RuntimeValue::P0S2Task(token)) => store.source_read(token, true, index.unwrap()).map(RuntimeValue::I64),
                         (P::Read, RuntimeValue::P0S2Owner(token)) => store.source_read(token, false, index.unwrap()).map(RuntimeValue::I64),
                         (P::Write, RuntimeValue::P0S2Owner(token)) => {
+                            if self.p0_scan_frames.is_some() {
+                                Self::scan_write_owner_binding(function, operands[0], token, frame)
+                                    .map_err(|e| { failure.get_or_insert(e); String::new() })?;
+                            }
                             #[cfg(test)] let before=store.source_payload_identity_for_test(token).map_err(|e| {failure.get_or_insert(e);String::new()})?;
                             let written=store.source_write(token,index.unwrap(),value.unwrap());
                             #[cfg(test)] if let Ok(next)=written {
@@ -3228,6 +3789,10 @@ impl<'a> Interpreter<'a> {
                 function: callee_id,
                 args,
             } => {
+                #[cfg(target_pointer_width = "64")]
+                if let Some(result) = self.scan_call(*callee_id, args, &inst_data.results, frame) {
+                    result?; return Ok(());
+                }
                 let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
                 for arg_vid in args {
                     resolved_args.push(
@@ -3665,6 +4230,10 @@ impl<'a> Interpreter<'a> {
                     ));
                 };
 
+                #[cfg(target_pointer_width = "64")]
+                if let Some(result) = self.scan_call(function_id, arguments, &inst_data.results, frame) {
+                    result?; return Ok(());
+                }
                 let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
                 for arg_vid in arguments {
                     resolved_args.push(

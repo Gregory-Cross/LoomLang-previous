@@ -369,6 +369,9 @@ impl Drop for P0S2ReadLoan<'_, '_> {
 #[cfg(test)]
 #[path = "p0_s2_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "scan_write_tests.rs"]
+mod scan_write_tests;
 
 /// Prepared-store mechanism. The source adapter separately binds the supported
 /// source class; this owner alone cannot authorize source execution. Each slot has one raw
@@ -728,6 +731,32 @@ impl P0S2PreparedBacking {
     pub(crate) fn source_length(&self, token: super::P0S2Token) -> Result<i64,P0S2Failure> {
         self.store.as_ref().unwrap().s2_length(token)
     }
+    /// Read-only root guard for logical SSA/ownership-phi movement. This is
+    /// not a source TAKE/WRITE and must not advance semantic generation.
+    pub(crate) fn source_check_frame_owner(&self, token: super::P0S2Token) -> Result<(), P0S2Failure> {
+        let store = self.store.as_ref().ok_or(P0S2Failure::InterpreterPlanNonpass)?;
+        let root = P0S2Session::record(store, store.s2_descriptor(token))?;
+        P0S2Session::mode(root, false)?;
+        if root.s2_read_loans != 0 { return Err(P0S2Failure::NotExclusive); }
+        Ok(())
+    }
+    /// R23 task alias guard: inspect the current prepared root, generation and
+    /// read-only mode without beginning a read, changing a token or publishing.
+    /// This local store check is not an invocation-brand or source loan proof.
+    pub(crate) fn source_check_frame_task(&self, token: super::P0S2Token) -> Result<(), P0S2Failure> {
+        let store = self.store.as_ref().ok_or(P0S2Failure::InterpreterPlanNonpass)?;
+        let root = P0S2Session::record(store, store.s2_descriptor(token))?;
+        P0S2Session::mode(root, true)?;
+        if root.s2_read_loans != 0 { return Err(P0S2Failure::NotExclusive); }
+        Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn source_frame_loan_count_for_test(&mut self, token: super::P0S2Token, loans: u16) -> Result<(), P0S2Failure> {
+        let store = self.store.as_mut().ok_or(P0S2Failure::InterpreterPlanNonpass)?;
+        let descriptor = store.s2_descriptor(token);
+        P0S2Session::record_mut(store, descriptor)?.s2_read_loans = loans;
+        Ok(())
+    }
     pub(crate) fn source_transfer(&mut self, token: super::P0S2Token) -> Result<super::P0S2Token,P0S2Failure> {
         self.store.as_mut().unwrap().s2_transfer(token)
     }
@@ -748,6 +777,15 @@ impl P0S2PreparedBacking {
         unsafe { (*store.roots.as_ptr().add(token.ordinal() as usize)).s2_generation=generation };
         assert!(result.is_err(),"an exhausted generation cannot transfer");
         result
+    }
+    /// R24 readonly-task observation: validate the exact descriptor and mode.
+    /// No loan, generation, payload or owner is created or mutated by a probe.
+    #[cfg(test)]
+    pub(crate) fn source_task_payload_identity_for_test(&self, token: super::P0S2Token) -> Result<(usize,u32),P0S2Failure> {
+        let store=self.store.as_ref().ok_or(P0S2Failure::InterpreterPlanNonpass)?;
+        let root=P0S2Session::record(store,store.s2_descriptor(token))?;
+        P0S2Session::mode(root,true)?;
+        Ok((root.payload as usize,root.s2_generation))
     }
     #[cfg(test)]
     pub(crate) fn source_payload_identity_for_test(&self, token: super::P0S2Token) -> Result<(usize,u32),P0S2Failure> {
@@ -889,7 +927,34 @@ impl P0S2Failure {
         }
     }
 }
+// R12: a guard owns the exact checked root borrow, cell and successor. It is
+// constructed only by the actual source-store check; no retained flag supplies
+// generation or exclusivity. No allocation/callback/fallible work intervenes.
+struct CheckedSourceWrite<'store> {
+    root: &'store mut P0S1Root,
+    cell: *mut i64,
+    ordinal: u32,
+    successor: u32,
+}
+impl CheckedSourceWrite<'_> {
+    fn commit(self, value: i64) -> super::P0S2Token {
+        self.root.s2_generation = self.successor;
+        unsafe { self.cell.write(value); }
+        super::P0S2Token::new(self.ordinal, self.successor)
+    }
+}
 impl P0S1Store {
+    fn checked_source_write(&mut self, token: super::P0S2Token, index: i64)
+        -> Result<CheckedSourceWrite<'_>, P0S2Failure>
+    {
+        let descriptor = self.s2_descriptor(token);
+        let root = P0S2Session::record_mut(self, descriptor)?;
+        P0S2Session::mode(root, false)?;
+        if root.s2_read_loans != 0 { return Err(P0S2Failure::NotExclusive); }
+        let cell = P0S2Session::checked_cell(root, index)?;
+        let successor = root.s2_generation.checked_add(1).ok_or(P0S1Failure::RequestOverflow)?;
+        Ok(CheckedSourceWrite { root, cell, ordinal: token.ordinal(), successor })
+    }
     fn s2_descriptor(&self, token: super::P0S2Token) -> Descriptor {
         P0S2Session::descriptor(self, P0S1Handle(token.ordinal()), token.generation())
     }
@@ -917,16 +982,9 @@ impl P0S1Store {
         result
     }
     pub(crate) fn s2_write(&mut self, token: super::P0S2Token, index: i64, value: i64) -> Result<super::P0S2Token, P0S2Failure> {
-        let descriptor = self.s2_descriptor(token);
-        let root = P0S2Session::record_mut(self, descriptor)?;
-        P0S2Session::mode(root, false)?;
-        if root.s2_read_loans != 0 { return Err(P0S2Failure::NotExclusive); }
-        let cell = P0S2Session::checked_cell(root, index)?;
-        let generation = root.s2_generation.checked_add(1).ok_or(P0S1Failure::RequestOverflow)?;
-        // The generation change and one cell store are the whole commit.
-        root.s2_generation = generation;
-        unsafe { cell.write(value); }
-        Ok(super::P0S2Token::new(token.ordinal(), generation))
+        // The guard retains the checked current root until the one commit.
+        // Its construction is byte-preserving on every refusal.
+        Ok(self.checked_source_write(token, index)?.commit(value))
     }
     pub(crate) fn s2_transfer(&mut self, token: super::P0S2Token) -> Result<super::P0S2Token, P0S2Failure> {
         let descriptor = self.s2_descriptor(token);

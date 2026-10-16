@@ -21,6 +21,47 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub struct OwnershipValidator;
 
+#[cfg(test)]
+mod x1_task_parameter_class_tests {
+    use super::*;
+    use crate::compiler::lowering_plan::PassingMode;
+    use crate::lir::module::{Representation, RepresentationKind};
+    use crate::lir::types::{AbiParameterRole, LirType};
+
+    // R06 reaches the unchanged shared ABI ownership rule itself. It is a
+    // parameter-class control, not a hand-built loop execution positive.
+    #[test]
+    fn x1_r2_borrowed_task_parameter_requires_the_borrowable_class() {
+        let target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
+        let mut module = LirModule::with_selected_target(target);
+        let mut table = module.representations.to_builder();
+        let geometry = module.selected_target.layout().scalar(&LirType::EnvironmentRef).unwrap();
+        let owner = table.entries.push(Representation {
+            kind: RepresentationKind::P0_I64_SEQUENCE,
+            components: smallvec::smallvec![LirType::EnvironmentRef],
+            aggregate: None, size: geometry.size, alignment: geometry.alignment,
+            passing: PassingMode::Direct, ownership: OwnershipClass::Managed,
+        });
+        let task = table.entries.push(Representation {
+            ownership: OwnershipClass::BorrowableReference,
+            ..table.entries[owner].clone()
+        });
+        module.representations = table.freeze().unwrap();
+        let borrowed = AbiParameter {
+            ty: LirType::EnvironmentRef, representation: task,
+            role: AbiParameterRole::User, ownership: ParameterOwnership::Borrowed,
+        };
+        OwnershipValidator::validate_abi_ownership(&module, &[borrowed.clone()], &[]).unwrap();
+        let wrong = AbiParameter { representation: owner, ..borrowed };
+        let error = OwnershipValidator::validate_abi_ownership(&module, &[wrong], &[]).unwrap_err();
+        assert!(matches!(error.downcast_ref::<LirOwnershipContractError>(),
+            Some(LirOwnershipContractError::InvalidParameterRepresentation {
+                index: 0, ownership: ParameterOwnership::Borrowed,
+                representation, class: OwnershipClass::Managed,
+            }) if *representation == owner));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FailureAtomicity {
     Infallible,
@@ -1826,6 +1867,7 @@ impl OwnershipValidator {
         function_id: LirFunctionId,
         function: &LirFunction,
     ) -> Result<FunctionOwnershipValidationReport> {
+        crate::lir::task_loop::validate_function(module,function)?;
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations, &function.values)?;
@@ -4379,7 +4421,7 @@ fn validate_borrow_root_live(
             let data = function.instructions.get(import)
                 .ok_or_else(|| anyhow!("S2a task root is missing its import"))?;
             if !matches!(data.operation, Instruction::P0S2 { operation: crate::lir::types::P0S2Operation::Import, .. })
-                || data.results.as_slice() != [value] {
+                || crate::lir::task_loop::exact_root(function,value)? != (BorrowRoot::P0TaskImport { instruction: import }) {
                 return Err(anyhow!("S2a task use lost its exact import result"));
             }
             // Operand dominance is checked by the ordinary SSA validator.
@@ -5615,6 +5657,9 @@ fn validate_authority_at_terminator(
     value: ValueId,
     frame: &CfgOwnershipFrame,
 ) -> Result<()> {
+    if crate::lir::task_loop::is_task(module,function,value) {
+        return Err(anyhow!("X1 task representation cannot enter a terminator"));
+    }
     let data = function
         .values
         .get(value)
@@ -5744,6 +5789,9 @@ fn validate_edge_borrow_root(
     value: ValueId,
     frame: &CfgOwnershipFrame,
 ) -> Result<()> {
+    if crate::lir::task_loop::is_task(module,function,value) {
+        return Err(anyhow!("X1 task representation cannot cross a CFG edge"));
+    }
     match ultimate_value_root(module, function, value)? {
         OwnershipAuthorityRoot::Owned(root) => {
             if !frame.live_owned.contains(&root) {
