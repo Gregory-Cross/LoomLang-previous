@@ -86,6 +86,8 @@ Stop on missing/stale authority, scope drift, conflicting review, unpriced share
 
 ## STORE-LANE-S2
 
+**SOURCE — 2026-10-16 S2 finite-record sign-off (W21):** The owner signed the bounded `5b6ad79` record (H0016/W19 + D0035/W20, corrected owner summary in force); eight W18 tests are a test-only overlay in no commit. Qualified domains **NONE**; `6885d59` and later excluded; all named holds remain. See [the exact decision and bindings](../roadmaps/LOOM_DECISIONS_2026-10-16.md#d16-s2--s2-finite-evidence-record-sign-off). Historical proposal/staging text below is retained; no full S2, demo or phase grant.
+
 **PROPOSED; all controls NOT RUN.** S2 follows independently accepted actual S1 postimages, fresh preimage hashes and its own author card. Add A03 checked indexed READ, A04 exclusive in-place WRITE with one successor owner, and A07 typed immutable task import, with checked addressing, host/root lifetime, precharges and failure cleanup. Review changes to every affected source/schema/runtime consumer before writer application; this lane does not invent S2 hashes or permit an unspecified patch.
 
 **SOURCE — staging cross-reference.** The owner-adopted S1a/S1b text in STORE-LANE-S1 requires independently accepted actual full-S1 postimages, including S1b, before this touching patch. S1a alone opens no S2 entry; separately authorized bounded W2-06 preparation keeps its stated boundary.
@@ -173,6 +175,8 @@ The finite two-slot issuer and inherited 16-cell arena/caps are proposed refusal
 Implementation/executable entry requires accepted actual S1 including its native/runtime realization, accepted S2, independently checked no-loop store evidence, exact typed source/generated census with no hidden capture widening, full affected-consumer closure, source/math/custody/account reviews, owner-adopted documents/routes and a separately approved nonzero executable profile. Ordinary compiler limits/defaults, GNU baseline, Cargo.lock, manifests/features, existing identity formats and historical nonpasses remain. profiles: {} stays unchanged in this documentary transaction; no code, run or phase follows from route registration.
 
 ## STORE-LANE-LOOPS
+
+**SOURCE — 2026-10-16 L1D-5 acknowledgment with exception:** The owner brought the signed L1 record forward to exact `5b6ad79`, carrying G04 with the explained 316-row `repr` +1 exception traced to the reviewed BorrowableReference split; C0086 remains MEASURED-NOT-GREEN under its text rule. Qualified domains **NONE**; later shared bytes excluded, all other holds retained. See [the exact decision and bindings](../roadmaps/LOOM_DECISIONS_2026-10-16.md#d16-l1d5--l1-carry-forward-with-g04-exception). The original10-15 acknowledgment below remains unchanged; no full L1, demo or phase grant.
 
 **SOURCE — 2026-10-15 L1 finite-record acknowledgment:** [owner sign-off and exact evidence bindings](../roadmaps/LOOM_DECISIONS_2026-10-15.md#l1-finite-evidence-record-acknowledgment) records “Sign off (Recommended)” for Interpreter L1 plus full exits on `2228a17` with W06/W07 R1 test-only controls. This acknowledges that bounded record and its named open holds; it is not full L1 qualification/completion. Qualified domains NONE; no capacity/protection/real-workload/demo/L2/native/phase claim. Later shared-file bytes need their own checks.
 
