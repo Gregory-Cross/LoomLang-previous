@@ -229,7 +229,15 @@ fn derive(
     target: &SelectedTarget,
 ) -> Result<(ValidatedRepresentationTable, PrivateLirAbi)> {
     let sequence_source = source.source().source();
-    let program = sequence_source.source().transport();
+    derive_requirements(sequence_source.source().transport(), sequence_source.report(), target)
+}
+
+// Single ABI derivation shared by admitted and compiler-requirements paths.
+fn derive_requirements(
+    program: &PrivateTransport,
+    report: &super::sequence_ownership::PrivateSequenceOwnershipReport,
+    target: &SelectedTarget,
+) -> Result<(ValidatedRepresentationTable, PrivateLirAbi)> {
     ensure!(
         program.native_target_bytes.as_ref() == target.native_identity().canonical_encoding(),
         "private LIR ABI target identity differs"
@@ -378,8 +386,7 @@ fn derive(
             }
             let id =
                 u32::try_from(ordinal).map_err(|_| anyhow!("private call instruction overflow"))?;
-            let step = sequence_source
-                .report()
+            let step = report
                 .steps
                 .iter()
                 .find(|s| s.definition == definition && s.instruction == id)
@@ -536,4 +543,86 @@ fn derive(
         }
     }
     Ok((table, result))
+}
+
+/// Immutable compiler data only. Forming this view cannot mint an admitted ABI
+/// program or install source authority on a LirModule.
+pub(super) struct PrivateLirCompilerInputs<'a> {
+    transport: &'a super::transport::PrivateTransportProgram,
+    report: &'a super::sequence_ownership::PrivateSequenceOwnershipReport,
+    layouts: &'a super::capture_layout::PrivateCaptureLayouts,
+    reads: &'a super::capture_reads::PrivateCaptureReads,
+    representations: &'a ValidatedRepresentationTable,
+    abi: &'a PrivateLirAbi,
+}
+impl<'a> PrivateLirCompilerInputs<'a> {
+    pub(super) fn transport(&self) -> &'a super::transport::PrivateTransportProgram { self.transport }
+    pub(super) fn report(&self) -> &'a super::sequence_ownership::PrivateSequenceOwnershipReport { self.report }
+    pub(super) fn layouts(&self) -> &'a super::capture_layout::PrivateCaptureLayouts { self.layouts }
+    pub(super) fn reads(&self) -> &'a super::capture_reads::PrivateCaptureReads { self.reads }
+    pub(super) fn representations(&self) -> &'a ValidatedRepresentationTable { self.representations }
+    pub(super) fn abi(&self) -> &'a PrivateLirAbi { self.abi }
+}
+impl PrivateLirAbiProgram {
+    pub(super) fn compiler_inputs(&self) -> PrivateLirCompilerInputs<'_> {
+        let sequence = self.source.source().source();
+        PrivateLirCompilerInputs { transport: sequence.source(), report: sequence.report(),
+            layouts: self.source.source().layouts(), reads: self.source.reads(),
+            representations: &self.representations, abi: &self.abi }
+    }
+}
+
+/// A separately typed compiler ABI requirement. It owns no admitted program.
+pub(super) struct PrivateLirAbiRequirements<'a> {
+    source: super::capture_reads::PrivateCaptureReadRequirements<'a>,
+    representations: ValidatedRepresentationTable,
+    abi: PrivateLirAbi,
+}
+impl<'a> PrivateLirAbiRequirements<'a> {
+    pub(super) fn materialize(source: super::capture_reads::PrivateCaptureReadRequirements<'a>,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<Self>
+    {
+        source.validate(source.transport(), limits)?;
+        let (representations, abi) = derive_requirements(source.transport().transport(),
+            source.report(), source.transport().target())?;
+        let result = Self { source, representations, abi };
+        result.validate(result.transport(), limits)?;
+        Ok(result)
+    }
+    pub(super) fn validate(&self, source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<()>
+    {
+        self.source.validate(source, limits)?;
+        let (table, abi) = derive_requirements(source.transport(), self.source.report(), source.target())?;
+        ensure!(self.abi == abi, "L2 ABI requirements differ from complete source replay");
+        ensure!(self.representations.entries.len() == table.entries.len(), "L2 ABI representation population differs");
+        let builtins = |b: &crate::lir::module::BuiltinRepresentations| [b.zero_sized, b.machine_i64,
+            b.sum_tag, b.boolean, b.function_ref, b.managed_environment, b.borrowed_environment,
+            b.static_environment, b.dropping_environment];
+        ensure!(builtins(&self.representations.builtins) == builtins(&table.builtins), "L2 ABI builtin identities differ");
+        for (id, row) in table.entries.iter() {
+            let actual = &self.representations.entries[id];
+            ensure!(actual.kind == row.kind && actual.components == row.components
+                && actual.aggregate == row.aggregate && actual.size == row.size
+                && actual.alignment == row.alignment && actual.passing == row.passing
+                && actual.ownership == row.ownership, "L2 ABI physical representation differs");
+        }
+        Ok(())
+    }
+    pub(super) fn transport(&self) -> &'a super::transport::PrivateTransportProgram { self.source.transport() }
+    pub(super) fn compiler_inputs(&self) -> PrivateLirCompilerInputs<'_> {
+        PrivateLirCompilerInputs { transport: self.source.transport(), report: self.source.report(),
+            layouts: self.source.layouts(), reads: self.source.reads(),
+            representations: &self.representations, abi: &self.abi }
+    }
+}
+
+#[cfg(test)]
+impl PrivateLirAbiRequirements<'_> {
+    pub(super) fn corrupt_bridge_for_test(&mut self, case: u8) {
+        if case == 2 {
+            let row = self.abi.declarations.values_mut().find(|row| !row.abi.params.is_empty()).unwrap();
+            row.abi.params.clear();
+        } else { self.source.corrupt_bridge_for_test(case); }
+    }
 }

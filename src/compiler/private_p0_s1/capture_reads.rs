@@ -401,3 +401,44 @@ fn derive(
     }
     Ok(reads)
 }
+
+/// A checked compiler read census, never PrivateCaptureReadProgram admission.
+pub(super) struct PrivateCaptureReadRequirements<'a> {
+    source: super::capture_layout::PrivateCaptureLayoutRequirements<'a>,
+    reads: PrivateCaptureReads,
+}
+impl<'a> PrivateCaptureReadRequirements<'a> {
+    pub(super) fn bind(source: super::capture_layout::PrivateCaptureLayoutRequirements<'a>,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<Self>
+    {
+        source.validate(source.transport(), limits)?;
+        let reads = derive(source.transport().transport(), source.layouts())?;
+        let result = Self { source, reads };
+        result.validate(result.transport(), limits)?;
+        Ok(result)
+    }
+    pub(super) fn validate(&self, source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<()>
+    {
+        self.source.validate(source, limits)?;
+        ensure!(self.reads == derive(source.transport(), self.source.layouts())?,
+            "L2 capture read requirements differ from complete source replay");
+        Ok(())
+    }
+    pub(super) fn transport(&self) -> &'a super::transport::PrivateTransportProgram { self.source.transport() }
+    pub(super) fn report(&self) -> &super::sequence_ownership::PrivateSequenceOwnershipReport { self.source.report() }
+    pub(super) fn layouts(&self) -> &PrivateCaptureLayouts { self.source.layouts() }
+    pub(super) fn reads(&self) -> &PrivateCaptureReads { &self.reads }
+}
+
+#[cfg(test)]
+impl PrivateCaptureReadRequirements<'_> {
+    pub(super) fn corrupt_bridge_for_test(&mut self, case: u8) {
+        match case {
+            0 => self.source.delete_layouts_for_test(),
+            1 => { assert!(!self.reads.constructions.is_empty()); self.reads.constructions.clear(); }
+            3 => self.source.change_limits_for_test(),
+            _ => panic!("unknown bridge corruption case"),
+        }
+    }
+}

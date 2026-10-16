@@ -310,3 +310,47 @@ fn validate_schema(
     );
     Ok(())
 }
+
+/// Compiler requirements only; distinct from PrivateCaptureLayoutProgram.
+/// The retained owner is borrowed immutably. No admitted ownership token exists.
+pub(super) struct PrivateCaptureLayoutRequirements<'a> {
+    source: &'a super::transport::PrivateTransportProgram,
+    source_requirements: super::scan_realization::PrivateScanSourceRealization,
+    limits: super::sequence_ownership::PrivateSequenceAnalysisLimits,
+    layouts: PrivateCaptureLayouts,
+}
+impl<'a> PrivateCaptureLayoutRequirements<'a> {
+    pub(super) fn plan(source: &'a super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<Self>
+    {
+        let source_requirements = super::scan_realization::PrivateScanSourceRealization::for_source(source, limits)?;
+        let layouts = derive(source.transport(), source.target())?;
+        let result = Self { source, source_requirements, limits, layouts };
+        result.validate(source, limits)?;
+        Ok(result)
+    }
+    pub(super) fn validate(&self, source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<()>
+    {
+        source.validate_target(source.target())?;
+        source.validate_transport(self.source.transport())?;
+        ensure!(self.limits == limits, "L2 layout requirements analysis limits differ");
+        self.source_requirements.validate_owned_source(source, limits)?;
+        ensure!(self.layouts == derive(source.transport(), source.target())?,
+            "L2 layout requirements differ from complete source replay");
+        Ok(())
+    }
+    pub(super) fn transport(&self) -> &'a super::transport::PrivateTransportProgram { self.source }
+    pub(super) fn report(&self) -> &super::sequence_ownership::PrivateSequenceOwnershipReport {
+        self.source_requirements.custody()
+    }
+    pub(super) fn layouts(&self) -> &PrivateCaptureLayouts { &self.layouts }
+}
+
+#[cfg(test)]
+impl PrivateCaptureLayoutRequirements<'_> {
+    pub(super) fn delete_layouts_for_test(&mut self) {
+        assert!(!self.layouts.by_helper.is_empty()); self.layouts.by_helper.clear();
+    }
+    pub(super) fn change_limits_for_test(&mut self) { self.limits.steps += 1; }
+}

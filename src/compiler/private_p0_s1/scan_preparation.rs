@@ -752,8 +752,7 @@ pub(crate) fn validate_custody_schedule(program: &PrivateTransport,
         return Ok(());
     }
     validate(program, &program.scan_preparations)?;
-    let expected=super::sequence_ownership::reconstruct_scan_custody(program,report.limits)?;
-    ensure!(report==&expected,"{HELD}: custody report differs from complete whole-source replay");
+    super::scan_realization::validate_custody_binding(program, report)?;
     for (&definition,row) in &program.scan_preparations {
         let function = program.functions.get(&definition).ok_or_else(|| anyhow!("{HELD}: custody definition absent"))?;
         let view = execution_function(program,function)?;

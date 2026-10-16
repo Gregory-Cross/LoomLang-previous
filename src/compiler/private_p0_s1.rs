@@ -214,6 +214,9 @@ pub(crate) mod source_contract;
 pub(crate) mod semantic;
 pub(crate) mod sequence_ownership;
 mod scan_preparation;
+mod scan_realization;
+#[cfg(test)]
+mod l2_round0_tests;
 #[cfg(all(test, target_pointer_width = "64"))]
 mod scan_holder_tests;
 #[cfg(test)]

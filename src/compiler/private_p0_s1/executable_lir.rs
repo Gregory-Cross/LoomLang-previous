@@ -3,7 +3,7 @@
 //! R13 admits straight-line functions and scalar/Unit captures with RC storage;
 //! CFG ownership joins and stack lifetime planning remain explicit refusals.
 use super::capture_reads::{PrivateCaptureRead, PrivateCaptureReadBinding};
-use super::lir_abi::PrivateLirAbiProgram;
+use super::lir_abi::{PrivateLirAbiProgram, PrivateLirCompilerInputs, PrivateLirAbiRequirements};
 use super::monomorphic_graph::PrivateDefinitionKind;
 use super::semantic::SemanticType;
 use super::transport::{
@@ -116,7 +116,7 @@ impl PrivateExecutableSource {
             // L1: an admitted loop body constructs and calls nothing (owner Q2
             // admission), so every static site is still counted once.
             ensure!(
-                function.blocks.len() == 1 || loop_definition(&source.source, definition),
+                function.blocks.len() == 1 || loop_definition(&source.source.compiler_inputs(), definition),
                 "private reserve requires a straight-line source body"
             );
             let mut bound = PrivateInterpreterBound::default();
@@ -263,7 +263,7 @@ impl PrivateExecutableSource {
             if !seen.insert(def) {
                 return Ok(());
             }
-            *looped |= loop_definition(&source.source, def);
+            *looped |= loop_definition(&source.source.compiler_inputs(), def);
             let function = transport(&source.source)
                 .transport()
                 .functions
@@ -419,11 +419,15 @@ impl PrivateExecutableSource {
         let population = &transport(&self.source).transport().scan_preparations;
         ensure!(self.plan.scan_slots.keys().eq(population.keys()), "SCAN physical source population differs");
         if population.is_empty() { return Ok(()); }
-        let (_, expected) = derive(&self.source)?;
-        ensure!(self.plan.scan_slots == expected.scan_slots && self.plan.functions == expected.functions,
+        let limits = self.source.source().source().source().report().limits;
+        let expected = scan_requirements(transport(&self.source), limits)?;
+        expected.validate(transport(&self.source), limits)?;
+        ensure!(expected.demand.max_value_slots <= values && expected.demand.max_owner_atoms <= owned,
+            "SCAN module-wide demands exceed secured frame maps");
+        ensure!(self.plan.scan_slots == expected.plan.scan_slots && self.plan.functions == expected.plan.functions,
             "SCAN independently reconstructed physical associations differ");
         for (definition, slots) in &self.plan.scan_slots {
-            let function = expected.functions.get(definition).and_then(|id| module.functions.get(*id))
+            let function = expected.plan.functions.get(definition).and_then(|id| module.functions.get(*id))
                 .ok_or_else(|| anyhow!("SCAN physical function association absent"))?;
             scan_slots::check(function, slots)?;
             ensure!(function.values.len() <= values && function.ownership_provenance.atoms.len() <= owned,
@@ -450,176 +454,181 @@ impl PrivateExecutableSource {
             self.plan == plan,
             "private executable source associations changed"
         );
-        ensure!(
-            module.entry_point == expected.entry_point,
-            "private executable entry changed"
-        );
-        ensure!(
-            module.abi_signatures == expected.abi_signatures,
-            "private executable ABI table changed"
-        );
-        ensure!(
-            module.functions.len() == expected.functions.len(),
-            "private executable function census changed"
-        );
-        ensure!(
-            module.closure_planning.plans.is_empty() && module.closure_planning.sites.is_empty(),
-            "private executable source acquired ordinary closure identities"
-        );
-        ensure!(
-            module.closure_planning.layouts == expected.closure_planning.layouts,
-            "private physical capture layouts changed"
-        );
-        ensure!(
-            module.closure_planning.drop_plans.is_empty(),
-            "private copy-only drop plan changed"
-        );
-        ensure!(
-            module
+        check_module_correspondence(module, &expected, &plan)
+    }
+}
+
+
+fn check_module_correspondence(module: &LirModule, expected: &LirModule, plan: &EmissionPlan) -> Result<()> {
+    ensure!(
+        module.entry_point == expected.entry_point,
+        "private executable entry changed"
+    );
+    ensure!(
+        module.abi_signatures == expected.abi_signatures,
+        "private executable ABI table changed"
+    );
+    ensure!(
+        module.functions.len() == expected.functions.len(),
+        "private executable function census changed"
+    );
+    ensure!(
+        module.closure_planning.plans.is_empty() && module.closure_planning.sites.is_empty(),
+        "private executable source acquired ordinary closure identities"
+    );
+    ensure!(
+        module.closure_planning.layouts == expected.closure_planning.layouts,
+        "private physical capture layouts changed"
+    );
+    ensure!(
+        module.closure_planning.drop_plans.is_empty(),
+        "private copy-only drop plan changed"
+    );
+    ensure!(
+        module
+            .closure_planning
+            .drop_plan_by_layout
+            .values()
+            .all(Option::is_none)
+            && module
                 .closure_planning
-                .drop_plan_by_layout
+                .plan_by_node
                 .values()
                 .all(Option::is_none)
-                && module
-                    .closure_planning
-                    .plan_by_node
-                    .values()
-                    .all(Option::is_none)
-                && module
-                    .closure_planning
-                    .frame_plans
-                    .values()
-                    .all(Option::is_none)
-                && module.closure_planning.environment_schemas.is_empty()
-                && module
-                    .closure_planning
-                    .schema_by_helper
-                    .values()
-                    .all(Option::is_none)
-                && module
-                    .closure_planning
-                    .schema_by_plan
-                    .values()
-                    .all(Option::is_none),
-            "private executable module acquired an unbound ordinary lifetime/drop schema"
-        );
+            && module
+                .closure_planning
+                .frame_plans
+                .values()
+                .all(Option::is_none)
+            && module.closure_planning.environment_schemas.is_empty()
+            && module
+                .closure_planning
+                .schema_by_helper
+                .values()
+                .all(Option::is_none)
+            && module
+                .closure_planning
+                .schema_by_plan
+                .values()
+                .all(Option::is_none),
+        "private executable module acquired an unbound ordinary lifetime/drop schema"
+    );
+    ensure!(
+        module.constants.is_empty()
+            && module.materialized_sum_layouts.is_empty()
+            && module.dictionary_layouts.is_empty(),
+        "private executable module acquired an unbound executable data table"
+    );
+    ensure!(
+        module.callable_signatures.entries.is_empty()
+            && module.callable_signatures.objects.is_empty(),
+        "private callable authority acquired ordinary signature IDs"
+    );
+    ensure!(
+        module.representations.entries.len() == expected.representations.entries.len(),
+        "private executable representation census changed"
+    );
+    let builtin_ids = |b: &crate::lir::module::BuiltinRepresentations| {
+        [
+            b.zero_sized,
+            b.machine_i64,
+            b.sum_tag,
+            b.boolean,
+            b.function_ref,
+            b.managed_environment,
+            b.borrowed_environment,
+            b.static_environment,
+            b.dropping_environment,
+        ]
+    };
+    ensure!(
+        builtin_ids(&module.representations.builtins)
+            == builtin_ids(&expected.representations.builtins),
+        "private executable builtin representation identities changed"
+    );
+    for (id, row) in expected.representations.entries.iter() {
+        let actual = &module.representations.entries[id];
         ensure!(
-            module.constants.is_empty()
-                && module.materialized_sum_layouts.is_empty()
-                && module.dictionary_layouts.is_empty(),
-            "private executable module acquired an unbound executable data table"
+            actual.kind == row.kind
+                && actual.components == row.components
+                && actual.aggregate == row.aggregate
+                && actual.size == row.size
+                && actual.alignment == row.alignment
+                && actual.passing == row.passing
+                && actual.ownership == row.ownership,
+            "private executable representation changed"
         );
-        ensure!(
-            module.callable_signatures.entries.is_empty()
-                && module.callable_signatures.objects.is_empty(),
-            "private callable authority acquired ordinary signature IDs"
-        );
-        ensure!(
-            module.representations.entries.len() == expected.representations.entries.len(),
-            "private executable representation census changed"
-        );
-        let builtin_ids = |b: &crate::lir::module::BuiltinRepresentations| {
-            [
-                b.zero_sized,
-                b.machine_i64,
-                b.sum_tag,
-                b.boolean,
-                b.function_ref,
-                b.managed_environment,
-                b.borrowed_environment,
-                b.static_environment,
-                b.dropping_environment,
-            ]
+    }
+    for (id, wanted) in expected.functions.iter() {
+        let actual = &module.functions[id];
+        let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = actual.origin else {
+            bail!("private function source/callable authority changed");
         };
         ensure!(
-            builtin_ids(&module.representations.builtins)
-                == builtin_ids(&expected.representations.builtins),
-            "private executable builtin representation identities changed"
+            plan.functions.get(&origin.definition()) == Some(&id),
+            "private executable definition/function association changed"
         );
-        for (id, row) in expected.representations.entries.iter() {
-            let actual = &module.representations.entries[id];
+        ensure!(
+            actual.origin == wanted.origin
+                && actual.calling_convention == wanted.calling_convention
+                && actual.name == wanted.name
+                && actual.semantic_signature == wanted.semantic_signature
+                && actual.abi_signature == wanted.abi_signature
+                && actual.provenance == wanted.provenance
+                && actual.entry_block == wanted.entry_block,
+            "private function source/callable authority changed"
+        );
+        ensure!(
+            actual.blocks.len() == wanted.blocks.len()
+                && actual.instructions.len() == wanted.instructions.len()
+                && actual.values.len() == wanted.values.len(),
+            "private executable body census changed"
+        );
+        for (block, row) in wanted.blocks.iter() {
+            let a = &actual.blocks[block];
             ensure!(
-                actual.kind == row.kind
-                    && actual.components == row.components
-                    && actual.aggregate == row.aggregate
-                    && actual.size == row.size
-                    && actual.alignment == row.alignment
-                    && actual.passing == row.passing
-                    && actual.ownership == row.ownership,
-                "private executable representation changed"
+                a.origin == row.origin
+                    && a.params == row.params
+                    && a.instructions == row.instructions,
+                "private executable block changed"
+            );
+            ensure!(
+                a.terminator.as_ref().map(|t| (&t.operation, &t.provenance))
+                    == row
+                        .terminator
+                        .as_ref()
+                        .map(|t| (&t.operation, &t.provenance)),
+                "private executable terminator changed"
             );
         }
-        for (id, wanted) in expected.functions.iter() {
-            let actual = &module.functions[id];
-            let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = actual.origin else {
-                bail!("private function source/callable authority changed");
-            };
+        for (instruction, row) in wanted.instructions.iter() {
+            let a = &actual.instructions[instruction];
             ensure!(
-                plan.functions.get(&origin.definition()) == Some(&id),
-                "private executable definition/function association changed"
-            );
-            ensure!(
-                actual.origin == wanted.origin
-                    && actual.calling_convention == wanted.calling_convention
-                    && actual.name == wanted.name
-                    && actual.semantic_signature == wanted.semantic_signature
-                    && actual.abi_signature == wanted.abi_signature
-                    && actual.provenance == wanted.provenance
-                    && actual.entry_block == wanted.entry_block,
-                "private function source/callable authority changed"
-            );
-            ensure!(
-                actual.blocks.len() == wanted.blocks.len()
-                    && actual.instructions.len() == wanted.instructions.len()
-                    && actual.values.len() == wanted.values.len(),
-                "private executable body census changed"
-            );
-            for (block, row) in wanted.blocks.iter() {
-                let a = &actual.blocks[block];
-                ensure!(
-                    a.origin == row.origin
-                        && a.params == row.params
-                        && a.instructions == row.instructions,
-                    "private executable block changed"
-                );
-                ensure!(
-                    a.terminator.as_ref().map(|t| (&t.operation, &t.provenance))
-                        == row
-                            .terminator
-                            .as_ref()
-                            .map(|t| (&t.operation, &t.provenance)),
-                    "private executable terminator changed"
-                );
-            }
-            for (instruction, row) in wanted.instructions.iter() {
-                let a = &actual.instructions[instruction];
-                ensure!(
-                    a.operation == row.operation
-                        && a.results == row.results
-                        && a.provenance == row.provenance,
-                    "private executable instruction changed"
-                );
-            }
-            for (value, row) in wanted.values.iter() {
-                let a = &actual.values[value];
-                ensure!(
-                    a.representation == row.representation
-                        && a.lir_type == row.lir_type
-                        && a.ownership == row.ownership
-                        && a.ownership_atom == row.ownership_atom
-                        && a.environment_origin == row.environment_origin
-                        && a.definition == row.definition
-                        && a.provenance == row.provenance,
-                    "private executable SSA/ownership value changed"
-                );
-            }
-            ensure!(
-                actual.ownership_provenance == wanted.ownership_provenance,
-                "private executable ownership acquisition/drop plan changed"
+                a.operation == row.operation
+                    && a.results == row.results
+                    && a.provenance == row.provenance,
+                "private executable instruction changed"
             );
         }
-        Ok(())
+        for (value, row) in wanted.values.iter() {
+            let a = &actual.values[value];
+            ensure!(
+                a.representation == row.representation
+                    && a.lir_type == row.lir_type
+                    && a.ownership == row.ownership
+                    && a.ownership_atom == row.ownership_atom
+                    && a.environment_origin == row.environment_origin
+                    && a.definition == row.definition
+                    && a.provenance == row.provenance,
+                "private executable SSA/ownership value changed"
+            );
+        }
+        ensure!(
+            actual.ownership_provenance == wanted.ownership_provenance,
+            "private executable ownership acquisition/drop plan changed"
+        );
     }
+    Ok(())
 }
 
 pub(crate) fn lower(source: PrivateLirAbiProgram) -> Result<LirModule> {
@@ -637,7 +646,7 @@ fn transport(source: &PrivateLirAbiProgram) -> &super::transport::PrivateTranspo
     source.source().source().source().source()
 }
 fn scalar(
-    program: &PrivateLirAbiProgram,
+    program: &PrivateLirCompilerInputs<'_>,
     component: C,
     borrowed: bool,
 ) -> Result<(RepresentationId, LirType)> {
@@ -681,6 +690,15 @@ fn derive_with_exit_fault(
     let source_transport = transport(source);
     let program = source_transport.transport();
     super::scan_preparation::require_realized(program)?;
+    derive_compiler_inputs(&source.compiler_inputs(), #[cfg(test)] exit_fault)
+}
+
+fn derive_compiler_inputs(
+    source: &PrivateLirCompilerInputs<'_>,
+    #[cfg(test)] exit_fault: Option<ExitFault>,
+) -> Result<(LirModule, EmissionPlan)> {
+    let source_transport = source.transport();
+    let program = source_transport.transport();
     let mono = source_transport
         .source()
         .materialized()
@@ -713,8 +731,8 @@ fn derive_with_exit_fault(
         ));
         plan.functions.insert(definition, id);
     }
-    for (&(owner, instruction), (_, helper, _)) in &source.source().reads().constructions {
-        let schema = &source.source().source().layouts().by_helper[helper];
+    for (&(owner, instruction), (_, helper, _)) in &source.reads().constructions {
+        let schema = &source.layouts().by_helper[helper];
         let mut runtime_fields = BTreeMap::new();
         let mut fields = Vec::new();
         let mut scalar_representations = Vec::new();
@@ -819,7 +837,7 @@ fn derive_with_exit_fault(
 
 fn install_schemas(
     module: &mut LirModule,
-    source: &PrivateLirAbiProgram,
+    source: &PrivateLirCompilerInputs<'_>,
     program: &PrivateTransport,
 ) -> Result<Vec<RepresentationId>> {
     use crate::compiler::target_layout::align_up;
@@ -968,7 +986,7 @@ type Bundle = SmallVec<[ValueId; 4]>;
 struct Body<'a, 'b> {
     builder: LirFunctionBuilder<'a>,
     block: BlockId,
-    program: &'b PrivateLirAbiProgram,
+    program: &'b PrivateLirCompilerInputs<'b>,
     values: BTreeMap<PrivateValueId, Bundle>,
     owners: BTreeMap<OwnershipAtomId, ValueId>,
     consumed: BTreeSet<OwnershipAtomId>,
@@ -1139,7 +1157,7 @@ impl Body<'_, '_> {
 }
 
 fn emit_function(
-    source: &PrivateLirAbiProgram,
+    source: &PrivateLirCompilerInputs<'_>,
     transport: &PrivateTransport,
     function: &PrivateFunction,
     plan: &EmissionPlan,
@@ -1206,7 +1224,7 @@ fn emit_function(
         entry.push(value);
     }
     body.values.insert(function.entry, entry);
-    let task_loop = source.source().source().source().report().task_loops.iter()
+    let task_loop = source.report().task_loops.iter()
         .find(|plan| plan.definition == function.definition);
     let task_lane = task_loop.map(|plan| {
         let entry_component = component_of(transport, function.contract.input_representation, &plan.entry_path)?;
@@ -1578,7 +1596,7 @@ fn carry_into(
 /// The path-level root log is many-to-one; it is not a numeric runtime generation
 /// equality or a machine-stack/spill qualification.
 fn check_loop_correspondence(
-    source: &PrivateLirAbiProgram,
+    source: &PrivateLirCompilerInputs<'_>,
     transport: &PrivateTransport,
     function: &PrivateFunction,
     blocks: &[BlockId],
@@ -1590,11 +1608,7 @@ fn check_loop_correspondence(
     let dominators = private_immediate_dominators(function, &order)?;
     let mut semantic: BTreeMap<(u32, usize), BTreeSet<BlockId>> = BTreeMap::new();
     let mut headers = BTreeSet::new();
-    for edge in source
-        .source()
-        .source()
-        .source()
-        .report()
+    for edge in source.report()
         .loop_edges
         .iter()
         .filter(|edge| edge.definition == function.definition)
@@ -1705,7 +1719,7 @@ fn check_loop_correspondence(
             "private loop header phi carries a slot the sequence analysis did not"
         );
     }
-    if let Some(plan) = source.source().source().source().report().task_loops.iter()
+    if let Some(plan) = source.report().task_loops.iter()
         .find(|plan| plan.definition == function.definition) {
         let physical = crate::lir::task_loop::physical_region(emitted)?;
         ensure!(physical == plan.region, "X1 physical step region differs from the semantic region");
@@ -1717,7 +1731,7 @@ fn check_loop_correspondence(
 /// Scalar positions are compared by actual source value, including equal-width
 /// I64 lanes. Owned positions additionally bind current tickets, phis and actions.
 fn check_loop_exit_correspondence(
-    source: &PrivateLirAbiProgram,
+    source: &PrivateLirCompilerInputs<'_>,
     transport: &PrivateTransport,
     function: &PrivateFunction,
     blocks: &[BlockId],
@@ -1725,7 +1739,7 @@ fn check_loop_exit_correspondence(
     values: &BTreeMap<PrivateValueId, Bundle>,
     emitted: &LirFunction,
 ) -> Result<()> {
-    let records = &source.source().source().source().report().exit_transfers;
+    let records = &source.report().exit_transfers;
     let mut normalized = BTreeMap::new();
     let mut incoming: BTreeMap<(u32, usize), BTreeMap<CfgEdgeId, OwnershipAtomId>> = BTreeMap::new();
     let mut exits = BTreeSet::new();
@@ -1901,7 +1915,7 @@ fn component_of(transport: &PrivateTransport, representation: u32, path: &[u16])
 
 /// The former straight-line instruction body, applied to one private block.
 fn emit_block(
-    source: &PrivateLirAbiProgram,
+    source: &PrivateLirCompilerInputs<'_>,
     transport: &PrivateTransport,
     function: &PrivateFunction,
     plan: &EmissionPlan,
@@ -1911,7 +1925,7 @@ fn emit_block(
 ) -> Result<()> {
     for &ordinal in &function.blocks[private as usize].instructions {
         let instruction = &function.instructions[ordinal as usize];
-        let mono = super::executable_lir::transport(source)
+        let mono = source.transport()
             .source()
             .materialized()
             .solved()
@@ -1939,7 +1953,6 @@ fn emit_block(
             }
             Op::LogicalField(field) => {
                 if let Some(binding) = source
-                    .source()
                     .reads()
                     .projections
                     .get(&(function.definition, ordinal))
@@ -2274,7 +2287,7 @@ fn emit_block(
                 )[0];
                 let mut captures = smallvec![code];
                 for binding in
-                    &source.source().reads().constructions[&(function.definition, ordinal)].2
+                    &source.reads().constructions[&(function.definition, ordinal)].2
                 {
                     captures.extend(body.read(binding, plan, &anchor)?);
                 }
@@ -2527,15 +2540,11 @@ fn private_immediate_dominators(
 /// sequence analysis, sums in transport, and callables, environments and task
 /// loans also at the join guard. A05 (no evolving state) is not enforced.
 fn admit_loop_frames(
-    source: &PrivateLirAbiProgram,
+    source: &PrivateLirCompilerInputs<'_>,
     transport: &PrivateTransport,
     function: &PrivateFunction,
 ) -> Result<()> {
-    let headers = source
-        .source()
-        .source()
-        .source()
-        .report()
+    let headers = source.report()
         .loop_edges
         .iter()
         .filter(|edge| edge.definition == function.definition)
@@ -2553,7 +2562,7 @@ fn admit_loop_frames(
             .filter(|kind| **kind == C::SequenceOwner)
             .count();
         let tasks = row.components.iter().filter(|kind| **kind == C::TaskLoan).count();
-        let plan = source.source().source().source().report().task_loops.iter()
+        let plan = source.report().task_loops.iter()
             .find(|plan| plan.definition == function.definition && plan.region.header == header);
         ensure!(tasks == usize::from(plan.is_some()), "X1 frame task census differs from its source admission");
         if let Some(plan) = plan {
@@ -2598,12 +2607,8 @@ fn admit_loop_frames(
 }
 
 /// L1: the sequence analysis recorded a loop transfer in this definition.
-fn loop_definition(source: &PrivateLirAbiProgram, definition: DefId) -> bool {
-    source
-        .source()
-        .source()
-        .source()
-        .report()
+fn loop_definition(source: &PrivateLirCompilerInputs<'_>, definition: DefId) -> bool {
+    source.report()
         .loop_edges
         .iter()
         .any(|edge| edge.definition == definition)
@@ -2758,11 +2763,11 @@ impl PrivateExecutableSource {
             ensure!(active.insert(definition), "native L1 source call graph is recursive");
             let function = transport(&source.source).transport().functions.get(&definition)
                 .ok_or_else(|| anyhow!("native L1 source worker absent"))?;
-            ensure!(function.blocks.len() == 1 || loop_definition(&source.source, definition),
+            ensure!(function.blocks.len() == 1 || loop_definition(&source.source.compiler_inputs(), definition),
                 "native L1 requires an admitted first-profile CFG");
             let id = *source.plan.functions.get(&definition)
                 .ok_or_else(|| anyhow!("native L1 source/function association absent"))?;
-            if loop_definition(&source.source, definition) { loops.insert(id); }
+            if loop_definition(&source.source.compiler_inputs(), definition) { loops.insert(id); }
             let mut result = Census::from([(id, 1)]);
             for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
                 let instruction = function.instructions.get(ordinal as usize)
@@ -2884,4 +2889,262 @@ fn check_scan_emission(program:&PrivateTransport,function:&PrivateFunction,
     };
     scan_slots::check(actual, &slots)?;
     Ok(Some(slots))
+}
+// Compiler-only L2 proof. The contained module has no installed private source
+// authority and is never returned as an admitted/ownership-validated module.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PrivateScanPhysicalDemand {
+    functions: usize,
+    max_value_slots: usize,
+    max_owner_atoms: usize,
+    max_block_parameters: usize,
+    max_call_operands: usize,
+    max_return_lanes: usize,
+    instructions: usize,
+    blocks: usize,
+    phis: usize,
+    edge_actions: usize,
+    saved_scalar_roles: usize,
+}
+fn scan_physical_demand(module: &LirModule, plan: &EmissionPlan) -> Result<PrivateScanPhysicalDemand> {
+    fn add(total: &mut usize, n: usize) -> Result<()> {
+        *total = total.checked_add(n).ok_or_else(|| anyhow!("L2 physical demand population overflow"))?;
+        Ok(())
+    }
+    let mut demand = PrivateScanPhysicalDemand { functions: module.functions.len(), ..Default::default() };
+    for function in module.functions.values() {
+        demand.max_value_slots = demand.max_value_slots.max(function.values.len());
+        demand.max_owner_atoms = demand.max_owner_atoms.max(function.ownership_provenance.atoms.len());
+        add(&mut demand.instructions, function.instructions.len())?;
+        add(&mut demand.blocks, function.blocks.len())?;
+        add(&mut demand.phis, function.ownership_provenance.phis.len())?;
+        for edge in &function.ownership_provenance.edge_plans { add(&mut demand.edge_actions, edge.actions.len())?; }
+        for block in function.blocks.values() {
+            demand.max_block_parameters = demand.max_block_parameters.max(block.params.len());
+            if let Some(terminator) = &block.terminator {
+                if let Terminator::Return { values } = &terminator.operation {
+                    demand.max_return_lanes = demand.max_return_lanes.max(values.len());
+                }
+            }
+        }
+        for instruction in function.instructions.values() {
+            let operands = match &instruction.operation {
+                Instruction::CallStatic { args, .. } => args.len(),
+                Instruction::CallIndirect { arguments, .. } => arguments.len(),
+                _ => 0,
+            };
+            demand.max_call_operands = demand.max_call_operands.max(operands);
+        }
+    }
+    for slots in plan.scan_slots.values() { add(&mut demand.saved_scalar_roles, slots.saved.len())?; }
+    Ok(demand)
+}
+
+pub(super) struct PrivateScanPhysicalRequirements<'a> {
+    source: PrivateLirAbiRequirements<'a>,
+    module: LirModule,
+    plan: EmissionPlan,
+    demand: PrivateScanPhysicalDemand,
+}
+/// Retain all actual compiler populations. This does not authorize runtime
+/// preparation, secure backing, or mint an admitted source/module token.
+pub(super) fn scan_requirements<'a>(source: &'a super::transport::PrivateTransportProgram,
+    limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<PrivateScanPhysicalRequirements<'a>>
+{
+    source.validate_target(source.target())?;
+    ensure!(!source.transport().scan_preparations.is_empty(), "L2 physical requirements have no source SCAN candidate");
+    let layouts = super::capture_layout::PrivateCaptureLayoutRequirements::plan(source, limits)?;
+    let reads = super::capture_reads::PrivateCaptureReadRequirements::bind(layouts, limits)?;
+    let source = PrivateLirAbiRequirements::materialize(reads, limits)?;
+    let (module, plan) = derive_compiler_inputs(&source.compiler_inputs(), #[cfg(test)] None)?;
+    ensure!(module.private_p0_s1.is_none(), "L2 compiler preview acquired admitted source authority");
+    let demand = scan_physical_demand(&module, &plan)?;
+    Ok(PrivateScanPhysicalRequirements { source, module, plan, demand })
+}
+impl PrivateScanPhysicalRequirements<'_> {
+    pub(super) fn validate(&self, source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<()>
+    {
+        self.source.validate(source, limits)?;
+        ensure!(self.module.private_p0_s1.is_none(), "L2 compiler preview acquired admitted source authority");
+        ensure!(self.module.selected_target == *source.target(), "L2 physical preview target differs");
+        let (expected, plan) = derive_compiler_inputs(&self.source.compiler_inputs(), #[cfg(test)] None)?;
+        ensure!(self.plan == plan, "L2 physical source emission plan differs from independent reconstruction");
+        ensure!(plan.scan_slots.keys().eq(source.transport().scan_preparations.keys()),
+            "L2 physical source candidate population differs");
+        for (definition, slots) in &plan.scan_slots {
+            let function = plan.functions.get(definition).and_then(|id| self.module.functions.get(*id))
+                .ok_or_else(|| anyhow!("L2 physical SCAN function absent"))?;
+            scan_slots::check(function, slots)?;
+        }
+        check_module_correspondence(&self.module, &expected, &plan)?;
+        ensure!(self.demand == scan_physical_demand(&expected, &plan)?,
+            "L2 physical demand differs from actual complete module");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) enum L2PhysicalFault {
+    SavedRole,
+    CriticalOrder(usize),
+    TaskRoot,
+    CoherentPhiAction,
+    MissingSaved,
+    SavedDefinition,
+    Calc4Operand,
+    CompletionGuard,
+    FuelGuard,
+    MissingExitLane,
+    HeaderType,
+    TaskEntry,
+    TailScalar,
+    ReadOperand,
+    CalcOperand,
+    WriteOperand,
+    PhiIncoming,
+    EdgeAction,
+    CallOperand,
+    ReturnLane,
+    MissingFunction,
+    MissingMapping,
+    ForeignSlot,
+    Demand,
+}
+#[cfg(test)]
+pub(super) fn corrupt_scan_requirements_for_test(preview: &mut PrivateScanPhysicalRequirements<'_>, fault: L2PhysicalFault) {
+    let definition = *preview.plan.scan_slots.keys().next().unwrap();
+    let slots = preview.plan.scan_slots[&definition].clone();
+    let id = preview.plan.functions[&definition];
+    let function = &mut preview.module.functions[id];
+    match fault {
+        L2PhysicalFault::SavedRole => { preview.plan.scan_slots.get_mut(&definition).unwrap().saved.swap(0, 1); }
+        L2PhysicalFault::CriticalOrder(index) => {
+            let order = &mut function.blocks[slots.commit].instructions;
+            let first = order.iter().position(|id| *id == slots.critical[index]).unwrap();
+            let second = order.iter().position(|id| *id == slots.critical[(index + 1) % 9]).unwrap();
+            order.swap(first, second);
+        }
+        L2PhysicalFault::TaskRoot => {
+            let crate::lir::function::ValueDefinition::BlockParameter { index, .. } = function.values[slots.header_values[0]].definition else { unreachable!() };
+            assert_ne!(index, 0);
+            let mut changed = false;
+            for region in function.ownership_provenance.regions.values_mut() {
+                if region.root == (BorrowRoot::ExternalParameter { parameter: index }) {
+                    region.root = BorrowRoot::ExternalParameter { parameter: 0 }; changed = true;
+                }
+            }
+            assert!(changed);
+        }
+        L2PhysicalFault::CoherentPhiAction => {
+            let (_, phi) = function.ownership_provenance.phis.iter_mut().find(|(_, row)| !row.incoming.is_empty()).unwrap();
+            let previous = phi.incoming[0]; let result = phi.result;
+            let replacement = function.values[slots.tail_values[1]].ownership_atom.expand().unwrap();
+            assert_ne!(previous.atom, replacement); phi.incoming[0].atom = replacement;
+            let action = function.ownership_provenance.edge_plans.iter_mut().filter(|plan| plan.edge == previous.edge)
+                .flat_map(|plan| plan.actions.iter_mut()).find(|action| matches!(action,
+                    EdgeOwnershipAction::MoveOwnedIntoPhi { source_atom, result_phi, .. }
+                    if *source_atom == previous.atom && *result_phi == result)).unwrap();
+            let EdgeOwnershipAction::MoveOwnedIntoPhi { source_atom, .. } = action else { unreachable!() };
+            *source_atom = replacement;
+        }
+        L2PhysicalFault::MissingSaved => { function.instructions[slots.critical[2]].results.clear(); }
+        L2PhysicalFault::SavedDefinition => {
+            function.values[slots.saved[2]].definition = function.values[slots.saved[4]].definition.clone();
+        }
+        L2PhysicalFault::Calc4Operand => {
+            let Instruction::ISubChecked { lhs, .. } = &mut function.instructions[slots.critical[5]].operation else { unreachable!() };
+            *lhs = slots.header_values[2];
+        }
+        L2PhysicalFault::CompletionGuard | L2PhysicalFault::FuelGuard => {
+            let block = if matches!(fault, L2PhysicalFault::CompletionGuard) { slots.header } else {
+                let Terminator::Branch { else_target, .. } = function.blocks[slots.header].terminator.as_ref().unwrap().operation else { unreachable!() }; else_target
+            };
+            let Terminator::Branch { then_target, else_target, then_args, else_args, .. } = &mut function.blocks[block].terminator.as_mut().unwrap().operation else { unreachable!() };
+            std::mem::swap(then_target, else_target); std::mem::swap(then_args, else_args);
+        }
+        L2PhysicalFault::MissingExitLane => {
+            let block = function.blocks.values_mut().find(|row| matches!(&row.terminator,
+                Some(row) if matches!(&row.operation, Terminator::Return { values } if values.len() == 5))).unwrap();
+            let Terminator::Return { values } = &mut block.terminator.as_mut().unwrap().operation else { unreachable!() };
+            values.pop();
+        }
+        L2PhysicalFault::HeaderType => { function.values[slots.header_values[2]].lir_type = LirType::Bool; }
+        L2PhysicalFault::TaskEntry => { function.values[slots.header_values[0]].ownership_atom = function.values[slots.header_values[1]].ownership_atom; }
+        L2PhysicalFault::TailScalar => {
+            let Terminator::Jump { args, .. } = &mut function.blocks[slots.commit].terminator.as_mut().unwrap().operation else { unreachable!() };
+            args.swap(1, 2);
+        }
+        L2PhysicalFault::ReadOperand => {
+            let Instruction::P0S2 { operands, .. } = &mut function.instructions[slots.critical[0]].operation else { unreachable!() };
+            operands[1] = slots.header_values[3];
+        }
+        L2PhysicalFault::CalcOperand => {
+            let Instruction::IAddChecked { rhs, .. } = &mut function.instructions[slots.critical[2]].operation else { unreachable!() };
+            *rhs = slots.saved[1];
+        }
+        L2PhysicalFault::WriteOperand => {
+            let Instruction::P0S2 { operands, .. } = &mut function.instructions[slots.critical[8]].operation else { unreachable!() };
+            operands[2] = slots.saved[4];
+        }
+        L2PhysicalFault::PhiIncoming => {
+            let (_, phi) = function.ownership_provenance.phis.iter_mut().find(|(_, row)| !row.incoming.is_empty()).unwrap();
+            phi.incoming[0].atom = function.values[slots.header_values[0]].ownership_atom.expand().unwrap();
+        }
+        L2PhysicalFault::EdgeAction => {
+            let action = function.ownership_provenance.edge_plans.iter_mut().flat_map(|edge| edge.actions.iter_mut()).next().unwrap();
+            match action {
+                EdgeOwnershipAction::MoveOwnedIntoPhi { destination_parameter, .. }
+                | EdgeOwnershipAction::PromoteBorrowToOwned { destination_parameter, .. } => *destination_parameter += 1,
+            }
+        }
+        L2PhysicalFault::CallOperand => {
+            let row = preview.module.functions.values_mut().flat_map(|f| f.instructions.values_mut()).find(|row|
+                matches!(&row.operation, Instruction::CallIndirect { arguments, .. } if arguments.len() == 6)
+                || matches!(&row.operation, Instruction::CallStatic { args, .. } if args.len() == 6)).unwrap();
+            match &mut row.operation {
+                Instruction::CallIndirect { arguments, .. } => arguments.swap(0, 1),
+                Instruction::CallStatic { args, .. } => args.swap(0, 1),
+                _ => unreachable!(),
+            }
+        }
+        L2PhysicalFault::ReturnLane => {
+            let block = function.blocks.values_mut().find(|row| matches!(&row.terminator,
+                Some(row) if matches!(&row.operation, Terminator::Return { values } if values.len() == 5))).unwrap();
+            let Terminator::Return { values } = &mut block.terminator.as_mut().unwrap().operation else { unreachable!() };
+            values.swap(1, 2);
+        }
+        L2PhysicalFault::MissingFunction => { preview.module.functions.clear(); }
+        L2PhysicalFault::MissingMapping => { preview.plan.functions.remove(&definition); }
+        L2PhysicalFault::ForeignSlot => {
+            let foreign = *preview.plan.functions.keys().find(|key| !preview.plan.scan_slots.contains_key(key)).unwrap();
+            let slots = preview.plan.scan_slots.remove(&definition).unwrap(); preview.plan.scan_slots.insert(foreign, slots);
+        }
+        L2PhysicalFault::Demand => { preview.demand.max_value_slots += 1; }
+    }
+}
+#[cfg(test)]
+pub(super) fn assert_scan_requirements_baseline_for_test(preview: &PrivateScanPhysicalRequirements<'_>) {
+    assert!(preview.module.private_p0_s1.is_none());
+    assert!(!preview.plan.scan_slots.is_empty());
+    for (definition, slots) in &preview.plan.scan_slots {
+        let function = &preview.module.functions[preview.plan.functions[definition]];
+        scan_slots::check(function, slots).unwrap();
+        assert_eq!(function.abi_signature.params.len(), 6);
+        assert_eq!(function.abi_signature.returns.len(), 5);
+        assert_eq!(function.blocks[slots.header].params.as_slice(), &slots.header_values[1..]);
+        assert!(!function.blocks[slots.header].params.contains(&slots.header_values[0]));
+        assert_eq!(slots.saved.iter().copied().collect::<BTreeSet<_>>().len(), 6);
+        assert_eq!(slots.critical.iter().copied().collect::<BTreeSet<_>>().len(), 9);
+    }
+    assert!(preview.demand.max_call_operands >= 6);
+    assert!(preview.demand.max_return_lanes >= 5);
+    assert!(preview.demand.edge_actions > 0 && preview.demand.phis > 0);
+    assert!(preview.demand.max_value_slots > 4);
+}
+
+#[cfg(test)]
+pub(super) fn corrupt_scan_bridge_for_test(preview: &mut PrivateScanPhysicalRequirements<'_>, case: u8) {
+    preview.source.corrupt_bridge_for_test(case);
 }
