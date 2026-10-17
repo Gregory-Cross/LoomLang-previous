@@ -430,3 +430,118 @@ SOURCE — Extraction paths below are relative to `C:\Users\grego\.codex\reviews
 SOURCE — The D1 addendum's four checked-line hashes exclude line endings; those body hashes were also independently checked. Its conditions-source document and line 16 match the pinned bytes. No missing visible transcript text was reconstructed.
 
 SOURCE / PROPOSED installation — This insert-only append preserves every earlier byte of this decision file; the two brief additions are pointers only. The outside patch targets `16e46ef8bd5c4f44f18f7056425e7c9c359acde2`. The selected docs equal the `ae2af3c` export (manifest `57c02a17b925c122364f054c11ff069b036ce5d6da911d6ee3422757e4fdc692`); Claude B's hash-bound L2 R2 commit record reports only nine `src/` changes from that parent. No live Git HEAD/index/dirty claim is made. Codex E independently reviews these exact bytes before Claude B applies/commits, after Claude C's current measurement ends. Docs first; the separately authorized maintainer then refreshes only the nine existing whole-brief SHA leaves from the unchanged live policy preimage `d5dbd07e449d8a5508458d6f597944d2e6f69c1fe01e9ae77868b45e538be03e`. No policy row, heading, command, profile, allowance or stop is changed; store profiles remain empty. Installation/context/writer checks, builds, tests and executable controls are **NOT RUN** here. Qualified domains **NONE**; no new public entrance, full L2/native qualification, demo, workload capacity/protection, release or phase claim.
+
+## D16-LATE — Later evening decisions, delegation and retained evidence limits
+
+SOURCE — This second batch appends to the complete F0114 first-batch decision file without changing any earlier byte. Owner answers, the owner's delegation, Claude A's subsequent delegated decision, operational permission and evidence-status notes are distinguished below. Nothing in this append supplies a compiler implementation, measured pass, policy installation or phase advancement.
+
+## D16-LATE-R3-CHECK — R3 pre-run checking-memory exception
+
+SOURCE — Exact question:
+
+> Policy :21 says preparation uses fallible operations. For R3's pre-run checking memory, allow a process stop on out-of-memory, or require it to report failure first?
+
+SOURCE — Chosen option: **Allow the stop (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Scoped exception for this checking memory on R3's profile only; still finite and accounted; the run's own reservations keep reporting failure; revisit later if needed.
+
+SOURCE — No separate visible explanation text was persisted for this question; the preceding lines 84125/84126 are assistant thinking. The exact option above carries the adopted terms; no missing explanation is reconstructed.
+
+SOURCE / INFERENCE — The owner permits process stop on out-of-memory only for R3's separately identified **pre-run checking memory**, under this profile's named caller/provider funding assumptions. This is a scoped exception to the preparation-fallibility rule at `docs/audits/LOOM_STORE_PREPARED_BOUND_POLICY_V1.md`:21 (whole-file SHA-256 `21d31474dfef1ba2e585b091ec0711ce9b01a98004a26b50aaa9f826a50518bf`), not a replacement for its complete preparation contract. Checking workspace, work/depth and retained overlap remain finite and accounted. The run's own covered reservations continue reporting failure; handled-failure prefix cleanup, caller/input/root/loan custody and the pre-entry sentinel remain obligations. A process stop is fatal/uncompleted, with no returned completed result, successful receipt or invented cleanup receipt. No whole-process OOM immunity or general allocator exception follows. Revisit the scoped choice later if needed.
+
+SOURCE / INFERENCE — This answer supplies the policy disposition requested by C0277/C277-01; it does not close the complete G-FUND account or C277-02's separate work/layout conditions. The 7095 quantity remains selected work, and 2556 still needs the enum/header operand condition beyond A1. All other preparation, cleanup/provider, source/account review and admission/control gates remain. The earlier line-82885 requirement to close finite preparation and cleanup/provider obligations before admitted runs is retained, as specifically amended only for this checking-memory failure mode. No implementation, repository edit or R3 run follows from this documentary record.
+
+SOURCE — Context: Codex C `2026-10-16-CODEX-C-REVIEW-L2F-15`, HANDOFF SHA-256 `2e2b6de44f2d47c3f9e8299360c9b63ccf4a0bb4719d3472b43c930a246eb0f6`, OUTPUT `754ba64882ec2dc16fa6deb8dc6ab9ea06097e440195eb38bd21b06731a9ca87`, QUESTIONNAIRE `4afc7b9050347973d536c04ad3f717482427f9840ddff02982b45cc356fa5e5e`. Its original REVISIONS REQUIRED / OWNER QUESTION report remains unchanged; the later explicit answer supplies this bounded successor disposition only.
+
+SOURCE — Extraction `owner-record-2026-10-16-r3-checking-oom-stop-allowed.jsonl` SHA-256 `bbba392ebc18e89800d042fecff206f966b7588fe4fc45bae40bbe27bf42777a`; original lines **84127/84128**. Raw-line bindings appear below.
+
+## D16-LATE-N1 — Start N1 now with R3 priority
+
+SOURCE — Exact question:
+
+> Checkpoint 0 says Branch A: a certified-gap showing on TSPLIB eil51 is about 2-3 weeks away. Start that lane now?
+
+SOURCE — Chosen option: **Start now, R3 first (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Programs and checker start on the Interpreter; native-entrance widening is written and reviewed now and measured after R3. Internal only; outside showing needs PD-6.
+
+SOURCE — The preceding assistant explanation at line 84248 names NW-W (native test-entrance widening), N1-P (programs), N1-C (checker harness) and N1-S (internal showing). Programs and checker start on the Interpreter. Native widening is authored and independently reviewed now, then measured after R3; **R3 keeps first claim on the shared measurement slot**. NW-W reopens the signed native L1 record for a **new exact source subject**, requiring exact/one-short controls and preservation of the 54 native drivers; the old finite sign-off does not transfer to widened bytes. The selected direction requires neither L2 R3 completion nor native L2 as an N1 capability dependency, while retaining its stated measurement scheduling and all applicable review, account, source, preparation, writer and run gates.
+
+SOURCE / INFERENCE — The 2–3 week figure is Claude I's planning estimate from Branch A, not a result, deadline or official demo target. Internal capability work may proceed as separately scoped cards. Any outside showing still needs a separate **PD-6** decision; official demonstration claims still need the applicable complete qualification packet. This answer supplies no public entrance, 51-city native pass, complete resource account, signed-record carry to later bytes, capacity/protection/workload claim or phase advance.
+
+SOURCE — Checkpoint 0 is Claude I's author-probe evidence, not independent measurement/review/acceptance. Its HANDOFF `d4e5d876b1648372c48bed91677065f911547766aa1fd1e9dd785e5c716794aa`, OUTPUT `4f6babb72f3236974d19cc1dd1961db01b2f07e0c19324e06d7c2ee4ac4a23b5` and VERDICT `1c042a69182179073eab3714066eddff2c1b689c8ff49d14fc9d7ad953b3ff2b` retain its actual probe results and limits. The producer reports that 18 of 36 first-pass raw stdout logs were overwritten, while immediate parsed records survived; no second pass ran. Existing-test preservation and native runs at 51 cities were NOT RUN there. This record does not repair those logs, rerun the probes or independently endorse the estimate.
+
+SOURCE — Extraction `owner-record-2026-10-16-n1-lane-start-now-r3-first.jsonl` SHA-256 `ab2c010f51422f65312a8d4afab99dedf74e0fa44010116f670c24e2fc3a2675`; original lines **84248/84249/84250**. Raw-line bindings appear below.
+
+## D16-LATE-DELEGATION — Owner delegates team decisions to Claude A
+
+SOURCE — Exact owner message (one human mid-turn message):
+
+> I'm kinda checked out to be honest. I don't know where I'm going with this thing really, I don't know if I can justify reupping this claude subscription the 29th So just try making as many decisions as you want for me just consult Codex A and/or Claude B/others for big decisions where you see fit
+
+SOURCE — The message is stored as a human `queued_command` attachment at original line 84333, not a normal user-role question/answer line. Its prompt equals the queue-operation content at 84334; source UUID and delivery ID match, and the queue records `remove` / `absorbed_mid_turn`. The rendered reminder is transport text, not additional owner instructions. The exact original rows, including their line endings, remain bound below.
+
+SOURCE / INFERENCE — The owner delegates owner-level project/team decisions to **Claude A**, with Codex A and/or Claude B or others consulted for big decisions where Claude A sees fit. Claude A can settle decisions within that delegation without returning every routine choice to the owner. This is an authority-routing change, not compiler behavior, an acceptance pass, permission to self-review, a writer-role change or unlimited recursive delegation to other agents. Existing exact-source reviews, evidence, preservation, scope, admission and phase gates remain applicable. A reviewer's recommendation still needs an explicit decision when adoption is required.
+
+SOURCE — Claude A's operating boundary for this delegation, stated in routing card 0031, keeps **money; anything outside the team; machine permissions, accounts and security; destructive or irreversible actions; and the subscription** for the owner. These reservations are Claude A's stated handling of the delegation, not words added to the quoted owner message. The message's subscription concern is not an instruction to renew, cancel, spend or change accounts. The already specified PD-6 before an outside showing remains in place.
+
+SOURCE / PROPOSED routing — Cards exercising the delegation cite extraction SHA-256 `4279ea8619563475fab426d778c7a86373a244faecdfacbf76b17fa56d5ea3f3`, original lines 84333/84334 and the explicit delegated decision, with its consultation or the stated bounded reason no further consultation was sought. A card is routing; the verified owner message and actual decision record supply authority. This does not turn future unauthenticated cards, coordination state or review prose into owner decisions. Claude A's first supplied delegated decision follows separately.
+
+SOURCE — Extraction `owner-record-2026-10-16-decision-delegation.jsonl` SHA-256 `4279ea8619563475fab426d778c7a86373a244faecdfacbf76b17fa56d5ea3f3`; original lines **84333/84334**. Raw-line bindings appear below.
+
+## D16-LATE-COMB — Claude A binds the narrow C-DEMO1 numerical hold
+
+SOURCE — **Claude A decision under the verified delegation**, made 2026-10-16 22:09:59 CT; not a new owner session answer. Exact decision sentence:
+
+> C-DEMO1 is BOUND for the non-author numerical derivation of the signed L1 record's six comb cases.
+
+SOURCE — Decision record `claude-a-decision-2026-10-16-l1-comb-hold-bound.md`, SHA-256 `880902f40b2cc34d0f63d1e860e017c299d93585b335b04feceaae7b61f9a947`, cites the delegation extraction `4279ea8619563475fab426d778c7a86373a244faecdfacbf76b17fa56d5ea3f3`. Claude A classifies it as a narrow reviewed hold update, rather than a big decision, and sought no further consultation beyond **Codex H0023**. H's independent non-author verdict is ACCEPTED WITH NOTES, zero required revisions: HANDOFF `e93fb8061d55e8823b056f24478b1c4675d51c5fe257cb341e759d1f83c3bb93`, OUTPUT `b1fade72f6c767a51a0cbfe22da01e0c189fd3aa210fb81799126ac2eb4f8305`. H's `OWNER_ACKNOWLEDGMENT.md` (`372078aaddc7e81c19aca5a91f55faeae2a0d8ebb625375445fa07308bdf1cbd`) remains historical PROPOSED wording with no owner acknowledgment supplied by that review. Claude A's later explicit decision supplies this narrow disposition under delegation; H's proposal alone did not adopt it. No duplicate owner question is introduced here.
+
+SOURCE — D0034's unchanged sealed `VALUES.json` (`7aa5a91504e003da83e0134131e7c01dc2d4a29fdd5e85912cabb3b2f5567307`) supplies 18 expected scalar fields: F2 report, F2QL report and F2QL q_left for D1-P1, P2, P3, P4/F4, P5/F5 and N2. E0033 binds the exact programs, inputs and test literals at `2228a17` and carried `5b6ad79`, in both required configurations. The decision binds E0033 OUTPUT `5f43c0ab65a30511ea41e4e185cb2a4cc726cdc9323e78a119deeb12a05d8d61`, D0034 OUTPUT `c7feb55af900772b9ecbbc79c66dbb38e15a2b0e240126d541e3093c636959dd`, signed L1 packet R1 OUTPUT `70ed0afaeea22b88b6d9975abcdf3693fd5809ade8d14647672e02c94d1ef203` and addendum R1 OUTPUT `715d4d2dea35f31c00a1868e973fdd2ed9d503ab0757d8f57c08c1b7752181a3`. This append records the supplied decision and H consultation; it supplies no new numerical derivation or runtime execution.
+
+SOURCE / INFERENCE — Retain D0200's reported-blindness, prior-belief, authorship and comparison-count limits. The 18 expected fields are not 36 independent oracles; E's authored expected values add no independence credit, and author/exposed corroboration is not a second blind derivation. Every other hold remains: intended recipe, receipt/per-root/current-token/generation, structural, complete resource/provider, literal base and all other signed qualification holds. **All 45 complete accounts remain HOLD; qualified domains NONE.** Historical packets/decisions, failed measurements and G04's explained exception remain unchanged. Later source bytes are excluded. No full L1 completion, capacity, protection, workload, demo, publication or phase acknowledgment follows.
+
+## D16-LATE-C264 — Evidence status, not a new decision
+
+SOURCE — **C264-N01 remains OPEN EXACT-DOMAIN TERMINAL EVIDENCE**, now with **“conditional theorem supplied; P, E1, E2, V and R1–R4 explicit”** for exact `0e9a6f5ec398a2058a6255a904c69e6e55b38b4f`. C0274 accepts that conditional theorem while initially requiring control-design revision C274-01: HANDOFF `1befc5c817583703b643fe5889b4940713ffa5e058a75cfd4991f0b5633daae2`, OUTPUT `3dd5c43276be24b6c92e844a179b7df4e966b339632c32e43fe7061e2622cd7a`. The theorem is limited to nonaborting generated-status-zero admitted runs reaching normal core finish, with its premises; it is not validator enforcement or a complete independent machine-code theorem. No carry to `16e46ef` or later bytes is established.
+
+SOURCE — C0276 subsequently accepts the prospective H1/H2 repair/control-design delta **WITH NOTES**, fixing C274-01 and closing the remaining C271-N02 control-design concern, with no required control revision: HANDOFF `77a85c80b1bb32888478e4a4f24c562dab1cfc8fcede3c1f857c6e440153c61b`, OUTPUT `ec2dc28218af4b1beb77cc278047f0c4e898e02138cbe16e951a472b235cff34`. The accepted design uses terminal-state injection after ordinary status-zero generated return and before H1/H2, without an intervening S1/S2 status-operation callback on the named controls. General post-return status selection and RC callbacks still exist; no blanket “no callback” claim follows. K4c uses context Drop, not normal core finish. Its low nonblocking C276-N01 wording note remains: completion can discover/select a late cause, preserves existing X through `get_or_insert`, and does not invoke the S1/S2 status-operation ABI.
+
+SOURCE / INFERENCE — These are paper/theorem and prospective design dispositions only. H1/H2 implementation, independent exact-source/account review and owning controls remain separately required. All controls and mutants are NOT RUN in these reviews; the finite abstract checks are not native execution. D172-02, C262-04, QH, public admission and phase holds remain; qualified domains NONE. Neither this status note nor the separate [C-DEMO1 decision](#d16-late-comb--claude-a-binds-the-narrow-c-demo1-numerical-hold) closes C264-N01 or signs a wider native record.
+
+## D16-LATE-OPS — Operational benchmark-download permission
+
+SOURCE — Question: “May I download the public TSPLIB eil51 file (and its published optimal tour, if offered) from the official TSPLIB site, saved locally with its SHA-256?” Chosen: **Yes, download it (Recommended)**. Exact chosen description: “One read-only download of public benchmark data into _relay\inputs\tsplib\ with hashes; agents use only the local copy.” Grant/limit: one read-only official-site download of public eil51 benchmark data and an offered optimal tour, local hashes and local agent use; no wider network, account, paid or external-showing authority. No separate explanation text was persisted. Original question/answer **84305/84310**; extraction SHA-256 `5dfde3961d454532d908462ee86427ee0753930a394117cf2289954d2fd90be8`.
+
+SOURCE — The download is already supplied under `_relay\inputs\tsplib\TSPLIB_MANIFEST.json`, whose current SHA-256 is `1dfba81339bd6ccbd01fe34c4df8544c14318fe28e976fdd26d5c7a513e2cf39`; it records the official TSPLIB source URL and four local file hashes. E checked those local bytes and retained the manifest/data as evidence, without making a network request or independently recomputing its tour-math claims. Download permission, local custody and the supplied optimal tour do not qualify a Loom program or constitute an outside showing.
+
+## D16-LATE-BINDINGS — Original records and installation boundary
+
+SOURCE — Original session `05db4389-6c9f-4205-80ce-f7b1bc844d93`, log `C:\Users\grego\.claude\projects\c--Users-grego-Loom-release-repair\05db4389-6c9f-4205-80ce-f7b1bc844d93.jsonl`. Extraction paths below are relative to `C:\Users\grego\.codex\reviews\_relay\inputs\`. Every named extraction line equals the original raw line including LF. Questionnaire tool/wire/presented-options/selected-label/answer-map/rendered-result/source-assistant joins and the human attachment/queue joins are checked in outside `OWNER_BINDING.json`.
+
+| Record | Extraction | SHA-256 |
+|---|---|---|
+| R3_CHECK | `owner-record-2026-10-16-r3-checking-oom-stop-allowed.jsonl` | `bbba392ebc18e89800d042fecff206f966b7588fe4fc45bae40bbe27bf42777a` |
+| N1 | `owner-record-2026-10-16-n1-lane-start-now-r3-first.jsonl` | `ab2c010f51422f65312a8d4afab99dedf74e0fa44010116f670c24e2fc3a2675` |
+| EIL51 | `owner-record-2026-10-16-eil51-download.jsonl` | `5dfde3961d454532d908462ee86427ee0753930a394117cf2289954d2fd90be8` |
+| DELEGATION | `owner-record-2026-10-16-decision-delegation.jsonl` | `4279ea8619563475fab426d778c7a86373a244faecdfacbf76b17fa56d5ea3f3` |
+
+| Original line | Stored type | UUID, where present | Raw-line SHA-256 including LF |
+|---|---|---|---|
+| 84127 | assistant | `49ece735-b1c8-4d72-80aa-3db2fd8a9211` | `c6db4f91b0f9906e14e82c79f501c04c56fb5574b4807578fa8ba4e8959842d4` |
+| 84128 | user | `4fb5479f-f345-4147-a33a-1ad0c80a67b8` | `94e8295c5e607c65fc1944e59947b4d64ec748e981d09e514fe65fff894b64e6` |
+| 84248 | assistant | `d234ac02-cfa7-4d62-8acc-84e5424333a0` | `8e63688e8d42375f3f2465b00896d27a8ed48fa86afc5437dcb1e213e2370dea` |
+| 84249 | assistant | `5f1350dc-7035-4855-be9b-dfe8dff9a472` | `897537cfb167d430ab6426264ad9cbb6f3f6955ac30c4caa8873d76ba43a1d90` |
+| 84250 | user | `bee356b2-8f29-43ad-bc30-46f37d733b83` | `5f1a1a8279e4fbff3413dcb7c2c6b9b94a265d2feb79706924ea9d0a606574ae` |
+| 84305 | assistant | `4c0b83e6-1ef9-498f-ad0d-a66369130853` | `8400365534b8a35e7a75e2f72fcd7f8c2fd383dd81988f218df33e77c06d182a` |
+| 84310 | user | `440085c6-f9fa-416a-bc88-eef742fa795b` | `28f0c21eb76ba23364f4b252aab66ddd6ccc1cdd60c30844f4d10db129dc81b9` |
+| 84333 | attachment | `3d83bd20-2f9a-43d2-91cb-d3128ff1f414` | `e3c2c3febb5b5f176afb8c180ea344bcad1d0651351ae0a9f0a27452a1b84740` |
+| 84334 | queue-operation | not present (queue record) | `9fbd4efc3fcfb937d362ccabbfdf3b18d5ab274d04905fdd2b509a1a62901a92` |
+
+SOURCE / PROPOSED installation — This insert-only second batch uses F0114's exact postimages, independently reviewed CLOSED by E0030 (HANDOFF `87ebb2c69c44ac664898900a254b384d2621a1e9c351c1d0a94cc62522b265a1`, OUTPUT `1c9e64fa64c04a4e21386b9b2a033183141b9358aff6d7e742f9a88e227e8428`). F0114 OUTPUT remains `f441d4c4bf4bb9fb16168341610a0873e0efef5e4c4ed0e858826044c6967d2a`; this is a content base, not a newly observed Git commit. Codex D independently reviews this new author package before Claude B applies/commits after B0192's first batch and the packet-test commit. Claude B verifies current committed/index preimages against these exact base bytes and retains dirty overlays and every unrelated path; drift needs a newly bound applicability disposition, never a reset to a reported base.
+
+SOURCE / PROPOSED installation — Docs first; a separately authorized maintainer then refreshes only the nine existing whole-brief SHA leaves against the **expected after-first-batch policy** `eff64538f5d3699d175546afb74ec99fcd76371038a9a31883e2d1e73c001da8`. At E's intake, the first policy post was NOT INSTALLED: live policy remained `d5dbd07e449d8a5508458d6f597944d2e6f69c1fe01e9ae77868b45e538be03e`. The new recommendation is computed against F0114's sealed recommendation, not silently applied to the older live policy. Stop until the expected policy preimage and reviewed committed brief are current. No policy row, stop, heading, command, profile or allowance changes; profiles remain empty. Toolkit context/verify, writer entry, installation, rollback, builds, tests, discovery and execution are NOT RUN here. No qualified domain, general admission, demo, publication or phase grant.
