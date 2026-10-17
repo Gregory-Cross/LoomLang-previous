@@ -419,3 +419,31 @@ fn l2_r2_integrated_scan_refusals_remain() {
     // The physical hold is preserved by exact source checks. No admitted SCAN
     // owner is manufactured to make the still-unreachable hold execute.
 }
+
+/// L2F-07 same-file bridge (D1 condition 4): the family C parent in
+/// `lir/interpreter/scan_owner_tests.rs` asserts these live source refusals of
+/// the unchanged SCAN transport next to C1-C4. Refusal texts only; no source
+/// token, admitted SCAN owner or bypass is issued. component test; not L2
+/// working; not R3 acceptance.
+pub(crate) fn integrated_scan_refusals_for_test() -> [String; 2] {
+    let file = SourceFile::new(SCAN);
+    let source = Linker::new()
+        .link_p0_s1_transport_for_target(
+            file.0.to_str().unwrap(),
+            context(),
+            SelectedTarget::bootstrap_host()
+                .with_private_p0_s1_runtime()
+                .unwrap(),
+        )
+        .unwrap();
+    let preview = executable_lir::scan_requirements(&source, limits()).unwrap();
+    preview.validate(&source, limits()).unwrap();
+    let realized = super::scan_preparation::require_realized(source.transport())
+        .unwrap_err()
+        .to_string();
+    let analyzed = sequence_ownership::PrivateSequenceOwnershipProgram::analyze(source, limits())
+        .err()
+        .unwrap()
+        .to_string();
+    [realized, analyzed]
+}

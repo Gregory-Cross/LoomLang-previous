@@ -1445,10 +1445,46 @@ struct Body<'a, 'b> {
 }
 impl Body<'_, '_> {
     fn bundle(&self, id: PrivateValueId) -> Result<Bundle> {
-        self.values
+        self.bundle_in(self.block, id)
+    }
+    /// F-1: the bundle as code in `block` names it, each owner by its holder.
+    fn bundle_in(&self, block: BlockId, id: PrivateValueId) -> Result<Bundle> {
+        let mut bundle = self
+            .values
             .get(&id)
             .cloned()
-            .ok_or_else(|| anyhow!("private executable SSA operand has no actual definition"))
+            .ok_or_else(|| anyhow!("private executable SSA operand has no actual definition"))?;
+        for value in &mut bundle {
+            *value = self.holder(block, *value);
+        }
+        Ok(bundle)
+    }
+    /// F-1: the value holding `value`'s owned atom in `block`. An owner carried
+    /// into `block` is held by its identity parameter there (`carry_into`), the
+    /// only owned parameter of `block` with that atom: code in the block names
+    /// it, never the dominating original, because an owning edge transfer moves
+    /// the atom to the parameter (scan_transfer.rs). Any other value holds
+    /// itself. The parameters are the record; nothing else is kept.
+    fn holder(&self, block: BlockId, value: ValueId) -> ValueId {
+        let function = self.builder.function();
+        let data = &function.values[value];
+        match data.ownership_atom.expand() {
+            Some(atom) if matches!(data.ownership, ValueOwnership::Owned { .. }) => function.blocks[block]
+                .params
+                .iter()
+                .copied()
+                .find(|param| {
+                    let param = &function.values[*param];
+                    matches!(param.ownership, ValueOwnership::Owned { .. })
+                        && param.ownership_atom.expand() == Some(atom)
+                })
+                .unwrap_or(value),
+            _ => value,
+        }
+    }
+    /// F-1: the SSA value holding `atom` in the current block.
+    fn owner(&self, atom: OwnershipAtomId) -> Option<ValueId> {
+        self.owners.get(&atom).map(|value| self.holder(self.block, *value))
     }
     fn append(
         &mut self,
@@ -1795,7 +1831,7 @@ fn emit_function(
                             && !source.representations().entries[data.representation]
                                 .kind
                                 .is_p0_i64_sequence())
-                        .then_some(*value)
+                        .then(|| body.holder(body.block, *value))
                     })
                     .collect::<Vec<_>>();
                 ensure!(
@@ -1939,7 +1975,7 @@ fn emit_function(
             mutate_exit_for_test(function, &blocks, &phis, body.builder.function_mut(), fault)?;
         }
         check_loop_exit_correspondence(source, transport, function, &blocks, &phis,
-            &body.values, body.builder.function())?;
+            &body, body.builder.function())?;
     }
     Ok(scan_slots)
 }
@@ -2033,11 +2069,10 @@ fn carry_into(
         }
         carries.insert(target, live.to_vec());
     }
+    // F-1: each edge passes the source block's own holder of the owner.
     live.iter()
         .map(|atom| {
-            body.owners
-                .get(atom)
-                .copied()
+            body.owner(*atom)
                 .ok_or_else(|| anyhow!("private carried owner has no SSA value"))
         })
         .collect()
@@ -2188,7 +2223,7 @@ fn check_loop_exit_correspondence(
     function: &PrivateFunction,
     blocks: &[BlockId],
     phis: &BTreeMap<(u32, usize), (OwnershipPhiId, OwnershipAtomId)>,
-    values: &BTreeMap<PrivateValueId, Bundle>,
+    body: &Body<'_, '_>,
     emitted: &LirFunction,
 ) -> Result<()> {
     let records = &source.report().exit_transfers;
@@ -2212,16 +2247,19 @@ fn check_loop_exit_correspondence(
             if let Some(previous) = normalized.insert(origin.block, association) {
                 ensure!(previous == association, "private semantic paths disagree on an exit transfer");
             }
-            let bundle = values.get(&origin.value)
+            let source_block = blocks[origin.block as usize];
+            let bundle = body.values.get(&origin.value)
                 .ok_or_else(|| anyhow!("private physical exit has no source bundle"))?;
             let row = &transport.representations[origin.result_representation as usize];
-            let source_block = blocks[origin.block as usize];
             let destination = blocks[origin.exit as usize];
             let Some(Terminator::Jump { target, args }) = emitted.blocks[source_block]
                 .terminator.as_ref().map(|terminator| &terminator.operation) else {
                 bail!("private physical exit is not its actual Jump");
             };
-            ensure!(*target == destination && args == bundle && args.len() == row.components.len()
+            // F-1: compared as the exit block names it, each owner by its holder.
+            ensure!(*target == destination && args.len() == bundle.len()
+                && args.iter().zip(bundle).all(|(arg, value)| *arg == body.holder(source_block, *value))
+                && args.len() == row.components.len()
                 && emitted.blocks[destination].params.len() == row.components.len(),
                 "private physical exit result components differ from source packing");
             let edge = CfgEdgeId { source: source_block, successor_ordinal: 0 };
@@ -2540,7 +2578,7 @@ fn emit_block(
                         };
                         Some((
                             position,
-                            *body.owners.get(&root).ok_or_else(|| {
+                            body.owner(root).ok_or_else(|| {
                                 anyhow!("private take has no original owner SSA value")
                             })?,
                         ))
@@ -3272,13 +3310,14 @@ fn check_scan_emission(program:&PrivateTransport,function:&PrivateFunction,
         | Instruction::IAddChecked {..} | Instruction::ISubChecked {..}
         | Instruction::P0Project {primitive:P::TakeField0 | P::TakeField1,..})).copied().collect::<Vec<_>>();
     ensure!(critical.len()==9,"SCAN physical READ/CALC/TAKE/WRITE population differs");
+    // F-1: each value is compared as its own block names it (Body::bundle_in).
     for (&source_id,&physical) in row.required_schedule.iter().zip(&critical) {
         let inst=&function.instructions[source_id as usize];
-        let result=body.bundle(inst.result)?;
+        let result=body.bundle_in(commit,inst.result)?;
         let data=&actual.instructions[physical];
         ensure!(data.results.as_slice()==result.as_slice(),"SCAN physical source result components differ");
         let mut inputs=Bundle::new();
-        for &input in &inst.inputs {inputs.extend(body.bundle(input)?);}
+        for &input in &inst.inputs {inputs.extend(body.bundle_in(commit,input)?);}
         let correct=match (&inst.operation,&data.operation) {
             (Op::Core(primitive),operation)=>*operation==core(*primitive,&inputs)?,
             (Op::Store {operation:P::ReadTask,..},Instruction::P0S2 {operation:crate::lir::types::P0S2Operation::ReadTask,operands})
@@ -3300,7 +3339,7 @@ fn check_scan_emission(program:&PrivateTransport,function:&PrivateFunction,
         let source_block=&function.blocks[private as usize];
         let super::transport::PrivateTerminator::Branch {condition,then_block,else_block}=source_block.terminator.as_ref()
             .ok_or_else(||anyhow!("SCAN source guard terminator absent"))? else {bail!("SCAN source guard is not a branch");};
-        let condition=body.bundle(*condition)?;
+        let condition=body.bundle_in(blocks[private as usize],*condition)?;
         let operation=&actual.blocks[blocks[private as usize]].terminator.as_ref()
             .ok_or_else(||anyhow!("SCAN physical guard terminator absent"))?.operation;
         ensure!(matches!(operation,Terminator::Branch {condition:got,then_target,else_target,..}
@@ -3308,29 +3347,29 @@ fn check_scan_emission(program:&PrivateTransport,function:&PrivateFunction,
                 && *else_target==blocks[*else_block as usize]),"SCAN physical guard/root/successor correspondence differs");
     }
     let single = |value| -> Result<ValueId> {
-        let bundle = body.bundle(value)?;
+        let bundle = body.bundle_in(commit, value)?;
         let [value] = bundle.as_slice() else { bail!("SCAN saved role is not one physical scalar"); };
         Ok(*value)
     };
     let mut saved = [ValueId::from_u32(0); 6];
     for (index, role) in row.saved.iter().enumerate() { saved[index] = single(role.result)?; }
-    let bundle = |value| -> Result<[ValueId; 5]> {
-        body.bundle(value)?.as_slice().try_into().map_err(|_| anyhow!("SCAN frame lost complete five components"))
+    let bundle = |block, value| -> Result<[ValueId; 5]> {
+        body.bundle_in(block, value)?.as_slice().try_into().map_err(|_| anyhow!("SCAN frame lost complete five components"))
     };
-    let header_values = bundle(row.header)?;
-    let tail_values = bundle(row.tail_value)?;
+    let header_values = bundle(blocks[header as usize], row.header)?;
+    let tail_values = bundle(commit, row.tail_value)?;
     let mut read_inputs = [[ValueId::from_u32(0); 2]; 2];
     let mut calculation_inputs = [[ValueId::from_u32(0); 2]; 4];
     for (index, target) in read_inputs.iter_mut().chain(calculation_inputs.iter_mut()).enumerate() {
         let mut values = Bundle::new();
         for input in &function.instructions[row.required_schedule[index] as usize].inputs {
-            values.extend(body.bundle(*input)?);
+            values.extend(body.bundle_in(commit, *input)?);
         }
         *target = values.as_slice().try_into().map_err(|_| anyhow!("SCAN source operation input width differs"))?;
     }
     let write_input = &function.instructions[row.write_instruction as usize].inputs;
     let [write_input] = write_input.as_slice() else { bail!("SCAN WRITE lost its source argument"); };
-    let write_inputs = body.bundle(*write_input)?.as_slice().try_into()
+    let write_inputs = body.bundle_in(commit, *write_input)?.as_slice().try_into()
         .map_err(|_| anyhow!("SCAN WRITE lost its three source components"))?;
     let slots = scan_slots::PrivateScanPhysicalSlots {
         definition: function.definition, header: blocks[header as usize], commit,
