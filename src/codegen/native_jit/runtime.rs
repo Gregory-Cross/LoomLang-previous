@@ -1821,3 +1821,7 @@ pub(crate) mod l1_control;
 // Only generated L1 test cleanup pads with an active L1 holder use this selector.
 #[cfg(all(test, target_pointer_width="64"))]
 pub(super) const L1_STATUS_BEFORE_CLEANUP: u32 = 0;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[path = "s2q_w18_context_tests.rs"]
+mod s2q_w18_tests;

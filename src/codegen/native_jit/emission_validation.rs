@@ -289,6 +289,8 @@ pub(super) fn validate_function(
     s2_import: Option<cranelift_module::FuncId>,
     pointer: Type,
 ) -> NativeJitResult<NativeFunctionCleanupEmissionReport> {
+    #[cfg(all(test, target_pointer_width = "64"))]
+    s2q_w18_tests::observe(native, backend, authority, witness, s2_import, pointer);
     if witness.function != authority.backend_function
         || witness.function != authority.logical_function
     {
@@ -914,3 +916,7 @@ mod tests {
         assert!(matches!(error, NativeJitError::NativeEmissionValidation(_)));
     }
 }
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[path = "s2q_w18_tests.rs"]
+mod s2q_w18_tests;

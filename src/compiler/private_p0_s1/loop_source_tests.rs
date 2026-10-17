@@ -1542,3 +1542,1298 @@ const EXIT_SCALAR_DISCHARGE: &str = concat!(
     "closed{{p0_take{f,0},{p0_field{p0_field{f,1},0},{add{p0_field{p0_field{p0_field{f,1},1},0},1},",
     "sub{p0_field{p0_field{p0_field{f,1},1},1},1}}}}}}}"
 );
+
+// PROPOSED W06: test-only census/cuts; runtime evidence belongs to W11.
+#[cfg(target_pointer_width = "64")]
+mod w06_ex06 {
+    use super::*;
+    use crate::lir::ids::{BlockId, InstId, LirFunctionId, ValueId};
+    use crate::lir::inst::{Instruction, Terminator};
+    use crate::lir::interpreter::{Interpreter, InterpreterLimits, RuntimeValue};
+    use crate::lir::types::{P0S1Operation, P0S1Profile, P0S2Operation};
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+    #[derive(Debug)]
+    struct Site {
+        function: LirFunctionId,
+        block: BlockId,
+        instruction: Option<InstId>,
+        operation: String,
+        publishes_arena: bool,
+        writes: bool,
+        transfers: bool,
+        exit_transfer: bool,
+        report: bool,
+    }
+
+    // SOURCE: one ordinary debit per instruction and terminator. This census
+    // walks immutable CFG/call sites, never Interpreter execution or its meter.
+    // It does not evaluate arithmetic, ownership, primitives or store effects.
+    // Branch choices come separately from EXIT_SUCCESSORS' three predicates.
+    struct Census<'a> {
+        module: &'a crate::lir::module::LirModule,
+        loop_function: LirFunctionId,
+        report_function: LirFunctionId,
+        exit_blocks: BTreeSet<BlockId>,
+        branches: VecDeque<bool>,
+        sites: Vec<Site>,
+    }
+
+    impl Census<'_> {
+        fn walk(
+            &mut self,
+            id: LirFunctionId,
+            arguments: &[Option<LirFunctionId>],
+            depth: usize,
+        ) -> Vec<Option<LirFunctionId>> {
+            assert!(depth < 8, "census encountered an unexpected call cycle");
+            let module = self.module;
+            let function = &module.functions[id];
+            let mut block = function.entry_block.unwrap();
+            let params = &function.blocks[block].params;
+            assert_eq!(params.len(), arguments.len());
+            // Only function/code identities flow here, never runtime integers
+            // or owner tokens. Unknown indirect targets fail rather than guess.
+            let mut codes: BTreeMap<ValueId, LirFunctionId> = params
+                .iter()
+                .zip(arguments)
+                .filter_map(|(&p, &v)| v.map(|v| (p, v)))
+                .collect();
+            for _ in 0..64 {
+                let data = &function.blocks[block];
+                for &instruction in &data.instructions {
+                    let inst = &function.instructions[instruction];
+                    self.sites.push(Site {
+                        function: id,
+                        block,
+                        instruction: Some(instruction),
+                        operation: format!("{:?}", inst.operation),
+                        publishes_arena: matches!(
+                            inst.operation,
+                            Instruction::P0S1 {
+                                operation: P0S1Operation::NewZero,
+                                ..
+                            }
+                        ),
+                        writes: matches!(
+                            inst.operation,
+                            Instruction::P0S2 {
+                                operation: P0S2Operation::Write,
+                                ..
+                            }
+                        ),
+                        transfers: false,
+                        exit_transfer: false,
+                        report: id == self.report_function,
+                    });
+                    let values = match &inst.operation {
+                        Instruction::FunctionRef { function } => vec![Some(*function)],
+                        Instruction::MakeEnvironment { captures, .. } => {
+                            vec![captures.first().and_then(|v| codes.get(v).copied())]
+                        }
+                        Instruction::LoadCapture {
+                            environment,
+                            capture: 0,
+                        } => {
+                            vec![codes.get(environment).copied()]
+                        }
+                        Instruction::BorrowProjection { value } => vec![codes.get(value).copied()],
+                        Instruction::P0Project { values, .. } => {
+                            values.iter().map(|v| codes.get(v).copied()).collect()
+                        }
+                        Instruction::CallStatic {
+                            function: target,
+                            args,
+                        } => {
+                            let args = args
+                                .iter()
+                                .map(|v| codes.get(v).copied())
+                                .collect::<Vec<_>>();
+                            self.walk(*target, &args, depth + 1)
+                        }
+                        Instruction::CallIndirect {
+                            callee, arguments, ..
+                        } => {
+                            let target = *codes.get(callee).expect("unresolved census call target");
+                            let args = arguments
+                                .iter()
+                                .map(|v| codes.get(v).copied())
+                                .collect::<Vec<_>>();
+                            self.walk(target, &args, depth + 1)
+                        }
+                        _ => vec![None; inst.results.len()],
+                    };
+                    assert_eq!(inst.results.len(), values.len());
+                    for (&result, known) in inst.results.iter().zip(values) {
+                        codes.remove(&result);
+                        if let Some(known) = known {
+                            codes.insert(result, known);
+                        }
+                    }
+                }
+                let term = &data.terminator.as_ref().unwrap().operation;
+                self.sites.push(Site {
+                    function: id,
+                    block,
+                    instruction: None,
+                    operation: format!("{term:?}"),
+                    publishes_arena: false,
+                    writes: false,
+                    transfers: matches!(term, Terminator::Jump { .. } | Terminator::Branch { .. }),
+                    exit_transfer: id == self.loop_function && self.exit_blocks.contains(&block),
+                    report: id == self.report_function,
+                });
+                let (target, args) = match term {
+                    Terminator::Return { values } => {
+                        return values.iter().map(|v| codes.get(v).copied()).collect();
+                    }
+                    Terminator::Jump { target, args } => (*target, args),
+                    Terminator::Branch {
+                        then_target,
+                        then_args,
+                        else_target,
+                        else_args,
+                        ..
+                    } => {
+                        assert_eq!(id, self.loop_function, "unexpected non-loop branch");
+                        if self
+                            .branches
+                            .pop_front()
+                            .expect("source branch script exhausted")
+                        {
+                            (*then_target, then_args)
+                        } else {
+                            (*else_target, else_args)
+                        }
+                    }
+                    other => panic!("unexpected census terminator: {other:?}"),
+                };
+                let values = args
+                    .iter()
+                    .map(|v| codes.get(v).copied())
+                    .collect::<Vec<_>>();
+                let params = &function.blocks[target].params;
+                assert_eq!(params.len(), values.len());
+                for (&param, known) in params.iter().zip(values) {
+                    codes.remove(&param);
+                    if let Some(known) = known {
+                        codes.insert(param, known);
+                    }
+                }
+                block = target;
+            }
+            panic!("census exceeded the separately bounded fixture path");
+        }
+    }
+
+    #[test]
+    fn l1_exits_instruction_cut_preserves_status_and_cleanup() {
+        let module = executable(EXIT_SUCCESSORS).unwrap();
+        let looped = module
+            .functions
+            .iter()
+            .filter(|(_, f)| f.blocks.len() > 1)
+            .collect::<Vec<_>>();
+        assert_eq!(looped.len(), 1);
+        let (loop_id, loop_body) = looped[0];
+        let exit_phis = loop_body
+            .ownership_provenance
+            .phis
+            .values()
+            .filter(|phi| phi.incoming.len() == 3)
+            .collect::<Vec<_>>();
+        assert_eq!(exit_phis.len(), 1);
+        let exit_blocks = exit_phis[0]
+            .incoming
+            .iter()
+            .map(|i| i.edge.source)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(exit_blocks.len(), 3);
+        let reports = module
+            .functions
+            .iter()
+            .filter(|(_, f)| {
+                f.instructions.values().any(|i| {
+                    matches!(
+                        i.operation,
+                        Instruction::P0S1 {
+                            operation: P0S1Operation::Drop,
+                            ..
+                        }
+                    )
+                }) && f.instructions.values().any(|i| {
+                    matches!(
+                        i.operation,
+                        Instruction::P0S2 {
+                            operation: P0S2Operation::Read,
+                            ..
+                        }
+                    )
+                })
+            })
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        assert_eq!(reports.len(), 1);
+        let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+        let mut census = Census {
+            module: &module,
+            loop_function: loop_id,
+            report_function: reports[0],
+            exit_blocks: exit_blocks.clone(),
+            branches: VecDeque::new(),
+            sites: Vec::new(),
+        };
+        let returned = census.walk(initializer, &[], 0);
+        assert_eq!(returned.len(), 2);
+        let entry = returned[0].expect("initializer code word not independently resolved");
+        assert_eq!(returned[1], Some(entry));
+        let initialization = census.sites.len();
+        assert!(initialization > 0);
+        for (ordinal, site) in census.sites.iter().enumerate() {
+            println!(
+                "EX06 INIT site={ordinal} function={:?} block={:?} instruction={:?} operation={}",
+                site.function, site.block, site.instruction, site.operation
+            );
+        }
+
+        // PROPOSED independent source oracle, frozen before the first run.
+        // q=0 exits immediately; b=0/1 select the two WRITE successors;
+        // b=2,q=1 takes one backedge, decrements q, then exits with q=0.
+        let mut plans = Vec::new();
+        let mut seen_exits = BTreeSet::new();
+        for b in 0..=2i64 {
+            for q in 0..=1i64 {
+                let choices = match (b, q) {
+                    (_, 0) => vec![true],
+                    (0, 1) => vec![false, true],
+                    (1, 1) => vec![false, false, true],
+                    (2, 1) => vec![false, false, false, true],
+                    _ => unreachable!(),
+                };
+                census.sites.clear();
+                census.branches = choices.into();
+                census.walk(entry, &[Some(entry), None], 0);
+                assert!(census.branches.is_empty());
+                assert_eq!(census.sites.iter().filter(|s| s.publishes_arena).count(), 1);
+                assert_eq!(
+                    census.sites.iter().filter(|s| s.writes).count(),
+                    usize::from(q == 1 && b < 2)
+                );
+                assert_eq!(census.sites.iter().filter(|s| s.exit_transfer).count(), 1);
+                assert!(census.sites.iter().any(|s| s.report));
+                for (ordinal, site) in census.sites.iter().enumerate() {
+                    println!("EX06 CENSUS b={b} q={q} invocation_site={ordinal} {site:?}");
+                    if site.exit_transfer {
+                        seen_exits.insert(site.block);
+                    }
+                }
+                plans.push((b, q, std::mem::take(&mut census.sites)));
+            }
+        }
+        assert_eq!(seen_exits, exit_blocks);
+
+        for (b, q, sites) in plans {
+            let ordinary = sites.len();
+            println!(
+                "EX06 PLAN b={b} q={q} initialization={initialization} invocation={ordinary} total={}",
+                initialization + ordinary
+            );
+            // Every instruction/terminator boundary, then exact S and S+1.
+            // In particular this brackets all three exit transfers, the
+            // post-WRITE current successor, backedge and report entry/return.
+            for cut in 0..=ordinary + 1 {
+                let total = u64::try_from(initialization + cut).unwrap();
+                let mut interpreter = Interpreter::validate_with_limits(
+                    &module,
+                    InterpreterLimits {
+                        max_call_depth: 1024,
+                        max_steps: total,
+                    },
+                )
+                .unwrap();
+                let initialized = interpreter
+                    .initialize_p0_s1_root(
+                        initializer,
+                        P0S1Profile {
+                            root_records: 1,
+                            setup_request_bytes: 1024,
+                            payload_request_bytes: 0,
+                            initialization_words: 0,
+                            terminal_records: 1,
+                        },
+                    )
+                    .unwrap();
+                let [
+                    RuntimeValue::Function(actual),
+                    environment @ RuntimeValue::Environment(_),
+                ] = initialized.as_slice()
+                else {
+                    panic!("exit initializer did not return the callable");
+                };
+                assert_eq!(*actual, entry);
+                let environment = environment.clone();
+                let before = interpreter.p0_s1_entry_state_for_test();
+                assert_eq!(before.0, u64::try_from(initialization).unwrap());
+                let table = [b];
+                let fuel = [q];
+                let result = interpreter.execute_with_p0_s2_tasks(
+                    entry,
+                    &[environment.clone(), RuntimeValue::I64(1)],
+                    P0S1Profile {
+                        root_records: 3,
+                        setup_request_bytes: 4096,
+                        payload_request_bytes: 24,
+                        initialization_words: 5,
+                        terminal_records: 3,
+                    },
+                    &[&table, &fuel],
+                );
+                let after = interpreter.p0_s1_entry_state_for_test();
+                let trace = interpreter.p0_s2_source_trace_for_test();
+                let words = interpreter.p0_l1_loop_trace_for_test();
+                let prefix = &sites[..cut.min(ordinary)];
+                // SOURCE: both immutable task roots publish during preparation,
+                // before source entry; only NewZero publishes the arena here.
+                let published =
+                    2 + u32::try_from(prefix.iter().filter(|s| s.publishes_arena).count()).unwrap();
+                let receipt = interpreter.p0_s1_receipt().unwrap();
+                assert_eq!(
+                    (
+                        receipt.published_roots,
+                        receipt.released_roots,
+                        receipt.live_roots
+                    ),
+                    (published, published, 0),
+                    "b={b} q={q} cut={cut}"
+                );
+                assert!(trace.source_entered);
+                assert_eq!(
+                    trace.step_cut_reached, None,
+                    "no runtime-derived cut hook is used"
+                );
+                assert_eq!(trace.caller_capture_before, trace.caller_capture_after);
+                assert_eq!((table, fuel), ([b], [q]));
+                assert_eq!(
+                    after.0,
+                    u64::try_from(initialization + cut.min(ordinary)).unwrap()
+                );
+                assert_eq!(after.2, 0);
+                assert_eq!(
+                    words.transfers,
+                    u32::try_from(prefix.iter().filter(|s| s.transfers).count()).unwrap()
+                );
+                assert_eq!(words.transfer_regrowths, 0);
+                let buffer = words.words.records[4];
+                assert_eq!((buffer.acquired, buffer.released), (1, 1));
+                assert_ne!(buffer.identity, 0);
+                assert_eq!(buffer.identity, buffer.release_identity);
+                // Covered store metadata and all three raw payload blocks,
+                // including secured-but-unpublished arena backing, are gone.
+                for record in &trace.prefix.records[5..9] {
+                    assert_eq!((record.acquired, record.released), (1, 1));
+                    assert_ne!(record.identity, 0);
+                    assert_eq!(record.identity, record.release_identity);
+                }
+                let written = prefix.iter().any(|s| s.writes);
+                assert_eq!(trace.write_identity.is_some(), written);
+                if let Some((old, generation, new, successor)) = trace.write_identity {
+                    assert_eq!(old, new, "WRITE preserves the payload identity");
+                    assert_eq!(successor, generation.checked_add(1).unwrap());
+                }
+                if cut < ordinary {
+                    let failure = crate::lir::types::p0_s2::P0S2Failure::InterpreterWork;
+                    assert_eq!(
+                        result.unwrap_err(),
+                        failure.to_string(),
+                        "b={b} q={q} cut={cut}"
+                    );
+                    assert_eq!(interpreter.p0_s2_first_failure_for_test(), Some(failure));
+                    assert_eq!(words.transfer_cleanup_entry_failure, Some(failure));
+                    assert!(trace.cleanup_budget_count > 0 && !trace.cleanup_budget_overflow);
+                    for budget in &trace.cleanup_budgets[..usize::from(trace.cleanup_budget_count)]
+                    {
+                        assert_eq!(
+                            (budget[0], budget[2]),
+                            (total, total),
+                            "cleanup used exhausted ordinary steps"
+                        );
+                        assert_eq!(
+                            budget[1], budget[3],
+                            "cleanup changed ordinary depth credit"
+                        );
+                    }
+                    let phases = &trace.phases[..usize::from(trace.phase_count)];
+                    assert!(
+                        phases.iter().position(|p| *p == 1).unwrap()
+                            < phases.iter().position(|p| *p == 2).unwrap()
+                    );
+                    println!(
+                        "EX06 CUT b={b} q={q} c={cut} next={:?} receipt=({published},{published},0) first_status={failure:?} cleanup_steps=0 write={written}",
+                        sites[cut]
+                    );
+                } else {
+                    let expected = match (b, q) {
+                        (_, 0) => vec![0, 0, 0, 0, 2],
+                        (0, 1) => vec![73, 10, 20, 1, 1],
+                        (1, 1) => vec![91, 30, 40, 1, 1],
+                        (2, 1) => vec![0, 1, 0, 0, 2],
+                        _ => unreachable!(),
+                    };
+                    let values = result
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_i64().unwrap())
+                        .collect::<Vec<_>>();
+                    assert_eq!(values, expected);
+                    assert_eq!(interpreter.p0_s2_first_failure_for_test(), None);
+                    assert_eq!(words.transfer_cleanup_entry_failure, None);
+                    println!(
+                        "EX06 SUCCESS b={b} q={q} c={cut} S={ordinary} values={values:?} receipt=(3,3,0)"
+                    );
+                }
+                interpreter.release_root(&environment).unwrap();
+                interpreter.finish().unwrap();
+            }
+        }
+    }
+}
+
+// PROPOSED W07: Claude F0011's source-derived terms; runtime NOT RUN by G.
+#[cfg(target_pointer_width = "64")]
+mod w07_ex10 {
+    use super::*;
+    use crate::lir::inst::{Instruction, Terminator};
+    use crate::lir::interpreter::{
+        EnvironmentHandle, EnvironmentObject, Interpreter, OwnershipEvent, P0L1LoopFault,
+        P0L1LoopWordTrace, P0S2FinalReleasePacket, P0S2PrefixRecord, P0S2PrefixTrace,
+        P0S2SourceFault, P0S2SourceTrace, RuntimeValue,
+    };
+    use crate::lir::types::p0_s2::P0S2Failure;
+    use crate::lir::types::{P0S1Failure, P0S1Profile, P0S2Operation};
+
+    const EXACT: P0S1Profile = P0S1Profile {
+        root_records: 3,
+        setup_request_bytes: 840,
+        payload_request_bytes: 24,
+        initialization_words: 5,
+        terminal_records: 3,
+    };
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Resource {
+        Prefix(u8),
+        Words(u8),
+    }
+
+    // SOURCE allocation order, separate from either observer's local ordinals.
+    const ORDER: [Resource; 11] = [
+        Resource::Prefix(0),
+        Resource::Prefix(1),
+        Resource::Prefix(2),
+        Resource::Prefix(3),
+        Resource::Words(0),
+        Resource::Words(1),
+        Resource::Words(4),
+        Resource::Prefix(5),
+        Resource::Prefix(6),
+        Resource::Prefix(7),
+        Resource::Prefix(8),
+    ];
+
+    #[derive(Clone, Copy, Debug)]
+    enum Case {
+        Exact,
+        Budget(P0S1Failure),
+        Acquisition(Resource, bool),
+        SavedLength(u8),
+        Construction(u8),
+        Overflow(bool),
+    }
+
+    fn original_layout(resource: Resource) -> (usize, usize, bool) {
+        use std::mem::align_of;
+        match resource {
+            Resource::Prefix(0) => (168, align_of::<EnvironmentObject>(), false),
+            Resource::Prefix(1) => (192, align_of::<OwnershipEvent>(), true),
+            Resource::Prefix(2) => (8, align_of::<EnvironmentHandle>(), true),
+            Resource::Prefix(3) => (32, align_of::<Option<EnvironmentHandle>>(), true),
+            Resource::Prefix(5) => (96, align_of::<i64>(), false),
+            Resource::Prefix(6..=8) => (8, align_of::<i64>(), false),
+            Resource::Words(0 | 1) => (16, align_of::<RuntimeValue>(), true),
+            Resource::Words(4) => (80, align_of::<RuntimeValue>(), true),
+            _ => panic!("not an actual acquisition site"),
+        }
+    }
+
+    fn check_prefixes(
+        source: &P0S2SourceTrace,
+        words: &P0L1LoopWordTrace,
+        case: Case,
+        entered: bool,
+        disposed: bool,
+    ) {
+        let stop = match case {
+            Case::Budget(_) => 0,
+            Case::Acquisition(resource, _) => {
+                ORDER.iter().position(|r| *r == resource).unwrap() + 1
+            }
+            _ => ORDER.len(),
+        };
+        let mut masks = [0u16; 2];
+        let mut attempts = [0u8; 2];
+        let mut acquisitions = [0u8; 2];
+        for (index, resource) in ORDER.iter().copied().enumerate() {
+            let (bank, site, record) = match resource {
+                Resource::Prefix(site) => (0, site, &source.prefix.records[usize::from(site)]),
+                Resource::Words(site) => (1, site, &words.words.records[usize::from(site)]),
+            };
+            if index >= stop {
+                assert_eq!(
+                    *record,
+                    P0S2PrefixRecord::default(),
+                    "{case:?} {resource:?}"
+                );
+                continue;
+            }
+            masks[bank] |= 1 << site;
+            attempts[bank] += 1;
+            assert_eq!(record.attempt_ordinal, attempts[bank]);
+            let (request, alignment, advertised_capacity) = original_layout(resource);
+            assert!(record.request_known);
+            assert_eq!(
+                (record.requested_bytes, record.alignment),
+                (request, alignment),
+                "{case:?} {resource:?}"
+            );
+            let acquired = !matches!(case, Case::Acquisition(at, false) if at == resource);
+            assert_eq!(record.acquired, u8::from(acquired));
+            if acquired {
+                acquisitions[bank] += 1;
+                assert_eq!(record.acquisition_ordinal, acquisitions[bank]);
+                assert_ne!(record.identity, 0);
+                let retained = entered && !disposed && matches!(resource, Resource::Prefix(0..=3));
+                assert_eq!(
+                    record.released,
+                    u8::from(!retained),
+                    "{case:?} {resource:?}"
+                );
+                assert_eq!(
+                    record.release_identity,
+                    if retained { 0 } else { record.identity }
+                );
+                if advertised_capacity {
+                    assert!(record.usable_bytes.unwrap() >= request);
+                } else {
+                    assert_eq!(
+                        record.usable_bytes, None,
+                        "allocator usable size is NOT OBSERVED"
+                    );
+                }
+            } else {
+                assert_eq!(
+                    (
+                        record.identity,
+                        record.release_identity,
+                        record.released,
+                        record.acquisition_ordinal
+                    ),
+                    (0, 0, 0, 0)
+                );
+                assert_eq!(record.usable_bytes, None);
+            }
+        }
+        assert_eq!(
+            (source.prefix.attempts, words.words.attempts),
+            (masks[0], masks[1])
+        );
+        assert_eq!(
+            (source.prefix.attempt_count, words.words.attempt_count),
+            (attempts[0], attempts[1])
+        );
+        assert_eq!(
+            (
+                source.prefix.acquisition_count,
+                words.words.acquisition_count
+            ),
+            (acquisitions[0], acquisitions[1])
+        );
+        assert_eq!(
+            source.prefix.records[4],
+            P0S2PrefixRecord::default(),
+            "loop captures have their separate word bank"
+        );
+        for site in [2, 3, 5, 6, 7, 8] {
+            assert_eq!(words.words.records[site], P0S2PrefixRecord::default());
+        }
+    }
+
+    // PROPOSED R1 census: follow typed factory targets, not display names.
+    fn constructor_target(
+        module: &crate::lir::module::LirModule,
+        factory: crate::lir::ids::LirFunctionId,
+    ) -> crate::lir::ids::LirFunctionId {
+        use crate::compiler::closure_plan::EnvironmentStorageClass;
+        use crate::lir::function::FunctionOrigin;
+        use crate::lir::types::LirType;
+
+        let function = &module.functions[factory];
+        assert!(function.abi_signature.params.is_empty());
+        assert_eq!(function.blocks.len(), 1);
+        let body = &function.blocks[function.entry_block.unwrap()];
+        assert!(body.params.is_empty());
+        assert_eq!(body.instructions.len(), 2);
+        let code = &function.instructions[body.instructions[0]];
+        let Instruction::FunctionRef { function: helper } = code.operation else {
+            panic!("factory must reference its canonical helper");
+        };
+        assert_eq!(code.results.len(), 1);
+        let environment = &function.instructions[body.instructions[1]];
+        let Instruction::MakeEnvironment { plan, captures } = &environment.operation else {
+            panic!("factory must construct exactly one environment");
+        };
+        assert_eq!(captures.as_slice(), code.results.as_slice());
+        assert_eq!(environment.results.len(), 1);
+        let pair = [code.results[0], environment.results[0]];
+        assert_eq!(function.values[pair[0]].lir_type, LirType::FunctionRef);
+        assert_eq!(function.values[pair[1]].lir_type, LirType::EnvironmentRef);
+        let Terminator::Return { values } = &body.terminator.as_ref().unwrap().operation else {
+            panic!("factory must return the complete callable");
+        };
+        assert_eq!(values.as_slice(), pair);
+        assert_eq!(
+            function
+                .abi_signature
+                .returns
+                .iter()
+                .map(|r| r.ty)
+                .collect::<Vec<_>>(),
+            [LirType::FunctionRef, LirType::EnvironmentRef]
+        );
+        let closure = module
+            .private_p0_s1
+            .as_ref()
+            .unwrap()
+            .closure(*plan)
+            .unwrap();
+        let FunctionOrigin::PrivateP0S1(owner) = function.origin else {
+            panic!("factory must retain private source identity");
+        };
+        let FunctionOrigin::PrivateP0S1(target) = module.functions[helper].origin else {
+            panic!("helper must retain private source identity");
+        };
+        assert_eq!(closure.owner, owner.definition());
+        assert_eq!(closure.helper, target.definition());
+        assert_eq!(closure.function, helper);
+        assert_eq!(closure.storage, EnvironmentStorageClass::RcHeap);
+        assert!(closure.runtime_fields.is_empty());
+        assert!(closure.scalar_representations.is_empty());
+        assert_eq!(
+            module.abi_signatures[closure.signature],
+            module.functions[helper].abi_signature
+        );
+        helper
+    }
+
+    // PROPOSED independent structural census. No budget helper supplies funding.
+    fn census(
+        module: &crate::lir::module::LirModule,
+        entry: crate::lir::ids::LirFunctionId,
+    ) -> ([u32; 2], u8) {
+        use crate::lir::types::LirType;
+
+        let main = &module.functions[entry];
+        assert_eq!(main.blocks.len(), 1);
+        let body = &main.blocks[main.entry_block.unwrap()];
+        let mut publication_before_construction = [0; 2];
+        let (mut arenas, mut constructors, mut imports, mut task_reads, mut calls) =
+            (0, 0, 0, 0, 0);
+        let mut constructors_before_arena = 0;
+        let mut direct_constructors = 0;
+        let mut factories = Vec::new();
+        let mut applications = Vec::new();
+        let mut arena = None;
+        let mut reads = Vec::new();
+        let mut loop_results = Vec::new();
+        let mut report_results = Vec::new();
+        for &id in &body.instructions {
+            let instruction = &main.instructions[id];
+            match &instruction.operation {
+                Instruction::MakeEnvironment { .. } => direct_constructors += 1,
+                Instruction::CallStatic { function, args } => {
+                    assert!(args.is_empty());
+                    assert_eq!(instruction.results.len(), 2);
+                    let helper = constructor_target(module, *function);
+                    let code = instruction.results[0];
+                    let environment = instruction.results[1];
+                    assert_eq!(main.values[code].lir_type, LirType::FunctionRef);
+                    assert_eq!(main.values[environment].lir_type, LirType::EnvironmentRef);
+                    assert!(constructors < 2);
+                    publication_before_construction[constructors] = 2 + arenas;
+                    constructors += 1;
+                    if arenas == 0 {
+                        constructors_before_arena += 1;
+                    }
+                    factories.push((code, environment, helper));
+                    calls += 1;
+                }
+                Instruction::P0S1 {
+                    operation: crate::lir::types::P0S1Operation::NewZero,
+                    ..
+                } => {
+                    assert_eq!(instruction.results.len(), 1);
+                    assert!(arena.replace(instruction.results[0]).is_none());
+                    arenas += 1;
+                }
+                Instruction::P0S2 {
+                    operation: P0S2Operation::Import,
+                    ..
+                } => imports += 1,
+                Instruction::P0S2 {
+                    operation: P0S2Operation::ReadTask,
+                    ..
+                } => {
+                    assert_eq!(instruction.results.len(), 1);
+                    reads.push(instruction.results[0]);
+                    task_reads += 1;
+                }
+                Instruction::CallIndirect {
+                    callee,
+                    signature,
+                    arguments,
+                } => {
+                    let index = factories
+                        .iter()
+                        .position(|(code, _, _)| code == callee)
+                        .unwrap();
+                    let (_, environment, helper) = factories[index];
+                    assert_eq!(
+                        module.abi_signatures[*signature],
+                        module.functions[helper].abi_signature
+                    );
+                    let projection = main
+                        .instructions
+                        .values()
+                        .find(|i| i.results.as_slice() == [arguments[0]])
+                        .unwrap();
+                    assert!(matches!(projection.operation,
+                        Instruction::BorrowProjection { value } if value == environment));
+                    let types = arguments
+                        .iter()
+                        .map(|v| main.values[*v].lir_type)
+                        .collect::<Vec<_>>();
+                    let results = instruction
+                        .results
+                        .iter()
+                        .map(|v| main.values[*v].lir_type)
+                        .collect::<Vec<_>>();
+                    if applications.is_empty() {
+                        // SOURCE: inner exits application carries (arena,b,i,q).
+                        assert_eq!(index, 1);
+                        assert!(module.functions[helper].blocks.len() > 1);
+                        assert_eq!(
+                            types,
+                            [
+                                LirType::EnvironmentRef,
+                                LirType::EnvironmentRef,
+                                LirType::I64,
+                                LirType::I64,
+                                LirType::I64
+                            ]
+                        );
+                        assert_eq!(arguments[1], arena.unwrap());
+                        assert_eq!(reads.len(), 2);
+                        assert_eq!(arguments[2], reads[0]);
+                        assert_eq!(arguments[4], reads[1]);
+                        assert!(main.instructions.values().any(|i| {
+                            i.results.as_slice() == [arguments[3]]
+                                && matches!(i.operation, Instruction::IConst { value: 0 })
+                        }));
+                        assert_eq!(
+                            results,
+                            [
+                                LirType::EnvironmentRef,
+                                LirType::I64,
+                                LirType::I64,
+                                LirType::I64,
+                                LirType::I64
+                            ]
+                        );
+                        loop_results.extend_from_slice(&instruction.results);
+                    } else {
+                        // SOURCE: outer report consumes the complete (arena,i,s,q,reason).
+                        assert_eq!(applications.len(), 1);
+                        assert_eq!(index, 0);
+                        let target = &module.functions[helper];
+                        assert_eq!(target.blocks.len(), 1);
+                        assert!(target.instructions.values().any(|i| matches!(
+                            i.operation,
+                            Instruction::P0S2 {
+                                operation: P0S2Operation::Read,
+                                ..
+                            }
+                        )));
+                        assert!(target.instructions.values().any(|i| matches!(
+                            i.operation,
+                            Instruction::P0S1 {
+                                operation: crate::lir::types::P0S1Operation::Drop,
+                                ..
+                            }
+                        )));
+                        assert_eq!(
+                            types,
+                            [
+                                LirType::EnvironmentRef,
+                                LirType::EnvironmentRef,
+                                LirType::I64,
+                                LirType::I64,
+                                LirType::I64,
+                                LirType::I64
+                            ]
+                        );
+                        assert_eq!(&arguments[1..], loop_results.as_slice());
+                        assert_eq!(results, [LirType::I64; 5]);
+                        report_results.extend_from_slice(&instruction.results);
+                    }
+                    applications.push(index);
+                    calls += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            (arenas, constructors, imports, task_reads, calls),
+            (1, 2, 2, 2, 4)
+        );
+        assert_eq!(direct_constructors, 0);
+        assert_eq!(factories.len(), 2);
+        assert_ne!(factories[0].2, factories[1].2);
+        assert_eq!(applications, [1, 0]);
+        assert_eq!(publication_before_construction, [2, 2]);
+        assert_eq!(constructors_before_arena, 2);
+        let Terminator::Return { values } = &body.terminator.as_ref().unwrap().operation else {
+            panic!("main must return the complete report");
+        };
+        assert_eq!(values.as_slice(), report_results.as_slice());
+        let mut width = 0;
+        for function in module.functions.values() {
+            for block in function.blocks.values() {
+                width = width.max(match &block.terminator.as_ref().unwrap().operation {
+                    Terminator::Jump { args, .. } => args.len(),
+                    Terminator::Branch {
+                        then_args,
+                        else_args,
+                        ..
+                    } => then_args.len().max(else_args.len()),
+                    Terminator::Switch {
+                        arms, default_args, ..
+                    } => arms
+                        .iter()
+                        .map(|a| a.args.len())
+                        .fold(default_args.len(), usize::max),
+                    _ => 0,
+                });
+            }
+        }
+        assert_eq!(width, 5);
+        assert_eq!(std::mem::size_of::<RuntimeValue>(), 16);
+        assert_eq!(std::mem::size_of::<EnvironmentObject>(), 56);
+        assert_eq!(std::mem::size_of::<OwnershipEvent>(), 16);
+        assert_eq!(std::mem::size_of::<Option<EnvironmentHandle>>(), 8);
+        assert_eq!(std::mem::size_of::<EnvironmentHandle>(), 4);
+        println!(
+            "EX10 CENSUS main_direct_constructions=0 factory_calls=2 application_calls=2 main_calls=4 reachable_constructions=2 capture_words=2 widest_transfer=5 literal_module=752 literal_setup=840 constructor_publication_prefixes={publication_before_construction:?} constructors_before_arena={constructors_before_arena}"
+        );
+        (publication_before_construction, constructors_before_arena)
+    }
+
+    fn run(
+        module: &crate::lir::module::LirModule,
+        source_id: &str,
+        case: Case,
+        b: i64,
+        q: i64,
+        profile: P0S1Profile,
+    ) {
+        // Named external test baseline. The conservative extra copy allowance
+        // supplies no program-profile credit and is no observed stack high-water.
+        let observer = Interpreter::p0_s2_observer_fixed_request_for_test()
+            + Interpreter::p0_l1_observer_fixed_request_for_test()
+            + 4 * std::mem::size_of::<P0S2SourceTrace>()
+            + 2 * std::mem::size_of::<P0L1LoopWordTrace>()
+            + 2 * std::mem::size_of::<P0S2PrefixTrace>();
+        assert!(observer <= 32_768);
+        let mut interpreter = Interpreter::validate(module).unwrap();
+        let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+        let initialized = interpreter
+            .initialize_p0_s1_root(
+                initializer,
+                P0S1Profile {
+                    root_records: 1,
+                    setup_request_bytes: 1024,
+                    payload_request_bytes: 0,
+                    initialization_words: 0,
+                    terminal_records: 1,
+                },
+            )
+            .unwrap();
+        let [
+            RuntimeValue::Function(entry),
+            environment @ RuntimeValue::Environment(_),
+        ] = initialized.as_slice()
+        else {
+            panic!("exits initializer did not return the complete callable");
+        };
+        let (entry, environment) = (*entry, environment.clone());
+        let (constructor_prefixes, constructors_before_arena) = census(module, entry);
+        assert_eq!(
+            interpreter.p0_s1_setup_request(entry, 3).unwrap(),
+            752,
+            "observation only, not funding"
+        );
+        assert_eq!(
+            crate::lir::types::P0S1Profile::setup_request(3).unwrap(),
+            320
+        );
+        assert_eq!(320 + 168 + 192 + 32 + 32 + 8, 752);
+        assert_eq!(752 + 8 + 80, 840);
+        let before = interpreter.p0_s1_entry_state_for_test();
+        let prior = interpreter.p0_s1_receipt();
+        let source_fault = match case {
+            Case::Acquisition(Resource::Prefix(site), after) => {
+                Some(P0S2SourceFault::Acquisition { site, after })
+            }
+            Case::SavedLength(slot) => Some(P0S2SourceFault::SavedLength(slot)),
+            _ => None,
+        };
+        let loop_fault = match case {
+            Case::Acquisition(Resource::Words(site), after) => {
+                Some(P0L1LoopFault::Words { site, after })
+            }
+            Case::Construction(n) => Some(P0L1LoopFault::Construction(n)),
+            _ => None,
+        };
+        interpreter.p0_s2_source_fault_for_test(source_fault);
+        interpreter.p0_l1_loop_fault_for_test(loop_fault);
+        let table = [b];
+        let fuel = [q];
+        let result = interpreter.execute_with_p0_s2_tasks(
+            entry,
+            &[environment.clone(), RuntimeValue::I64(1)],
+            profile,
+            &[&table, &fuel],
+        );
+        let trace = interpreter.p0_s2_source_trace_for_test();
+        let words = interpreter.p0_l1_loop_trace_for_test();
+        let entered = matches!(
+            case,
+            Case::Exact | Case::Construction(_) | Case::Overflow(_) | Case::SavedLength(2)
+        );
+        assert_eq!(trace.source_entered, entered, "{source_id} {case:?}");
+        assert_eq!((table, fuel), ([b], [q]));
+        let failure = match case {
+            Case::Exact => None,
+            Case::Budget(expected) => {
+                assert_eq!(result.as_ref().unwrap_err(), &expected.to_string());
+                None
+            }
+            Case::Acquisition(_, _) => Some(P0S2Failure::Store(P0S1Failure::Allocation)),
+            Case::SavedLength(slot) => {
+                assert_eq!(trace.consumer_reached, Some(slot));
+                Some(P0S2Failure::PreparedShape)
+            }
+            Case::Construction(n) => {
+                assert_eq!(words.construction_cut, Some(n));
+                Some(P0S2Failure::InterpreterPlanNonpass)
+            }
+            Case::Overflow(_) => Some(P0S2Failure::IntegerOverflow),
+        };
+        assert_eq!(interpreter.p0_s2_first_failure_for_test(), failure);
+        if let Some(failure) = failure {
+            let message = if failure == P0S2Failure::IntegerOverflow {
+                failure.to_string()
+            } else {
+                format!("P0-S2 status {}: {failure}", failure.status())
+            };
+            assert_eq!(
+                result.as_ref().unwrap_err(),
+                &message,
+                "{source_id} {case:?}"
+            );
+        }
+        if matches!(case, Case::Exact) {
+            let expected = match (b, q) {
+                (_, 0) => vec![0, 0, 0, 0, 2],
+                (0, 1) => vec![73, 10, 20, 1, 1],
+                (1, 1) => vec![91, 30, 40, 1, 1],
+                (2, 1) => vec![0, 1, 0, 0, 2],
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                result
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_i64().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        if !entered {
+            assert_eq!(interpreter.p0_s1_entry_state_for_test(), before);
+        }
+        let new_receipt = match case {
+            Case::Budget(_)
+            | Case::Acquisition(Resource::Words(_), _)
+            | Case::Acquisition(Resource::Prefix(0..=5), _) => {
+                assert_eq!(interpreter.p0_s1_receipt(), prior);
+                false
+            }
+            _ => true,
+        };
+        if new_receipt {
+            let published = match case {
+                Case::Acquisition(_, _) => 0,
+                Case::SavedLength(slot) => u32::from(slot),
+                Case::Construction(n) => constructor_prefixes[usize::from(n)],
+                _ => 3,
+            };
+            let r = interpreter.p0_s1_receipt().unwrap();
+            assert_eq!(
+                (r.published_roots, r.released_roots, r.live_roots),
+                (published, published, 0)
+            );
+            let allocated = match case {
+                Case::Acquisition(Resource::Prefix(site @ 6..=8), after) => {
+                    u32::from(site - 6) + u32::from(after)
+                }
+                _ => 3,
+            };
+            assert_eq!(
+                (r.backing_allocations, r.backing_deallocations),
+                (allocated, allocated)
+            );
+            assert_eq!(
+                (r.metadata_request_bytes, r.metadata_released_bytes),
+                (96, 96)
+            );
+            assert_eq!(
+                r.initialized_bytes,
+                if published < 3 {
+                    u64::from(published) * 16
+                } else {
+                    40
+                }
+            );
+        }
+        let constructions = match case {
+            Case::Exact | Case::Overflow(_) => 2,
+            Case::Construction(n) => n,
+            Case::SavedLength(2) => constructors_before_arena,
+            _ => 0,
+        };
+        assert_eq!(words.constructions, constructions);
+        if entered {
+            assert_eq!(words.words.attempts, 0b1_0011);
+            assert_eq!(words.transfer_regrowths, 0);
+            assert_eq!(words.transfer_cleanup_entry_failure, failure);
+            assert_eq!(trace.caller_capture_before, trace.caller_capture_after);
+            assert_ne!(trace.caller_capture_before.0, 0);
+            for record in &trace.predecessor_backings[..4] {
+                if record.acquired == 1 {
+                    assert_eq!(
+                        (record.released, record.release_identity),
+                        (1, record.identity)
+                    );
+                }
+            }
+        }
+        if let Case::Overflow(written) = case {
+            assert_eq!(trace.write_identity.is_some(), written);
+        }
+        check_prefixes(&trace, &words, case, entered, false);
+        if entered {
+            interpreter
+                .p0_s2_release_root_observed_for_test(&environment)
+                .unwrap();
+            let released = interpreter.p0_s2_source_trace_for_test();
+            assert_eq!(released.predecessor_backings[4].released, 1);
+            assert_eq!(
+                released.predecessor_backings[4].identity,
+                trace.caller_capture_before.0
+            );
+            assert_eq!(
+                released.predecessor_backings[4].release_identity,
+                trace.caller_capture_before.0
+            );
+        } else {
+            interpreter.release_root(&environment).unwrap();
+        }
+        let summary = interpreter.ownership_summary();
+        assert_eq!(
+            (summary.live_heap_objects, summary.live_root_tokens),
+            (0, 0)
+        );
+        assert_eq!(summary.total_allocations, summary.total_destructions);
+        interpreter.finish().unwrap();
+        if entered {
+            let mut packet = P0S2FinalReleasePacket::default();
+            interpreter.p0_s2_dispose_observed_for_test(&mut packet);
+            assert!(packet.disposed);
+            check_prefixes(&packet.final_trace, &words, case, true, true);
+            for record in &packet.final_trace.predecessor_backings {
+                if record.acquired == 1 {
+                    assert_eq!(
+                        (record.released, record.release_identity),
+                        (1, record.identity)
+                    );
+                }
+            }
+            for (site, record) in packet.final_trace.prefix.records.iter().enumerate() {
+                println!(
+                    "EX10 FINAL source={source_id} case={case:?} b={b} q={q} prefix_site={site} request={} alignment={} identity={} release_identity={} acquired={} released={} advertised_capacity={:?}",
+                    record.requested_bytes,
+                    record.alignment,
+                    record.identity,
+                    record.release_identity,
+                    record.acquired,
+                    record.released,
+                    record.usable_bytes
+                );
+            }
+        } else {
+            // The original unmodified caller/table baseline is actually dropped;
+            // the entered-only helper cannot attest its collection identities.
+            drop(interpreter);
+        }
+        for (site, record) in words.words.records.iter().enumerate() {
+            println!(
+                "EX10 WORDS source={source_id} case={case:?} b={b} q={q} site={site} request={} alignment={} identity={} release_identity={} acquired={} released={}",
+                record.requested_bytes,
+                record.alignment,
+                record.identity,
+                record.release_identity,
+                record.acquired,
+                record.released
+            );
+        }
+        if !entered {
+            for (site, record) in trace.prefix.records.iter().enumerate() {
+                println!(
+                    "EX10 PREFIX source={source_id} case={case:?} site={site} attempt={} acquisition={} request={} alignment={} identity={} release_identity={} acquired={} released={}",
+                    record.attempt_ordinal,
+                    record.acquisition_ordinal,
+                    record.requested_bytes,
+                    record.alignment,
+                    record.identity,
+                    record.release_identity,
+                    record.acquired,
+                    record.released
+                );
+            }
+        }
+        println!(
+            "EX10 CASE source={source_id} case={case:?} b={b} q={q} entered={entered} source_first_failure={failure:?} logical_roots=0 caller_released=true interpreter_disposed=true observer_allowance={observer}"
+        );
+    }
+
+    #[test]
+    fn l1_exits_account_threshold_and_final_release() {
+        let module = executable(EXIT_SUCCESSORS).unwrap();
+        for b in 0..=2 {
+            for q in 0..=1 {
+                run(&module, "EXIT_SUCCESSORS", Case::Exact, b, q, EXACT);
+            }
+        }
+        for (failure, profile) in [
+            (
+                P0S1Failure::SetupBudget,
+                P0S1Profile {
+                    setup_request_bytes: 839,
+                    ..EXACT
+                },
+            ),
+            (
+                P0S1Failure::PayloadBudget,
+                P0S1Profile {
+                    payload_request_bytes: 23,
+                    ..EXACT
+                },
+            ),
+            (
+                P0S1Failure::InitializationBudget,
+                P0S1Profile {
+                    initialization_words: 4,
+                    ..EXACT
+                },
+            ),
+            (
+                P0S1Failure::TerminalBudget,
+                P0S1Profile {
+                    terminal_records: 2,
+                    ..EXACT
+                },
+            ),
+        ] {
+            run(
+                &module,
+                "EXIT_SUCCESSORS",
+                Case::Budget(failure),
+                0,
+                1,
+                profile,
+            );
+        }
+    }
+
+    #[test]
+    fn l1_exits_all_acquisition_prefixes_release_once() {
+        let module = executable(EXIT_SUCCESSORS).unwrap();
+        for resource in ORDER {
+            for after in [false, true] {
+                run(
+                    &module,
+                    "EXIT_SUCCESSORS",
+                    Case::Acquisition(resource, after),
+                    0,
+                    1,
+                    EXACT,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn l1_exits_publication_prefixes_and_failure_disposal() {
+        let module = executable(EXIT_SUCCESSORS).unwrap();
+        for slot in 0..3 {
+            run(
+                &module,
+                "EXIT_SUCCESSORS",
+                Case::SavedLength(slot),
+                0,
+                1,
+                EXACT,
+            );
+        }
+        for n in 0..2 {
+            run(
+                &module,
+                "EXIT_SUCCESSORS",
+                Case::Construction(n),
+                0,
+                1,
+                EXACT,
+            );
+        }
+        for (source, source_id, written) in [
+            (
+                EXIT_BEFORE_WRITE_FAILURE,
+                "EXIT_BEFORE_WRITE_FAILURE",
+                false,
+            ),
+            (EXIT_AFTER_WRITE_FAILURE, "EXIT_AFTER_WRITE_FAILURE", true),
+        ] {
+            let module = executable(source).unwrap();
+            run(&module, source_id, Case::Overflow(written), 0, 1, EXACT);
+        }
+    }
+}

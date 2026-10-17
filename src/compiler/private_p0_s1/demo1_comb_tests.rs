@@ -236,3 +236,170 @@ fn demo1_l1_f2_p6_reads_use_imports_across_value_if_joins() {
     assert!(reads >= 4, "the step's four read sites");
     assert!(across >= 1, "no read used an import across a value-if join");
 }
+
+// PROPOSED W06: isolate the existing 240-byte transfer term; the independent
+// module-base derivation and its one-short remain W04, not this control.
+#[cfg(target_pointer_width = "64")]
+mod w06_transfer {
+    use super::*;
+
+    #[test]
+    fn demo1_l1_comb_transfer_one_short() {
+        use crate::lir::inst::{Instruction, Terminator};
+        use crate::lir::types::{LirType, P0S1Failure};
+        for (source, expected) in [
+            (COMB_F2, vec![18_683_383_668_909_059]),
+            (COMB_F2_QL, vec![18_683_383_668_909_059, 0]),
+        ] {
+            let module = executable(source).unwrap();
+            // Independent physical census: the source frame has fourteen I64
+            // lanes and one arena. Check all generated edge widths and the
+            // actual widest edge's types, rather than query the consumer's max.
+            let mut widest = 0;
+            let mut wide_shapes = Vec::new();
+            for function in module.functions.values() {
+                for block in function.blocks.values() {
+                    let mut edges = Vec::new();
+                    match &block.terminator.as_ref().unwrap().operation {
+                        Terminator::Jump { args, .. } => edges.push(args.as_slice()),
+                        Terminator::Branch {
+                            then_args,
+                            else_args,
+                            ..
+                        } => {
+                            edges.push(then_args.as_slice());
+                            edges.push(else_args.as_slice());
+                        }
+                        Terminator::Switch {
+                            arms, default_args, ..
+                        } => {
+                            edges.push(default_args.as_slice());
+                            edges.extend(arms.iter().map(|a| a.args.as_slice()));
+                        }
+                        _ => {}
+                    }
+                    for edge in edges {
+                        widest = widest.max(edge.len());
+                        if edge.len() == 15 {
+                            wide_shapes.push((
+                                edge.iter()
+                                    .filter(|v| function.values[**v].lir_type == LirType::I64)
+                                    .count(),
+                                edge.iter()
+                                    .filter(|v| {
+                                        function.values[**v].lir_type == LirType::EnvironmentRef
+                                    })
+                                    .count(),
+                            ));
+                        }
+                    }
+                }
+            }
+            assert_eq!(widest, 15);
+            assert!(!wide_shapes.is_empty());
+            assert!(wide_shapes.iter().all(|shape| *shape == (14, 1)));
+            assert_eq!(std::mem::size_of::<RuntimeValue>(), 16);
+            assert!(
+                module
+                    .functions
+                    .values()
+                    .flat_map(|f| f.instructions.values())
+                    .any(|i| matches!(
+                        i.operation,
+                        Instruction::P0S2 {
+                            operation: P0S2Operation::Write,
+                            ..
+                        }
+                    ))
+            );
+            for transfer in [239, 240u64] {
+                let mut interpreter = Interpreter::validate(&module).unwrap();
+                let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+                let initialized = interpreter
+                    .initialize_p0_s1_root(
+                        initializer,
+                        P0S1Profile {
+                            root_records: 1,
+                            setup_request_bytes: 1024,
+                            payload_request_bytes: 0,
+                            initialization_words: 0,
+                            terminal_records: 1,
+                        },
+                    )
+                    .unwrap();
+                let [
+                    RuntimeValue::Function(entry),
+                    environment @ RuntimeValue::Environment(_),
+                ] = initialized.as_slice()
+                else {
+                    panic!("comb initializer is not a complete callable");
+                };
+                let (entry, environment) = (*entry, environment.clone());
+                // SOURCE: observed base is held constant across this pair.
+                // PROPOSED: +8 status, +239/+240 transfer; not a whole-U_I oracle.
+                let base = interpreter.p0_s1_setup_request(entry, 3).unwrap();
+                let before = interpreter.p0_s1_entry_state_for_test();
+                let prior = interpreter.p0_s1_receipt();
+                let input = [9, 312];
+                let t = A_K2.len();
+                let a = usize::try_from(M).unwrap();
+                let result = interpreter.execute_with_p0_s2_tasks(
+                    entry,
+                    &[environment.clone(), RuntimeValue::I64(M)],
+                    P0S1Profile {
+                        root_records: 3,
+                        setup_request_bytes: base + 8 + transfer,
+                        payload_request_bytes: (8 * (t + 2 + a)).try_into().unwrap(),
+                        initialization_words: (2 * t + 4 + a).try_into().unwrap(),
+                        terminal_records: 3,
+                    },
+                    &[&A_K2, &input],
+                );
+                let trace = interpreter.p0_s2_source_trace_for_test();
+                let words = interpreter.p0_l1_loop_trace_for_test();
+                if transfer == 239 {
+                    assert_eq!(result.unwrap_err(), P0S1Failure::SetupBudget.to_string());
+                    assert_eq!(interpreter.p0_s1_entry_state_for_test(), before);
+                    assert_eq!(interpreter.p0_s1_receipt(), prior);
+                    assert!(!trace.source_entered);
+                    assert_eq!(trace.prefix.attempts, 0);
+                    assert_eq!(words.words.attempts, 0);
+                    assert_eq!((words.constructions, words.transfers), (0, 0));
+                    println!(
+                        "COMB TRANSFER amount=239 width=15 word_bytes=16 error=SetupBudget source_entered=false state_unchanged=true"
+                    );
+                } else {
+                    let values = result
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.as_i64().unwrap())
+                        .collect::<Vec<_>>();
+                    assert_eq!(values, expected);
+                    assert!(trace.source_entered);
+                    let receipt = interpreter.p0_s1_receipt().unwrap();
+                    assert_eq!(
+                        (
+                            receipt.published_roots,
+                            receipt.released_roots,
+                            receipt.live_roots
+                        ),
+                        (3, 3, 0)
+                    );
+                    let buffer = words.words.records[4];
+                    assert_eq!(buffer.requested_bytes, 240);
+                    assert_eq!((buffer.acquired, buffer.released), (1, 1));
+                    assert_eq!(buffer.identity, buffer.release_identity);
+                    assert!(words.transfers > 0);
+                    assert_eq!(words.transfer_regrowths, 0);
+                    assert_eq!(words.transfer_cleanup_entry_failure, None);
+                    println!(
+                        "COMB TRANSFER amount=240 width=15 word_bytes=16 values={values:?} receipt=(3,3,0) regrowth=0"
+                    );
+                }
+                assert_eq!(input, [9, 312]);
+                interpreter.release_root(&environment).unwrap();
+                interpreter.finish().unwrap();
+            }
+        }
+    }
+}

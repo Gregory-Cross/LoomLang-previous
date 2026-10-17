@@ -846,3 +846,7 @@ mod controlled_ticket_initialization_r6 {
         }
     }
 }
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[path = "s2q_w18_holder_tests.rs"]
+mod s2q_w18_tests;

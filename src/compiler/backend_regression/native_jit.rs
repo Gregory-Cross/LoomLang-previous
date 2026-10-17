@@ -12584,6 +12584,393 @@ mod native_l1_r0 {
                     (&self.artifact, self.entry)
                 }
             }
+            #[cfg(test)]
+            mod nw05 {
+                use super::*;
+
+                // Literal source-derived covered entrance thresholds; not helper output.
+                const EXACT: P0S1Profile = P0S1Profile {
+                    root_records: 3,
+                    setup_request_bytes: 3_187_424,
+                    payload_request_bytes: 8,
+                    initialization_words: 137_289,
+                    terminal_records: 20,
+                };
+
+                fn count_map(artifact: &native_jit::JitArtifact, entry: Loom::lir::ids::LirFunctionId) {
+                    artifact.validate_retained_authority().unwrap();
+                    let plan = artifact.native_l1_plan_for_test(entry).unwrap();
+                    eprintln!(
+                        "NW05 R1 COUNT retained entry={entry:?} capture_sites={:?} descriptors={:?} call_occurrences={:?}",
+                        plan.capture_sites, plan.capture_descriptors, plan.call_occurrences
+                    );
+                    assert_eq!(plan.entry, entry);
+                    assert_eq!(plan.arena_host_argument, 0);
+                    assert_eq!(plan.physical_abi.host_parameters.components.len(), 1);
+                    assert_eq!(
+                        plan.physical_abi.host_parameters.components[0].ty,
+                        LirType::I64
+                    );
+                    assert_eq!(plan.physical_abi.host_results.components.len(), 1);
+                    assert_eq!(
+                        plan.physical_abi.host_results.components[0].ty,
+                        LirType::I64
+                    );
+                    // Two actual constructor sites: the count factory's empty Curry and
+                    // main's let-body Curry capturing n. Sites are not scalar positions.
+                    assert_eq!(plan.capture_sites.len(), 2);
+                    assert_ne!(plan.capture_sites[0], plan.capture_sites[1]);
+                    assert_eq!(plan.capture_descriptors.len(), 2);
+                    assert_ne!(plan.capture_descriptors[0], plan.capture_descriptors[1]);
+                    // Entry, global count factory, loop helper, and generated let helper.
+                    assert_eq!(plan.call_occurrences.len(), 4);
+                    assert!(plan.call_occurrences.iter().all(|(_, count)| *count == 1));
+                    assert!(!plan.requires_s2_helpers);
+                    let [frame] = plan.frames.as_slice() else {
+                        panic!("COUNT must have one frame");
+                    };
+                    assert!(
+                        plan.call_occurrences
+                            .iter()
+                            .any(|(function, _)| *function == frame.function)
+                    );
+                    assert_eq!((frame.frame_words, frame.transfer_words), (31, 3));
+                    assert_eq!(frame.request_bytes().unwrap(), 272);
+                    assert_eq!(frame.slots.iter().map(|slot| slot.words).sum::<usize>(), 31);
+                    let mut widths: Vec<_> = frame.edges.iter().map(|edge| edge.cells.len()).collect();
+                    widths.sort_unstable();
+                    assert_eq!(widths, [1, 1, 2, 3, 3]);
+                    let mut blocks = std::collections::HashSet::new();
+                    for edge in &frame.edges {
+                        blocks.insert(edge.source_block);
+                        blocks.insert(edge.target_block);
+                        assert!(
+                            edge.cells
+                                .iter()
+                                .all(|(source, target)| *source < 31 && *target < 31)
+                        );
+                    }
+                    assert_eq!(blocks.len(), 5);
+                    // Typed branch ordinals identify the two one-word arms. The two
+                    // three-word transfers share the header; the two-word edge exits.
+                    let branch = frame
+                        .edges
+                        .iter()
+                        .find(|edge| edge.successor_ordinal == 1)
+                        .unwrap();
+                    assert_eq!(branch.cells.len(), 1);
+                    let arms: Vec<_> = frame
+                        .edges
+                        .iter()
+                        .filter(|edge| edge.source_block == branch.source_block)
+                        .collect();
+                    assert_eq!(arms.len(), 2);
+                    assert!(arms.iter().all(|edge| edge.cells.len() == 1));
+                    let incoming: Vec<_> = frame
+                        .edges
+                        .iter()
+                        .filter(|edge| edge.target_block == branch.source_block)
+                        .collect();
+                    assert_eq!(incoming.len(), 2);
+                    assert!(incoming.iter().all(|edge| edge.cells.len() == 3));
+                    assert_eq!(artifact.audit(frame.function).unwrap().block_count, 5);
+                    assert!(artifact.audit(frame.function).unwrap().backward_edges > 0);
+                }
+
+                fn exact_count(compiled: &mut CompiledLoop) {
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts::default());
+                    let arguments = [NativeScalar::I64(1)];
+                    let tasks: [&[i64]; 2] = [&[], &[]];
+                    let inputs_before = (arguments, tasks);
+                    let done = artifact
+                        .invoke_native_l1_controlled_for_test(
+                            entry,
+                            &arguments,
+                            tasks,
+                            1,
+                            8,
+                            EXACT,
+                            Some(&control),
+                        )
+                        .expect("independent exact COUNT covered profile");
+                    assert_eq!(done.status, 0);
+                    assert_eq!(done.values, [NativeScalar::I64(1)]);
+                    assert_eq!((arguments, tasks), inputs_before);
+                    assert!(control.generated_returned.get());
+                    // runtime::allocate counts RC environment constructors; NewZero
+                    // is a separate sequence constructor and does not increment this field.
+                    assert_eq!(control.constructor_calls.get(), 2);
+                    assert_eq!(control.first_status.get(), 0);
+                    assert_eq!(done.helper_failure, None);
+                    assert_eq!(done.first_status_before_fallback, 0);
+                    assert_eq!(done.sequence_cleanup_status, Some(0));
+                    assert_eq!(done.sequence_cleanup_calls, 1);
+                    assert_eq!(control.prefix_cleanup_status.get(), Some(0));
+                    assert!(!control.mutation_reached.get());
+                    assert!(!control.abandonment_reached.get());
+                    assert!(!control.observer_failed.get());
+                    assert_eq!((done.frame_words, done.transfer_words), (31, 3));
+                    assert_eq!(
+                        (
+                            done.word_request,
+                            done.word_alignment,
+                            done.word_deallocation_returns
+                        ),
+                        (272, 8, 1)
+                    );
+                    assert_eq!(done.word_cleanup_status, 0);
+                    assert_ne!(done.word_base, 0);
+                    assert_eq!(done.captures_deallocated, 2);
+                    assert_eq!((done.tickets_issued, done.ticket_slots), (6, 8));
+                    assert_ne!(done.ticket_base, 0);
+                    assert_eq!(
+                        (
+                            done.store.published_roots,
+                            done.store.released_roots,
+                            done.store.live_roots
+                        ),
+                        (3, 3, 0)
+                    );
+                    assert_eq!(
+                        (
+                            done.store.backing_allocations,
+                            done.store.backing_deallocations
+                        ),
+                        (1, 1)
+                    );
+                    assert_eq!(
+                        (
+                            done.store.metadata_request_bytes,
+                            done.store.metadata_released_bytes,
+                            done.store.initialized_bytes
+                        ),
+                        (96, 96, 8)
+                    );
+                    // This checkpoint pair starts AFTER preparation, not at fresh runtime.
+                    assert_eq!(
+                        done.runtime_capacities_before,
+                        done.runtime_capacities_after
+                    );
+                    assert_eq!(artifact.runtime_state().live_objects, 0);
+                    assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+
+                    let records = control.records.get();
+                    assert_eq!(records[0].identity, done.word_base);
+                    assert_eq!(records[5].identity, done.ticket_base);
+                    for (site, record) in records.iter().enumerate() {
+                        if [0, 1, 2, 3, 4, 5].contains(&site) {
+                            assert_eq!(
+                                (record.attempts, record.acquisitions, record.returns),
+                                (1, 1, 1)
+                            );
+                            assert_ne!(record.identity, 0);
+                            assert_eq!(record.alignment, 8);
+                            assert!(record.request > 0);
+                            // The empty native payload requests 32 + max(0,1) = 33
+                            // bytes, align 8. Layout size need not be a multiple of align.
+                            if site != 3 {
+                                assert_eq!(record.request % 8, 0);
+                            }
+                            assert_eq!(record.status_before_release, 0);
+                            match site {
+                                0 => assert_eq!(record.request, 272),
+                                // Root definitions precede helpers; capture descriptors follow
+                                // function order. Native code is a separate component.
+                                3 => assert_eq!(record.request, 33),
+                                4 => assert_eq!(record.request, 40),
+                                5 => assert_eq!(record.request, 256),
+                                1 | 2 => {} // actual type Layout requests printed, never guessed
+                                _ => unreachable!(),
+                            }
+                            eprintln!(
+                                "NW05 EXACT outer site={site} acquisition_identity={} request={} alignment={} acquisitions={} deallocation_returns={} status_before_release={}",
+                                record.identity,
+                                record.request,
+                                record.alignment,
+                                record.acquisitions,
+                                record.returns,
+                                record.status_before_release
+                            );
+                        } else {
+                            assert_eq!(*record, Default::default(), "unused outer site {site}");
+                        }
+                    }
+                    // Both raw grants were acquired simultaneously before native entry.
+                    assert_ne!(records[3].identity, records[4].identity);
+                    let prefix = control.prefix.get();
+                    assert_eq!(
+                        (
+                            prefix.attempts,
+                            prefix.attempt_count,
+                            prefix.acquisition_count
+                        ),
+                        ((1 << 5) | (1 << 8), 2, 2)
+                    );
+                    for (site, record) in prefix.records.iter().enumerate() {
+                        if site == 5 || site == 8 {
+                            assert_eq!((record.acquired, record.released), (1, 1));
+                            assert!(record.request_known);
+                            assert_eq!(record.requested_bytes, if site == 5 { 96 } else { 8 });
+                            assert_eq!(record.alignment, 8);
+                            assert_ne!(record.identity, 0);
+                            assert_eq!(record.release_identity, record.identity);
+                            assert_eq!(
+                                (record.attempt_ordinal, record.acquisition_ordinal),
+                                if site == 5 { (1, 1) } else { (2, 2) }
+                            );
+                            eprintln!(
+                                "NW05 EXACT prefix site={site} acquisition_identity={} release_identity={} request={} alignment={} acquired={} released={}",
+                                record.identity,
+                                record.release_identity,
+                                record.requested_bytes,
+                                record.alignment,
+                                record.acquired,
+                                record.released
+                            );
+                        } else {
+                            assert_eq!(*record, Default::default(), "unused prefix site {site}");
+                        }
+                    }
+                    control.assert_disposed();
+                    eprintln!(
+                        "NW05 EXACT result=1 status=0 tickets=6 slots=8 store=3/3/0 capacities_post_preparation={:?} capacities_post_owner_finish={:?} live_objects=0 recursion=0",
+                        done.runtime_capacities_before, done.runtime_capacities_after
+                    );
+                }
+
+                fn early_one_short(
+                    compiled: &mut CompiledLoop,
+                    label: &str,
+                    profile: P0S1Profile,
+                    field: usize,
+                    error_text: &str,
+                ) {
+                    let expected = [3, 3_187_424, 8, 137_289, 20];
+                    let actual = [
+                        u64::from(profile.root_records),
+                        profile.setup_request_bytes,
+                        profile.payload_request_bytes,
+                        profile.initialization_words,
+                        u64::from(profile.terminal_records),
+                    ];
+                    for index in 0..5 {
+                        assert_eq!(
+                            actual[index],
+                            expected[index] - u64::from(index == field),
+                            "exactly one field shortened"
+                        );
+                    }
+                    let (artifact, entry) = compiled.fresh();
+                    let control = NativeL1Control::new(NativeL1Cuts::default());
+                    let arguments = [NativeScalar::I64(1)];
+                    let tasks: [&[i64]; 2] = [&[], &[]];
+                    let inputs_before = (arguments, tasks);
+                    let before = artifact.runtime_state();
+                    let error = artifact
+                        .invoke_native_l1_controlled_for_test(
+                            entry,
+                            &arguments,
+                            tasks,
+                            1,
+                            8,
+                            profile,
+                            Some(&control),
+                        )
+                        .err()
+                        .expect("isolated one-short must refuse before acquisition");
+                    assert!(matches!(
+                        error,
+                        native_jit::NativeJitError::InvalidInvocation(_)
+                    ));
+                    assert_eq!(
+                        error.to_string(),
+                        error_text,
+                        "{label}: exact owning preparation refusal"
+                    );
+                    assert_eq!(
+                        control.first_status.get(),
+                        9,
+                        "source fixed status; no distinct payload/init status here"
+                    );
+                    assert_eq!(
+                        artifact.runtime_state(),
+                        before,
+                        "{label}: complete runtime snapshot unchanged"
+                    );
+                    assert_eq!((arguments, tasks), inputs_before);
+                    assert_eq!(control.records.get(), [Default::default(); 16]);
+                    assert_eq!(control.prefix.get(), Default::default());
+                    assert_eq!(
+                        (control.helper_calls.get(), control.constructor_calls.get()),
+                        (0, 0)
+                    );
+                    assert_eq!(control.prefix_cleanup_status.get(), None);
+                    assert!(!control.generated_returned.get());
+                    assert!(!control.mutation_reached.get());
+                    assert_eq!(control.retired_word.get(), None);
+                    assert!(!control.abandonment_reached.get());
+                    assert!(!control.observer_failed.get());
+                    assert_eq!(artifact.runtime_state().live_objects, 0);
+                    assert_eq!(artifact.runtime_state().current_recursion_depth, 0);
+                    control.assert_disposed();
+                    eprintln!(
+                        "NW05 {label} first_status=9 error={error} outer_attempts=0 prefix_attempts=0 helpers=0 constructors=0 generated_returned=false runtime_unchanged=true"
+                    );
+                }
+
+                #[test]
+                fn native_count_exact_then_combined_setup_payload_init_one_shorts_and_terminal_before_acquisition()
+                 {
+                    // COUNT-only compilation and one genuine exact positive shared by all
+                    // four one-field variants. Each of the five cases gets a fresh domain.
+                    let mut compiled = CompiledLoop::new(COUNT);
+                    count_map(&compiled.artifact, compiled.entry);
+                    exact_count(&mut compiled);
+                    let combined =
+                        "invalid native invocation: L1 preparation: P0-S1 setup request is not funded";
+                    early_one_short(
+                        &mut compiled,
+                        "COMBINED/setup_one_short",
+                        P0S1Profile {
+                            setup_request_bytes: 3_187_423,
+                            ..EXACT
+                        },
+                        1,
+                        combined,
+                    );
+                    early_one_short(
+                        &mut compiled,
+                        "COMBINED/payload_one_short",
+                        P0S1Profile {
+                            payload_request_bytes: 7,
+                            ..EXACT
+                        },
+                        2,
+                        combined,
+                    );
+                    early_one_short(
+                        &mut compiled,
+                        "COMBINED/initialization_one_short",
+                        P0S1Profile {
+                            initialization_words: 137_288,
+                            ..EXACT
+                        },
+                        3,
+                        combined,
+                    );
+                    early_one_short(
+                        &mut compiled,
+                        "TERMINAL/one_short",
+                        P0S1Profile {
+                            terminal_records: 19,
+                            ..EXACT
+                        },
+                        4,
+                        "invalid native invocation: L1 preparation: P0-S1 terminal cleanup is not prepaid",
+                    );
+                }
+            }
             fn baseline() -> CompiledLoop {
                 let mut compiled = CompiledLoop::new(COMB);
                 let (artifact, entry) = compiled.fresh();
