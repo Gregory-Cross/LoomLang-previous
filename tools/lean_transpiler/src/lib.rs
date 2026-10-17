@@ -6,6 +6,7 @@
 //! - [`structure_gen`]: the earlier placeholder generated-structure types, unchanged.
 
 pub mod g3;
+pub mod m1;
 pub mod json;
 pub mod ndjson;
 pub mod normalized;

@@ -4499,3 +4499,7 @@ fn private_executable_event_reserve_bounds_run_and_refuses_capacity_breach() {
     );
     assert_eq!(interpreter.finish().unwrap().live_heap_objects, 0);
 }
+
+// M1 experiment receiving adapter; no production entrance or existing test body change.
+#[cfg(target_pointer_width = "64")]
+mod lean_m1_bridge;
