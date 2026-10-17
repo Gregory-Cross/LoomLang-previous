@@ -113,6 +113,9 @@ impl PreparedFramePool {
     pub(super) fn take_arguments(&mut self, depth: usize, required: usize) -> Result<CallWords, FrameStorageError> {
         let width = self.plan.arguments; self.buffer_slot(depth, false)?.take(required, width)
     }
+    // The production SCAN return now leases through CheckedScanReturn.
+    // Keep the raw acquisition API only for the existing component controls.
+    #[cfg(test)]
     pub(super) fn take_returns(&mut self, depth: usize, required: usize) -> Result<CallWords, FrameStorageError> {
         let width = self.plan.returns; self.buffer_slot(depth, true)?.take(required, width)
     }
@@ -202,54 +205,88 @@ macro_rules! preparation_functions {
             allowance:usize,status:&mut Option<crate::lir::types::p0_s2::P0S2Failure>)
             -> Result<PreparedFramePool, &'static str>
         {
-            // Full physical requery before the first request. No cached plan
-            // or test bit is authority for understated extents/allowance.
+            acquire_scan_frame_pool_observed(module, depth, plan, allowance, status, &mut |_, _, _, _| false)
+        }
+        // Hook phases: 0 before a reserve, 1 after that reserve succeeds, 2 after
+        // an error has dropped all provisional locals. Only phases 0/1 may
+        // request a simulated Allocation refusal. Production passes a no-op.
+        fn acquire_scan_frame_pool_observed<H: FnMut(u8, usize, usize, usize) -> bool>(
+            module:&crate::lir::module::LirModule, depth:usize, plan:FrameMapPlan,
+            allowance:usize, status:&mut Option<crate::lir::types::p0_s2::P0S2Failure>, hook:&mut H)
+            -> Result<PreparedFramePool, &'static str>
+        {
             if plan!=derive_scan_frame_map_plan(module,depth)? {return Err("PlanMismatch");}
             if allowance<plan.requested {return Err("Budget");}
-            let mut frames=Vec::new();
-            frames.try_reserve_exact(plan.depth).map_err(|_| {
-                status.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into()); "Allocation"
-            })?;
-            for _ in 0..plan.depth {
-                let values=scan_empty_cells::<crate::lir::interpreter::RuntimeValue>(plan.values,status)?;
-                let owned=scan_empty_cells::<crate::lir::ids::ValueId>(plan.owned,status)?;
-                // Locked cranelift-entity From<Vec> adopts the initialized
-                // buffers, with None default. It allocates/copies nothing.
-                frames.push(Some(crate::lir::interpreter::InterpreterFrame {
-                    id:crate::lir::interpreter::FrameId::from_u32(0),function:crate::lir::ids::LirFunctionId::from_u32(0),
-                    values:cranelift_entity::SecondaryMap::from(values),owned_values:cranelift_entity::SecondaryMap::from(owned),
-                    stack_environments:cranelift_entity::SecondaryMap::from(Vec::<Option<crate::lir::interpreter::EnvironmentHandle>>::new()),
-                }));
+            fn reserve<T, H: FnMut(u8, usize, usize, usize) -> bool>(count:usize,
+                status:&mut Option<crate::lir::types::p0_s2::P0S2Failure>, hook:&mut H, next:&mut usize)
+                -> Result<Vec<T>, &'static str>
+            {
+                let site=*next; *next=next.checked_add(1).ok_or("Overflow")?;
+                let bytes=std::alloc::Layout::array::<T>(count).map_err(|_| "Overflow")?.size();
+                let fail=|status:&mut Option<crate::lir::types::p0_s2::P0S2Failure>| {
+                    status.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into()); "Allocation"
+                };
+                if hook(0,site,0,bytes) {return Err(fail(status));}
+                let mut value=Vec::new();
+                value.try_reserve_exact(count).map_err(|_| fail(status))?;
+                if hook(1,site,value.as_ptr() as usize,bytes) {return Err(fail(status));}
+                Ok(value)
             }
-            fn buffer_rows(depth: usize, width: usize, status: &mut Option<crate::lir::types::p0_s2::P0S2Failure>)
+            fn reserve_cells<T, H: FnMut(u8, usize, usize, usize) -> bool>(count:usize,
+                status:&mut Option<crate::lir::types::p0_s2::P0S2Failure>, hook:&mut H, next:&mut usize)
+                -> Result<Vec<Option<T>>, &'static str>
+            {
+                let site=*next; *next=next.checked_add(1).ok_or("Overflow")?;
+                let bytes=std::alloc::Layout::array::<Option<T>>(count).map_err(|_| "Overflow")?.size();
+                if hook(0,site,0,bytes) {
+                    status.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into()); return Err("Allocation");
+                }
+                let value=scan_empty_cells::<T>(count,status)?;
+                if hook(1,site,value.as_ptr() as usize,bytes) {
+                    status.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into()); return Err("Allocation");
+                }
+                Ok(value)
+            }
+            fn buffer_rows<H: FnMut(u8, usize, usize, usize) -> bool>(depth:usize,width:usize,
+                status:&mut Option<crate::lir::types::p0_s2::P0S2Failure>,hook:&mut H,next:&mut usize)
                 -> Result<Vec<BufferSlot>, &'static str>
             {
-                let mut rows = Vec::new();
-                rows.try_reserve_exact(depth).map_err(|_| {
-                    status.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into()); "Allocation"
-                })?;
+                let mut rows=reserve::<BufferSlot,_>(depth,status,hook,next)?;
                 for _ in 0..depth {
-                    let words = if width > 4 {
-                        let mut backing = Vec::new();
-                        backing.try_reserve_exact(width).map_err(|_| {
-                            status.get_or_insert(crate::lir::types::P0S1Failure::Allocation.into()); "Allocation"
-                        })?;
-                        // Locked SmallVec::from_vec adopts a spilled Vec backing.
+                    let words=if width>4 {
+                        let backing=reserve::<crate::lir::interpreter::RuntimeValue,_>(width,status,hook,next)?;
                         CallWords::from_vec(backing)
-                    } else { CallWords::new() };
-                    if words.capacity() < width { return Err("ExtentMismatch"); }
-                    let heap_identity = BufferSlot::identity(&words);
-                    rows.push(BufferSlot { words: Some(words), heap_identity });
+                    } else {CallWords::new()};
+                    if words.capacity()<width {return Err("ExtentMismatch");}
+                    let heap_identity=BufferSlot::identity(&words);
+                    rows.push(BufferSlot {words:Some(words),heap_identity});
                 }
                 Ok(rows)
             }
-            let buffers = if plan.arguments == 0 && plan.returns == 0 { None } else {
-                Some(PreparedCallBuffers {
-                    arguments: buffer_rows(plan.depth, plan.arguments, status)?,
-                    returns: buffer_rows(plan.depth, plan.returns, status)?,
-                })
-            };
-            Ok(PreparedFramePool {plan,frames,buffers})
+            let mut next=0usize;
+            // All owners live inside this closure. On Err, Rust drops them
+            // (including adopted maps/backings) before the phase-2 callback.
+            let result=(|| {
+                let mut frames=reserve::<Option<crate::lir::interpreter::InterpreterFrame>,_>(plan.depth,status,hook,&mut next)?;
+                for _ in 0..plan.depth {
+                    let values=reserve_cells::<crate::lir::interpreter::RuntimeValue,_>(plan.values,status,hook,&mut next)?;
+                    let owned=reserve_cells::<crate::lir::ids::ValueId,_>(plan.owned,status,hook,&mut next)?;
+                    frames.push(Some(crate::lir::interpreter::InterpreterFrame {
+                        id:crate::lir::interpreter::FrameId::from_u32(0),function:crate::lir::ids::LirFunctionId::from_u32(0),
+                        values:cranelift_entity::SecondaryMap::from(values),owned_values:cranelift_entity::SecondaryMap::from(owned),
+                        stack_environments:cranelift_entity::SecondaryMap::from(Vec::<Option<crate::lir::interpreter::EnvironmentHandle>>::new()),
+                    }));
+                }
+                let buffers=if plan.arguments==0 && plan.returns==0 {None} else {
+                    Some(PreparedCallBuffers {
+                        arguments:buffer_rows(plan.depth,plan.arguments,status,hook,&mut next)?,
+                        returns:buffer_rows(plan.depth,plan.returns,status,hook,&mut next)?,
+                    })
+                };
+                Ok(PreparedFramePool {plan,frames,buffers})
+            })();
+            if result.is_err() {let _=hook(2,next,0,0);}
+            result
         }
     };
 }

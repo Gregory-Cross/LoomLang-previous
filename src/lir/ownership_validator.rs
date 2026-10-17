@@ -21,6 +21,182 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub struct OwnershipValidator;
 
+#[derive(Clone, Copy)]
+enum PlanAuthority<'a> {
+    Legacy,
+    Installed(&'a crate::compiler::private_p0_s1::executable_lir::PrivateExecutableSource),
+    #[cfg(test)]
+    Detached(&'a crate::compiler::private_p0_s1::executable_lir::PrivateDetachedClosurePlans),
+}
+
+impl<'a> PlanAuthority<'a> {
+    fn of(module: &'a LirModule) -> Self {
+        match module.private_p0_s1.as_ref() {
+            Some(source) => Self::Installed(source),
+            None => Self::Legacy,
+        }
+    }
+
+    fn emits_pre_execution_rows(self) -> bool {
+        !matches!(self, Self::Legacy)
+    }
+
+    fn private_closure(self, plan: crate::lir::ids::ClosurePlanId, missing: &'static str)
+        -> Option<Result<(usize, crate::compiler::closure_plan::EnvironmentStorageClass)>>
+    {
+        let fact = match self {
+            Self::Legacy => return None,
+            Self::Installed(source) => source.closure(plan)
+                .map(|closure| (closure.scalar_representations.len(), closure.storage)),
+            #[cfg(test)]
+            Self::Detached(plans) => plans.closure(plan),
+        };
+        Some(fact.ok_or_else(|| anyhow!(missing)))
+    }
+}
+
+/// Test-only copy of task_loop's ordered checks, with exactly one semantic input
+/// substitution: checked detached call targets instead of installed source.
+/// The root/region algorithms remain the production functions. Keep this mirror
+/// bound to task_loop.rs; do not relax its predicates or error order here.
+#[cfg(test)]
+mod detached_task_validation {
+    use super::*;
+    use anyhow::ensure;
+    use crate::compiler::private_p0_s1::executable_lir::PrivateDetachedClosurePlans;
+    use crate::lir::function::ValueDefinition;
+    use crate::lir::inst::InstructionData;
+    use crate::lir::module::OwnershipClass;
+    use crate::lir::task_loop::{exact_root, is_task, physical_region};
+    use crate::lir::types::P0S2Operation;
+
+    fn loan_parameters(module: &LirModule, function: &LirFunction) -> Result<Vec<usize>> {
+        let mut parameters = Vec::new();
+        for (index, contract) in function.abi_signature.params.iter().enumerate() {
+            if module.representations.entries.get(contract.representation).is_some_and(|r|
+                r.kind.is_p0_i64_sequence() && r.ownership == OwnershipClass::BorrowableReference) {
+                ensure!(contract.ownership == ParameterOwnership::Borrowed, "X1 task lane is not borrowed");
+                ensure!(contract.ty == crate::lir::types::LirType::EnvironmentRef,
+                    "X1 task parameter has the wrong physical carrier");
+                parameters.push(index);
+            }
+        }
+        Ok(parameters)
+    }
+
+    fn lending_call(module: &LirModule, function: &LirFunction, id: InstId, operation: &Instruction, value: ValueId,
+        plans: &PrivateDetachedClosurePlans) -> Result<bool> {
+        let (arguments, candidates): (&[ValueId],Vec<&LirFunction>) = match operation {
+            Instruction::CallStatic { function, args } => (args.as_slice(), vec![module.functions.get(*function)
+                .ok_or_else(|| anyhow!("X1 lending call target is missing"))?]),
+            Instruction::CallIndirect { callee, signature, arguments } => {
+                let direct = function.values.get(*callee).and_then(|data| {
+                    let ValueDefinition::InstructionResult { instruction, index: 0 } = data.definition else { return None; };
+                    let producing = function.instructions.get(instruction)?;
+                    let Instruction::FunctionRef { function: target } = producing.operation else { return None; };
+                    (producing.results.as_slice() == [*callee]).then_some(target)
+                });
+                let target_ids = if let Some(target) = direct { vec![target] }
+                    else if let Some(targets) = plans.task_call_targets(module, function, id)? {
+                        targets
+                    } else { return Ok(false); };
+                let signature = module.abi_signatures.get(*signature)
+                    .ok_or_else(|| anyhow!("X1 lending signature is missing"))?;
+                let mut targets = Vec::new();
+                for target in target_ids {
+                    let target = module.functions.get(target)
+                        .ok_or_else(|| anyhow!("X1 indirect lending target is missing"))?;
+                    if &target.abi_signature != signature { return Ok(false); }
+                    targets.push(target);
+                }
+                (arguments.as_slice(), targets)
+            }
+            _ => return Ok(false),
+        };
+        let positions = arguments.iter().enumerate().filter_map(|(i,v)| (*v == value).then_some(i)).collect::<Vec<_>>();
+        if positions.len() != 1 || candidates.is_empty() { return Ok(false); }
+        for target in candidates {
+            if loan_parameters(module,target)? != positions || physical_region(target).is_err() { return Ok(false); }
+            if target.abi_signature.returns.iter().any(|r| module.representations.entries[r.representation].ownership
+                == OwnershipClass::BorrowableReference && module.representations.entries[r.representation].kind.is_p0_i64_sequence()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn validate_instruction(module: &LirModule, function: &LirFunction,
+        id: InstId, instruction: &InstructionData, plans: &PrivateDetachedClosurePlans) -> Result<()> {
+        for value in crate::lir::ownership_validator::instruction_operands(&instruction.operation) {
+            if !is_task(module,function,value) { continue; }
+            let root = exact_root(function,value)?;
+            if matches!(root,BorrowRoot::ExternalParameter { .. }) {
+                let parameters = loan_parameters(module,function)?;
+                ensure!(parameters.len() == 1, "X1 function has two task lanes");
+                let region = physical_region(function)?;
+                let blocks = function.blocks.iter().filter_map(|(block,data)| data.instructions.contains(&id).then_some(block))
+                    .collect::<Vec<_>>();
+                ensure!(blocks.len() == 1 && region.blocks.contains(&blocks[0].as_u32()),
+                    "X1 task use lies outside the step region");
+            }
+            match &instruction.operation {
+                Instruction::P0S2 { operation: P0S2Operation::ReadTask, operands } if operands.first() == Some(&value) => {},
+                Instruction::P0Project { values, owner, .. } if values.contains(&value) => {
+                    let position = values.iter().position(|v| *v == value).unwrap();
+                    let result = *instruction.results.get(position).ok_or_else(|| anyhow!("X1 task projection result absent"))?;
+                    ensure!(is_task(module,function,result) && exact_root(function,result)? == root,
+                        "X1 projection changed its task loan");
+                    if let Some(arena) = owner {
+                        ensure!(*arena != value
+                            && module.representations.entries[function.values[*arena].representation].kind.is_p0_i64_sequence()
+                            && module.representations.entries[function.values[*arena].representation].ownership == OwnershipClass::Managed
+                            && matches!(function.values[*arena].ownership,ValueOwnership::Owned { .. }),
+                            "X1 mixed take does not exclusively take the distinct arena");
+                    }
+                }
+                Instruction::CallStatic { .. } | Instruction::CallIndirect { .. }
+                    if matches!(root,BorrowRoot::P0TaskImport { .. }) && lending_call(module,function,id,&instruction.operation,value,plans)? => {},
+                _ => return Err(anyhow!("X1 task loan escapes through an instruction")),
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_function(module: &LirModule, function: &LirFunction,
+        plans: &PrivateDetachedClosurePlans) -> Result<()> {
+        ensure!(module.private_p0_s1.is_none(), "detached task analysis acquired installed authority");
+        let parameters = loan_parameters(module,function)?;
+        let region = if !parameters.is_empty() {
+            ensure!(parameters.len() == 1, "X1 function has two task lanes");
+            Some(physical_region(function)?)
+        } else { None };
+        for (value, _) in function.values.iter() {
+            if is_task(module,function,value) { exact_root(function,value)?; }
+        }
+        for (id,instruction) in function.instructions.iter() { validate_instruction(module,function,id,instruction,plans)?; }
+        for (id,block) in function.blocks.iter() {
+            if let Some(terminator) = &block.terminator {
+                let terminator = &terminator.operation;
+                ensure!(!matches!(terminator,Terminator::Return { .. })
+                    || !region.as_ref().is_some_and(|r| r.blocks.contains(&id.as_u32())),
+                    "X1 normal return bypasses the loop exit join");
+                for value in crate::lir::ownership_validator::terminator_operands(terminator) {
+                    ensure!(!is_task(module,function,value), "X1 task representation cannot enter an edge or terminator");
+                }
+                for &value in &block.params {
+                    if is_task(module,function,value) {
+                        ensure!(parameters.len() == 1 && Some(function.values[value].definition.clone()) ==
+                            function.entry_block.map(|entry| ValueDefinition::BlockParameter { block: entry,
+                                index: u16::try_from(parameters[0]).unwrap_or(u16::MAX) }),
+                            "X1 task loan became a join parameter");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod x1_task_parameter_class_tests {
     use super::*;
@@ -1853,9 +2029,37 @@ impl OwnershipValidator {
     }
 
     pub(crate) fn validate_with_report(module: &LirModule) -> Result<OwnershipValidationReport> {
+        Self::validate_with_report_under(module, PlanAuthority::of(module))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn validate_detached_private_with_report(
+        module: &LirModule,
+        plans: &crate::compiler::private_p0_s1::executable_lir::PrivateDetachedClosurePlans,
+    ) -> Result<OwnershipValidationReport> {
+        anyhow::ensure!(module.private_p0_s1.is_none(),
+            "detached private ownership validation requires no installed private source");
+        anyhow::ensure!(&module.selected_target == plans.target(),
+            "detached private closure target differs");
+        let occurrences = module.functions.iter().flat_map(|(function, body)| {
+            body.instructions.iter().filter_map(move |(instruction, data)| {
+                match data.operation {
+                    Instruction::MakeEnvironment { plan, .. } => Some((function, instruction, plan)),
+                    _ => None,
+                }
+            })
+        }).collect::<std::collections::BTreeSet<_>>();
+        anyhow::ensure!(&occurrences == plans.occurrences(),
+            "detached private closure occurrence population differs");
+        Self::validate_with_report_under(module, PlanAuthority::Detached(plans))
+    }
+
+    fn validate_with_report_under(module: &LirModule, authority: PlanAuthority<'_>)
+        -> Result<OwnershipValidationReport>
+    {
         let mut functions = cranelift_entity::SecondaryMap::new();
         for (function_id, function) in module.functions.iter() {
-            let function_report = Self::validate_function(module, function_id, function)
+            let function_report = Self::validate_function(module, function_id, function, authority)
                 .with_context(|| format!("Function %{} ownership", function.name))?;
             functions[function_id] = Some(function_report);
         }
@@ -1866,7 +2070,15 @@ impl OwnershipValidator {
         module: &LirModule,
         function_id: LirFunctionId,
         function: &LirFunction,
+        authority: PlanAuthority<'_>,
     ) -> Result<FunctionOwnershipValidationReport> {
+        #[cfg(test)]
+        if let PlanAuthority::Detached(plans) = authority {
+            detached_task_validation::validate_function(module, function, plans)?;
+        } else {
+            crate::lir::task_loop::validate_function(module,function)?;
+        }
+        #[cfg(not(test))]
         crate::lir::task_loop::validate_function(module,function)?;
         function
             .ownership_provenance
@@ -2255,11 +2467,16 @@ impl OwnershipValidator {
                         consume(*value, &mut consumed, &mut block_sinks)?;
                     }
                     Instruction::MakeEnvironment { plan, captures } => {
-                        if let Some(source) = &module.private_p0_s1 {
-                            let closure = source.closure(*plan).ok_or_else(|| anyhow!("private closure acquisition plan missing"))?;
-                            anyhow::ensure!(captures.len() == closure.scalar_representations.len() + 1, "private scalar acquisition arity changed");
+                        if let Some(fact) = authority.private_closure(*plan, "private closure acquisition plan missing") {
+                            let (scalar_count, _) = fact?;
+                            anyhow::ensure!(captures.len() == scalar_count + 1, "private scalar acquisition arity changed");
                         } else {
-                        let closure_plan = &module.closure_planning.plans[*plan];
+                        let closure_plan = module.closure_planning.plans.get(*plan)
+                            .ok_or_else(|| anyhow!("MakeEnvironment references missing plan {plan:?}"))?;
+                        let material_captures = closure_plan.captures.iter()
+                            .filter(|capture| !capture.components.is_empty()).count();
+                        anyhow::ensure!(captures.len() == material_captures + 1,
+                            "MakeEnvironment {plan:?} expects code plus {material_captures} logical captures, found {} operands", captures.len());
                         for (index, capture) in closure_plan
                             .captures
                             .iter()
@@ -2382,7 +2599,7 @@ impl OwnershipValidator {
                 }
             }
         }
-        Self::validate_cfg_ownership(module, function_id, function)
+        Self::validate_cfg_ownership(module, function_id, function, authority)
     }
 
     fn validate_interprocedural_contracts(
@@ -3673,8 +3890,9 @@ impl OwnershipValidator {
         module: &LirModule,
         function_id: LirFunctionId,
         function: &LirFunction,
+        authority: PlanAuthority<'_>,
     ) -> Result<FunctionOwnershipValidationReport> {
-        validate_canonical_cfg_ownership(module, function_id, function)
+        validate_canonical_cfg_ownership(module, function_id, function, authority)
     }
 
     fn validate_stack_use(
@@ -5194,12 +5412,25 @@ fn push_normal_terminal(
     Ok(())
 }
 
+// Preserve the existing predecessor test entrance and test bodies verbatim.
+#[cfg(test)]
 fn apply_instruction_ownership(
     module: &LirModule,
     function: &LirFunction,
     block: BlockId,
     instruction: InstId,
     input: &CfgOwnershipFrame,
+) -> Result<CfgOwnershipFrame> {
+    apply_instruction_ownership_under(module, function, block, instruction, input, PlanAuthority::of(module))
+}
+
+fn apply_instruction_ownership_under(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    input: &CfgOwnershipFrame,
+    authority: PlanAuthority<'_>,
 ) -> Result<CfgOwnershipFrame> {
     let data = function
         .instructions
@@ -5513,16 +5744,14 @@ fn apply_instruction_ownership(
             false
         }
         Instruction::MakeEnvironment { plan, captures } => {
-            if let Some(source) = &module.private_p0_s1 {
-                let closure = source
-                    .closure(*plan)
-                    .ok_or_else(|| anyhow!("private closure lifetime plan missing"))?;
+            if let Some(fact) = authority.private_closure(*plan, "private closure lifetime plan missing") {
+                let (scalar_count, storage) = fact?;
                 anyhow::ensure!(
-                    captures.len() == closure.scalar_representations.len() + 1
+                    captures.len() == scalar_count + 1
                         && data.results.len() == 1,
                     "private scalar closure acquisition width changed"
                 );
-                if closure.storage == crate::compiler::closure_plan::EnvironmentStorageClass::Static
+                if storage == crate::compiler::closure_plan::EnvironmentStorageClass::Static
                 {
                     anyhow::ensure!(
                         function.values[data.results[0]].ownership == ValueOwnership::Static,
@@ -5540,6 +5769,10 @@ fn apply_instruction_ownership(
                 let closure = module.closure_planning.plans.get(*plan).ok_or_else(|| {
                     anyhow!("environment ownership transition has no closure plan")
                 })?;
+                let material_captures = closure.captures.iter()
+                    .filter(|capture| !capture.components.is_empty()).count();
+                anyhow::ensure!(captures.len() == material_captures + 1,
+                    "MakeEnvironment {plan:?} expects code plus {material_captures} logical captures, found {} operands", captures.len());
                 let mut moved = Vec::new();
                 for (index, capture) in closure
                     .captures
@@ -6198,6 +6431,7 @@ fn validate_canonical_cfg_ownership(
     module: &LirModule,
     function_id: LirFunctionId,
     function: &LirFunction,
+    authority: PlanAuthority<'_>,
 ) -> Result<FunctionOwnershipValidationReport> {
     let entry = function
         .entry_block
@@ -6258,7 +6492,7 @@ fn validate_canonical_cfg_ownership(
             }
         }
         for &instruction in &block.instructions {
-            if module.private_p0_s1.is_some() {
+            if authority.emits_pre_execution_rows() {
                 report
                     .pre_execution_sites
                     .push(ValidatedPreExecutionCleanupSite {
@@ -6274,13 +6508,13 @@ fn validate_canonical_cfg_ownership(
             {
                 push_failure_site(function, &mut report, site)?;
             }
-            frame = apply_instruction_ownership(module, function, block_id, instruction, &frame)?;
+            frame = apply_instruction_ownership_under(module, function, block_id, instruction, &frame, authority)?;
         }
         let terminator = block
             .terminator
             .as_ref()
             .ok_or_else(|| anyhow!("ownership block has no terminator"))?;
-        if module.private_p0_s1.is_some() {
+        if authority.emits_pre_execution_rows() {
             report
                 .pre_execution_sites
                 .push(ValidatedPreExecutionCleanupSite {
@@ -6587,6 +6821,74 @@ mod tests {
             params,
             returns: smallvec::smallvec![],
         }
+    }
+
+    fn r5_legacy_environment() -> (LirModule, LirFunctionId, BlockId, InstId, ClosurePlanId) {
+        let mut module = LirModule::new();
+        let managed = module.representations.builtins.managed_environment;
+        let function_ref = module.representations.builtins.function_ref;
+        let owner = DefId::from_u32(0);
+        let plan = single_field_plan(&mut module, owner, managed, FieldOwnership::Owned);
+        let mut function = LirFunction::new_declared(owner, "r5_legacy_environment".into(),
+            ConcreteMorphismSignature { source: StructureId::from_u32(0), target: StructureId::from_u32(0) },
+            empty_signature(smallvec::smallvec![AbiParameter { ty: LirType::EnvironmentRef,
+                representation: managed, role: AbiParameterRole::User, ownership: ParameterOwnership::Consumed }]),
+            SourceAnchor::default());
+        let mut b = LirFunctionBuilder::new(&mut function);
+        let block = b.create_block();
+        b.set_entry_block(block).unwrap();
+        let capture = owned_parameter(&mut b, block, managed);
+        let code = b.append_instruction(block, Instruction::FunctionRef { function: LirFunctionId::from_u32(0) },
+            &[function_ref], &[LirType::FunctionRef], SourceAnchor::default())[0];
+        let environment = b.append_instruction(block, Instruction::MakeEnvironment {
+            plan, captures: smallvec::smallvec![code, capture] }, &[managed], &[LirType::EnvironmentRef], SourceAnchor::default())[0];
+        b.set_value_ownership(environment, ValueOwnership::Owned { origin: OwnedOrigin::HeapEnvironment(plan) });
+        b.set_environment_origin(environment, Some(EnvironmentOrigin::RcHeap));
+        let atom = b.function_mut().ownership_provenance.create_owned_atom(managed, OwnershipAtomSource::HeapEnvironment(plan));
+        b.function_mut().values[environment].ownership_atom = Some(atom).into();
+        b.append_instruction(block, Instruction::Release { value: environment }, &[], &[], SourceAnchor::default());
+        b.terminate(block, Terminator::Return { values: smallvec::smallvec![] }, SourceAnchor::default()).unwrap();
+        b.finish().unwrap();
+        let instruction = function.blocks[block].instructions[1];
+        let id = module.functions.push(function);
+        OwnershipValidator::validate(&module).unwrap();
+        (module, id, block, instruction, plan)
+    }
+
+    #[test]
+    fn l2_r2r5_o1a_legacy_missing_plan_is_error() {
+        let (mut module, id, _, instruction, _) = r5_legacy_environment();
+        let missing = ClosurePlanId::from_u32(u32::MAX - 1);
+        let Instruction::MakeEnvironment { plan, .. } = &mut module.functions[id].instructions[instruction].operation else { unreachable!() };
+        *plan = missing;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| OwnershipValidator::validate(&module)));
+        assert_eq!(result.expect("missing plan must not panic").unwrap_err().root_cause().to_string(),
+            format!("MakeEnvironment references missing plan {missing:?}"));
+    }
+
+    #[test]
+    fn l2_r2r5_o1b_legacy_capture_arity_is_error() {
+        let (mut module, id, _, instruction, plan) = r5_legacy_environment();
+        let Instruction::MakeEnvironment { captures, .. } = &mut module.functions[id].instructions[instruction].operation else { unreachable!() };
+        captures.pop().unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| OwnershipValidator::validate(&module)));
+        assert_eq!(result.expect("short captures must not panic").unwrap_err().root_cause().to_string(),
+            format!("MakeEnvironment {plan:?} expects code plus 1 logical captures, found 1 operands"));
+    }
+
+    #[test]
+    fn l2_r2r5_o1c_direct_legacy_transition_arity_is_error() {
+        let (mut module, id, block, instruction, plan) = r5_legacy_environment();
+        let input = entry_ownership_frame(&module.functions[id], block).unwrap();
+        let before = input.clone();
+        apply_instruction_ownership(&module, &module.functions[id], block, instruction, &input).unwrap();
+        let Instruction::MakeEnvironment { captures, .. } = &mut module.functions[id].instructions[instruction].operation else { unreachable!() };
+        captures.pop().unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+            apply_instruction_ownership(&module, &module.functions[id], block, instruction, &input)));
+        assert_eq!(result.expect("short transition captures must not panic").unwrap_err().root_cause().to_string(),
+            format!("MakeEnvironment {plan:?} expects code plus 1 logical captures, found 1 operands"));
+        assert_eq!(input, before);
     }
 
     fn owned_parameter(

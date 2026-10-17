@@ -27,6 +27,44 @@ pub(super) struct PrivateScanPhysicalSlots {
     pub(super) write_inputs: [ValueId; 3],
     pub(super) critical: [InstId; 9],
 }
+/// Copied physical coordinates, not source authority or a readiness token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PrivateScanRuntimeRow {
+    pub(crate) function: crate::lir::ids::LirFunctionId,
+    pub(crate) definition: PrivateP0MonoDefId,
+    pub(crate) header: BlockId,
+    pub(crate) commit: BlockId,
+    pub(crate) representations: [RepresentationId; 3],
+    pub(crate) header_values: [ValueId; 5],
+    pub(crate) tail_values: [ValueId; 5],
+    pub(crate) saved: [ValueId; 6],
+    pub(crate) read_inputs: [[ValueId; 2]; 2],
+    pub(crate) calculation_inputs: [[ValueId; 2]; 4],
+    pub(crate) write_inputs: [ValueId; 3],
+    pub(crate) critical: [InstId; 9],
+}
+impl PrivateScanPhysicalSlots {
+    pub(super) fn runtime_row(
+        &self,
+        function: crate::lir::ids::LirFunctionId,
+    ) -> PrivateScanRuntimeRow {
+        PrivateScanRuntimeRow {
+            function,
+            definition: self.definition,
+            header: self.header,
+            commit: self.commit,
+            representations: self.representations,
+            header_values: self.header_values,
+            tail_values: self.tail_values,
+            saved: self.saved,
+            read_inputs: self.read_inputs,
+            calculation_inputs: self.calculation_inputs,
+            write_inputs: self.write_inputs,
+            critical: self.critical,
+        }
+    }
+}
+
 fn value(function: &LirFunction, id: ValueId) -> Result<&ValueData> {
     function.values.get(id).ok_or_else(|| anyhow!("SCAN physical SSA slot absent"))
 }

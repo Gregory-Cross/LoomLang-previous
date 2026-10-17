@@ -257,3 +257,6 @@ mod x1_round6_tests;
 mod x1_round11_tests;
 #[cfg(test)]
 mod x1_perf_tests;
+
+#[cfg(test)]
+pub(crate) mod l2_round2_tests;

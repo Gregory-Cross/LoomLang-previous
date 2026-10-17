@@ -2,6 +2,7 @@
 //! ordinary definition/signature ID is substituted for private source authority.
 //! R13 admits straight-line functions and scalar/Unit captures with RC storage;
 //! CFG ownership joins and stack lifetime planning remain explicit refusals.
+pub(crate) use self::scan_slots::PrivateScanRuntimeRow;
 use super::capture_reads::{PrivateCaptureRead, PrivateCaptureReadBinding};
 use super::lir_abi::{PrivateLirAbiProgram, PrivateLirCompilerInputs, PrivateLirAbiRequirements};
 use super::monomorphic_graph::PrivateDefinitionKind;
@@ -67,6 +68,201 @@ pub(crate) struct PrivateExecutableSource {
     plan: EmissionPlan,
 }
 
+/// Test-only analysis facts, issued after complete source/plan reconstruction.
+/// This is not an executable-source token and cannot enable installed SCAN replay.
+#[cfg(test)]
+pub(crate) struct PrivateDetachedClosurePlans {
+    target: crate::compiler::target_layout::SelectedTarget,
+    occurrences: BTreeSet<(LirFunctionId, InstId, ClosurePlanId)>,
+    closures: BTreeMap<ClosurePlanId, (usize, crate::compiler::closure_plan::EnvironmentStorageClass)>,
+    task_source: Option<Box<PrivateDetachedTaskSource>>,
+}
+
+/// Analysis-only source correspondence. Neither this type nor its expected
+/// module contains an installed PrivateExecutableSource. The reconstruction
+/// binds each actual caller and source-selected target identity. Other bodies
+/// remain inputs to the ownership/task checks, not pre-approved source bytes.
+#[cfg(test)]
+struct PrivateDetachedTaskSource {
+    expected: LirModule,
+    plan: EmissionPlan,
+    candidates: BTreeMap<(DefId, u32), Vec<LirFunctionId>>,
+}
+
+#[cfg(test)]
+impl PrivateDetachedClosurePlans {
+    pub(crate) fn target(&self) -> &crate::compiler::target_layout::SelectedTarget { &self.target }
+    pub(crate) fn occurrences(&self) -> &BTreeSet<(LirFunctionId, InstId, ClosurePlanId)> { &self.occurrences }
+    pub(crate) fn closure(&self, id: ClosurePlanId)
+        -> Option<(usize, crate::compiler::closure_plan::EnvironmentStorageClass)> {
+        self.closures.get(&id).copied()
+    }
+    pub(crate) fn without_closures(target: &crate::compiler::target_layout::SelectedTarget) -> Self {
+        Self { target: target.clone(), occurrences: BTreeSet::new(), closures: BTreeMap::new(), task_source: None }
+    }
+
+    /// None means no source-issued task-transfer facts. It is never a license
+    /// to skip the unchanged X1 escape rule or to guess a call target.
+    pub(crate) fn task_call_targets(&self, module: &LirModule,
+        function: &LirFunction, instruction: InstId) -> Result<Option<Vec<LirFunctionId>>> {
+        let Some(source) = &self.task_source else { return Ok(None); };
+        ensure!(module.private_p0_s1.is_none(), "detached task analysis acquired installed authority");
+        ensure!(module.selected_target == self.target, "detached private closure target differs");
+        let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = function.origin else {
+            bail!("X1 lending caller has no private source owner");
+        };
+        let definition = origin.definition();
+        let physical = *source.plan.functions.get(&definition)
+            .ok_or_else(|| anyhow!("X1 lending caller source association absent"))?;
+        ensure!(module.functions.get(physical).is_some_and(|actual| std::ptr::eq(actual, function)),
+            "X1 lending instruction has a different actual owner");
+        check_detached_task_caller(module, &source.expected, &source.plan, physical, function)?;
+        let mut matches = source.plan.task_calls.iter().filter(|((owner, _), actual)|
+            *owner == definition && **actual == instruction);
+        let (&key, _) = matches.next().ok_or_else(|| anyhow!("X1 lending source occurrence absent"))?;
+        ensure!(matches.next().is_none(), "X1 lending source occurrence is ambiguous");
+        ensure!(function.instructions.get(instruction).is_some_and(|row|
+            matches!(row.operation, Instruction::CallStatic { .. } | Instruction::CallIndirect { .. })),
+            "X1 lending occurrence is not its actual call");
+        let candidates = source.candidates.get(&key)
+            .ok_or_else(|| anyhow!("X1 lending complete candidate population absent"))?;
+        ensure!(!candidates.is_empty(), "X1 lending complete candidate population is empty");
+        for id in candidates {
+            let expected = source.expected.functions.get(*id)
+                .ok_or_else(|| anyhow!("X1 lending candidate function association absent"))?;
+            let actual = module.functions.get(*id)
+                .ok_or_else(|| anyhow!("X1 indirect lending target is missing"))?;
+            ensure!(actual.origin == expected.origin,
+                "detached task target source identity changed");
+        }
+        Ok(Some(candidates.clone()))
+    }
+
+    pub(super) fn clear_task_source_for_test(&mut self) { self.task_source = None; }
+
+    // Intentional corruption hooks for the owning BR1 controls. They can only
+    // mutate an already-issued test carrier; fields and constructors stay private.
+    pub(super) fn corrupt_fact_for_test(&mut self, id: ClosurePlanId, fault: u8) {
+        match fault {
+            0 => { assert!(self.closures.remove(&id).is_some()); }
+            1 => self.closures.get_mut(&id).unwrap().0 += 1,
+            2 => self.closures.get_mut(&id).unwrap().1 = crate::compiler::closure_plan::EnvironmentStorageClass::Static,
+            _ => panic!("unknown detached fact fault"),
+        }
+    }
+}
+
+#[cfg(test)]
+fn detached_plans_core(module: &LirModule, plan: &EmissionPlan,
+    inputs: &PrivateLirCompilerInputs<'_>) -> Result<PrivateDetachedClosurePlans> {
+    let mut out = PrivateDetachedClosurePlans::without_closures(&module.selected_target);
+    for (function, body) in module.functions.iter() {
+        for (instruction, data) in body.instructions.iter() {
+            if let Instruction::MakeEnvironment { plan: id, .. } = data.operation {
+                let closure = plan.closures.get(&id)
+                    .ok_or_else(|| anyhow!("detached closure source plan missing"))?;
+                ensure!(plan.functions.get(&closure.owner) == Some(&function),
+                    "detached closure source owner differs");
+                out.occurrences.insert((function, instruction, id));
+                out.closures.insert(id, (closure.scalar_representations.len(), closure.storage));
+            }
+        }
+    }
+    if !plan.task_calls.is_empty() {
+        let (expected, reconstructed) = derive_compiler_inputs(inputs, None)?;
+        ensure!(&reconstructed == plan, "detached task source emission plan differs");
+        ensure!(expected.private_p0_s1.is_none(), "detached task reconstruction installed authority");
+        check_module_correspondence(module, &expected, &reconstructed)?;
+        let candidates = inputs.abi().calls.iter().map(|(&key, rows)| {
+            let targets = rows.iter().map(|candidate| reconstructed.functions.get(&candidate.definition).copied()
+                .ok_or_else(|| anyhow!("X1 lending candidate function association absent")))
+                .collect::<Result<Vec<_>>>()?;
+            Ok((key, targets))
+        }).collect::<Result<BTreeMap<_, _>>>()?;
+        out.task_source = Some(Box::new(PrivateDetachedTaskSource { expected, plan: reconstructed, candidates }));
+    }
+    Ok(out)
+}
+
+/// Bind the source-transfer fact to the actual whole caller, including the
+/// callee's defining chain. An instruction ID or signature alone is insufficient.
+/// This uses the same per-function predicates as source correspondence, but
+/// leaves other bodies for the real task/ownership checks and their controls.
+#[cfg(test)]
+fn check_detached_task_caller(module: &LirModule, expected: &LirModule,
+    plan: &EmissionPlan, id: LirFunctionId, actual: &LirFunction) -> Result<()> {
+    ensure!(module.abi_signatures == expected.abi_signatures, "private executable ABI table changed");
+    let wanted = expected.functions.get(id)
+        .ok_or_else(|| anyhow!("X1 lending caller source association absent"))?;
+    let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = actual.origin else {
+        bail!("private function source/callable authority changed");
+    };
+    ensure!(
+        plan.functions.get(&origin.definition()) == Some(&id),
+        "private executable definition/function association changed"
+    );
+    ensure!(
+        actual.origin == wanted.origin
+            && actual.calling_convention == wanted.calling_convention
+            && actual.name == wanted.name
+            && actual.semantic_signature == wanted.semantic_signature
+            && actual.abi_signature == wanted.abi_signature
+            && actual.provenance == wanted.provenance
+            && actual.entry_block == wanted.entry_block,
+        "private function source/callable authority changed"
+    );
+    ensure!(
+        actual.blocks.len() == wanted.blocks.len()
+            && actual.instructions.len() == wanted.instructions.len()
+            && actual.values.len() == wanted.values.len(),
+        "private executable body census changed"
+    );
+    for (block, row) in wanted.blocks.iter() {
+        let a = &actual.blocks[block];
+        ensure!(
+            a.origin == row.origin
+                && a.params == row.params
+                && a.instructions == row.instructions,
+            "private executable block changed"
+        );
+        ensure!(
+            a.terminator.as_ref().map(|t| (&t.operation, &t.provenance))
+                == row
+                    .terminator
+                    .as_ref()
+                    .map(|t| (&t.operation, &t.provenance)),
+            "private executable terminator changed"
+        );
+    }
+    for (instruction, row) in wanted.instructions.iter() {
+        let a = &actual.instructions[instruction];
+        ensure!(
+            a.operation == row.operation
+                && a.results == row.results
+                && a.provenance == row.provenance,
+            "private executable instruction changed"
+        );
+    }
+    for (value, row) in wanted.values.iter() {
+        let a = &actual.values[value];
+        ensure!(
+            a.representation == row.representation
+                && a.lir_type == row.lir_type
+                && a.ownership == row.ownership
+                && a.ownership_atom == row.ownership_atom
+                && a.environment_origin == row.environment_origin
+                && a.definition == row.definition
+                && a.provenance == row.provenance,
+            "private executable SSA/ownership value changed"
+        );
+    }
+    ensure!(
+        actual.ownership_provenance == wanted.ownership_provenance,
+        "private executable ownership acquisition/drop plan changed"
+    );
+    Ok(())
+}
+
 /// Finite allocation operands, not a source-fuel tariff or measured peak.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PrivateInterpreterBound {
@@ -76,9 +272,8 @@ pub(crate) struct PrivateInterpreterBound {
     pub(crate) requires_prepared_s2: bool,
 }
 
-impl PrivateExecutableSource {
-    pub(crate) fn environment_plan_slots(&self) -> Result<usize> {
-        self.plan.closures.keys().try_fold(0usize, |slots, id| {
+fn environment_plan_slots_core(plan: &EmissionPlan) -> Result<usize> {
+        plan.closures.keys().try_fold(0usize, |slots, id| {
             Ok(slots.max(
                 (id.as_u32() as usize)
                     .checked_add(1)
@@ -87,13 +282,213 @@ impl PrivateExecutableSource {
         })
     }
 
-    /// Componentwise maxima cover every retained call candidate, including
-    /// repeated invocations of one helper. A cycle refuses; no numeric language
-    /// cap is selected. Straight-line executable bodies visit each source op once.
-    pub(crate) fn interpreter_bound(
-        &self,
-        entry: LirFunctionId,
-    ) -> Result<PrivateInterpreterBound> {
+fn interpreter_bound_core(source: &PrivateLirCompilerInputs<'_>, plan: &EmissionPlan, entry: LirFunctionId) -> Result<PrivateInterpreterBound> {
+        fn visit(
+            source: &PrivateLirCompilerInputs<'_>,
+            plan: &EmissionPlan,
+            definition: DefId,
+            active: &mut BTreeSet<DefId>,
+            memo: &mut BTreeMap<DefId, PrivateInterpreterBound>,
+        ) -> Result<PrivateInterpreterBound> {
+            if let Some(bound) = memo.get(&definition) {
+                return Ok(*bound);
+            }
+            ensure!(
+                active.insert(definition),
+                "private interpreter reserve graph is recursive"
+            );
+            let transport = source.transport();
+            let function = transport
+                .transport()
+                .functions
+                .get(&definition)
+                .ok_or_else(|| anyhow!("private reserve source function missing"))?;
+            // L1: an admitted loop body constructs and calls nothing (owner Q2
+            // admission), so every static site is still counted once.
+            ensure!(
+                function.blocks.len() == 1 || loop_definition(source, definition),
+                "private reserve requires a straight-line source body"
+            );
+            let mut bound = PrivateInterpreterBound::default();
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
+                let instruction = function
+                    .instructions
+                    .get(ordinal as usize)
+                    .ok_or_else(|| anyhow!("private reserve instruction missing"))?;
+                match &instruction.operation {
+                    Op::Store { operation: P::Read | P::Write | P::Import | P::ReadTask, .. } => {
+                        bound.requires_prepared_s2 = true;
+                    }
+                    Op::MakeClosure { .. } | Op::StaticReference { .. } => {
+                        let closure_plan = plan
+                            .construction
+                            .get(&(definition, ordinal))
+                            .ok_or_else(|| {
+                                anyhow!("private reserve construction association missing")
+                            })?;
+                        let closure = plan
+                            .closures
+                            .get(closure_plan)
+                            .ok_or_else(|| anyhow!("private reserve closure missing"))?;
+                        bound.environments = bound
+                            .environments
+                            .checked_add(1)
+                            .ok_or_else(|| anyhow!("private environment reserve overflow"))?;
+                        bound.capture_values = bound
+                            .capture_values
+                            .checked_add(closure.scalar_representations.len())
+                            .and_then(|n| n.checked_add(1))
+                            .ok_or_else(|| anyhow!("private capture reserve overflow"))?;
+                    }
+                    Op::Call { .. } | Op::ApplyStatic { .. } => {
+                        let targets = source.abi()
+                            .calls
+                            .get(&(definition, ordinal))
+                            .ok_or_else(|| anyhow!("private reserve call association missing"))?;
+                        ensure!(!targets.is_empty(), "private reserve call has no targets");
+                        let mut maximum = PrivateInterpreterBound::default();
+                        for target in targets {
+                            let child = visit(source, plan, target.definition, active, memo)?;
+                            maximum.environments = maximum.environments.max(child.environments);
+                            maximum.capture_values =
+                                maximum.capture_values.max(child.capture_values);
+                            maximum.requires_prepared_s2 |= child.requires_prepared_s2;
+                        }
+                        bound.environments =
+                            bound
+                                .environments
+                                .checked_add(maximum.environments)
+                                .ok_or_else(|| anyhow!("private environment reserve overflow"))?;
+                        bound.capture_values = bound
+                            .capture_values
+                            .checked_add(maximum.capture_values)
+                            .ok_or_else(|| anyhow!("private capture reserve overflow"))?;
+                        bound.requires_prepared_s2 |= maximum.requires_prepared_s2;
+                    }
+                    _ => {}
+                }
+            }
+            active.remove(&definition);
+            memo.insert(definition, bound);
+            Ok(bound)
+        }
+        let definition = plan
+            .functions
+            .iter()
+            .find_map(|(definition, function)| (*function == entry).then_some(*definition))
+            .ok_or_else(|| anyhow!("private reserve entry has no source association"))?;
+        visit(source, plan, definition, &mut BTreeSet::new(), &mut BTreeMap::new())
+    }
+
+fn prepared_loop_capture_plans_core(source: &PrivateLirCompilerInputs<'_>, plan: &EmissionPlan, entry: LirFunctionId) -> Result<Option<Vec<ClosurePlanId>>> {
+        fn visit(
+            source: &PrivateLirCompilerInputs<'_>,
+            plan: &EmissionPlan,
+            def: DefId,
+            seen: &mut BTreeSet<DefId>,
+            sites: &mut BTreeSet<ClosurePlanId>,
+            looped: &mut bool,
+            alternatives: &mut bool,
+        ) -> Result<()> {
+            if !seen.insert(def) {
+                return Ok(());
+            }
+            *looped |= loop_definition(source, def);
+            let function = source.transport()
+                .transport()
+                .functions
+                .get(&def)
+                .ok_or_else(|| anyhow!("prepared source definition absent"))?;
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
+                match &function.instructions[ordinal as usize].operation {
+                    Op::MakeClosure { .. } | Op::StaticReference { .. } => {
+                        sites.insert(*plan.construction.get(&(def, ordinal)).ok_or_else(
+                            || anyhow!("prepared construction association absent"),
+                        )?);
+                    }
+                    Op::Call { .. } | Op::ApplyStatic { .. } => {
+                        let targets = source.abi()
+                            .calls
+                            .get(&(def, ordinal))
+                            .ok_or_else(|| anyhow!("prepared call association absent"))?;
+                        // F0007-04: a call with alternative targets could build one
+                        // site twice and another never; only the loop class refuses.
+                        *alternatives |= targets.len() != 1;
+                        for target in targets {
+                            visit(source, plan, target.definition, seen, sites, looped, alternatives)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        let def = plan
+            .functions
+            .iter()
+            .find_map(|(def, f)| (*f == entry).then_some(*def))
+            .ok_or_else(|| anyhow!("prepared entry source association absent"))?;
+        let mut sites = BTreeSet::new();
+        let mut looped = false;
+        let mut alternatives = false;
+        visit(source, plan, def, &mut BTreeSet::new(), &mut sites, &mut looped, &mut alternatives)?;
+        if !looped {
+            return Ok(None);
+        }
+        // The site census below equals the per-invocation construction count
+        // only when every reachable call has exactly one target.
+        ensure!(
+            !alternatives,
+            "P0-S2 HELD: loop prepared class requires single-target calls"
+        );
+        let bound = interpreter_bound_core(source, plan, entry)?;
+        ensure!(
+            sites.len() == bound.environments,
+            "P0-S2 HELD: loop prepared class construction census differs"
+        );
+        let mut capture_values = 0usize;
+        for &site in &sites {
+            let closure = plan.closures.get(&site)
+                .ok_or_else(|| anyhow!("prepared closure absent"))?;
+            ensure!(
+                copy_only_rc_layout_core(source, plan, closure.layout).is_some(),
+                "P0-S2 HELD: loop prepared class has a non-scalar destruction closure"
+            );
+            capture_values = capture_values
+                .checked_add(closure.scalar_representations.len() + 1)
+                .ok_or_else(|| anyhow!("loop prepared capture population overflow"))?;
+        }
+        ensure!(
+            capture_values == bound.capture_values,
+            "loop prepared capture population differs"
+        );
+        Ok(Some(sites.into_iter().collect()))
+    }
+
+fn copy_only_rc_layout_core<'a>(source: &PrivateLirCompilerInputs<'_>, plan: &'a EmissionPlan, layout: ClosureLayoutId) -> Option<&'a PrivateExecutableClosure> {
+        let builtins = &source.representations().builtins;
+        plan.closures.values().find(|closure| {
+            closure.layout == layout
+                && closure.storage == crate::compiler::closure_plan::EnvironmentStorageClass::RcHeap
+                && closure.scalar_representations.iter().all(|representation| {
+                    *representation == builtins.machine_i64 || *representation == builtins.boolean
+                })
+        })
+    }
+
+impl PrivateExecutableSource {
+    #[cfg(test)]
+    fn r1_environment_plan_slots_for_test(&self) -> Result<usize> {
+        self.plan.closures.keys().try_fold(0usize, |slots, id| {
+            Ok(slots.max(
+                (id.as_u32() as usize)
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow!("private environment plan extent overflow"))?,
+            ))
+        })
+    }
+    #[cfg(test)]
+    fn r1_interpreter_bound_for_test(&self, entry: LirFunctionId) -> Result<PrivateInterpreterBound> {
         fn visit(
             source: &PrivateExecutableSource,
             definition: DefId,
@@ -194,64 +589,8 @@ impl PrivateExecutableSource {
             .ok_or_else(|| anyhow!("private reserve entry has no source association"))?;
         visit(self, definition, &mut BTreeSet::new(), &mut BTreeMap::new())
     }
-
-    pub(crate) fn closure(&self, id: ClosurePlanId) -> Option<&PrivateExecutableClosure> {
-        self.plan.closures.get(&id)
-    }
-
-    /// Consumer check for the paper S2 one-environment class. Traverse every
-    /// retained candidate without filtering by a convenient endpoint or name.
-    /// General plan inference/checking and multiple construction sites stay out.
-    pub(crate) fn prepared_s2_capture_plan(&self, entry: LirFunctionId) -> Result<Option<ClosurePlanId>> {
-        let bound = self.interpreter_bound(entry)?;
-        ensure!(bound.environments == 1, "P0-S2 HELD: prepared source plan requires one environment occurrence");
-        fn visit(source: &PrivateExecutableSource, def: DefId, seen: &mut BTreeSet<DefId>, sites: &mut BTreeSet<ClosurePlanId>) -> Result<()> {
-            if !seen.insert(def) { return Ok(()); }
-            let function = transport(&source.source).transport().functions.get(&def)
-                .ok_or_else(|| anyhow!("prepared source definition absent"))?;
-            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
-                match &function.instructions[ordinal as usize].operation {
-                    Op::MakeClosure { .. } | Op::StaticReference { .. } => {
-                        sites.insert(*source.plan.construction.get(&(def,ordinal))
-                            .ok_or_else(|| anyhow!("prepared construction association absent"))?);
-                    }
-                    Op::Call { .. } | Op::ApplyStatic { .. } => {
-                        for target in source.source.abi().calls.get(&(def,ordinal))
-                            .ok_or_else(|| anyhow!("prepared call association absent"))? {
-                            visit(source,target.definition,seen,sites)?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Ok(())
-        }
-        let def = self.plan.functions.iter().find_map(|(def,f)| (*f==entry).then_some(*def))
-            .ok_or_else(|| anyhow!("prepared entry source association absent"))?;
-        let mut sites=BTreeSet::new();visit(self,def,&mut BTreeSet::new(),&mut sites)?;
-        ensure!(sites.len() <= 1, "P0-S2 HELD: prepared source plan has alternative construction sites");
-        let site=sites.into_iter().next();
-        ensure!(usize::from(site.is_some())==bound.environments,"prepared source census differs");
-        if let Some(site)=site {
-            let closure=self.closure(site).ok_or_else(|| anyhow!("prepared closure absent"))?;
-            ensure!(closure.scalar_representations.len()==1,"P0-S2 HELD: prepared source plan requires one scalar capture");
-            ensure!(self.copy_only_rc_layout(closure.layout).is_some(),"P0-S2 HELD: prepared source plan has a non-scalar destruction closure");
-            ensure!(closure.scalar_representations.len()+1==bound.capture_values,"prepared capture population differs");
-        }
-        Ok(site)
-    }
-
-    /// L1 loop prepared class, consumer side. It applies only when the entry
-    /// reaches a loop that the sequence analysis admitted; otherwise it returns
-    /// `None` and S2a's fixed class above decides, unchanged. Every reachable
-    /// generated construction site must be a copy-only scalar RC layout built
-    /// once per invocation. Admitted loop bodies construct nothing, so the
-    /// reserve bound equals the site census.
-    #[cfg_attr(not(test), allow(dead_code))] // the S2 prepared route has no non-test caller yet
-    pub(crate) fn prepared_loop_capture_plans(
-        &self,
-        entry: LirFunctionId,
-    ) -> Result<Option<Vec<ClosurePlanId>>> {
+    #[cfg(test)]
+    fn r1_prepared_loop_capture_plans_for_test(&self, entry: LirFunctionId) -> Result<Option<Vec<ClosurePlanId>>> {
         fn visit(
             source: &PrivateExecutableSource,
             def: DefId,
@@ -314,7 +653,7 @@ impl PrivateExecutableSource {
             !alternatives,
             "P0-S2 HELD: loop prepared class requires single-target calls"
         );
-        let bound = self.interpreter_bound(entry)?;
+        let bound = self.r1_interpreter_bound_for_test(entry)?;
         ensure!(
             sites.len() == bound.environments,
             "P0-S2 HELD: loop prepared class construction census differs"
@@ -325,7 +664,7 @@ impl PrivateExecutableSource {
                 .closure(site)
                 .ok_or_else(|| anyhow!("prepared closure absent"))?;
             ensure!(
-                self.copy_only_rc_layout(closure.layout).is_some(),
+                self.r1_copy_only_rc_layout_for_test(closure.layout).is_some(),
                 "P0-S2 HELD: loop prepared class has a non-scalar destruction closure"
             );
             capture_values = capture_values
@@ -337,6 +676,107 @@ impl PrivateExecutableSource {
             "loop prepared capture population differs"
         );
         Ok(Some(sites.into_iter().collect()))
+    }
+    #[cfg(test)]
+    fn r1_copy_only_rc_layout_for_test(&self, layout: ClosureLayoutId) -> Option<&PrivateExecutableClosure> {
+        let builtins = &self.source.representations().builtins;
+        self.plan.closures.values().find(|closure| {
+            closure.layout == layout
+                && closure.storage == crate::compiler::closure_plan::EnvironmentStorageClass::RcHeap
+                && closure.scalar_representations.iter().all(|representation| {
+                    *representation == builtins.machine_i64 || *representation == builtins.boolean
+                })
+        })
+    }
+    #[cfg(test)]
+    pub(super) fn compare_census_to_r1_for_test(&self, entry: LirFunctionId) {
+        fn result<T: std::fmt::Debug>(value: Result<T>) -> String {
+            match value { Ok(value) => format!("OK:{value:?}"), Err(error) => format!("ERR:{error}") }
+        }
+        assert_eq!(result(self.environment_plan_slots()), result(self.r1_environment_plan_slots_for_test()));
+        assert_eq!(result(self.interpreter_bound(entry)), result(self.r1_interpreter_bound_for_test(entry)));
+        assert_eq!(result(self.prepared_loop_capture_plans(entry)), result(self.r1_prepared_loop_capture_plans_for_test(entry)));
+    }
+
+    pub(crate) fn environment_plan_slots(&self) -> Result<usize> {
+        environment_plan_slots_core(&self.plan)
+    }
+
+    /// Componentwise maxima cover every retained call candidate, including
+    /// repeated invocations of one helper. A cycle refuses; no numeric language
+    /// cap is selected. Straight-line executable bodies visit each source op once.
+    pub(crate) fn interpreter_bound(
+        &self,
+        entry: LirFunctionId,
+    ) -> Result<PrivateInterpreterBound> {
+        interpreter_bound_core(&self.source.compiler_inputs(), &self.plan, entry)
+    }
+
+    pub(crate) fn closure(&self, id: ClosurePlanId) -> Option<&PrivateExecutableClosure> {
+        self.plan.closures.get(&id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn detached_closure_plans_for_test(&self, module: &LirModule)
+        -> Result<PrivateDetachedClosurePlans> {
+        self.validate_module(module)?;
+        detached_plans_core(module, &self.plan, &self.source.compiler_inputs())
+    }
+
+    /// Consumer check for the paper S2 one-environment class. Traverse every
+    /// retained candidate without filtering by a convenient endpoint or name.
+    /// General plan inference/checking and multiple construction sites stay out.
+    pub(crate) fn prepared_s2_capture_plan(&self, entry: LirFunctionId) -> Result<Option<ClosurePlanId>> {
+        let bound = self.interpreter_bound(entry)?;
+        ensure!(bound.environments == 1, "P0-S2 HELD: prepared source plan requires one environment occurrence");
+        fn visit(source: &PrivateExecutableSource, def: DefId, seen: &mut BTreeSet<DefId>, sites: &mut BTreeSet<ClosurePlanId>) -> Result<()> {
+            if !seen.insert(def) { return Ok(()); }
+            let function = transport(&source.source).transport().functions.get(&def)
+                .ok_or_else(|| anyhow!("prepared source definition absent"))?;
+            for &ordinal in function.blocks.iter().flat_map(|block| &block.instructions) {
+                match &function.instructions[ordinal as usize].operation {
+                    Op::MakeClosure { .. } | Op::StaticReference { .. } => {
+                        sites.insert(*source.plan.construction.get(&(def,ordinal))
+                            .ok_or_else(|| anyhow!("prepared construction association absent"))?);
+                    }
+                    Op::Call { .. } | Op::ApplyStatic { .. } => {
+                        for target in source.source.abi().calls.get(&(def,ordinal))
+                            .ok_or_else(|| anyhow!("prepared call association absent"))? {
+                            visit(source,target.definition,seen,sites)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        let def = self.plan.functions.iter().find_map(|(def,f)| (*f==entry).then_some(*def))
+            .ok_or_else(|| anyhow!("prepared entry source association absent"))?;
+        let mut sites=BTreeSet::new();visit(self,def,&mut BTreeSet::new(),&mut sites)?;
+        ensure!(sites.len() <= 1, "P0-S2 HELD: prepared source plan has alternative construction sites");
+        let site=sites.into_iter().next();
+        ensure!(usize::from(site.is_some())==bound.environments,"prepared source census differs");
+        if let Some(site)=site {
+            let closure=self.closure(site).ok_or_else(|| anyhow!("prepared closure absent"))?;
+            ensure!(closure.scalar_representations.len()==1,"P0-S2 HELD: prepared source plan requires one scalar capture");
+            ensure!(self.copy_only_rc_layout(closure.layout).is_some(),"P0-S2 HELD: prepared source plan has a non-scalar destruction closure");
+            ensure!(closure.scalar_representations.len()+1==bound.capture_values,"prepared capture population differs");
+        }
+        Ok(site)
+    }
+
+    /// L1 loop prepared class, consumer side. It applies only when the entry
+    /// reaches a loop that the sequence analysis admitted; otherwise it returns
+    /// `None` and S2a's fixed class above decides, unchanged. Every reachable
+    /// generated construction site must be a copy-only scalar RC layout built
+    /// once per invocation. Admitted loop bodies construct nothing, so the
+    /// reserve bound equals the site census.
+    #[cfg_attr(not(test), allow(dead_code))] // the S2 prepared route has no non-test caller yet
+    pub(crate) fn prepared_loop_capture_plans(
+        &self,
+        entry: LirFunctionId,
+    ) -> Result<Option<Vec<ClosurePlanId>>> {
+        prepared_loop_capture_plans_core(&self.source.compiler_inputs(), &self.plan, entry)
     }
     pub(crate) fn closures(&self) -> impl Iterator<Item = &PrivateExecutableClosure> {
         self.plan.closures.values()
@@ -434,6 +874,18 @@ impl PrivateExecutableSource {
                 "SCAN physical roles exceed secured frame maps");
         }
         Ok(())
+    }
+
+
+    /// Reconstruct source/physical associations before exporting runtime inputs.
+    /// A copied row is not admission; both existing SCAN holds remain earlier.
+    #[cfg_attr(not(test), expect(dead_code, reason = "L2 runtime-owner checks are reached only by the held private prepared entrance"))]
+    pub(crate) fn scan_runtime_rows(&self, module: &LirModule)
+        -> Result<Vec<scan_slots::PrivateScanRuntimeRow>> {
+        let values = module.functions.values().map(|f| f.values.len()).max().unwrap_or(0);
+        let owned = module.functions.values().map(|f| f.ownership_provenance.atoms.len()).max().unwrap_or(0);
+        self.check_scan_frame_slot_extents(module, values, owned)?;
+        scan_runtime_rows_core(module, &self.plan)
     }
 
     pub(crate) fn validate_module(&self, module: &LirModule) -> Result<()> {
@@ -2940,6 +3392,32 @@ fn scan_physical_demand(module: &LirModule, plan: &EmissionPlan) -> Result<Priva
     Ok(demand)
 }
 
+
+fn scan_runtime_rows_core(module: &LirModule, plan: &EmissionPlan)
+    -> Result<Vec<scan_slots::PrivateScanRuntimeRow>> {
+    plan.scan_slots.iter().map(|(definition, slots)| {
+        let id = *plan.functions.get(definition)
+            .ok_or_else(|| anyhow!("SCAN runtime row function association absent"))?;
+        let function = module.functions.get(id)
+            .ok_or_else(|| anyhow!("SCAN runtime row function absent"))?;
+        scan_slots::check(function, slots)?;
+        Ok(slots.runtime_row(id))
+    }).collect()
+}
+
+/// Test bridge consumes an already revalidated unadmitted preview. No Clone
+/// implementation, source installation or alternate Interpreter constructor.
+#[cfg(test)]
+pub(crate) struct PrivateScanRuntimePreview {
+    pub(crate) module: LirModule,
+    pub(crate) closure_plans: PrivateDetachedClosurePlans,
+    pub(crate) rows: Vec<scan_slots::PrivateScanRuntimeRow>,
+    pub(crate) entry: LirFunctionId,
+    pub(crate) plan_slots: usize,
+    pub(crate) bound: PrivateInterpreterBound,
+    pub(crate) captures: Vec<usize>,
+}
+
 pub(super) struct PrivateScanPhysicalRequirements<'a> {
     source: PrivateLirAbiRequirements<'a>,
     module: LirModule,
@@ -2962,6 +3440,137 @@ pub(super) fn scan_requirements<'a>(source: &'a super::transport::PrivateTranspo
     Ok(PrivateScanPhysicalRequirements { source, module, plan, demand })
 }
 impl PrivateScanPhysicalRequirements<'_> {
+    #[cfg(test)]
+    pub(super) fn assert_runtime_rows_match_plan_for_test(&self,
+        source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) {
+        let rows = self.scan_runtime_rows(source, limits).unwrap();
+        assert_eq!(rows.len(), self.plan.scan_slots.len());
+        for row in rows {
+            let slots = &self.plan.scan_slots[&row.definition];
+            assert_eq!(row.function, self.plan.functions[&row.definition]);
+            assert_eq!((row.header, row.commit), (slots.header, slots.commit));
+            assert_eq!(row.representations, slots.representations);
+            assert_eq!(row.header_values, slots.header_values);
+            assert_eq!(row.tail_values, slots.tail_values);
+            assert_eq!(row.saved, slots.saved);
+            assert_eq!(row.read_inputs, slots.read_inputs);
+            assert_eq!(row.calculation_inputs, slots.calculation_inputs);
+            assert_eq!(row.write_inputs, slots.write_inputs);
+            assert_eq!(row.critical, slots.critical);
+            assert!(self.module.functions.get(row.function).is_some());
+        }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "L2 runtime-owner checks are reached only by the held private prepared entrance"))]
+    pub(super) fn scan_runtime_rows(&self, source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits)
+        -> Result<Vec<scan_slots::PrivateScanRuntimeRow>> {
+        self.validate(source, limits)?;
+        scan_runtime_rows_core(&self.module, &self.plan)
+    }
+    #[cfg(test)]
+    fn returned_entry_for_test(&self) -> Result<LirFunctionId> {
+        use crate::lir::function::ValueDefinition;
+        let initializer = self.module.entry_point.ok_or_else(|| anyhow!("SCAN preview initializer absent"))?;
+        ensure!(self.plan.roots.first() == Some(&initializer), "SCAN preview initializer/root association differs");
+        let root = self.module.functions.get(initializer)
+            .ok_or_else(|| anyhow!("SCAN preview initializer function absent"))?;
+        let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = root.origin else {
+            bail!("SCAN preview initializer private origin absent");
+        };
+        let block = root.entry_block.and_then(|id| root.blocks.get(id))
+            .ok_or_else(|| anyhow!("SCAN preview initializer block absent"))?;
+        ensure!(root.blocks.len() == 1, "SCAN preview initializer is not straight-line");
+        let Some(Terminator::Return { values }) = block.terminator.as_ref().map(|t| &t.operation) else {
+            bail!("SCAN preview initializer does not return a callable");
+        };
+        let [code, environment] = values.as_slice() else {
+            bail!("SCAN preview initializer result is not code and environment");
+        };
+        let instruction_for = |value: ValueId| -> Result<&Instruction> {
+            let ValueDefinition::InstructionResult { instruction, index: 0 } = root.values
+                .get(value).ok_or_else(|| anyhow!("SCAN preview initializer result absent"))?.definition else {
+                bail!("SCAN preview initializer result is not an instruction result");
+            };
+            let data = root.instructions.get(instruction)
+                .ok_or_else(|| anyhow!("SCAN preview initializer producer absent"))?;
+            ensure!(block.instructions.contains(&instruction) && data.results.as_slice() == [value],
+                "SCAN preview initializer producer/result association differs");
+            Ok(&data.operation)
+        };
+        let Instruction::FunctionRef { function } = instruction_for(*code)? else {
+            bail!("SCAN preview initializer code is not a function reference");
+        };
+        let Instruction::MakeEnvironment { plan, captures } = instruction_for(*environment)? else {
+            bail!("SCAN preview initializer environment is not constructed");
+        };
+        let closure = self.plan.closures.get(plan)
+            .ok_or_else(|| anyhow!("SCAN preview initializer closure association absent"))?;
+        ensure!(captures.first() == Some(code) && closure.function == *function
+            && origin.definition() == closure.owner
+            && self.plan.functions.get(&closure.owner) == Some(&initializer)
+            && self.plan.construction.get(&(closure.owner, closure.instruction)) == Some(plan)
+            && self.module.functions.get(*function).is_some(),
+            "SCAN preview initializer callable association differs");
+        Ok(*function)
+    }
+    /// Resolve the returned callable by checked IDs, not the initializer or a
+    /// display-name search. No initializer or SCAN program is executed.
+    #[cfg(test)]
+    pub(super) fn entry_for_runtime_test(&self,
+        source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<LirFunctionId> {
+        self.validate(source, limits)?;
+        self.returned_entry_for_test()
+    }
+    #[cfg(test)]
+    pub(super) fn into_runtime_preview_for_test(self,
+        source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits)
+        -> Result<PrivateScanRuntimePreview> {
+        self.validate(source, limits)?;
+        let closure_plans = detached_plans_core(&self.module, &self.plan, &self.source.compiler_inputs())?;
+        let entry = self.returned_entry_for_test()?;
+        let rows = scan_runtime_rows_core(&self.module, &self.plan)?;
+        let inputs = self.source.compiler_inputs();
+        let plan_slots = environment_plan_slots_core(&self.plan)?;
+        let bound = interpreter_bound_core(&inputs, &self.plan, entry)?;
+        ensure!(bound.requires_prepared_s2, "SCAN preview callable has no prepared S2 operations");
+        let plans = prepared_loop_capture_plans_core(&inputs, &self.plan, entry)?
+            .ok_or_else(|| anyhow!("SCAN preview loop census absent"))?;
+        let captures = plans.iter().map(|id| self.plan.closures.get(id)
+            .ok_or_else(|| anyhow!("SCAN preview capture plan absent"))
+            .and_then(|closure| closure.scalar_representations.len().checked_add(1)
+                .ok_or_else(|| anyhow!("SCAN preview capture extent overflow"))))
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(self.module.private_p0_s1.is_none(), "SCAN runtime preview acquired authority");
+        Ok(PrivateScanRuntimePreview { module: self.module, closure_plans, rows, entry, plan_slots, bound, captures })
+    }
+
+    /// Preview-only census. Validation precedes all three borrowed-input cores;
+    /// this cannot produce an admitted program or source token.
+    #[cfg(test)]
+    pub(super) fn census_for_runtime_test(&self,
+        source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits,
+        entry: LirFunctionId,
+    ) -> Result<(usize, PrivateInterpreterBound, Option<Vec<ClosurePlanId>>)> {
+        self.validate(source, limits)?;
+        let inputs = self.source.compiler_inputs();
+        Ok((environment_plan_slots_core(&self.plan)?,
+            interpreter_bound_core(&inputs, &self.plan, entry)?,
+            prepared_loop_capture_plans_core(&inputs, &self.plan, entry)?))
+    }
+    #[cfg(test)]
+    pub(super) fn module_for_census_test(&self,
+        source: &super::transport::PrivateTransportProgram,
+        limits: super::sequence_ownership::PrivateSequenceAnalysisLimits,
+    ) -> Result<&LirModule> {
+        self.validate(source, limits)?;
+        Ok(&self.module)
+    }
+
     pub(super) fn validate(&self, source: &super::transport::PrivateTransportProgram,
         limits: super::sequence_ownership::PrivateSequenceAnalysisLimits) -> Result<()>
     {
