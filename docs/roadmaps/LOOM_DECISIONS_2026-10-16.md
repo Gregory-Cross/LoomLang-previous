@@ -212,3 +212,221 @@ SOURCE — Folders below are relative to `C:\Users\grego\.codex\reviews\`. Exist
 | `2026-10-16-CLAUDE-D-NATIVE-L1-NW14-W1-READING/OWNER_SUMMARY_FINAL.md` | `80d00ad3632be4c186a963a262cc8892ae189821b27ae752945f701362763e92` |
 
 SOURCE / PROPOSED installation — This append retains **every existing byte** of the four earlier10-16 decisions and their owner/provenance/installation text, including the S2/L1 acknowledgments, G04 exception, scope-A and author-run limits. The native-L1 pointer is one insertion in the brief's existing loops/native paragraph area; AGENTS.md is unchanged. The outside patch targets the dispatch's `15c89dc`; selected preimages match its docs export and live selected files, with no live Git HEAD/index/dirty claim. Non-author Codex E reviews the exact patch/postimages before Claude B commits through applicable writer gates. Docs first, separately reviewed brief-policy SHA refresh second; the live policy is untouched here. No authority row, heading, command, profile, allowance or stop rule is added or changed, and store profiles stay empty. All proposed installation/context/build/test/executable controls are **NOT RUN**.
+
+## D16-EVE — Evening owner decisions and retained limits
+
+SOURCE — The semantic decisions below are explicit owner answers, with exact questions, chosen labels and chosen descriptions retained. The two folder grants are operational and appear separately, one line each. The original D1 conditions are included to show exactly what the later timing and condition-4 answers amend. Earlier sealed records and reviews remain unchanged; this append supplies no implementation or evidence pass.
+
+## D16-EVE-D1 — Original component-test scope and four conditions
+
+SOURCE — Exact question:
+
+> Should L2 round 2's tests run the real scan loop early, through X1's existing test method, before L2 is switched on (with the four conditions above)?
+
+SOURCE — Chosen option: **Yes, scan loop only (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Add the real-loop tests as a small add-on after R2's reviews. They are labelled component tests, never 'L2 works'; both switch-offs stay and are tested.
+
+SOURCE — D1 permits the real `scan` loop only, through X1's existing test method, as a small component-test add-on after R2's independent source and account reviews. It excludes `main` and `report`; component tests never establish “L2 works” or R3's q = 0 to 5 acceptance runs. Both switch-offs remain. The original same-file requirement to assert both refusals is amended only by [the later explicit condition-4 substitute](#d16-eve-d1-c4--accepted-substitute-for-condition-4).
+
+SOURCE — Addendum `01e26f195de2acf28493622995a739a9b8abead1973ab6bce089253de5a25c63` binds the four conditions to `C:\Users\grego\.codex\reviews\2026-10-15-CLAUDE-F-L2-R2-DESIGN\DECISION_POINTS.md`:16, whole-file SHA-256 `5ef5ff5bca89d811e79990984883d6ae01618f63fd267821707e470f0b7f55f5`. That line states:
+
+> **Recommendation: A**, with four conditions: the `scan` function only (not `main` or `report`); the runs are labelled component tests and never count as L2 working or as R3's q = 0 to 5 acceptance runs; they run only after R2's independent source and account review; and the same test file also asserts that the two switch-offs still refuse.
+
+SOURCE / INFERENCE — The original session has no visible assistant explanation line for D1's “four conditions above”; this source-document binding is disclosed rather than inventing one. D1 supplies no public/program/profile admission, full memory-fit proof, native L2, qualification, demo or phase authority.
+
+SOURCE — Original question/answer lines **80087/80089**, answer `2026-10-16T03:21:56.149Z`; raw-line bindings below.
+
+## D16-EVE-CHECKPOINT0 — Capability work without a demo target
+
+SOURCE — Exact question:
+
+> Demo: run Claude I's 1-2 day Checkpoint 0 now as capability work (in-loop array reads, a 51-city bound compile check, native speed, and tracing the 66/224 native caps)?
+
+SOURCE — Chosen option: **Run it now (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Capability work; tells us whether the certified-gap demo is 2-3 or 4-6 weeks out. No demo target is set.
+
+SOURCE / INFERENCE — Run Claude I's bounded Checkpoint 0 capability work now: in-loop array reads, a 51-city bound compile check, native speed and tracing the 66/224 native caps. The quoted 1–2 days and 2–3/4–6 weeks are planning estimates, not results or commitments. No N1 or other official demo target is set; no certified-gap, capacity, protection, qualification, release or phase claim follows. Each executable task still needs its own exact scope and applicable reviews, slots and measurement gates.
+
+SOURCE — Original question/answer lines **82462/82463**, answer `2026-10-16T23:20:11.496Z`; raw-line bindings below.
+
+## D16-EVE-FAMILYC-TIMING — After R2 commits and reviews
+
+SOURCE — Exact question:
+
+> Family C (the real-loop tests you approved in D1): when should they run?
+
+SOURCE — Chosen option: **After R2 commits (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Run once R2 is committed and reviewed, with the unproved memory items stated as non-claims; full proof stays on R3's path.
+
+SOURCE / INFERENCE — Family C may run after R2 is committed and independently reviewed, with unproved complete-memory-fit/provider items explicitly stated as non-claims; full proof remains on R3's path. This owner choice supersedes Claude A's stricter 10-15 “positive complete fit first” reading for these component tests. It does not declare B208-O01/O02 closed, erase O03's remaining scope, or relax the adopted requirements for an admitted run. D1's scan-only, component-label and review conditions remain, with condition 4 amended below. The [later keep decision](#d16-eve-familyc-keep--keep-as-scheduled) is the current scheduling disposition; no source/program/profile entrance is opened.
+
+SOURCE — Original question/answer lines **82462/82463**, answer `2026-10-16T23:20:11.496Z`; raw-line bindings below.
+
+## D16-EVE-NATIVE-SKIP — Reviewed dependency check for each measurement change
+
+SOURCE — Exact question:
+
+> Skip the slow native tests in measurements when a change can't reach native code?
+
+SOURCE — Chosen option: **Yes, with checks (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> A reviewed dependency check per change, and a full native run at every qualification packet. Saves about 5 hours per measurement.
+
+SOURCE / INFERENCE — A measurement may omit the slow native preservation tests only when a reviewed dependency check for that exact change shows that it cannot reach native code. Record the checked change, dependency closure, review and omitted native selections; any changed bytes reopen applicability. “Saves about 5 hours” is an estimate in the chosen description, not measured evidence here. Every qualification packet still requires a full native run. This is no blanket Interpreter-only exemption, no native dependency verdict for an unchecked change, and no waiver of required owning tests, independent source/account review, warnings, regressions, preservation, slots, serial execution or writer gates. No native test or measurement is run or credited by this document.
+
+SOURCE — Original question/answer lines **82462/82463**, answer `2026-10-16T23:20:11.496Z`; raw-line bindings below.
+
+## D16-EVE-PACKET — One combined W2, X1 and L2 slice-1 packet
+
+SOURCE — Exact question:
+
+> Qualify W2, X1 and L2's first slice as one combined packet, or X1 separately now?
+
+SOURCE — Chosen option: **One combined packet (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Plan it now, finish after L2 round 4, one sign-off.
+
+SOURCE / INFERENCE — Plan W2 + X1 + Interpreter L2's first slice as one combined qualification packet, finish after L2 round 4, with one sign-off. The owner did not select a separate X1-only qualification now. Planning or an intermediate PARTIAL milestone is not packet acceptance: the complete applicable independent evidence and full native run remain due. This changes neither qualified domains (NONE here) nor any official demo, real-workload memory-safety/capacity/protection, native L2/full `U_N`, completion or phase boundary.
+
+SOURCE — Original question/answer lines **82462/82463**, answer `2026-10-16T23:20:11.496Z`; raw-line bindings below.
+
+## D16-EVE-R3-ACCOUNT — D-R3-1 with the adopted-policy correction
+
+SOURCE — Exact question:
+
+> For L2's first real runs (R3), how complete must the memory account be?
+
+SOURCE — Chosen option: **A: run's needs now (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Everything the run uses is closed and checked now; compiler-side checking and the memory supplier are priced in the qualification packet.
+
+SOURCE — The exact selected description above is retained as historical wording. The follow-up explanation at original line **82885** corrects its scope: “The reviewer found that your adopted store policy already requires the finite preparation bounds and the cleanup/supplier conditions *before* any admitted run. So those close first, and that work is already in flight (Claude G, D and H). Only the items that can't be physically observed wait for the packet. Your answer stands. If Claude F's corrected brief leaves a real choice, I'll bring it back.”
+
+SOURCE / INFERENCE — Close and check what the run needs before admission, including the adopted finite preparation bounds and cleanup/provider conditions. Only the physically unobservable remainder is deferred for pricing in the qualification packet. Do not read the earlier “compiler-side checking and the memory supplier” description as permission to defer an applicable pre-run obligation, treat the earlier explanation's “already counted” assertion as a new proof, or waive a discovered bug or required review. This records D-R3-1 = A with that correction; it does not supply a positive complete fit or reopen a held production entrance.
+
+SOURCE — Original question/answer lines **82775/82781**, answer `2026-10-17T00:00:44.881Z`; raw-line bindings below.
+
+## D16-EVE-R3-SMOKE — D-R3-2 diagnostic scratch run before reviews
+
+SOURCE — Exact question:
+
+> May Claude C test-run R3's new L2 runs on a scratch copy before the reviews?
+
+SOURCE — Chosen option: **A: yes, smoke first (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Diagnostic only, nothing committed; the full measurement still waits for every review.
+
+SOURCE / INFERENCE — Claude C may test-run R3's new L2 runs on an isolated scratch copy before their reviews. This is the explicit narrow exception to the earlier after-reviews ordering for that diagnostic smoke. Nothing is committed; the full measurement waits for every required review. The answer grants no independent acceptance, production/program/profile entrance, general pre-review execution exception, bypass of preparation/cleanup prerequisites, shared-slot waiver or reuse of old passes on changed bytes. This documentation package performs no smoke or executable check.
+
+SOURCE — Original question/answer lines **82775/82781**, answer `2026-10-17T00:00:44.881Z`; raw-line bindings below.
+
+## D16-EVE-FAMILYC-DROP-SUPERSEDED — Historical conditional drop only
+
+SOURCE — Exact question:
+
+> Family C (optional real-loop component tests): keep it, or let R3 cover it?
+
+SOURCE — Chosen option: **Drop unless review objects (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> R3 covers it; if Codex H's review names something only family C would show, I come back to you.
+
+SOURCE / INFERENCE — This earlier answer allowed dropping family C only unless Codex H's review identified something only family C would show, in which case Claude A would return to the owner. That condition occurred. The following explicit “Keep as scheduled” answer **supersedes this conditional-drop disposition**. The quoted “R3 covers it” is preserved as the historical chosen description, not a current coverage claim or authority to cancel family C. It grants no current drop, trim, evidence substitution or review waiver.
+
+SOURCE — Original question/answer lines **82775/82781**, answer `2026-10-17T00:00:44.881Z`; raw-line bindings below.
+
+## D16-EVE-FAMILYC-KEEP — Keep as scheduled
+
+SOURCE — Exact question:
+
+> Codex H's review found four things only family C would show. Keep family C?
+
+SOURCE — Chosen option: **Keep as scheduled (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Family C runs after R2 commits, as you chose at 18:2x; R3 gets the measurement slot first when they collide.
+
+SOURCE — The explanation at original line **82885** identifies four family-C-only items: the scan function's returned ownership before `report` consumes the working area; the component route's unwind; the component entrance; and 44 pool-failure cases, half unreachable through R3 because its entrance resets failure status first. These are the stated reason for asking again, not a claim that any case has passed.
+
+SOURCE / INFERENCE — Keep family C after R2 commits and reviews, as previously selected. **R3 gets the measurement slot first on collision.** This supersedes the earlier conditional drop; the owner selected neither trimming nor recording the four items solely as non-claims. D1's component scope and limits remain, with condition 4's explicit substitute below. There is no independent source/account approval, measured result, full fit, L2 acceptance or change to other held entry gates.
+
+SOURCE — Original question/answer lines **82886/82891**, answer `2026-10-17T00:09:03.874Z`; raw-line bindings below.
+
+## D16-EVE-D1-C4 — Accepted substitute for condition 4
+
+SOURCE — Exact question:
+
+> D1 condition 4: the second switch-off can't be reached while the first is on. Accept a live test of the first plus a byte-for-byte pin of the second?
+
+SOURCE — Chosen option: **Accept the substitute (Recommended)**
+
+SOURCE — Exact chosen description:
+
+> Same file: first switch-off refuses live; second's code pinned unchanged and labelled 'not reached'. Family C stays on schedule.
+
+SOURCE / INFERENCE — The owner explicitly amends D1 condition 4 for family C: in the **same test file**, show the first/source switch-off refusing live; pin the second/physical switch-off's code byte-for-byte unchanged and explicitly label it **“not reached.”** The source refusal occurs before the physical refusal, so the pin supplies source-preservation evidence only. It must not be described as a live physical-refusal result. Family C stays on schedule; the remaining D1 conditions and both switch-offs remain. No authority fabrication, first-check bypass, source or physical admission flip, runtime physical-fit proof or general weakening is granted.
+
+SOURCE / INFERENCE — This explicit answer supplies the owner disposition missing in Codex F0113-R01. It does not alter the sealed F0113 review or claim implementation compliance. **F0113-R02 remains unresolved by this answer**: its separate pre-FIT `C-PREP` realloc-generation/`Dealloc` oracle issue still needs a source-bound repair and independent review. No condition-4 answer closes that finding or transfers a pass.
+
+SOURCE — Original question/answer lines **83235/83240**, answer `2026-10-17T00:32:07.103Z`; raw-line bindings below.
+
+## D16-EVE-OPS — Operational folder grants only
+
+SOURCE — These two answers authorize owner-managed, reversible offline-account read/run access and the named check-build follow-up; they change no Loom semantic contract, compiler baseline or review/qualification rule. This docs assignment performs no ACL/settings change or build.
+
+SOURCE — Question: “How should Codex get the two MinGW tools it needs to build test programs?” Chosen: **A: grant that folder (Recommended)**. Exact chosen description: “You paste one reversible icacls line I give you (read+run, no write); then Codex runs one check build.” Grant/limit: Owner-managed read/run for `CodexSandboxOffline` on `C:\Users\grego\AppData\Local\Programs\msys64\mingw64\bin` (line 82885 specifies the offline account); no write, online-account or settings-bypass grant. Original question/answer **82775/82781**.
+
+SOURCE — Question: “The linker also needs MinGW's library folders. Extend the read-and-run grant from mingw64\bin to all of mingw64?” Chosen: **Extend to mingw64 (Recommended)**. Exact chosen description: “You paste one more reversible icacls line (read+run, no write); Codex E reruns the one check build.” Grant/limit: Extends that owner-managed offline read/run grant to all of `C:\Users\grego\AppData\Local\Programs\msys64\mingw64`, including its libraries; no write, online-account, network or compiler-baseline change. Original question/answer **83235/83240**.
+
+## D16-EVE-BINDINGS — Exact original owner records
+
+SOURCE — Original session `05db4389-6c9f-4205-80ce-f7b1bc844d93`, log `C:\Users\grego\.claude\projects\c--Users-grego-Loom-release-repair\05db4389-6c9f-4205-80ce-f7b1bc844d93.jsonl`. Every extraction line equals the original raw line, including LF. Direct tool, source-assistant, session/role, wire/presented question/option, unique selected label, answer-map and rendered-answer joins were checked. `OWNER_BINDING.json` in the outside F0114 package records UUIDs, offsets, tool IDs and exact choices. The owner answers supply authority; the relay and coordination state do not.
+
+SOURCE — Extraction paths below are relative to `C:\Users\grego\.codex\reviews\_relay\inputs\`.
+
+| Record | Extraction | SHA-256 |
+|---|---|---|
+| D1 | `owner-record-2026-10-15-l2-r2-d1-real-loop.jsonl` | `f78a1b8f0c3c3d5fd55f3f76a5ab70e07c26b440c719c08dc0cc675dec94b1cc` |
+| CHECKPOINT | `owner-record-2026-10-16-checkpoint0-familyc-nativeskip-packet.jsonl` | `5f3ff67e7218202ea34603f3329ce48f0b91fd7ad2e27ebdb5fcfd8c5374fbb6` |
+| R3 | `owner-record-2026-10-16-codex-link-r3-account-smoke-familyc.jsonl` | `1899b8a70609176860056ac8a65b005b829b7bf80b1e075c5a1ec2d9cd41b631` |
+| KEEP | `owner-record-2026-10-16-familyc-keep-after-h0018.jsonl` | `0338c8fe06d195db2b493cf3942dd9f4a67eaffbc96ba1b4961cc94e9f91fdb7` |
+| SUBSTITUTE | `owner-record-2026-10-16-mingw64-grant-condition4-substitute.jsonl` | `5be0644761f6f6b2c2c587df8a7d797ad10601ae6c7b7c5e9fb2993c0109912d` |
+
+| Original line | Role | UUID | Raw-line SHA-256 including LF |
+|---|---|---|---|
+| 80087 | assistant | `631fe1c1-01f6-4822-a3ef-8a1b8fc2b3b4` | `b85919431d75d51301f85a9103057ccb6b0398780072b539bde578c34f17bd57` |
+| 80089 | user | `092560e1-a96c-4f4b-ae93-b57611005a11` | `c43bd1060257b36c94820d3708a943d73ce3d39ac02b27dfd1f06bd6f2f68091` |
+| 82462 | assistant | `78c48ad8-a7a4-4791-926d-09beb0649688` | `b0b467bea2435b4890a6eeb519c1c22900f7f032fa1d1a9cb53904b1519da433` |
+| 82463 | user | `b8e623af-f119-40b1-b7cd-6059cc7a4d88` | `46f2f8a73f270a1b3ca1666d059567f39f0e01a319c33edc988efb939e9874ef` |
+| 82774 | assistant | `0d93a5d7-bb11-4a37-a5b9-a3b523da5402` | `8943ad3f8da4b1f6af22a8e250a5355addc731cb2e27b455cd5122da57a4cf35` |
+| 82775 | assistant | `ee580d21-2b39-4b08-957c-df3ec0d7f996` | `d031f6f902aa38baa3a85d75bb1143f778f75f1ee390ee4f817ee7222a2e1333` |
+| 82781 | user | `512907c1-7cee-4493-b0ed-efb6e629b9f0` | `ec2e5de0d824b7d573769d063f010efcfa9e7f767c96538efcbfbc44eeaa7171` |
+| 82885 | assistant | `e9215206-6398-4bda-8c0d-3247de0a1ab1` | `d49c6ac97fbb3e6aa1922cf06a70a22991d47d0e432fd90f5946d57d96fe9a45` |
+| 82886 | assistant | `3d58690f-000e-4b88-bf7e-2f99e0c695d7` | `8333fdd21e6691908f4c5ffd6597251cd61cee780a0ad7062eeb50c05be25e75` |
+| 82891 | user | `aabe9d99-b248-4d9a-b660-dd6c026a4b56` | `bc010a419e60bb3bd3c59bba37a106e72a805ea104f6966b3c397d66741153c6` |
+| 83234 | assistant | `9260f5d5-b917-4526-b826-0757606ba3c4` | `584a2c5cae2bf1f6f917221e4a94fd4decfb6628bddfa94263c427c83a2d043d` |
+| 83235 | assistant | `8c841ba0-8c65-4ebd-a1c8-5232cd44bb84` | `d3bf5fcc869adb4b8a6daa0b1980a2fe4d3726a5e1d92706cc1972c81ababa16` |
+| 83240 | user | `c5ab98bb-3af7-4a20-85f0-3928c5e88558` | `0e02da845df75c95b2e30e3b429612f070bee152f4c99f77fdcf466ebc065e19` |
+
+SOURCE — The D1 addendum's four checked-line hashes exclude line endings; those body hashes were also independently checked. Its conditions-source document and line 16 match the pinned bytes. No missing visible transcript text was reconstructed.
+
+SOURCE / PROPOSED installation — This insert-only append preserves every earlier byte of this decision file; the two brief additions are pointers only. The outside patch targets `16e46ef8bd5c4f44f18f7056425e7c9c359acde2`. The selected docs equal the `ae2af3c` export (manifest `57c02a17b925c122364f054c11ff069b036ce5d6da911d6ee3422757e4fdc692`); Claude B's hash-bound L2 R2 commit record reports only nine `src/` changes from that parent. No live Git HEAD/index/dirty claim is made. Codex E independently reviews these exact bytes before Claude B applies/commits, after Claude C's current measurement ends. Docs first; the separately authorized maintainer then refreshes only the nine existing whole-brief SHA leaves from the unchanged live policy preimage `d5dbd07e449d8a5508458d6f597944d2e6f69c1fe01e9ae77868b45e538be03e`. No policy row, heading, command, profile, allowance or stop is changed; store profiles remain empty. Installation/context/writer checks, builds, tests and executable controls are **NOT RUN** here. Qualified domains **NONE**; no new public entrance, full L2/native qualification, demo, workload capacity/protection, release or phase claim.
