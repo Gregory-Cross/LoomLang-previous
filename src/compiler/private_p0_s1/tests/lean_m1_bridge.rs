@@ -340,3 +340,169 @@ fn m1_bridge_invalid_input_and_mismatch_refuse_before_link() {
     assert!(execute(&g, r, MODULE, &mismatch, &["0".into()], &mut a, "mismatch").is_err());
     assert_eq!((a.derivation, a.link, a.invoke), (1, 0, 0));
 }
+
+// Each case checks both bridge APIs and the adapter effect boundary. These are
+// constructed refusal inputs, not additional authentic Lean captures.
+fn assert_c281_n01_refusal_before_link(
+    graph: &NormalizedExportV1,
+    root: usize,
+    fresh: &str,
+    expected: Refusal,
+    label: &str,
+) {
+    let (valid_graph, valid_root) = subject();
+    assert_eq!(root, valid_root);
+    let valid = m1::translate(
+        &valid_graph,
+        valid_root,
+        Some(FreshModule { source: MODULE }),
+    )
+    .unwrap();
+    let mut reached = Attempts::default();
+    assert_eq!(
+        execute(
+            &valid_graph,
+            valid_root,
+            MODULE,
+            &valid,
+            &["0".into()],
+            &mut reached,
+            label,
+        ),
+        Ok(vec![(0, 1)])
+    );
+    assert_eq!(
+        (reached.derivation, reached.link, reached.invoke),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        m1::translate(graph, root, Some(FreshModule { source: fresh })),
+        Err(expected)
+    );
+    assert_eq!(
+        m1::check(graph, root, Some(FreshModule { source: fresh }), &valid),
+        Err(expected)
+    );
+    let mut refused = Attempts::default();
+    let result = execute(
+        graph,
+        root,
+        fresh,
+        &valid,
+        &["0".into()],
+        &mut refused,
+        label,
+    );
+    assert_eq!(result, Err(expected.to_string()));
+    assert_eq!(
+        (refused.derivation, refused.link, refused.invoke),
+        (1, 0, 0)
+    );
+    println!(
+        "M1_C281_N01 case={label} expected={expected:?} actual={result:?} reached={reached:?} refused={refused:?}"
+    );
+}
+
+#[test]
+fn m1_c281_n01_kernel_unsafe_refuses_declaration_before_link() {
+    let (mut graph, root) = subject();
+    // Keep execution metadata UNKNOWN: this isolates the kernel-safety guard.
+    assert!(matches!(
+        graph.declarations[root].execution_status,
+        Provided::Absent(_)
+    ));
+    let LeanKernelFactsV1::Definition { safety, .. } = &mut graph.declarations[root].kernel else {
+        panic!("expected definition kernel record");
+    };
+    assert_eq!(*safety, lean_transpiler::ndjson::DefSafety::Safe);
+    *safety = lean_transpiler::ndjson::DefSafety::Unsafe;
+    assert_c281_n01_refusal_before_link(
+        &graph,
+        root,
+        MODULE,
+        Refusal::Declaration,
+        "kernel-unsafe",
+    );
+}
+
+#[test]
+fn m1_c281_n01_partial_refuses_declaration_before_link() {
+    let (mut graph, root) = subject();
+    // Exercise the distinct Partial kernel fact without relying on status metadata.
+    assert!(matches!(
+        graph.declarations[root].execution_status,
+        Provided::Absent(_)
+    ));
+    let LeanKernelFactsV1::Definition { safety, .. } = &mut graph.declarations[root].kernel else {
+        panic!("expected definition kernel record");
+    };
+    assert_eq!(*safety, lean_transpiler::ndjson::DefSafety::Safe);
+    *safety = lean_transpiler::ndjson::DefSafety::Partial;
+    assert_c281_n01_refusal_before_link(&graph, root, MODULE, Refusal::Declaration, "partial");
+}
+
+#[test]
+fn m1_c281_n01_opaque_refuses_declaration_before_link() {
+    let (mut graph, root) = subject();
+    graph.declarations[root].declaration_kind = LeanDeclarationKind::Opaque;
+    graph.declarations[root].kernel = LeanKernelFactsV1::Opaque { is_unsafe: false };
+    assert_c281_n01_refusal_before_link(&graph, root, MODULE, Refusal::Declaration, "opaque");
+}
+
+#[test]
+fn m1_c281_n01_extern_refuses_fresh_source_before_link() {
+    let (graph, root) = subject();
+    assert!(matches!(
+        graph.declarations[root].attributes,
+        Provided::Absent(_)
+    ));
+    let fresh = r#"@[extern "lean_m1_external"] def LeanLoomM1.bump (n : Nat) : Nat := Nat.succ n"#;
+    assert_c281_n01_refusal_before_link(&graph, root, fresh, Refusal::FreshSource, "extern");
+}
+
+#[test]
+fn m1_c281_n01_implemented_by_refuses_fresh_source_before_link() {
+    let (graph, root) = subject();
+    assert!(matches!(
+        graph.declarations[root].attributes,
+        Provided::Absent(_)
+    ));
+    let fresh = "@[implemented_by Other] def LeanLoomM1.bump (n : Nat) : Nat := Nat.succ n";
+    assert_c281_n01_refusal_before_link(
+        &graph,
+        root,
+        fresh,
+        Refusal::FreshSource,
+        "implemented_by",
+    );
+}
+
+#[test]
+fn m1_c281_n01_third_successor_refuses_grammar_before_link() {
+    let (mut graph, root) = subject();
+    let lambda = graph.declarations[root].body.unwrap();
+    let LeanExprV1::Lambda { body: first, .. } = graph.exprs[lambda.0 as usize] else {
+        panic!("expected lambda");
+    };
+    let LeanExprV1::App { function, .. } = graph.exprs[first.0 as usize] else {
+        panic!("expected first successor");
+    };
+    let mut expressions = graph.exprs.to_vec();
+    let second = LeanExprRef(expressions.len().try_into().unwrap());
+    expressions.push(LeanExprV1::App {
+        function,
+        argument: first,
+    });
+    let third = LeanExprRef(expressions.len().try_into().unwrap());
+    expressions.push(LeanExprV1::App {
+        function,
+        argument: second,
+    });
+    graph.exprs = expressions.into();
+    let LeanExprV1::Lambda { body, .. } = &mut graph.exprs[lambda.0 as usize] else {
+        panic!("expected lambda");
+    };
+    *body = third;
+    let fresh = "def LeanLoomM1.bump (n : Nat) : Nat := Nat.succ (Nat.succ (Nat.succ n))";
+    assert_c281_n01_refusal_before_link(&graph, root, fresh, Refusal::Grammar, "third-successor");
+}
