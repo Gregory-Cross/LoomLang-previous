@@ -4092,10 +4092,10 @@ fn scan_owner_r2_preview_scan_admission_holds_remain() {
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
     const SOURCE: &[u8] = include_bytes!("../../compiler/private_p0_s1/executable_lir.rs");
-    assert_eq!(SOURCE.len(), 189922);
+    assert_eq!(SOURCE.len(), 192749);
     assert_eq!(
         family_c_sha256(SOURCE),
-        "68c329998b2135402fd15e2e3d6485b3fe76b9043a947352c21ce0307f4f5e69"
+        "ba98708f40411ef55f3e4adb3fc8fa460ebf042640d37b1d2cb1e29e6204d903"
     );
     assert_eq!(
         family_c_sha256(&SOURCE[46456..47825]),
@@ -4177,7 +4177,7 @@ fn scan_owner_r3_other_scan_populations_stay_held() {
     );
     const INTERPRETER: &[u8] = include_bytes!("../interpreter.rs");
     assert_eq!(
-        family_c_sha256(&INTERPRETER[49924..50465]),
+        family_c_sha256(&INTERPRETER[50236..50777]),
         "d5705123e2f3b0f6de87acfeaf8aeec009adb6cd7a8286f7a5557787d45aa121"
     );
     assert_eq!(scan_owner::ADMITTED_LENGTHS, [4, 1, 4]);

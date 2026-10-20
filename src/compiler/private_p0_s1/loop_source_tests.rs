@@ -122,6 +122,21 @@ fn executable(source: &str) -> anyhow::Result<crate::lir::module::LirModule> {
     let file = SourceFile::new(source);
     Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context(), target(), LIMITS)
 }
+/// S-1: link with an exact selected root other than `main` (the M2 texts use
+/// the translator's `m2_fn0`).
+fn executable_rooted(
+    source: &str,
+    root: &str,
+) -> anyhow::Result<crate::lir::module::LirModule> {
+    let file = SourceFile::new(source);
+    let context = SourceCompilationIdentityContextV1::new(
+        vec!["claude".into(), "l1".into(), "s1".into()],
+        vec![root.into()],
+        vec![],
+    )
+    .unwrap();
+    Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context, target(), LIMITS)
+}
 /// `p0/tests.rs` executable_fund_setup: fund the module's own complete setup
 /// reserve on top of the store request; no exact oracle is claimed.
 fn fund(
@@ -142,10 +157,20 @@ fn fund(
 /// `p0/tests.rs` executable_run for one store root: initialize, run the S1
 /// profile, compare the I64 results and close every root.
 fn run_s1(source: &str, n: i64, expected: &[i64]) {
+    run_s1_module(&executable(source).unwrap(), source, n, expected, true);
+}
+/// S-1 (contract section 2.2a): the same run on an already linked module. A
+/// store-free scalar loop publishes and releases no store root.
+fn run_s1_module(
+    module: &crate::lir::module::LirModule,
+    source: &str,
+    n: i64,
+    expected: &[i64],
+    store_root: bool,
+) {
     use crate::lir::interpreter::{Interpreter, RuntimeValue};
     use crate::lir::types::P0S1Profile;
-    let module = executable(source).unwrap();
-    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let mut interpreter = Interpreter::validate(module).unwrap();
     let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
     let initialized = interpreter
         .initialize_p0_s1_root(
@@ -182,13 +207,14 @@ fn run_s1(source: &str, n: i64, expected: &[i64]) {
         "{source}"
     );
     let receipt = interpreter.p0_s1_receipt().unwrap();
+    let roots = if store_root { 1 } else { 0 };
     assert_eq!(
         (
             receipt.published_roots,
             receipt.released_roots,
             receipt.live_roots
         ),
-        (1, 1, 0)
+        (roots, roots, 0)
     );
     interpreter.release_root(&environment).unwrap();
     interpreter.finish().unwrap();
@@ -709,8 +735,8 @@ fn l1_r1_loop_step_call_refuses() {
 
 // L1R1-T11 (analysis level only; G04): the scalar loops pass the sequence
 // fixed point with one entry and one backedge each, carrying no owner, and the
-// report replays. A scalar-only frame is not an admitted execution profile:
-// it refuses at frame admission before emission (L1R4-T13).
+// report replays. Execution is admitted separately: since S-1 (contract
+// section 2.2a) a scalar-only frame is an admitted scalar loop (L1R4-T13).
 #[test]
 fn l1_r1_scalar_loops_reach_the_header_fixed_point() {
     for source in [COUNT, WALK, FIND] {
@@ -753,25 +779,29 @@ fn executable_error(source: &str) -> String {
     }
 }
 
-// L1R4-T13 (flips R2's T13; G04): the contract frame carries exactly one
-// exclusive arena. A scalar-only frame (COUNT) and a two-arena frame carried in
-// place pass the sequence analysis but refuse at frame admission, the gate
-// before any loop is emitted.
+// L1R4-T13 (flips R2's T13; G04), S-1 (contract section 2.2a): a two-arena
+// frame carried in place passes the sequence analysis but refuses at frame
+// admission, the gate before any loop is emitted. The scalar-only frame
+// (COUNT) is an admitted S-1 scalar loop and runs on S1; COUNT's own `main`
+// still publishes and drops one store root. Renamed from
+// `l1_r4_frame_admission_refuses_zero_and_two_arena_frames`.
 #[test]
-fn l1_r4_frame_admission_refuses_zero_and_two_arena_frames() {
+fn l1_r4_frame_admission_refuses_two_arenas_and_admits_s1_count() {
     let two = concat!(
         "fn{main,{n},both{two{{n,{p0_zero{n},p0_zero{n}}}}}}\n",
         "fn{two,{f},if{eq{p0_field{f,0},0},p0_take{f,1},",
         "two{{sub{p0_field{f,0},1},p0_take{f,1}}}}}\n",
         "fn{both,{p},p0_field{{p0_drop{p0_take{p,0}},p0_drop{p0_take{p,1}}},0}}"
     );
-    for source in [COUNT, two] {
-        assert!(sequence(source).is_ok(), "{source}");
-        let error = executable_error(source);
-        assert!(
-            error.contains("private loop frame admission requires exactly one exclusive arena"),
-            "{error}"
-        );
+    assert!(sequence(two).is_ok(), "{two}");
+    let error = executable_error(two);
+    assert!(
+        error.contains("private loop frame admission requires at most one exclusive arena"),
+        "{error}"
+    );
+    assert!(sequence(COUNT).is_ok(), "{}", COUNT);
+    for n in [0, 1, 4] {
+        run_s1(COUNT, n, &[n]);
     }
 }
 
@@ -1531,7 +1561,7 @@ fn l1_exits_arena_only_and_bool_arena_frames_refuse() {
         transport(source).unwrap();
         sequence(source).unwrap();
         let error = executable_error(source);
-        assert!(error.contains("private loop frame admission requires exactly one exclusive arena with scalar state and at least one I64"), "{error}");
+        assert!(error.contains("private loop frame admission requires scalar state with at least one I64"), "{error}");
     }
 }
 
@@ -2836,4 +2866,118 @@ mod w07_ex10 {
             run(&module, source_id, Case::Overflow(written), 0, 1, EXACT);
         }
     }
+}
+
+// S-1 (contract section 2.2a): Claude D 0051's store-free M2 loop texts, byte
+// for byte, rooted at the translator's `m2_fn0`. Neither program has a store
+// operation, so each run publishes no store root. Expected values, by hand:
+// triple n = 3n; sumBelow n = 0 + 1 + ... + (n - 1) = n(n - 1)/2.
+const M2_TRIPLE: &str = concat!(
+    "fn{m2_fn0,{m2_arg0},m2_loop0{{{m2_arg0,0},0}}}\n",
+    "fn{m2_loop0,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{f,1},",
+    "m2_loop0{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},",
+    "add{add{add{p0_field{f,1},1},1},1}}}}}\n"
+);
+const M2_SUM_BELOW: &str = concat!(
+    "fn{m2_fn0,{m2_arg0},m2_loop0{{{m2_arg0,0},0}}}\n",
+    "fn{m2_loop0,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{f,1},",
+    "m2_loop0{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},",
+    "add{p0_field{f,1},p0_field{p0_field{f,0},1}}}}}}\n"
+);
+
+#[test]
+fn s1_m2_store_free_scalar_loops_execute() {
+    let cases: [(&str, [(i64, i64); 5]); 2] = [
+        (M2_TRIPLE, [(0, 0), (1, 3), (2, 6), (5, 15), (255, 765)]),
+        (M2_SUM_BELOW, [(0, 0), (1, 0), (2, 1), (5, 10), (255, 32_385)]),
+    ];
+    for (source, rows) in cases {
+        let module = executable_rooted(source, "m2_fn0").unwrap();
+        for (n, value) in rows {
+            run_s1_module(&module, source, n, &[value], false);
+        }
+    }
+}
+
+// S-1: a scalar-frame loop function that performs an S2 operation (a task
+// READ in the step) refuses at frame admission.
+#[test]
+fn s1_scalar_loop_with_an_s2_operation_refuses() {
+    let source = concat!(
+        "fn{main,{n},count{{n,0}}}\n",
+        "fn{count,{f},if{eq{p0_field{f,0},0},p0_field{f,1},",
+        "count{{sub{p0_field{f,0},1},add{p0_field{f,1},p0_task_read{p0_import{0},0}}}}}}"
+    );
+    assert!(sequence(source).is_ok(), "{source}");
+    let error = executable_error(source);
+    assert!(
+        error.contains("private S-1 scalar loop performs an S2 operation"),
+        "{error}"
+    );
+}
+
+// S-1 keeps the I64 rule: a Bool-only scalar frame refuses at frame admission.
+#[test]
+fn s1_bool_only_scalar_frame_refuses() {
+    let source = concat!(
+        "fn{main,{n},hold{eq{n,0}}}\n",
+        "fn{hold,{f},if{f,0,hold{f}}}"
+    );
+    assert!(sequence(source).is_ok(), "{source}");
+    let error = executable_error(source);
+    assert!(
+        error.contains("private loop frame admission requires scalar state with at least one I64"),
+        "{error}"
+    );
+}
+
+// S-1: a scalar loop in a module on the prepared-S2 route stays HELD. `main`
+// imports and reads a task (an S2 operation outside the loop function), so the
+// program links and the S2 entrance refuses before any preparation.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn s1_scalar_loop_on_the_prepared_s2_route_is_held() {
+    use crate::lir::interpreter::{Interpreter, RuntimeValue};
+    use crate::lir::types::P0S1Profile;
+    let source = concat!(
+        "fn{main,{n},count{{add{p0_task_read{p0_import{0},0},n},0}}}\n",
+        "fn{count,{f},if{eq{p0_field{f,0},0},p0_field{f,1},",
+        "count{{sub{p0_field{f,0},1},add{p0_field{f,1},1}}}}}"
+    );
+    let module = executable(source).unwrap();
+    let mut interpreter = Interpreter::validate(&module).unwrap();
+    let initializer = module.private_p0_s1.as_ref().unwrap().roots()[0];
+    let initialized = interpreter
+        .initialize_p0_s1_root(
+            initializer,
+            fund(&interpreter, initializer, P0S1Profile::single(0).unwrap()),
+        )
+        .unwrap();
+    let [RuntimeValue::Function(entry), environment @ RuntimeValue::Environment(_)] =
+        initialized.as_slice()
+    else {
+        panic!("source root did not initialize a complete callable");
+    };
+    let (entry, environment) = (*entry, environment.clone());
+    let error = interpreter
+        .execute_with_p0_s2_tasks(
+            entry,
+            &[environment.clone(), RuntimeValue::I64(1)],
+            P0S1Profile {
+                root_records: 3,
+                setup_request_bytes: 4096,
+                payload_request_bytes: 24,
+                initialization_words: 5,
+                terminal_records: 3,
+            },
+            &[&[1], &[1]],
+        )
+        .err()
+        .expect("an S-1 scalar loop must stay HELD on the prepared-S2 route");
+    assert!(
+        error.contains("P0-S2 HELD: S-1 scalar loop on the prepared route"),
+        "{error}"
+    );
+    interpreter.release_root(&environment).unwrap();
+    interpreter.finish().unwrap();
 }

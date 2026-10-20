@@ -12064,11 +12064,19 @@ mod native_l1_r0 {
         "if{eq{p0_field{p0_field{f,0},0},p0_field{p0_field{f,0},1}},{p0_take{f,1},1},",
         "find{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},p0_take{f,1}}}}}}"
     );
-    // Preserve the former inadmissible COUNT as a source-gate negative.
+    // The former inadmissible COUNT: an admitted S-1 scalar loop since contract
+    // section 2.2a, kept as the native HELD subject.
     const SCALAR_ONLY_COUNT: &str = concat!(
         "fn{main,{n},p0_field{{count{{n,0}},p0_drop{p0_zero{n}}},0}}\n",
         "fn{count,{f},if{eq{p0_field{f,0},0},p0_field{f,1},",
         "count{{sub{p0_field{f,0},1},add{p0_field{f,1},1}}}}}"
+    );
+    // S-1: Claude D 0051's store-free M2 triple text, byte for byte.
+    const M2_TRIPLE: &str = concat!(
+        "fn{m2_fn0,{m2_arg0},m2_loop0{{{m2_arg0,0},0}}}\n",
+        "fn{m2_loop0,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{f,1},",
+        "m2_loop0{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},",
+        "add{add{add{p0_field{f,1},1},1},1}}}}}\n"
     );
     const COMB: &str = include_str!("../../../tests/fixtures/demo1/COMB_FINDER_F2.loom");
     const COMB_QL: &str = include_str!("../../../tests/fixtures/demo1/COMB_FINDER_F2QL.loom");
@@ -12181,18 +12189,37 @@ mod native_l1_r0 {
         assert_eq!(error.to_string(), "P0-S1 admits only a scalar pair as a multi-register field");
     }
 
+    // S-1 (contract section 2.2a): the scalar-only COUNT now links privately as
+    // an admitted scalar loop. Native stays HELD: compilation refuses before any
+    // artifact exists. Renamed from
+    // `native_l1_scalar_only_frame_still_refuses_before_native_compilation`.
     #[test]
-    fn native_l1_scalar_only_frame_still_refuses_before_native_compilation() {
-        let file = P0S1SourceFile::new(SCALAR_ONLY_COUNT);
+    fn native_l1_s1_scalar_only_count_is_held() {
+        assert_native_s1_held(SCALAR_ONLY_COUNT, "main");
+    }
+
+    // S-1: the store-free M2 shape is HELD on native too.
+    #[test]
+    fn native_l1_s1_store_free_scalar_loop_is_held() {
+        assert_native_s1_held(M2_TRIPLE, "m2_fn0");
+    }
+
+    fn assert_native_s1_held(source: &str, root: &str) {
+        let file = P0S1SourceFile::new(source);
         let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host()
             .with_private_p0_s1_runtime().unwrap();
         let context = Loom::pcg::source_identity::SourceCompilationIdentityContextV1::new(
-            vec!["codex".into(), "native-l1-scalar-negative".into()], vec!["main".into()], vec![]).unwrap();
-        let error = Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context, target,
+            vec!["codex".into(), "native-l1-scalar-negative".into()], vec![root.into()], vec![]).unwrap();
+        let module = Linker::new().link_p0_s1_executable_lir_for_target(file.path(), context, target.clone(),
             Loom::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
-                path_states:16_384, steps:1_048_576 }).err().expect("scalar-only header must refuse");
-        assert!(format!("{error:#}").contains(
-            "private loop frame admission requires exactly one exclusive arena"));
+                path_states:16_384, steps:1_048_576 }).expect("an S-1 scalar loop links privately");
+        let legal = Loom::compiler::storage_legalizer::legalize_private_p0_s1_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(), &target).unwrap();
+        let error = match native_jit::compile(legal) {
+            Ok(_) => panic!("an S-1 scalar loop must stay HELD on native"),
+            Err(error) => error,
+        };
+        assert!(format!("{error}").contains("native L1 HELD: S-1 scalar loop"), "{error}");
     }
 
     fn compile_loop(source: &str) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {

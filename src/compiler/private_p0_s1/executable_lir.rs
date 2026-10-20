@@ -3038,12 +3038,14 @@ fn private_immediate_dominators(
 
 /// L1 frame admission (the L1 first-profile frame, F-2: contract section 2.2
 /// without its optional task loan, which X1 adds in L2; G04, F0008-02), the
-/// gate before any loop is emitted: each loop header's state carries exactly
-/// one exclusive arena and at least one I64 (F0008-01), with I64/Bool scalars
-/// beside it. A scalar-only or two-arena frame refuses here; the sequence
-/// analysis stays analysis-only for such frames. Carried loans refuse in the
-/// sequence analysis, sums in transport, and callables, environments and task
-/// loans also at the join guard. A05 (no evolving state) is not enforced.
+/// gate before any loop is emitted: each loop header's state carries at least
+/// one I64 (F0008-01), with I64/Bool scalars beside it, and either exactly one
+/// exclusive arena (section 2.2) or, as an S-1 scalar loop (section 2.2a), no
+/// arena, no task loan and no S2 operation in the loop function. A two-arena
+/// frame refuses here; the sequence analysis stays analysis-only for it.
+/// Carried loans refuse in the sequence analysis, sums in transport, and
+/// callables, environments and task loans also at the join guard. A05 (no
+/// evolving state) is not enforced.
 fn admit_loop_frames(
     source: &PrivateLirCompilerInputs<'_>,
     transport: &PrivateTransport,
@@ -3076,14 +3078,27 @@ fn admit_loop_frames(
                 "X1 frame task is at a different logical path");
         }
         ensure!(
-            arenas == 1
-                && row.components.iter().any(|kind| *kind == C::I64)
+            row.components.iter().any(|kind| *kind == C::I64)
                 && row
                     .components
                     .iter()
                     .all(|kind| matches!(kind, C::I64 | C::Bool | C::SequenceOwner | C::TaskLoan)),
-            "private loop frame admission requires exactly one exclusive arena with scalar state and at least one I64"
+            "private loop frame admission requires scalar state with at least one I64"
         );
+        if arenas == 0 {
+            // S-1 (contract section 2.2a): a scalar frame carries no task loan,
+            // and its loop function performs no S2 operation.
+            ensure!(tasks == 0, "private S-1 scalar loop frame carries a task loan");
+            ensure!(
+                !performs_s2_operation(function),
+                "private S-1 scalar loop performs an S2 operation"
+            );
+        } else {
+            ensure!(
+                arenas == 1,
+                "private loop frame admission requires at most one exclusive arena"
+            );
+        }
     }
     // G07 (R6, stated admission): a loop function joins at its loop headers,
     // their explicitly source-bound exit joins and, for a value-position
@@ -3109,6 +3124,44 @@ fn admit_loop_frames(
         );
     }
     Ok(())
+}
+
+/// S-1 (contract section 2.2a): whether a function performs an S2 operation.
+/// `p0_field` binds to a P0-S1 field borrow, so only S2a's READ, WRITE, import
+/// and task READ count: the set that routes a program to the dedicated S2
+/// entrance (`interpreter_bound_core`).
+fn performs_s2_operation(function: &PrivateFunction) -> bool {
+    function.blocks.iter().flat_map(|block| &block.instructions).any(|&ordinal| {
+        matches!(
+            function.instructions.get(ordinal as usize).map(|instruction| &instruction.operation),
+            Some(Op::Store { operation: P::Read | P::Write | P::Import | P::ReadTask, .. })
+        )
+    })
+}
+
+/// S-1 (contract section 2.2a): whether a loop definition's header state
+/// carries no arena. The prepared-S2 class and native L1 stay HELD for it.
+fn scalar_loop_definition(
+    source: &PrivateLirCompilerInputs<'_>,
+    transport: &PrivateTransport,
+    function: &PrivateFunction,
+) -> Result<bool> {
+    for edge in source
+        .report()
+        .loop_edges
+        .iter()
+        .filter(|edge| edge.definition == function.definition)
+    {
+        let parameter = function.blocks[edge.header as usize]
+            .parameter
+            .ok_or_else(|| anyhow!("private loop header lacks its state"))?;
+        let row = &transport.representations
+            [function.values[parameter.0 as usize].representation as usize];
+        if !row.components.iter().any(|kind| *kind == C::SequenceOwner) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// L1: the sequence analysis recorded a loop transfer in this definition.
@@ -3307,6 +3360,20 @@ impl PrivateExecutableSource {
 impl PrivateExecutableSource {
     pub(crate) fn has_native_l1_loops(&self) -> bool {
         !self.source.source().source().source().report().loop_edges.is_empty()
+    }
+    /// S-1 (contract section 2.2a): whether any loop the sequence analysis
+    /// recorded carries a scalar frame. The prepared-S2 class and native L1
+    /// stay HELD for such a module: explicit guards in the Interpreter's S2
+    /// entrance and in `BackendLegalLirModule::native_l1_plans`.
+    pub(crate) fn has_s1_scalar_loops(&self) -> Result<bool> {
+        let source = self.source.compiler_inputs();
+        let transport = source.transport().transport();
+        for function in transport.functions.values() {
+            if scalar_loop_definition(&source, transport, function)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

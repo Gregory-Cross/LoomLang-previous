@@ -3318,6 +3318,10 @@ impl BackendLegalLirModule {
         let private = source.private_p0_s1.as_ref()
             .ok_or_else(|| anyhow::anyhow!("native L1 retained source is absent"))?;
         if !private.has_native_l1_loops() { return Ok(Vec::new()); }
+        // S-1 (contract section 2.2a): a module with a scalar-frame loop stays
+        // HELD on native until separately reviewed.
+        anyhow::ensure!(!private.has_s1_scalar_loops()?,
+            "native L1 HELD: S-1 scalar loop (contract section 2.2a)");
         self.validate_for_target(&self.selected_target)?;
         let mut plans = Vec::new();
         for (id, _) in self.functions.iter() {

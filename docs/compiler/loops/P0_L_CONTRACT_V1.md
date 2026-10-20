@@ -206,6 +206,30 @@ This source restriction does not prove zero generated acquisition. Before entry,
 - the checker and the five-size row-scan probe;
 - VectorMap/fold.
 
+<!-- S-1 CHANGE D0053 BEGIN; Claude A decision 2026-10-19 section 1 -->
+> **S-1 change D0053** — Claude A decision `claude-a-decision-2026-10-19-s1-scalar-loop-profile-and-m2-rulings.md`
+> (`06611ac7…`) §1, under the owner's 2026-10-19 "Change it if cheap"; analysis Claude D 0052 (`COST.md` `3e025b1d…`).
+> It takes effect only through the normal gates: independent review, smoke, targeted measurement and Claude B's commit
+> with a docs decision record.
+
+### 2.2a S-1: the scalar loop (first profile)
+
+A first-profile loop may instead carry a **scalar frame**: a nested binary product of I64 and Bool scalars with at least
+one I64, including exactly one **source-fuel** scalar `q`. It has **no owned arena and no task loan**. §2.2's store loop
+and its frame `F` are unchanged.
+
+- Every first-step rule (owner Q2: no new storage, closures or `let`) and every §2.2 frame refusal still apply:
+  callables or closures, sums, loans and a frame without evolving state refuse.
+- **The loop function performs no S2 operation** (READ, WRITE, import or task READ). Its frame projections are scalar
+  `p0_field` reads, which are P0-S1 field borrows.
+- The frame crosses the header and every exit as plain scalar block parameters: no owned phi and no ownership edge
+  action. An exit has no owner to transfer.
+- **Two routes stay HELD** until separately reviewed, each with an explicit guard: the prepared-S2 route for a module
+  with an S-1 loop, and native compilation of such a module.
+- **Enforcement** is frame admission at the emission gate (`admit_loop_frames`), as for §2.2. As there, the fuel
+  scalar's identity and evolving state (A05) are not checked structurally (F0008-01).
+<!-- S-1 CHANGE D0053 END -->
+
 ## 3. Semantics
 
 ### 3.1 Recurrence (SOURCE)

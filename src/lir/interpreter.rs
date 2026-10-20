@@ -1016,6 +1016,11 @@ impl<'a> Interpreter<'a> {
         if self.module.selected_target!=expected_target {
             return Err("P0-S2 prepared target/runtime/layout differs".into());
         }
+        // S-1 (contract section 2.2a): a module with a scalar-frame loop stays
+        // HELD on the prepared-S2 route until separately reviewed.
+        if source.has_s1_scalar_loops().map_err(|e| e.to_string())? {
+            return Err("P0-S2 HELD: S-1 scalar loop on the prepared route".into());
+        }
         if tasks.len()!=2 { return Err("P0-S2 HELD: prepared source plan requires the two-slot input class".into()); }
         if profile.root_records!=3 || self.heap.environments.len()!=1
             || self.ownership_events.len()!=1 || self.live_root_tokens.len()!=1
