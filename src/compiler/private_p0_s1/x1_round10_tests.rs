@@ -52,7 +52,7 @@ fn scan_r10_preparation_dependency_order_excludes_owner_barriers_and_is_topologi
     }
     // This is source dependency evidence; no runtime loan end or reorder occurs.
     assert_ne!(row.original_schedule.as_slice(),row.required_schedule.as_slice());
-    assert!(scan_preparation::require_realized(raw).is_err());
+    scan_preparation::require_realized(raw).unwrap();
 }
 #[test]
 fn scan_r10_dependency_and_loan_end_record_corruption_is_reconstructed_and_refused() {

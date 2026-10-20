@@ -3212,8 +3212,8 @@ fn scan_owner_r2_step_boundaries_expose_exact_lineage_and_saved_cells() {
 // L2F-07 family C (Claude D card 0042; L2F-05 R1 design, L2F-06 oracles): the
 // real preview `scan`, called directly on its minimal component route.
 // component test; not L2 working; not R3 acceptance. No LF-SCAN main/report
-// runs and no private source is installed. Both admission holds stay; the
-// same-file hold parent below asserts them.
+// runs and no private source is installed. The H1 successor and D1 parents
+// below check the remaining holds and keep component evidence separate.
 use crate::compiler::private_p0_s1::executable_lir::PrivateScanRuntimePreview;
 
 const FAMILY_C: &str = "component test; not L2 working; not R3 acceptance";
@@ -4015,32 +4015,263 @@ fn family_c_sha256(bytes: &[u8]) -> String {
     h.iter().map(|word| format!("{word:08x}")).collect()
 }
 
-/// D1 condition 4 in the same file as C1-C4 (owner-accepted substitute): the
-/// source refusal is live; the physical guard at executable_lir.rs:904 is a
-/// byte pin of the actual production source, not reached (UNREACHED). No
-/// guard is copied or evaluated; changed bytes need a rebind, never a re-pin.
+/// An independently linked source module, never authority taken from FAMILY_C.
+fn family_c_r3_source_module(text: &str) -> anyhow::Result<LirModule> {
+    use std::io::Write;
+    struct File(std::path::PathBuf);
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let path = std::env::temp_dir().join(format!(
+        "loom_family_c_r3_{}_{}.loom",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+    drop(file);
+    let file = File(path);
+    crate::compiler::linker::Linker::new().link_p0_s1_executable_lir_for_target(
+        file.0.to_str().unwrap(),
+        crate::pcg::source_identity::SourceCompilationIdentityContextV1::new(
+            vec!["family-c".into(), "r3".into()],
+            vec!["main".into()],
+            vec![],
+        )
+        .unwrap(),
+        crate::compiler::target_layout::SelectedTarget::bootstrap_host()
+            .with_private_p0_s1_runtime()
+            .unwrap(),
+        crate::compiler::private_p0_s1::sequence_ownership::PrivateSequenceAnalysisLimits {
+            path_states: 16_384,
+            steps: 65_536,
+        },
+    )
+}
+
+/// H1 successor on R15: source variants, detached preview, live native guard,
+/// and exact production-source pins. Component evidence is not R3 acceptance.
 #[test]
 fn scan_owner_r2_preview_scan_admission_holds_remain() {
-    let expected = "SCAN preparation/commit HELD: source guard schedule, temporary loan ends, current/successor generations and cleanup, secured scalar/post-WRITE/call/return/tail holders, task ends and physical correspondence are not installed";
-    let refusals = crate::compiler::private_p0_s1::l2_round2_tests::integrated_scan_refusals_for_test();
+    let expected = "SCAN preparation/commit HELD: wider SCAN population (more than one single-leg candidate) is not admitted";
+    let refusals =
+        crate::compiler::private_p0_s1::l2_round2_tests::integrated_scan_refusals_for_test();
     assert_eq!(refusals, [expected, expected]);
-    // A different guard: missing/detached source, never the physical hold.
     let preview = scan_preview();
     assert_eq!(
-        Interpreter::validate(&preview.module).err().expect("unadmitted preview must refuse"),
+        Interpreter::validate(&preview.module)
+            .err()
+            .expect("detached preview must refuse"),
         "LIR validation failed before interpretation: private executable source authority is missing or detached"
     );
-    assert_eq!(family_c_sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    assert_eq!(family_c_sha256(&[]), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    let module = family_c_r3_source_module(include_str!(
+        "../../../tests/fixtures/loops/LF_SCAN_T_R3_DRAFT.loom"
+    ))
+    .unwrap();
+    let source = module.private_p0_s1.as_ref().unwrap();
+    source.validate_module_structure(&module).unwrap();
+    assert_eq!(
+        source.validate_module(&module).unwrap_err().to_string(),
+        "SCAN preparation/commit HELD: native and backend routes are not admitted"
+    );
+    assert_eq!(
+        family_c_sha256(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        family_c_sha256(&[]),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
     const SOURCE: &[u8] = include_bytes!("../../compiler/private_p0_s1/executable_lir.rs");
-    assert_eq!(SOURCE.len(), 189_188);
-    assert_eq!(family_c_sha256(SOURCE), "fdaa97093218df415715fe3f82bce6eda6510d804547e9f6651eb7d61cfae027");
-    assert_eq!(family_c_sha256(&SOURCE[45_814..47_089]), "8492f9a1d1375c41d626e56f78e15be279627ec264cb18d81be93f81418d32fd");
-    assert_eq!(family_c_sha256(&SOURCE[46_767..46_901]), "e19ec96f740e3c9dd86a8e53513712085f034be5f9e61fd6f4713f8cd77d6b9a");
-    let line = |offset: usize| SOURCE[..offset].iter().filter(|byte| **byte == b'\n').count() + 1;
-    assert_eq!((line(45_814), line(47_088), line(46_767), line(46_900)), (891, 910, 904, 904));
+    assert_eq!(SOURCE.len(), 189922);
+    assert_eq!(
+        family_c_sha256(SOURCE),
+        "68c329998b2135402fd15e2e3d6485b3fe76b9043a947352c21ce0307f4f5e69"
+    );
+    assert_eq!(
+        family_c_sha256(&SOURCE[46456..47825]),
+        "66aec3bb8683a29baaf79bd35dd7101dd2aabb2be17f8a3d53bb5460eb181ece"
+    );
+    assert_eq!(
+        family_c_sha256(&SOURCE[46582..46724]),
+        "0eadff11caa0455ecb22a622467df61d1e222557c842229bf13310ae7abe5a79"
+    );
+    let line = |offset: usize| {
+        SOURCE[..offset]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count()
+            + 1
+    };
+    assert_eq!(
+        (line(46456), line(47824), line(46582), line(46723)),
+        (901, 926, 903, 904)
+    );
     println!(
-        "H1 {FAMILY_C}: source refusal LIVE (require_realized and sequence analysis); detached-source validation refuses (a different guard); physical guard executable_lir.rs:904 PINNED byte-for-byte, not reached (UNREACHED)"
+        "H1 {FAMILY_C}: wider source refusal LIVE; detached preview refusal LIVE; native route refusal LIVE on independently linked source; R15 source pins checked"
+    );
+}
+
+/// D1(a): FAMILY_C stays a component route and supplies no integrated authority.
+/// Its results retain the component-only label and cannot evidence admission.
+#[test]
+fn scan_owner_r3_family_c_route_stays_component_only() {
+    let h = family_c();
+    assert_eq!(
+        FAMILY_C,
+        "component test; not L2 working; not R3 acceptance"
+    );
+    assert!(h.preview.module.private_p0_s1.is_none());
+    assert_ne!(h.preview.entry, h.preview.rows[0].function);
+    OwnershipValidator::validate_detached_private_with_report(
+        &h.preview.module,
+        &h.preview.closure_plans,
+    )
+    .unwrap();
+    assert_eq!(
+        Interpreter::validate(&h.preview.module)
+            .err()
+            .expect("component preview cannot enter integrated route"),
+        "LIR validation failed before interpretation: private executable source authority is missing or detached"
+    );
+    println!(
+        "D1a {FAMILY_C}: detached component route stays separate; never cite FAMILY_C results for integrated admission"
+    );
+}
+
+/// D1(b): source shapes outside the one leg and runtime populations outside T4
+/// remain refused. Samples vary predicate classes, not the allowed T4 values.
+#[test]
+fn scan_owner_r3_other_scan_populations_stay_held() {
+    let expected = "SCAN preparation/commit HELD: SCAN is admitted only as one direct call outside every loop (single leg)";
+    let refusals =
+        crate::compiler::private_p0_s1::l2_round2_tests::family_c_r3_source_refusals_for_test();
+    let clauses = [
+        "SL1 sites",
+        "SL5 loop",
+        "SL2 form",
+        "SL3 supply",
+        "SL4 application",
+        "SL4 application",
+        "SL6 entry",
+    ];
+    assert_eq!(refusals.len(), clauses.len());
+    for ((clause, message, cause), expected_clause) in refusals.into_iter().zip(clauses) {
+        assert_eq!(clause, expected_clause);
+        assert_eq!(message, expected);
+        assert_eq!(cause, expected_clause);
+    }
+    const CLASSIFIER: &[u8] = include_bytes!("../../compiler/private_p0_s1/scan_preparation.rs");
+    assert_eq!(
+        family_c_sha256(&CLASSIFIER[43452..47840]),
+        "9fb1bd25778fb0be7735a5033117ceda37beaf61c586a8777e9a83dfcde20da1"
+    );
+    const INTERPRETER: &[u8] = include_bytes!("../interpreter.rs");
+    assert_eq!(
+        family_c_sha256(&INTERPRETER[49924..50465]),
+        "d5705123e2f3b0f6de87acfeaf8aeec009adb6cd7a8286f7a5557787d45aa121"
+    );
+    assert_eq!(scan_owner::ADMITTED_LENGTHS, [4, 1, 4]);
+    let module = family_c_r3_source_module(include_str!(
+        "../../../tests/fixtures/loops/LF_SCAN_T_R3_DRAFT.loom"
+    ))
+    .unwrap();
+    let domain = "SCAN admitted domain HELD: input lengths differ from the admitted T4 profile";
+    let fuel = "SCAN fuel domain refused: q from task slot 1 must be non-negative";
+    let cases: [(&[i64], &[i64], i64, &str); 13] = [
+        (&[], &[2], 4, domain),
+        (&[11], &[2], 4, domain),
+        (&[11, 23, 37], &[2], 4, domain),
+        (&[11, 23, 37, 41, 0], &[2], 4, domain),
+        (&[0; 64], &[64], 64, domain),
+        (&[11, 23, 37, 41], &[], 4, domain),
+        (&[11, 23, 37, 41], &[1, 2], 4, domain),
+        (&[11, 23, 37, 41], &[2], 0, domain),
+        (&[11, 23, 37, 41], &[2], 3, domain),
+        (&[11, 23, 37, 41], &[2], 5, domain),
+        (&[11, 23, 37, 41], &[2], i64::MAX, domain),
+        (&[11, 23, 37, 41], &[-1], 4, fuel),
+        (&[11, 23, 37, 41], &[i64::MIN], 4, fuel),
+    ];
+    for (task, q, n, message) in cases {
+        let mut i = Interpreter::validate_with_limits(
+            &module,
+            InterpreterLimits {
+                max_steps: 10_000,
+                max_call_depth: 2,
+            },
+        )
+        .unwrap();
+        let root = i
+            .initialize_p0_s1_root(
+                module.private_p0_s1.as_ref().unwrap().roots()[0],
+                P0S1Profile {
+                    root_records: 1,
+                    setup_request_bytes: 1024,
+                    payload_request_bytes: 0,
+                    initialization_words: 0,
+                    terminal_records: 1,
+                },
+            )
+            .unwrap();
+        let [
+            RuntimeValue::Function(entry),
+            env @ RuntimeValue::Environment(handle),
+        ] = root.as_slice()
+        else {
+            panic!("root");
+        };
+        let receipt = i.p0_s1_receipt();
+        let events = i.ownership_events.clone();
+        let roots = i.live_root_tokens.clone();
+        let capture = (
+            i.heap.environments[*handle].captures.as_ptr(),
+            i.heap.environments[*handle].captures.len(),
+            i.heap.environments[*handle].strong_count,
+        );
+        assert_eq!(
+            i.execute_with_p0_s2_tasks(
+                *entry,
+                &[env.clone(), RuntimeValue::I64(n)],
+                P0S1Profile {
+                    root_records: 3,
+                    setup_request_bytes: 1_048_576,
+                    payload_request_bytes: 72,
+                    initialization_words: 14,
+                    terminal_records: 3,
+                },
+                &[task, q]
+            )
+            .unwrap_err(),
+            message
+        );
+        assert_eq!(i.p0_scan_pool_trace.attempts, 0);
+        assert_eq!(i.p0_s2_source_trace.reserve_attempts, 0);
+        assert_eq!(i.p0_s1_receipt(), receipt);
+        assert_eq!(i.ownership_events, events);
+        assert_eq!(i.live_root_tokens, roots);
+        assert_eq!(
+            (
+                i.heap.environments[*handle].captures.as_ptr(),
+                i.heap.environments[*handle].captures.len(),
+                i.heap.environments[*handle].strong_count
+            ),
+            capture
+        );
+        i.release_root(env).unwrap();
+        i.finish().unwrap();
+    }
+    println!(
+        "D1b {FAMILY_C}: source classifier clauses and all non-T4 length/fuel predicate classes refuse before SCAN effects"
     );
 }
 

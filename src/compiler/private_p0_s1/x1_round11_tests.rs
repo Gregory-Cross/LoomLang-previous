@@ -51,7 +51,7 @@ fn scan_r11_execution_view_orders_real_roots_and_keeps_source_guard_blocks() {
             }
         }
     }
-    assert!(scan_preparation::require_realized(raw).is_err());
+    scan_preparation::require_realized(raw).unwrap();
 }
 #[test]
 fn scan_r11_non_candidate_keeps_borrowed_original_function() {
@@ -94,8 +94,8 @@ fn scan_r11_semantic_custody_generations_and_temporary_loan_ends_use_execution_o
     assert_eq!(commits[2].after.get(root),Some(&(g+3)));
     assert!(commits.iter().all(|s|s.active_loans.is_empty()));
     assert_eq!(report.task_exits.iter().filter(|e|e.definition==row.definition && e.task_end).count(),2);
-    // Analysis component only: no executable/source-entry positive follows.
-    assert!(scan_preparation::require_realized(raw).is_err());
+    // The source guard admits this single leg; these assertions remain component evidence.
+    scan_preparation::require_realized(raw).unwrap();
 }
 #[test]
 fn scan_r11_semantic_boundary_forgery_is_requeried_and_refused() {

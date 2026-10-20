@@ -1325,3 +1325,350 @@ impl ScanLedger {
         Ok(())
     }
 }
+
+// R3 admission is an exact association of the source-established single leg.
+// These copied coordinates are not a readiness flag and contain no allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct InitializerRow {
+    pub(super) initializer: LirFunctionId,
+    pub(super) helper: LirFunctionId,
+    pub(super) site: crate::lir::ids::ClosureSiteId,
+    pub(super) layout: crate::lir::ids::ClosureLayoutId,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ScanEntryAssociation {
+    #[cfg(test)] pub(super) scan: LirFunctionId,
+    pub(super) entry: LirFunctionId,
+    pub(super) scan_call: InstId,
+    pub(super) scan_borrow: ValueId,
+    pub(super) initializers: [InitializerRow; 2],
+}
+#[cfg_attr(not(test), expect(dead_code, reason = "R3 private Interpreter entrance is not a production caller"))]
+pub(super) const ADMITTED_LENGTHS: [i64; 3] = [4, 1, 4]; // R3, T4 only.
+
+
+fn producer(function: &LirFunction, value: ValueId) -> Option<(InstId, &crate::lir::inst::InstructionData)> {
+    let ValueDefinition::InstructionResult { instruction, .. } = function.values.get(value)?.definition else { return None; };
+    let row = function.instructions.get(instruction)?;
+    row.results.contains(&value).then_some((instruction, row))
+}
+
+// The complete instruction/terminator operand iterator is used, so an extra
+// use in an otherwise unrelated operation cannot evade the single-use check.
+
+fn uses(function: &LirFunction, selected: [ValueId; 4]) -> [usize; 4] {
+    let mut count = [0; 4];
+    let mut emit = |v| { for (i, wanted) in selected.iter().enumerate() { count[i] += usize::from(v == *wanted); } };
+    for row in function.instructions.values() {
+        match &row.operation {
+            Instruction::P0S2 { operands, .. } => { for v in operands { emit(*v); } }
+            Instruction::P0S1 { input, .. } => emit(*input),
+            Instruction::P0Project { values, owner, .. } => {
+                for v in values { emit(*v); } if let Some(v) = owner { emit(*v); }
+            }
+            Instruction::Poison { .. } | Instruction::IConst { .. } | Instruction::FunctionRef { .. }
+            | Instruction::StaticDictionaryRef { .. } | Instruction::BeginStackDictionary { .. }
+            | Instruction::AllocateHeapDictionary { .. } | Instruction::EndStackDictionaryLifetime { .. }
+            | Instruction::EndStackEnvironmentLifetime { .. } => {}
+            Instruction::ConstructSum { payload, .. } => { for v in payload { emit(*v); } }
+            Instruction::IAddChecked { lhs, rhs } | Instruction::IAddWrapping { lhs, rhs }
+            | Instruction::IAddSaturating { lhs, rhs } | Instruction::ISubChecked { lhs, rhs }
+            | Instruction::ISubWrapping { lhs, rhs } | Instruction::ISubSaturating { lhs, rhs }
+            | Instruction::IMulChecked { lhs, rhs } | Instruction::IMulWrapping { lhs, rhs }
+            | Instruction::IMulSaturating { lhs, rhs } | Instruction::IDivChecked { lhs, rhs }
+            | Instruction::IModChecked { lhs, rhs } | Instruction::ICmp { lhs, rhs, .. } => { emit(*lhs); emit(*rhs); }
+            Instruction::INegChecked { value } | Instruction::INegWrapping { value }
+            | Instruction::INegSaturating { value } | Instruction::BorrowProjection { value }
+            | Instruction::Retain { value } | Instruction::Release { value } => emit(*value),
+            Instruction::IShiftLeftChecked { value, count } | Instruction::IShiftRightChecked { value, count } => { emit(*value); emit(*count); }
+            Instruction::Load { address, .. } => emit(*address),
+            Instruction::Store { address, value, .. } => { emit(*address); emit(*value); }
+            Instruction::CallStatic { args, .. } => { for v in args { emit(*v); } }
+            Instruction::CallIndirect { callee, arguments, .. } => { emit(*callee); for v in arguments { emit(*v); } }
+            Instruction::LoadDictionaryMethod { dictionary, .. } | Instruction::DestroyStackDictionary { dictionary, .. }
+            | Instruction::TakeOwnedDictionaryFieldForDrop { dictionary, .. } => emit(*dictionary),
+            Instruction::StoreDictionaryMethod { raw, function, environment, .. } => { emit(*raw); emit(*function); emit(*environment); }
+            Instruction::PublishStackDictionary { raw, .. } | Instruction::PublishHeapDictionary { raw } => emit(*raw),
+            Instruction::MakeEnvironment { captures, .. } => { for v in captures { emit(*v); } }
+            Instruction::LoadCapture { environment, .. } | Instruction::TakeOwnedCaptureForDrop { environment, .. }
+            | Instruction::TakeOwnedSumFieldForDrop { environment, .. } => emit(*environment),
+            Instruction::ConsumeAggregate { values, .. } | Instruction::ConsumeSumVariant { values, .. } => { for v in values { emit(*v); } }
+        }
+    }
+    for block in function.blocks.values() {
+        if let Some(term) = &block.terminator {
+            match &term.operation {
+                Terminator::Return { values } => { for v in values { emit(*v); } }
+                Terminator::Jump { args, .. } => { for v in args { emit(*v); } }
+                Terminator::Branch { condition, then_args, else_args, .. } => {
+                    emit(*condition); for v in then_args.iter().chain(else_args) { emit(*v); }
+                }
+                Terminator::Switch { discriminant, arms, default_args, .. } => {
+                    emit(*discriminant); for a in arms { for v in &a.args { emit(*v); } }
+                    for v in default_args { emit(*v); }
+                }
+                Terminator::AbortInvalidSumTag { observed_tag, .. } => emit(*observed_tag),
+                Terminator::Trap { .. } | Terminator::Unreachable => {}
+            }
+        }
+    }
+    count
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "R3 private Interpreter entrance is not a production caller"))]
+pub(super) fn check_entry_association(module: &LirModule, entry: LirFunctionId,
+    scan: LirFunctionId, plans: &[crate::lir::ids::ClosurePlanId]) -> Result<ScanEntryAssociation, u8>
+{
+    use crate::lir::function::ValueOwnership;
+    use crate::lir::types::BorrowSource;
+    use crate::lir::provenance::{BorrowOrigin, BorrowRoot};
+    use crate::lir::types::ParameterOwnership;
+    let bad = 11u8;
+    if module.functions.len() != 6 || plans.len() != 2 { return Err(bad); }
+    let source = module.private_p0_s1.as_ref().ok_or(bad)?;
+    let main = module.functions.get(entry).ok_or(bad)?;
+    // AD5's admitted caller has one straight-line block. No loop or additional
+    // executable caller is hidden behind a disconnected or branching block.
+    if main.blocks.len() != 1 { return Err(bad); }
+    let block = main.blocks.get(main.entry_block.ok_or(bad)?).ok_or(bad)?;
+    if !matches!(block.terminator.as_ref().map(|t| &t.operation), Some(Terminator::Return { .. }))
+        || block.instructions.len() != main.instructions.len() { return Err(bad); }
+    let mut initializers = [None; 2];
+    let mut use_values = [None; 4];
+    let mut initializer_count = 0;
+    let mut selected = None;
+    let mut indirect_count = 0;
+    let mut release_count = 0;
+    let mut projection_count = 0;
+    for (position, id) in block.instructions.iter().copied().enumerate() {
+        let row = main.instructions.get(id).ok_or(bad)?;
+        match &row.operation {
+            Instruction::CallStatic { function, args } => {
+                if initializer_count == 2 || !args.is_empty() || row.results.len() != 2 { return Err(bad); }
+                let initializer = module.functions.get(*function).ok_or(bad)?;
+                if initializer.blocks.len() != 1 || initializer.instructions.len() != 2 { return Err(bad); }
+                let ib = initializer.blocks.get(initializer.entry_block.ok_or(bad)?).ok_or(bad)?;
+                let [code_id, env_id] = ib.instructions.as_slice() else { return Err(bad); };
+                let code = initializer.instructions.get(*code_id).ok_or(bad)?;
+                let env = initializer.instructions.get(*env_id).ok_or(bad)?;
+                let Instruction::FunctionRef { function: helper } = code.operation else { return Err(bad); };
+                let Instruction::MakeEnvironment { plan, captures } = &env.operation else { return Err(bad); };
+                let closure = source.closure(*plan).ok_or(bad)?;
+                if code.results.len() != 1 || env.results.len() != 1 || captures.as_slice() != code.results.as_slice()
+                    || !plans.contains(plan) || closure.function != helper || !closure.scalar_representations.is_empty()
+                    || closure.storage != crate::compiler::closure_plan::EnvironmentStorageClass::RcHeap { return Err(bad); }
+                if !matches!(&ib.terminator.as_ref().ok_or(bad)?.operation,
+                    Terminator::Return { values } if values.as_slice() == [code.results[0], env.results[0]]) { return Err(bad); }
+                let e = row.results[1];
+                let mut projection = None;
+                let mut call = None;
+                let mut release = None;
+                for (p, rid) in block.instructions.iter().copied().enumerate() {
+                    let r = main.instructions.get(rid).ok_or(bad)?;
+                    match &r.operation {
+                        Instruction::BorrowProjection { value } if *value == e => {
+                            if r.results.len() != 1 || projection.replace((p, r.results[0])).is_some() { return Err(bad); }
+                        }
+                        Instruction::CallIndirect { callee, arguments, signature } if *callee == row.results[0] => {
+                            if call.replace((p, rid, arguments, *signature)).is_some() { return Err(bad); }
+                        }
+                        Instruction::Release { value } if *value == e => {
+                            if release.replace(p).is_some() { return Err(bad); }
+                        }
+                        _ => {}
+                    }
+                }
+                let (projection_position, b) = projection.ok_or(bad)?;
+                let (call_position, call_id, arguments, signature) = call.ok_or(bad)?;
+                if !(position < projection_position && projection_position < call_position && call_position < release.ok_or(bad)?)
+                    || arguments.first() != Some(&b) { return Err(bad); }
+                let bd = main.values.get(b).ok_or(bad)?;
+                let ed = main.values.get(e).ok_or(bad)?;
+                let ba = bd.ownership_atom.expand().ok_or(bad)?;
+                let ea = ed.ownership_atom.expand().ok_or(bad)?;
+                let OwnershipAtomOrigin::Borrowed { region } = main.ownership_provenance.atoms.get(ba).ok_or(bad)?.origin else { return Err(bad); };
+                let region = main.ownership_provenance.regions.get(region).ok_or(bad)?;
+                let BorrowOrigin::Projection { source: bundle, component: 0 } = region.origin else { return Err(bad); };
+                let bundle = main.ownership_provenance.bundles.get(bundle).ok_or(bad)?;
+                let parameter = module.abi_signatures.get(signature).and_then(|s| s.params.first()).ok_or(bad)?;
+                if bd.lir_type != LirType::EnvironmentRef || ed.lir_type != LirType::EnvironmentRef
+                    || bd.ownership != (ValueOwnership::Borrowed { source: BorrowSource::Projection })
+                    || !matches!(ed.ownership, ValueOwnership::Owned { .. })
+                    || !matches!(main.ownership_provenance.atoms.get(ea).ok_or(bad)?.origin, OwnershipAtomOrigin::Owned { .. })
+                    || region.root != BorrowRoot::OwnedAtom(ea) || region.parent.is_some()
+                    || bundle.values.as_slice() != [e] || bundle.representation != ed.representation
+                    || bundle.ownership_atom.expand() != Some(ea)
+                    || ed.representation != module.representations.builtins.managed_environment
+                    || bd.representation != module.representations.builtins.borrowed_environment
+                    || bd.representation != parameter.representation || parameter.ownership != ParameterOwnership::Borrowed
+                    || bd.representation == ed.representation { return Err(bad); }
+                if initializers.iter().flatten().any(|r: &InitializerRow| r.initializer == *function || r.site == closure.site) { return Err(bad); }
+                initializers[initializer_count] = Some(InitializerRow { initializer: *function, helper, site: closure.site, layout: closure.layout });
+                use_values[initializer_count * 2] = Some(e);
+                use_values[initializer_count * 2 + 1] = Some(b);
+                initializer_count += 1;
+                if helper == scan && selected.replace((call_id, b)).is_some() { return Err(bad); }
+            }
+            Instruction::CallIndirect { .. } => indirect_count += 1,
+            Instruction::BorrowProjection { .. } => projection_count += 1,
+            Instruction::Release { .. } => release_count += 1,
+            _ => {}
+        }
+    }
+    if initializer_count != 2 || indirect_count != 2 || release_count != 2 || projection_count != 2 { return Err(bad); }
+    let values = [use_values[0].ok_or(bad)?, use_values[1].ok_or(bad)?, use_values[2].ok_or(bad)?, use_values[3].ok_or(bad)?];
+    if uses(main, values) != [2, 1, 2, 1] { return Err(bad); }
+    let mut scan_refs = 0;
+    for (fid, f) in module.functions.iter() {
+        for row in f.instructions.values() {
+            match row.operation {
+                Instruction::CallStatic { .. } | Instruction::CallIndirect { .. } if fid != entry => return Err(bad),
+                Instruction::FunctionRef { function } if function == scan => scan_refs += 1,
+                Instruction::BorrowProjection { .. } if fid != entry => return Err(bad),
+                _ => {}
+            }
+        }
+    }
+    if scan_refs != 1 { return Err(bad); }
+    let (scan_call, scan_borrow) = selected.ok_or(bad)?;
+    Ok(ScanEntryAssociation { #[cfg(test)] scan, entry, scan_call, scan_borrow,
+        initializers: [initializers[0].ok_or(bad)?, initializers[1].ok_or(bad)?] })
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "R3 private Interpreter entrance is not a production caller"))]
+pub(super) fn check_held(held: &[crate::compiler::private_p0_s1::executable_lir::PrivateScanHeldProof]) -> Result<(), u8> {
+    use crate::compiler::private_p0_s1::executable_lir::PrivateScanHeldProof as H;
+    if held.len() != 10 { return Err(12); }
+    for (i, proof) in held.iter().enumerate() {
+        // Exhaustive: adding an obligation cannot silently inherit discharge.
+        let position = match proof {
+            H::SourceGuardSchedule => 0, // K2, K4.
+            H::TemporaryProjectionAndAccessLoanEnds => 1, // K6.
+            H::CurrentArenaGeneration => 2, // K3, checked store guards.
+            H::CurrentGenerationCleanup => 3, // K4.
+            H::SuccessorGenerationCleanup => 4, // K5.
+            H::SecuredScalarAndPostWriteHolders => 5, // K8.
+            H::SecuredCallReturnAndTailHolders => 6, // K8 and Pool/Transfer ledger.
+            H::CallAndTransferGuards => 7, // K9.
+            H::PhysicalOperationComponentCorrespondence => 8, // K1, K10, slot replay.
+            H::TaskEndOnEveryExitAndFailure => 9, // K7.
+        };
+        if position != i { return Err(12); }
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "R3 private Interpreter entrance is not a production caller"))]
+pub(super) fn check_initial_arguments(module: &LirModule, association: ScanEntryAssociation) -> Result<(), u8> {
+    let bad = 13u8;
+    let function = module.functions.get(association.entry).ok_or(bad)?;
+    let call = function.instructions.get(association.scan_call).ok_or(bad)?;
+    let Instruction::CallIndirect { arguments, .. } = &call.operation else { return Err(bad); };
+    let [env, task, arena, index, sum, fuel] = arguments.as_slice() else { return Err(bad); };
+    let constant = |id, expected| matches!(producer(function,id), Some((_, row)) if matches!(row.operation, Instruction::IConst { value } if value == expected));
+    let imported = |id, slot| matches!(producer(function,id), Some((_, row)) if matches!(&row.operation,
+        Instruction::P0S2 { operation: P0S2Operation::Import, operands } if operands.len()==1 && constant(operands[0],slot)));
+    if *env != association.scan_borrow || !imported(*task,0) || !constant(*index,0) || !constant(*sum,0)
+        || !matches!(producer(function,*arena), Some((_,row)) if matches!(row.operation,
+            Instruction::P0S1 { operation: crate::lir::types::P0S1Operation::NewZero, .. })) { return Err(bad); }
+    let (_, fuel) = producer(function,*fuel).ok_or(bad)?;
+    if !matches!(&fuel.operation, Instruction::P0S2 { operation: P0S2Operation::ReadTask, operands }
+        if operands.len()==2 && imported(operands[0],1) && constant(operands[1],0)) { return Err(bad); }
+    let constructors = module.functions.values().flat_map(|f| f.instructions.values()).filter(|row|
+        matches!(row.operation, Instruction::P0S1 { operation: crate::lir::types::P0S1Operation::NewZero, .. })).count();
+    if constructors != 1 { return Err(bad); }
+    Ok(())
+}
+// R3 D-ENV E1. Owned copies only: gather is total; each test fault changes the
+// exact copied field the named clause reads. The existing SCAN return is intact.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct InitializerReturnView {
+    pub(super) lanes: usize,
+    pub(super) code: Option<LirFunctionId>,
+    pub(super) handle: Option<super::EnvironmentHandle>,
+    pub(super) slot: Option<usize>,
+    pub(super) strong: u32,
+    pub(super) capture_count: usize,
+    pub(super) capture_code: Option<LirFunctionId>,
+    pub(super) live_owners: usize,
+    pub(super) owner_exact: bool,
+}
+impl InitializerReturnView {
+    pub(super) fn check(self, row: usize, expected: InitializerRow) -> Result<(), u8> {
+        if self.lanes != 2 { return Err(1); }
+        if self.code != Some(expected.helper) { return Err(2); }
+        if self.handle.is_none() || self.slot != Some(row) { return Err(3); }
+        if self.strong != 1 { return Err(4); }
+        if self.capture_count != 1 || self.capture_code != Some(expected.helper) { return Err(5); }
+        if self.live_owners != 1 || !self.owner_exact { return Err(6); }
+        Ok(())
+    }
+}
+pub(super) struct CheckedInitializerReturn<'pool, 'frame, 'input> {
+    slot: &'pool mut BufferSlot,
+    frame: &'frame InterpreterFrame,
+    values: &'input [ValueId],
+}
+impl<'pool, 'frame, 'input> CheckedInitializerReturn<'pool, 'frame, 'input> {
+    pub(super) fn prepare(pool: &'pool mut PreparedFramePool, depth: usize,
+        frame: &'frame InterpreterFrame, values: &'input [ValueId],
+        view: InitializerReturnView, row: usize, expected: InitializerRow) -> Result<Self, u8>
+    {
+        view.check(row, expected)?;
+        let index = depth.checked_sub(1).ok_or(0u8)?;
+        if depth > pool.plan.depth || values.len() > pool.plan.returns { return Err(0); }
+        let slot = pool.buffers.as_mut().and_then(|b| b.returns.get_mut(index)).ok_or(0u8)?;
+        let words = slot.words.as_ref().ok_or(0u8)?;
+        if !words.is_empty() || words.capacity() < pool.plan.returns || BufferSlot::identity(words) != slot.heap_identity { return Err(0); }
+        Ok(Self { slot, frame, values })
+    }
+    pub(super) fn commit(self) -> CallWords {
+        let mut words = self.slot.words.take().expect("checked initializer return slot");
+        for id in self.values {
+            let value = match self.frame.values[*id].as_ref().expect("checked initializer return cell") {
+                RuntimeValue::Function(id) => RuntimeValue::Function(*id),
+                RuntimeValue::Environment(handle) => RuntimeValue::Environment(*handle),
+                _ => unreachable!("checked initializer return variant"),
+            };
+            words.push(value);
+        }
+        words
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct EnvironmentBindingSummary {
+    pub(super) atom: Option<OwnershipAtomId>,
+    pub(super) owned: bool,
+    pub(super) environment: bool,
+    pub(super) representation_agrees: bool,
+    pub(super) owned_origin: bool,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EnvironmentCleanupEntry {
+    pub(super) atom: Option<OwnershipAtomId>,
+    pub(super) value: Option<ValueId>,
+    pub(super) binding: EnvironmentBindingSummary,
+    pub(super) handle: Option<super::EnvironmentHandle>,
+    pub(super) slot: Option<usize>,
+    pub(super) strong: u32,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EnvironmentCleanupView {
+    pub(super) count: usize,
+    pub(super) entries: [EnvironmentCleanupEntry; 2],
+}
+impl EnvironmentCleanupView {
+    pub(super) fn check(self) -> Result<(), u8> {
+        if self.count > 2 { return Err(1); }
+        for e in &self.entries[..self.count] {
+            let expected = EnvironmentBindingSummary { atom: e.atom, owned: true, environment: true,
+                representation_agrees: true, owned_origin: true };
+            if e.atom.is_none() || e.value.is_none() || e.binding != expected { return Err(5); }
+            if e.handle.is_none() || !e.slot.is_some_and(|slot| slot < 2) { return Err(2); }
+            if e.strong != 1 { return Err(4); }
+        }
+        if self.count == 2 && self.entries[0].handle == self.entries[1].handle { return Err(3); }
+        Ok(())
+    }
+}

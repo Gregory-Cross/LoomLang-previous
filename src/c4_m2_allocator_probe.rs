@@ -440,7 +440,16 @@ impl Session {
             _thread: PhantomData,
         })
     }
-    pub(crate) fn into_trace(mut self) -> Trace {
+    pub(crate) fn into_trace(self) -> Trace {
+        self.into_trace_with_reporting(true)
+    }
+
+    // Opt-in post-detach presentation only; native records/custody are unchanged.
+    pub(crate) fn into_trace_unreported(self) -> Trace {
+        self.into_trace_with_reporting(false)
+    }
+
+    fn into_trace_with_reporting(mut self, full_report: bool) -> Trace {
         self.detach_forgotten();
         let state = (*self.state.take().expect("live disarmed session")).into_inner();
         let mut events = state.events;
@@ -462,7 +471,7 @@ impl Session {
             carry_in_generations: state.live.iter().filter(|l| l.active && l.carry_in).count(),
             diagnostic_bytes: state.diagnostic_bytes,
         };
-        trace.report();
+        if full_report { trace.report(); }
         trace
     }
     fn detach_forgotten(&mut self) {

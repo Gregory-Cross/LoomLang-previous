@@ -9689,3 +9689,117 @@ mod tests {
         assert!(!implementation.contains(&forbidden));
     }
 }
+
+#[cfg(test)]
+mod detached_task_validation_guard {
+    const PRODUCTION_PIN:u64=0xac30c1d3329034bf;
+    const MIRROR_PIN:u64=0x1184028a69ed4417;
+    const NAMES:[&str;4]=["loan_parameters","lending_call","validate_instruction","validate_function"];
+    fn fnv(bytes:&[u8])->u64 {bytes.iter().fold(0xcbf29ce484222325,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3))}
+    fn tokens(text:&str)->Result<Vec<String>,&'static str> {
+        let b=text.as_bytes();let mut i=0;let mut out=Vec::new();
+        while i<b.len() {
+            if b[i].is_ascii_whitespace() {i+=1;continue;}
+            if b[i..].starts_with(b"//") {while i<b.len() && b[i]!=b'\n' {i+=1;}continue;}
+            if b[i..].starts_with(b"/*") {
+                let mut depth=1;i+=2;
+                while i<b.len() && depth>0 {
+                    if b[i..].starts_with(b"/*") {depth+=1;i+=2;}
+                    else if b[i..].starts_with(b"*/") {depth-=1;i+=2;} else {i+=1;}
+                }
+                if depth!=0 {return Err("unterminated comment");}continue;
+            }
+            let start=i;
+            if b[i]==b'"' || (b[i]==b'\'' && (b.get(i+2)==Some(&b'\'') || b.get(i+1)==Some(&b'\\'))) {
+                let quote=b[i];i+=1;let mut closed=false;
+                while i<b.len() {
+                    if b[i]==b'\\' {i+=2;continue;}
+                    if b[i]==quote {i+=1;closed=true;break;}i+=1;
+                }
+                if !closed {return Err("unterminated literal");}
+            } else if b[i].is_ascii_alphanumeric() || b[i]==b'_' || b[i]==b'\'' {
+                i+=1;while i<b.len() && (b[i].is_ascii_alphanumeric() || b[i]==b'_') {i+=1;}
+            } else {i+=1;}
+            out.push(text.get(start..i).ok_or("non-ASCII token boundary")?.to_owned());
+        }
+        Ok(out)
+    }
+    fn close(t:&[String],open:usize)->Result<usize,&'static str> {
+        if t.get(open).map(String::as_str)!=Some("{") {return Err("missing opening brace");}
+        let mut depth=0;
+        for (i,word) in t.iter().enumerate().skip(open) {
+            if word=="{" {depth+=1;}if word=="}" {depth-=1;if depth==0 {return Ok(i);}}
+        }
+        Err("truncated span")
+    }
+    fn span(t:&[String],name:&str)->Result<Vec<String>,&'static str> {
+        let hits=t.windows(3).enumerate().filter(|(_,w)|w[0]=="fn" && w[1]==name && w[2]=="(").map(|(i,_)|i).collect::<Vec<_>>();
+        if hits.len()!=1 {return Err("function occurrence count");}
+        let i=hits[0];let mut start=i;
+        if i>=4 && t[i-4]=="pub" && t[i-3]=="(" && t[i-1]==")" {start=i-4;}
+        else if i>=1 && t[i-1]=="pub" {start=i-1;}
+        let open=(i..t.len()).find(|j|t[*j]=="{").ok_or("missing body")?;
+        Ok(t[start..=close(t,open)?].to_vec())
+    }
+    fn mirror(text:&str)->Result<Vec<String>,&'static str> {
+        let t=tokens(text)?;
+        let hits=t.windows(3).enumerate().filter(|(_,w)|w[0]=="mod" && w[1]=="detached_task_validation" && w[2]=="{").map(|(i,_)|i+2).collect::<Vec<_>>();
+        if hits.len()!=1 {return Err("mirror module count");}
+        Ok(t[hits[0]+1..close(&t,hits[0])?].to_vec())
+    }
+    fn replace(t:&mut Vec<String>,old:&str,new:&str)->Result<(),&'static str> {
+        let old=tokens(old)?;let new=tokens(new)?;
+        let hits=t.windows(old.len()).enumerate().filter(|(_,w)|*w==old).map(|(i,_)|i).collect::<Vec<_>>();
+        if hits.len()!=1 {return Err("normalization site count");}
+        t.splice(hits[0]..hits[0]+old.len(),new);Ok(())
+    }
+    fn parity(production:&str,copy:&str)->Result<String,&'static str> {
+        let p=tokens(production)?;let m=mirror(copy)?;let mut original=Vec::new();
+        for (index,name) in NAMES.iter().enumerate() {
+            let actual=span(&p,name)?;let mut copied=span(&m,name)?;original.push(copied.join(" "));
+            let literals=|t:&[String]| {let mut r=t.iter().filter(|s|s.starts_with('"')).cloned().collect::<Vec<_>>();r.sort();r};
+            let mut expected_literals=literals(&actual);
+            if index==3 {expected_literals.push("\"detached task analysis acquired installed authority\"".to_owned());expected_literals.sort();}
+            if literals(&copied)!=expected_literals {return Err("literal multiset");}
+            if index==1 {
+                replace(&mut copied,"value: ValueId, plans: &PrivateDetachedClosurePlans) -> Result<bool>","value: ValueId) -> Result<bool>")?;
+                replace(&mut copied,"else if let Some(targets) = plans.task_call_targets(module, function, id)? { targets }","else if let Some(source) = &module.private_p0_s1 { source.task_call_targets(module, function, id)? }")?;
+            }
+            if index==2 {
+                replace(&mut copied,"fn validate_instruction(","pub(crate) fn validate_instruction(")?;
+                replace(&mut copied,"instruction: &InstructionData, plans: &PrivateDetachedClosurePlans) -> Result<()>","instruction: &InstructionData) -> Result<()>")?;
+                replace(&mut copied,"lending_call(module,function,id,&instruction.operation,value,plans)?","lending_call(module,function,id,&instruction.operation,value)?")?;
+            }
+            if index==3 {
+                replace(&mut copied,"pub(super) fn validate_function(","pub(crate) fn validate_function(")?;
+                replace(&mut copied,"function: &LirFunction, plans: &PrivateDetachedClosurePlans) -> Result<()>","function: &LirFunction) -> Result<()>")?;
+                replace(&mut copied,"ensure!(module.private_p0_s1.is_none(), \"detached task analysis acquired installed authority\");","if let Some(source) = &module.private_p0_s1 { source.validate_scan_preparations(&module.selected_target)?; }")?;
+                replace(&mut copied,"validate_instruction(module,function,id,instruction,plans)?","validate_instruction(module,function,id,instruction)?")?;
+            }
+            if actual!=copied {return Err("function parity");}
+        }
+        Ok(original.join("\n"))
+    }
+    #[test]
+    fn x1_mirror_matches_task_loop_and_pins() {
+        let production=include_str!("task_loop.rs");let copy=include_str!("ownership_validator.rs");
+        let normalized=production.replace("\r\n","\n");
+        assert_eq!(fnv(normalized.as_bytes()),PRODUCTION_PIN,"whole production fingerprint");
+        let original=parity(production,copy).unwrap();assert_eq!(fnv(original.as_bytes()),MIRROR_PIN,"mirror spans fingerprint");
+        let predicate="positions.len() != 1";
+        assert_eq!(production.matches(predicate).count(),1);
+        assert_eq!(parity(&production.replacen(predicate,"positions.len() != 2",1),copy),Err("function parity"),"MG1a");
+        assert_eq!(parity(production,&copy.replacen(predicate,"positions.len() != 2",1)),Err("function parity"),"MG1b");
+        assert_eq!(parity(production,&copy.replacen("X1 task lane is not borrowed","changed task lane",1)),Err("literal multiset"),"MG1c");
+        assert_eq!(parity(production,&copy.replacen("value: ValueId,\n        plans: &PrivateDetachedClosurePlans)","value: ValueId)",1)),Err("normalization site count"),"MG1d");
+        assert_eq!(parity(production,&copy.replacen("value: ValueId,\n        plans: &PrivateDetachedClosurePlans)","value: ValueId, plans: &PrivateDetachedClosurePlans) -> Result<bool> value: ValueId, plans: &PrivateDetachedClosurePlans)",1)),Err("normalization site count"),"MG1e");
+        let marker="#[cfg(test)]\nmod x1_task_parameter_class_tests";
+        let end=copy.find(marker).unwrap();let truncated=&copy[..end-3];
+        assert_eq!(parity(production,truncated),Err("truncated span"),"MG1f");
+        let altered=normalized.replacen("fn exact_root","fn exact_Root",1);
+        assert_ne!(fnv(altered.as_bytes()),PRODUCTION_PIN,"MG1g dependency drift");
+        let crlf=normalized.replace('\n',"\r\n");
+        assert_eq!(fnv(crlf.replace("\r\n","\n").as_bytes()),PRODUCTION_PIN,"MG1h checkout line endings");
+        assert_eq!(parity(&crlf,copy).unwrap(),original);
+    }
+}

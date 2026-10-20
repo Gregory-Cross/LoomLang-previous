@@ -149,17 +149,25 @@ fn l2_r0_deleted_or_foreign_population_cannot_disable_checks() {
 #[test]
 fn l2_r0_integrated_scan_holds_and_predecessors_remain() {
     let source = transport(SCAN); let _baseline = component(&source);
-    let error = scan_preparation::require_realized(source.transport()).unwrap_err();
-    assert!(error.to_string().contains("source guard schedule"));
-    let error = sequence_ownership::PrivateSequenceOwnershipProgram::analyze(source, limits()).err().unwrap();
-    assert!(error.to_string().starts_with("SCAN preparation/commit HELD"));
+    scan_preparation::require_realized(source.transport()).unwrap();
+    sequence_ownership::PrivateSequenceOwnershipProgram::analyze(source, limits()).unwrap();
+    for wider in [false, true] {
+        let source = transport(&super::l2_round3_tests::two_calls(wider));
+        let expected = if wider {
+            "SCAN preparation/commit HELD: wider SCAN population (more than one single-leg candidate) is not admitted"
+        } else {
+            "SCAN preparation/commit HELD: SCAN is admitted only as one direct call outside every loop (single leg)"
+        };
+        assert_eq!(scan_preparation::require_realized(source.transport()).unwrap_err().to_string(), expected);
+        assert_eq!(sequence_ownership::PrivateSequenceOwnershipProgram::analyze(source, limits()).err().unwrap().to_string(), expected);
+    }
     for text in [X1, FIND, "fn{main,{n},p0_drop{p0_zero{n}}}"] {
         let source = transport(text); source.validate_transport(source.transport()).unwrap();
         assert!(source.transport().scan_preparations.is_empty());
         scan_preparation::require_realized(source.transport()).unwrap();
     }
-    // This parent reaches the source hold only. Physical hold preservation is
-    // exact-byte/source evidence, NOT a reached native physical validator pass.
+    // The wider variants keep the source hold. This parent makes no native
+    // physical-validation claim for the admitted single leg.
 }
 
 #[test]
@@ -225,6 +233,6 @@ fn l2_r0_physical_slots_edges_and_actions_are_exact() {
     }
     let foreign = transport("fn{main,{n},p0_drop{p0_zero{n}}}");
     assert!(baseline.validate(&foreign, limits()).unwrap_err().to_string().contains("complete owned-source replay"));
-    assert!(scan_preparation::require_realized(source.transport()).unwrap_err().to_string().contains("source guard schedule"));
+    scan_preparation::require_realized(source.transport()).unwrap();
     source.validate_transport(source.transport()).unwrap();
 }

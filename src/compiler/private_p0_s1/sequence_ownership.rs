@@ -1680,3 +1680,39 @@ pub(super) fn scan_custody_draft_for_test(program:&PrivateTransport) -> Result<P
     super::scan_preparation::validate(program,&program.scan_preparations)?;
     derive(program,PrivateSequenceAnalysisLimits {path_states:4096,steps:65_536})
 }
+
+/// Reconstruct the report's stage targets from raw transport, before its ABI exists.
+/// None is unresolved and must count as reaching any requested definition.
+pub(super) fn call_site_targets(
+    program: &PrivateTransport,
+) -> Result<BTreeMap<(DefId, u32), Option<BTreeSet<DefId>>>> {
+    let (_, values) = callable_provenance(program)?;
+    let mut sites = BTreeMap::new();
+    for (&definition, function) in &program.functions {
+        for (index, instruction) in function.instructions.iter().enumerate() {
+            let targets = match &instruction.operation {
+                Op::ApplyStatic { definition: target, .. }
+                | Op::Call { static_target: Some(target), .. } => Some(BTreeSet::from([*target])),
+                Op::Call { static_target: None, protocols, .. } => {
+                    match instruction.inputs.first().and_then(|callee| values.get(&definition)?.get(callee)) {
+                        Some(Targets::Callable { definitions, unknown })
+                            if protocols.len() == 1 && !unknown && !definitions.is_empty() =>
+                            Some(definitions.clone()),
+                        _ => None,
+                    }
+                }
+                _ => continue,
+            };
+            sites.insert((definition, ordinal(index)?), targets);
+        }
+    }
+    Ok(sites)
+}
+
+/// The exact header-dominated region used by this file's loop admission.
+pub(super) fn loop_region_blocks(function: &PrivateFunction) -> Result<BTreeSet<u32>> {
+    let dominance = dominators(function)?;
+    let headers = loop_headers(function, &dominance)?;
+    Ok(dominance.iter().filter_map(|(&block, dominators)|
+        headers.iter().any(|header| dominators.contains(header)).then_some(block)).collect())
+}

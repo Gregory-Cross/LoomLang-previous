@@ -3,6 +3,7 @@
 //! R13 admits straight-line functions and scalar/Unit captures with RC storage;
 //! CFG ownership joins and stack lifetime planning remain explicit refusals.
 pub(crate) use self::scan_slots::PrivateScanRuntimeRow;
+pub(crate) use super::scan_preparation::PrivateScanHeldProof;
 use super::capture_reads::{PrivateCaptureRead, PrivateCaptureReadBinding};
 use super::lir_abi::{PrivateLirAbiProgram, PrivateLirCompilerInputs, PrivateLirAbiRequirements};
 use super::monomorphic_graph::PrivateDefinitionKind;
@@ -817,7 +818,7 @@ impl PrivateExecutableSource {
     /// matching ABI bytes or a convenient candidate never supplies this authority.
     pub(crate) fn task_call_targets(&self, module: &LirModule,
         function: &LirFunction, instruction: InstId) -> Result<Vec<LirFunctionId>> {
-        self.validate_module(module)?;
+        self.validate_module_structure(module)?;
         let crate::lir::function::FunctionOrigin::PrivateP0S1(origin) = function.origin else {
             bail!("X1 lending caller has no private source owner");
         };
@@ -887,8 +888,25 @@ impl PrivateExecutableSource {
         self.check_scan_frame_slot_extents(module, values, owned)?;
         scan_runtime_rows_core(module, &self.plan)
     }
+    #[cfg_attr(not(test), expect(dead_code, reason = "held private entrance"))]
+    /// Borrow the exact complete obligations only after replaying the source.
+    pub(crate) fn scan_held_obligations(&self, target: &crate::compiler::target_layout::SelectedTarget)
+        -> Result<&[PrivateScanHeldProof]> {
+        self.source.validate_target(target)?;
+        let rows = &transport(&self.source).transport().scan_preparations;
+        ensure!(rows.len() == 1, "SCAN held obligation population differs");
+        Ok(rows.values().next().unwrap().held.as_slice())
+    }
 
     pub(crate) fn validate_module(&self, module: &LirModule) -> Result<()> {
+        self.validate_module_structure(module)?;
+        ensure!(!self.requires_scan_frame_storage(),
+            "SCAN preparation/commit HELD: native and backend routes are not admitted");
+        Ok(())
+    }
+
+    /// Full source, physical and ownership correspondence without route admission.
+    pub(crate) fn validate_module_structure(&self, module: &LirModule) -> Result<()> {
         self.source.validate_target(&module.selected_target)?;
         let (expected, plan) = derive(&self.source)?;
         // Inspect the reconstructed role coordinates against actual module
@@ -899,9 +917,6 @@ impl PrivateExecutableSource {
             let owned = module.functions.values().map(|function| function.ownership_provenance.atoms.len()).max().unwrap_or(0);
             self.check_scan_frame_slot_extents(module, values, owned)?;
         }
-        // R10's fixed maps do not discharge the remaining call/return, guard,
-        // loan, generation and cleanup obligations. Retain the physical hold.
-        ensure!(!self.requires_scan_frame_storage(), "SCAN preparation/commit HELD: physical holder/cleanup realization incomplete");
         ensure!(
             self.plan == plan,
             "private executable source associations changed"

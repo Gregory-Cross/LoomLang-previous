@@ -668,13 +668,92 @@ pub(crate) fn validate(program: &PrivateTransport, rows: &BTreeMap<DefId, Privat
     Ok(())
 }
 
-/// A valid requirement row still cannot authorize custody/emission. Consumers
-/// must not confuse source SSA identifiers with secured physical holders.
-pub(crate) fn require_realized(program: &PrivateTransport) -> Result<()> {
+/// A transient source association, not stored readiness or discharged obligations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PrivateScanSingleLegSite {
+    pub(super) caller: DefId,
+    pub(super) call: u32,
+    pub(super) application: u32,
+    pub(super) initializer: DefId,
+    pub(super) scan: DefId,
+}
+
+/// Validate the complete requirements first, then admit only one checked source leg.
+/// The held proofs remain intact; physical and entrance checks consume them later.
+pub(super) fn scan_single_leg_site(program: &PrivateTransport)
+    -> Result<Option<PrivateScanSingleLegSite>>
+{
     validate(program, &program.scan_preparations)?;
-    ensure!(program.scan_preparations.is_empty(),
-        "{HELD}: source guard schedule, temporary loan ends, current/successor generations and cleanup, secured scalar/post-WRITE/call/return/tail holders, task ends and physical correspondence are not installed");
-    Ok(())
+    if program.scan_preparations.is_empty() { return Ok(None); }
+    ensure!(program.scan_preparations.len() == 1,
+        "{HELD}: wider SCAN population (more than one single-leg candidate) is not admitted");
+    let scan = *program.scan_preparations.keys().next().unwrap();
+    let sites = super::sequence_ownership::call_site_targets(program)?;
+    let may_reach = |targets: &Option<BTreeSet<DefId>>, definition: DefId|
+        targets.as_ref().is_none_or(|targets| targets.contains(&definition));
+    let checked = (|| -> Result<PrivateScanSingleLegSite> {
+        let candidates = sites.iter().filter(|(_, targets)| may_reach(targets, scan))
+            .map(|(key, _)| *key).collect::<Vec<_>>();
+        ensure!(candidates.len() == 1, "SL1 sites");
+        let (caller, call) = candidates[0];
+        let function = &program.functions[&caller];
+        let instruction = &function.instructions[call as usize];
+        let form = (|| {
+            if !matches!(&instruction.operation, Op::Call { static_target: None, protocols, .. }
+                if protocols.len() == 1) { return None; }
+            if sites.get(&(caller, call))?.as_ref()? != &BTreeSet::from([scan]) { return None; }
+            let callee = *instruction.inputs.first()?;
+            let PrivateValueOrigin::Instruction(application) = data(function, callee).ok()?.origin else { return None; };
+            let applied = function.instructions.get(application as usize)?;
+            let Op::ApplyStatic { definition: initializer, .. } = applied.operation else { return None; };
+            if applied.result != callee || program.callables.get(&initializer)?.kind
+                != super::monomorphic_graph::PrivateDefinitionKind::GlobalInitializer { return None; }
+            Some((application, initializer, callee))
+        })();
+        ensure!(form.is_some(), "SL2 form");
+        let (application, initializer, callee) = form.unwrap();
+        let mut constructions = 0usize;
+        let mut constructions_in_initializer = 0usize;
+        let mut references = 0usize;
+        for (&owner, body) in &program.functions {
+            for row in &body.instructions {
+                match row.operation {
+                    Op::MakeClosure { closure } if program.closures.get(closure as usize)
+                        .is_some_and(|closure| closure.helper == scan) => {
+                        constructions += 1;
+                        constructions_in_initializer += usize::from(owner == initializer);
+                    }
+                    Op::StaticReference { definition, .. } if definition == scan => references += 1,
+                    _ => {}
+                }
+            }
+        }
+        ensure!((constructions, constructions_in_initializer, references) == (1, 1, 0), "SL3 supply");
+        let applications = sites.iter().filter(|(_, targets)| may_reach(targets, initializer))
+            .map(|(key, _)| *key).collect::<Vec<_>>();
+        let instruction_uses = function.instructions.iter()
+            .map(|row| row.inputs.iter().filter(|&&value| value == callee).count()).sum::<usize>();
+        let terminator_uses = function.blocks.iter().filter(|row| match row.terminator.as_ref() {
+            Some(Term::Return(value) | Term::Jump { value, .. }) => *value == callee,
+            Some(Term::Branch { condition, .. }) => *condition == callee,
+            None => false,
+        }).count();
+        ensure!((applications, instruction_uses + terminator_uses)
+            == (vec![(caller, application)], 1), "SL4 application");
+        let region = super::sequence_ownership::loop_region_blocks(function)?;
+        let blocked = function.blocks.iter().enumerate().any(|(block, row)|
+            region.contains(&(block as u32)) && (row.instructions.contains(&call)
+                || row.instructions.contains(&application)));
+        ensure!(!blocked, "SL5 loop");
+        ensure!(!sites.values().any(|targets| may_reach(targets, caller)), "SL6 entry");
+        Ok(PrivateScanSingleLegSite { caller, call, application, initializer, scan })
+    })();
+    checked.map(Some).map_err(|error| error.context(
+        "SCAN preparation/commit HELD: SCAN is admitted only as one direct call outside every loop (single leg)"))
+}
+
+pub(crate) fn require_realized(program: &PrivateTransport) -> Result<()> {
+    scan_single_leg_site(program).map(|_| ())
 }
 
 

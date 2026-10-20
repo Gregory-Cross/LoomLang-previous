@@ -402,7 +402,12 @@ fn l2_r2_integrated_scan_refusals_remain() {
         .unwrap();
     let preview = executable_lir::scan_requirements(&source, limits()).unwrap();
     preview.validate(&source, limits()).unwrap();
-    let expected = "SCAN preparation/commit HELD: source guard schedule, temporary loan ends, current/successor generations and cleanup, secured scalar/post-WRITE/call/return/tail holders, task ends and physical correspondence are not installed";
+    super::scan_preparation::require_realized(source.transport()).unwrap();
+    sequence_ownership::PrivateSequenceOwnershipProgram::analyze(source, limits()).unwrap();
+    let file = SourceFile::new(&super::l2_round3_tests::two_calls(true));
+    let source = Linker::new().link_p0_s1_transport_for_target(file.0.to_str().unwrap(), context(),
+        SelectedTarget::bootstrap_host().with_private_p0_s1_runtime().unwrap()).unwrap();
+    let expected = "SCAN preparation/commit HELD: wider SCAN population (more than one single-leg candidate) is not admitted";
     assert_eq!(
         super::scan_preparation::require_realized(source.transport())
             .unwrap_err()
@@ -416,17 +421,17 @@ fn l2_r2_integrated_scan_refusals_remain() {
             .to_string(),
         expected
     );
-    // The physical hold is preserved by exact source checks. No admitted SCAN
-    // owner is manufactured to make the still-unreachable hold execute.
+    // The single leg is admitted here; this wider-population source retains
+    // the source refusal. Native route refusal has its own R3 parent.
 }
 
 /// L2F-07 same-file bridge (D1 condition 4): the family C parent in
 /// `lir/interpreter/scan_owner_tests.rs` asserts these live source refusals of
-/// the unchanged SCAN transport next to C1-C4. Refusal texts only; no source
+/// a genuine wider SCAN population next to C1-C4. Refusal texts only; no source
 /// token, admitted SCAN owner or bypass is issued. component test; not L2
 /// working; not R3 acceptance.
 pub(crate) fn integrated_scan_refusals_for_test() -> [String; 2] {
-    let file = SourceFile::new(SCAN);
+    let file = SourceFile::new(&super::l2_round3_tests::two_calls(true));
     let source = Linker::new()
         .link_p0_s1_transport_for_target(
             file.0.to_str().unwrap(),
@@ -436,8 +441,6 @@ pub(crate) fn integrated_scan_refusals_for_test() -> [String; 2] {
                 .unwrap(),
         )
         .unwrap();
-    let preview = executable_lir::scan_requirements(&source, limits()).unwrap();
-    preview.validate(&source, limits()).unwrap();
     let realized = super::scan_preparation::require_realized(source.transport())
         .unwrap_err()
         .to_string();
@@ -446,4 +449,166 @@ pub(crate) fn integrated_scan_refusals_for_test() -> [String; 2] {
         .unwrap()
         .to_string();
     [realized, analyzed]
+}
+
+/// D1(b) observation bridge: source-only negative shapes, never authority.
+pub(crate) fn family_c_r3_source_refusals_for_test() -> Vec<(&'static str, String, String)> {
+    use super::scan_preparation;
+    const SCAN: &str = include_str!("../../../tests/fixtures/loops/LF_SCAN_T_R3_DRAFT.loom");
+    fn transport(text: &str) -> super::transport::PrivateTransportProgram {
+        let file = SourceFile::new(text);
+        Linker::new()
+            .link_p0_s1_transport_for_target(
+                file.0.to_str().unwrap(),
+                context(),
+                SelectedTarget::bootstrap_host()
+                    .with_private_p0_s1_runtime()
+                    .unwrap(),
+            )
+            .unwrap()
+    }
+    use super::transport::{
+        PrivateOperation as O, PrivateTerminator as T, PrivateValueId as V,
+        PrivateValueOrigin as Origin,
+    };
+    fn append(
+        f: &mut super::transport::PrivateFunction,
+        operation: O,
+        inputs: Vec<V>,
+        sample: V,
+    ) -> V {
+        let id = f.instructions.len() as u32;
+        let value = V(f.values.len() as u32);
+        let mut data = f.values[sample.0 as usize].clone();
+        data.origin = Origin::Instruction(id);
+        f.values.push(data);
+        let node = f.instructions[0].node;
+        f.instructions.push(super::transport::PrivateInstruction {
+            node,
+            operation,
+            inputs,
+            result: value,
+        });
+        f.blocks[0].instructions.push(id);
+        value
+    }
+    let owned = transport(SCAN);
+    let raw = owned.transport();
+    let leg = scan_preparation::scan_single_leg_site(raw)
+        .unwrap()
+        .unwrap();
+    let mut observations = Vec::new();
+    let mut check = |raw: &super::transport::PrivateTransport, clause: &'static str| {
+        let error = scan_preparation::require_realized(raw).unwrap_err();
+        observations.push((clause, error.to_string(), error.root_cause().to_string()));
+    };
+    let twice = transport(&super::l2_round3_tests::two_calls(false));
+    check(twice.transport(), "SL1 sites");
+    assert_eq!(
+        sequence_ownership::PrivateSequenceOwnershipProgram::analyze(twice, limits())
+            .err()
+            .unwrap()
+            .root_cause()
+            .to_string(),
+        "SL1 sites"
+    );
+    // AD3c (R8): the call and its application in a non-entry loop header's region.
+    let mut c = raw.clone();
+    let main = c.functions.get_mut(&leg.caller).unwrap();
+    assert_eq!(main.blocks.len(), 1);
+    let entry = main.entry;
+    let mut record = main.values[entry.0 as usize].clone();
+    record.origin = Origin::Join(1);
+    let header = V(main.values.len() as u32);
+    main.values.push(record);
+    let mut body = main.blocks[0].clone();
+    body.parameter = Some(header);
+    body.terminator = Some(T::Jump {
+        target: 1,
+        value: header,
+    });
+    main.blocks[0].instructions.clear();
+    main.blocks[0].terminator = Some(T::Jump {
+        target: 1,
+        value: entry,
+    });
+    main.blocks.push(body);
+    check(&c, "SL5 loop");
+    // AD3e: a projection of the exact one-field product preserves its target.
+    let mut c = raw.clone();
+    let main = c.functions.get_mut(&leg.caller).unwrap();
+    let callee = main.instructions[leg.application as usize].result;
+    let product = append(main, O::Product, vec![callee], callee);
+    let projection = append(main, O::LogicalField(0), vec![product], callee);
+    main.instructions[leg.call as usize].inputs[0] = projection;
+    let before = main.blocks[0].instructions.len() - 2;
+    let final_ids = main.blocks[0].instructions.split_off(before);
+    let position = main.blocks[0]
+        .instructions
+        .iter()
+        .position(|id| *id == leg.call)
+        .unwrap();
+    main.blocks[0]
+        .instructions
+        .splice(position..position, final_ids);
+    check(&c, "SL2 form");
+    // AD3f: one new static supply in report, keeping every SCAN row unchanged.
+    let report = *raw
+        .functions
+        .keys()
+        .find(|id| {
+            **id != leg.scan
+                && **id != leg.caller
+                && raw.functions[id]
+                    .instructions
+                    .iter()
+                    .any(|r| matches!(r.operation, O::Store { .. }))
+        })
+        .unwrap();
+    let mut c = raw.clone();
+    let f = c.functions.get_mut(&report).unwrap();
+    append(
+        f,
+        O::StaticReference {
+            definition: leg.scan,
+            contract: raw.functions[&leg.scan].contract.canonical.clone(),
+        },
+        vec![],
+        f.entry,
+    );
+    check(&c, "SL3 supply");
+    for extra_application in [true, false] {
+        let mut c = raw.clone();
+        let f = c.functions.get_mut(&leg.caller).unwrap();
+        let applied = f.instructions[leg.application as usize].clone();
+        if extra_application {
+            append(f, applied.operation, applied.inputs, applied.result);
+        } else {
+            append(f, O::Product, vec![applied.result], applied.result);
+        }
+        check(&c, "SL4 application");
+    }
+    // AD3i: call the existing closure of main from its own initializer once.
+    let init=*raw.functions.keys().find(|id|raw.functions[id].instructions.iter().any(|r|matches!(r.operation,O::MakeClosure{closure} if raw.closures[closure as usize].helper==leg.caller))).unwrap();
+    let mut c = raw.clone();
+    let f = c.functions.get_mut(&init).unwrap();
+    let callable = f
+        .instructions
+        .iter()
+        .find(|r| matches!(r.operation, O::MakeClosure { .. }))
+        .unwrap()
+        .result;
+    let value = append(f, O::Constant(4), vec![], f.entry);
+    f.values[value.0 as usize].semantic = super::semantic::SemanticType::I64;
+    let call = O::Call {
+        origin: super::transport::PrivateCallOrigin::Direct {
+            logical_arguments: 1,
+        },
+        stage_argument_count: 1,
+        protocols: vec![raw.callables[&leg.caller].signature.clone()],
+        static_target: None,
+    };
+    append(f, call, vec![callable, value], value);
+    check(&c, "SL6 entry");
+    observations
 }

@@ -33,6 +33,8 @@ mod scan_owner_tests;
 mod scan_selector_tests;
 #[cfg(all(test, target_pointer_width = "64"))]
 mod scan_runtime_tests;
+#[cfg(all(test, target_pointer_width = "64"))]
+mod scan_admitted_tests;
 
 use cranelift_entity::entity_impl;
 
@@ -244,6 +246,58 @@ struct PrivateInterpreterReserve {
     requires_prepared_s2: bool,
 }
 
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InitializerReturnFault { ExtraLane, WrongCode, ForeignSlot, SharedEnvironment, ForeignCapture, ExtraOwner }
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnvironmentCleanupFault { ExtraAction, ForeignHandle, AliasHandle, SharedCount, SwappedBinding }
+
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug)]
+enum ScanReleaseEvent {
+    Cleanup { function:LirFunctionId, site:FailureSite, pre:bool, count:usize,
+        tokens:[Option<crate::lir::types::P0S2Token>;1], completed:bool },
+    Frame { function:LirFunctionId, depth:usize, dropped:bool },
+    SemanticDrop { function:LirFunctionId, instruction:InstId, token:crate::lir::types::P0S2Token },
+    Environment { function:LirFunctionId, site:FailureSite, handle:EnvironmentHandle },
+    Initializer { function:LirFunctionId, clause:u8, strong:u32 },
+    EnvironmentCheck { function:LirFunctionId, site:FailureSite, clause:u8,
+        before:[cranelift_entity::packed_option::PackedOption<ValueId>;2], after:[cranelift_entity::packed_option::PackedOption<ValueId>;2], strong:[u32;2] },
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug)]
+struct P0ScanReleaseTrace {
+    events:[Option<ScanReleaseEvent>;14], count:usize, overflow:bool,
+    reads:[(i64,i64);8], read_count:usize,
+    writes:[(i64,i64,u64);4], write_count:usize,
+    pool_reread:[usize;16], pool_state:[u8;16], // 1 released; 2 leased; 3 dropped early
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl Default for P0ScanReleaseTrace {
+    fn default() -> Self { Self { events:[None;14], count:0, overflow:false,
+        reads:[(0,0);8],read_count:0,writes:[(0,0,0);4],write_count:0,pool_reread:[0;16],pool_state:[0;16] } }
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl P0ScanReleaseTrace {
+    fn push(&mut self, event:ScanReleaseEvent) {
+        if self.count==self.events.len() { self.overflow=true; return; }
+        self.events[self.count]=Some(event);self.count+=1;
+    }
+    fn read(&mut self,index:i64,value:i64) {
+        if self.read_count==self.reads.len() {self.overflow=true;return;}
+        self.reads[self.read_count]=(index,value);self.read_count+=1;
+    }
+    fn write(&mut self,index:i64,value:i64,generation:u64) {
+        if self.write_count==self.writes.len() {self.overflow=true;return;}
+        self.writes[self.write_count]=(index,value,generation);self.write_count+=1;
+    }
+}
+
+#[cfg(all(test, loom_c4_m2_link, target_pointer_width = "64"))]
+fn scan_marker(tag:&'static str) { crate::c4_m2_allocator_probe::scalar_marker(tag,"R3",0); }
+
 /// Fixed observer for source qualification; not allocation/semantic authority.
 #[cfg(all(test, target_pointer_width = "64"))]
 #[derive(Clone, Copy, Debug)]
@@ -258,7 +312,84 @@ pub(crate) enum P0S2SourceFault {
     UnderstateAssignment(u8),
     AfterOwningInstruction(u8),
     BeforeStep {function:LirFunctionId,instruction:Option<InstId>},
+    KeepConsumedArgument { calls:u8 }, // bit 0 scan, bit 1 report
+    CalleeLease,
+    MisbindConsumedArgument,
+    InitializerReturn { initializer:LirFunctionId, field:InitializerReturnFault },
+    EnvironmentCleanup(EnvironmentCleanupFault),
+    SkipReleaseAtomClear,
 }
+
+// R10: local-pool evidence is a fixed C-tier observation after real Drop.
+// It is not a provider deallocation event or production authority.
+#[cfg(all(test, target_pointer_width = "64"))]
+#[derive(Clone, Copy, Debug, Default)]
+struct P0ScanLocalDropTrace {
+    identities: [usize; 16], count: usize, completed: bool, overflow: bool,
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl P0ScanLocalDropTrace {
+    fn push(&mut self, identity: usize) {
+        if identity == 0 { self.overflow = true; }
+        if let Some(slot) = self.identities.get_mut(self.count) {
+            *slot = identity; self.count += 1;
+        } else { self.overflow = true; }
+    }
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+struct P0ScanLocalPoolGuard<'o> {
+    value: Option<scan_storage::PreparedFramePool>,
+    trace: &'o std::cell::Cell<P0ScanLocalDropTrace>,
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl P0ScanLocalPoolGuard<'_> {
+    fn commit(mut self) -> Option<scan_storage::PreparedFramePool> { self.value.take() }
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+impl Drop for P0ScanLocalPoolGuard<'_> {
+    fn drop(&mut self) {
+        let Some(pool) = self.value.take() else { return; };
+        let mut observed = P0ScanLocalDropTrace::default();
+        let prior = self.trace.get();
+        observed.overflow = prior.completed || prior.overflow || prior.count != 0
+            || prior.identities.iter().any(|&p| p != 0);
+        observed.push(pool.frames.as_ptr() as usize);
+        if pool.frames.len() != pool.plan.depth { observed.overflow = true; }
+        for frame in &pool.frames {
+            if let Some(frame) = frame {
+                observed.push(frame.values.as_values_slice().as_ptr() as usize);
+                observed.push(frame.owned_values.as_values_slice().as_ptr() as usize);
+            } else { observed.overflow = true; observed.push(0); observed.push(0); }
+        }
+        if let Some(buffers) = &pool.buffers {
+            for (slots, width) in [(&buffers.arguments, pool.plan.arguments), (&buffers.returns, pool.plan.returns)] {
+                observed.push(slots.as_ptr() as usize);
+                if slots.len() != pool.plan.depth { observed.overflow = true; }
+                for slot in slots {
+                    if let Some(words) = &slot.words {
+                        if width > 4 {
+                            if !words.spilled() || words.capacity() < width { observed.overflow = true; }
+                            observed.push(words.as_ptr() as usize);
+                        } else if words.spilled() { observed.overflow = true; }
+                    } else {
+                        observed.overflow = true;
+                        if width > 4 { observed.push(0); }
+                    }
+                }
+            }
+        } else if pool.plan.arguments != 0 || pool.plan.returns != 0 { observed.overflow = true; }
+        // Even a malformed observation must destroy the actual owner exactly once.
+        drop(pool);
+        observed.completed = true;
+        self.trace.set(observed);
+    }
+}
+#[cfg(all(test, target_pointer_width = "64"))]
+const P0_SCAN_LOCAL_OBSERVER_BUCKET: usize = 1_024;
+#[cfg(all(test, target_pointer_width = "64"))]
+const _: () = assert!(4 * std::mem::size_of::<P0ScanLocalDropTrace>()
+    + std::mem::size_of::<P0ScanLocalPoolGuard<'static>>()
+    + 16 * std::mem::size_of::<usize>() <= P0_SCAN_LOCAL_OBSERVER_BUCKET);
 
 #[cfg(all(test, target_pointer_width = "64"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -392,7 +523,8 @@ const _: () = assert!(
     + 2 * std::mem::size_of::<P0S2FinalReleasePacket>()
     + 2 * std::mem::size_of::<P0L1LoopWordTrace>()
     + 2 * std::mem::size_of::<P0ScanPoolTrace>()
-    + 64 * std::mem::size_of::<usize>() <= 16_384);
+    + 3 * std::mem::size_of::<P0ScanReleaseTrace>()
+    + 64 * std::mem::size_of::<usize>() + P0_SCAN_LOCAL_OBSERVER_BUCKET <= 16_384);
 /// Fixed external observer. It owns no program payload or cleanup authority.
 /// A literal harness allowance funds all simultaneous fixed copies, separately
 /// from the unchanged prepared profile and original caller allocation baseline.
@@ -515,6 +647,8 @@ pub struct Interpreter<'a> {
     #[cfg(all(test, target_pointer_width = "64"))]
     p0_scan_pool_trace: P0ScanPoolTrace,
     #[cfg(all(test, target_pointer_width = "64"))]
+    p0_scan_release_trace: P0ScanReleaseTrace,
+    #[cfg(all(test, target_pointer_width = "64"))]
     p0_l1_loop_fault: Option<P0L1LoopFault>,
     #[cfg(all(test, target_pointer_width = "64"))]
     p0_l1_loop_trace: P0L1LoopWordTrace,
@@ -524,6 +658,8 @@ pub struct Interpreter<'a> {
     // R10: leased, fully initialized frame maps for the held SCAN class.
     #[cfg(target_pointer_width = "64")]
     p0_scan_frames: Option<scan_storage::PreparedFramePool>,
+    #[cfg(target_pointer_width = "64")]
+    p0_scan_entry: Option<scan_owner::ScanEntryAssociation>,
     p0_s1_receipt: Option<crate::lir::types::P0S1Receipt>,
     #[cfg(test)]
     p0_s1_initialization_receipt: Option<crate::lir::types::P0S1Receipt>,
@@ -593,6 +729,8 @@ impl<'a> Interpreter<'a> {
             #[cfg(all(test, target_pointer_width = "64"))]
             p0_scan_pool_trace: P0ScanPoolTrace::default(),
             #[cfg(all(test, target_pointer_width = "64"))]
+            p0_scan_release_trace: P0ScanReleaseTrace::default(),
+            #[cfg(all(test, target_pointer_width = "64"))]
             p0_l1_loop_fault: None,
             #[cfg(all(test, target_pointer_width = "64"))]
             p0_l1_loop_trace: P0L1LoopWordTrace::default(),
@@ -600,6 +738,8 @@ impl<'a> Interpreter<'a> {
             p0_l1_transfer: None,
             #[cfg(target_pointer_width = "64")]
             p0_scan_frames: None,
+            #[cfg(target_pointer_width = "64")]
+            p0_scan_entry: None,
             p0_s1_receipt: None,
             #[cfg(test)]
             p0_s1_initialization_receipt: None,
@@ -778,6 +918,8 @@ impl<'a> Interpreter<'a> {
             // No profile slot, heap allocation, fuel or global observer changes.
             assert!(Self::p0_s2_observer_fixed_request_for_test()<=16_384);
             self.p0_s2_source_trace=P0S2SourceTrace::default();
+            self.p0_scan_release_trace=P0ScanReleaseTrace::default();
+            self.p0_scan_pool_trace=P0ScanPoolTrace::default();
         }
         let result=(|| {
             self.check_p0_s1_profile_admission()?;
@@ -807,15 +949,17 @@ impl<'a> Interpreter<'a> {
         #[cfg(test)]
         let loop_words=std::cell::Cell::new(P0S2PrefixTrace::default());
         #[cfg(test)]
+        let local_pool=std::cell::Cell::new(P0ScanLocalDropTrace::default());
+        #[cfg(test)]
         {
             // Keep S2a's exact fixed request unchanged. The separate L1 and
             // SCAN pool observer records share the same 16 KiB harness allowance.
             assert!(Self::p0_s2_observer_fixed_request_for_test()
                 +Self::p0_l1_observer_fixed_request_for_test()
-                +2*std::mem::size_of::<P0ScanPoolTrace>()<=16_384);
+                +2*std::mem::size_of::<P0ScanPoolTrace>()+3*std::mem::size_of::<P0ScanReleaseTrace>()+P0_SCAN_LOCAL_OBSERVER_BUCKET<=16_384);
             self.p0_l1_loop_trace=P0L1LoopWordTrace::default();
         }
-        let result=self.run_p0_s2_prepared_inner(entry,args,profile,tasks, #[cfg(test)] &prefix, #[cfg(test)] &loop_words);
+        let result=self.run_p0_s2_prepared_inner(entry,args,profile,tasks, #[cfg(test)] &prefix, #[cfg(test)] &loop_words, #[cfg(test)] &local_pool);
         #[cfg(test)]
         {
             let mut final_prefix=prefix.get();
@@ -826,9 +970,12 @@ impl<'a> Interpreter<'a> {
             // After entry the committed records carry the post-call releases.
             if !self.p0_s2_source_trace.source_entered { self.p0_l1_loop_trace.words=loop_words.get(); }
             self.p0_l1_loop_fault=None;
+            self.scan_local_pool_dropped(local_pool.get());
         }
         #[cfg(test)]
         self.p0_s2_source_phase_for_test(4);
+        #[cfg(all(test, loom_c4_m2_link))]
+        if self.p0_scan_pool_trace.attempts != 0 && !self.p0_s2_source_trace.source_entered { scan_marker("R3_PREP_CLEANUP_END"); }
         // The inner scope has finished both guard-owned preparation cleanup and
         // terminal cleanup. Only this outer diagnostic path allocates a message.
         if let Err(message)=&result {
@@ -856,12 +1003,13 @@ impl<'a> Interpreter<'a> {
     fn run_p0_s2_prepared_inner(&mut self, entry: LirFunctionId, args: &[RuntimeValue],
         profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]],
         #[cfg(test)] prefix: &std::cell::Cell<P0S2PrefixTrace>,
-        #[cfg(test)] loop_words: &std::cell::Cell<P0S2PrefixTrace>) -> Result<SmallVec<[RuntimeValue;4]>,String> {
+        #[cfg(test)] loop_words: &std::cell::Cell<P0S2PrefixTrace>,
+        #[cfg(test)] local_pool: &std::cell::Cell<P0ScanLocalDropTrace>) -> Result<SmallVec<[RuntimeValue;4]>,String> {
         use crate::lir::types::p0_s2::{P0S2BackingSpec,P0S2PreparedBacking};
         use crate::lir::types::P0S1Failure;
         let module=self.module;
         let source=module.private_p0_s1.as_ref().unwrap();
-        source.validate_module(self.module).map_err(|e| e.to_string())?;
+        source.validate_module_structure(self.module).map_err(|e| e.to_string())?;
         self.module.selected_target.validate_integrity().map_err(|e| e.to_string())?;
         let expected_target=crate::compiler::target_layout::SelectedTarget::bootstrap_host()
             .with_private_p0_s1_runtime().map_err(|e| e.to_string())?;
@@ -946,7 +1094,7 @@ impl<'a> Interpreter<'a> {
             .ok_or_else(|| P0S1Failure::RequestOverflow.to_string())?;
         // R2: the SCAN-only owner and disjoint backing ledger precede every
         // acquisition. Both source admission refusals remain unchanged above.
-        if let Some(plan) = scan_frames_plan {
+        let pending_scan_entry = if let Some(plan) = scan_frames_plan {
             let rows = source
                 .scan_runtime_rows(module)
                 .map_err(|e| format!("SCAN runtime rows HELD: {e}"))?;
@@ -957,6 +1105,22 @@ impl<'a> Interpreter<'a> {
                 self.limits.max_call_depth as usize,
             )
             .map_err(|e| format!("SCAN runtime owner HELD: {e}"))?;
+            let association = scan_owner::check_entry_association(module, entry, realized.function,
+                loop_plans.as_deref().unwrap_or(&[]))
+                .map_err(|code| format!("SCAN runtime owner HELD: {code}"))?;
+            let held = source.scan_held_obligations(&module.selected_target)
+                .map_err(|e| format!("SCAN runtime owner HELD: {e}"))?;
+            scan_owner::check_held(held).map_err(|code| format!("SCAN runtime owner HELD: {code}"))?;
+            scan_owner::check_initial_arguments(module, association)
+                .map_err(|code| format!("SCAN runtime owner HELD: {code}"))?;
+            if [i64::try_from(tasks[0].len()).map_err(|_| P0S1Failure::RequestOverflow.to_string())?,
+                i64::try_from(tasks[1].len()).map_err(|_| P0S1Failure::RequestOverflow.to_string())?, arena]
+                != scan_owner::ADMITTED_LENGTHS {
+                return Err("SCAN admitted domain HELD: input lengths differ from the admitted T4 profile".into());
+            }
+            if tasks[1][0] < 0 {
+                return Err("SCAN fuel domain refused: q from task slot 1 must be non-negative".into());
+            }
             let (_, environments, events, plans, captures) = self.p0_s1_reservation(entry)?;
             let roots = self
                 .live_root_tokens
@@ -984,7 +1148,9 @@ impl<'a> Interpreter<'a> {
             account
                 .fit(profile, self.limits)
                 .map_err(|(category, e)| format!("SCAN fit {category:?} HELD: {e}"))?;
-        }
+            #[cfg(all(test, loom_c4_m2_link))] scan_marker("R3_FIT_OK");
+            Some(association)
+        } else { None };
         if profile.setup_request_bytes<required { return Err(P0S1Failure::SetupBudget.to_string()); }
         P0S2PreparedBacking::source_fit(profile,&specs).map_err(|e| e.to_string())?;
         let (reserve,environments,events,plans,_)=self.p0_s1_reservation(entry)?;
@@ -1024,13 +1190,17 @@ impl<'a> Interpreter<'a> {
         let pending_scan_frames=match scan_frames_plan {
             Some(plan)=> {
                 #[cfg(test)]
-                let acquired=if matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::ScanPool {..})) {
+                let acquired=if pending_scan_entry.is_some() || matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::ScanPool {..})) {
                     self.p0_scan_pool_trace=P0ScanPoolTrace::default();
                     let fault=self.p0_s2_source_fault;
                     let trace=&mut self.p0_scan_pool_trace;
                     acquire_scan_frame_pool_observed(module,self.limits.max_call_depth as usize,
                         plan,plan.requested,&mut self.p0_s2_first_failure,
-                        &mut |phase,site,identity,bytes| trace.event(phase,site,identity,bytes,fault))
+                        &mut |phase,site,identity,bytes| {
+                            #[cfg(loom_c4_m2_link)]
+                            if phase==0 && site==0 { scan_marker("R3_POOL_SITE0"); }
+                            trace.event(phase,site,identity,bytes,fault)
+                        })
                 } else {
                     acquire_scan_frame_pool(module,self.limits.max_call_depth as usize,
                         plan,plan.requested,&mut self.p0_s2_first_failure)
@@ -1045,6 +1215,8 @@ impl<'a> Interpreter<'a> {
             }
             None=>None,
         };
+        #[cfg(test)]
+        let pending_scan_frames=P0ScanLocalPoolGuard { value:pending_scan_frames, trace:local_pool };
         // All replacement backing is provisional until every acquisition and
         // capture buffer succeeds. Existing objects/payloads remain untouched.
         let mut envs=cranelift_entity::PrimaryMap::new();
@@ -1225,6 +1397,8 @@ impl<'a> Interpreter<'a> {
             prepared.source_saved_length_fault_for_test(slot);
             self.p0_s2_source_trace.consumer_reached=Some(slot);
         }
+        #[cfg(all(test, loom_c4_m2_link))]
+        if pending_scan_entry.is_some() { scan_marker("R3_B1"); }
         for &words in tasks {
             if let Err(error)=prepared.source_import(words) {
                 self.p0_s2_first_failure.get_or_insert(error);
@@ -1238,6 +1412,8 @@ impl<'a> Interpreter<'a> {
                 return Err(String::new());
             }
         }
+        #[cfg(all(test, loom_c4_m2_link))]
+        if pending_scan_entry.is_some() { scan_marker("R3_ACQ_END"); }
         // No fallible/growing operation after table custody commits. PrimaryMap
         // IntoIterator moves each object and its capture Vec; handles stay equal.
         #[cfg(test)]
@@ -1294,8 +1470,15 @@ impl<'a> Interpreter<'a> {
             self.p0_l1_loop_trace.transfer_identity=self.p0_l1_transfer.as_ref()
                 .map_or((0,0),|buffer| (buffer.as_ptr() as usize,buffer.capacity()));
         }
+        #[cfg(test)]
+        let pending_scan_frames=pending_scan_frames.commit();
         self.p0_scan_frames=pending_scan_frames;
+        self.p0_scan_entry=pending_scan_entry;
+        #[cfg(all(test, loom_c4_m2_link))]
+        if self.p0_scan_entry.is_some() { scan_marker("R3_RUN_BEGIN"); }
         let mut result=self.call(entry,args);
+        #[cfg(all(test, loom_c4_m2_link))]
+        if self.p0_scan_entry.is_some() { scan_marker("R3_RUN_END"); }
         let prepared=self.p0_s2_prepared.take().unwrap();self.p0_s1_reserve=None;
         if result.is_ok() && prepared.source_incomplete() {
             self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterUndisposedRoot);
@@ -1311,7 +1494,10 @@ impl<'a> Interpreter<'a> {
         }
         // Fixed map pool release follows the fixed first status and completed
         // source/frame cleanup; it creates no logical ownership event.
+        #[cfg(test)] let reread=self.scan_pool_reread();
         self.p0_scan_frames=None;
+        #[cfg(test)] self.scan_pool_dropped(reread);
+        self.p0_scan_entry=None;
         // Release an unused provisional environment without a logical event.
         for object in self.heap.environments.values_mut() {
             if !object.alive && object.strong_count==0 {
@@ -1334,6 +1520,8 @@ impl<'a> Interpreter<'a> {
         { self.p0_s1_receipt=Some(prepared.finish()); }
         #[cfg(test)]
         self.p0_s2_source_phase_for_test(3);
+        #[cfg(all(test, loom_c4_m2_link))]
+        if pending_scan_entry.is_some() { scan_marker("R3_FINISH_END"); }
         result
     }
 
@@ -2054,6 +2242,11 @@ impl<'a> Interpreter<'a> {
         self.next_frame += 1;
         #[cfg(target_pointer_width = "64")]
         let mut frame = if let Some(pool) = self.p0_scan_frames.as_mut() {
+            #[cfg(test)] if matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::CalleeLease))
+                && self.p0_scan_entry.is_some_and(|entry|entry.scan==func_id) {
+                self.p0_s2_source_fault.take();
+                return Err(self.scan_buffer_nonpass());
+            }
             pool.take(self.call_depth as usize, frame_id, func_id, function)
                 .map_err(|_| { self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass); String::new() })?
         } else { InterpreterFrame::new(frame_id, func_id) };
@@ -2453,15 +2646,19 @@ impl<'a> Interpreter<'a> {
         // geometry alone says nothing about completed logical owner cleanup.
         if execution_failed && (!cleanup_completed || frame.owned_values.values().any(Option::is_some)) {
             self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+            #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::Frame {function:frame.function,depth,dropped:true});
             drop(frame); // aliases only; store/terminal custody is not released here
             return Err(String::new());
         }
+        #[cfg(test)] let function=frame.function;
         let Some(pool) = self.p0_scan_frames.as_mut() else { return Err(self.scan_buffer_nonpass()); };
         if let Err((_, failed_frame)) = pool.recycle(depth, frame) {
             self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+            #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::Frame {function:failed_frame.function,depth,dropped:true});
             drop(failed_frame);
             return Err(String::new());
         }
+        #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::Frame {function,depth,dropped:false});
         Ok(())
     }
 
@@ -2522,6 +2719,11 @@ impl<'a> Interpreter<'a> {
             operation: crate::lir::types::P0S2Operation::Write, ..
         }) { return None; }
         Some((|| {
+            #[cfg(test)] let written=match &data.operation {
+                Instruction::P0S2 { operands, .. }=>match (frame.values.get(operands[1]),frame.values.get(operands[2])) {
+                    (Some(Some(RuntimeValue::I64(index))),Some(Some(RuntimeValue::I64(value))))=>Some((*index,*value)),_=>None,
+                },_=>None,
+            };
             let guard = scan_write::CheckedScanWritePublication::prepare(function, instruction, frame)
                 .map_err(|error| { self.p0_s2_first_failure.get_or_insert(error); String::new() })?;
             let store = self.p0_s2_prepared.as_mut().ok_or_else(|| {
@@ -2532,6 +2734,7 @@ impl<'a> Interpreter<'a> {
             let _successor = guard.commit(store).map_err(|error| {
                 self.p0_s2_first_failure.get_or_insert(error); String::new()
             })?;
+            #[cfg(test)] if let Some((index,value))=written {self.p0_scan_release_trace.write(index,value,u64::from(_successor.generation()));}
             // Publication is already complete. This optional test-only identity
             // observation cannot become a recoverable post-WRITE refusal.
             #[cfg(test)] if let (Some(before), Ok(after)) = (before, store.source_payload_identity_for_test(_successor)) {
@@ -2650,7 +2853,8 @@ impl<'a> Interpreter<'a> {
     }
 
     #[cfg(target_pointer_width = "64")]
-    fn scan_call(&mut self, callee: LirFunctionId, arguments: &[ValueId], results: &[ValueId],
+    fn scan_call(&mut self, caller: &LirFunction, callee: LirFunctionId,
+        parameters: &[crate::lir::types::AbiParameter], arguments: &[ValueId], results: &[ValueId],
         frame: &mut InterpreterFrame) -> Option<Result<(), String>>
     {
         self.p0_scan_frames.as_ref()?;
@@ -2674,6 +2878,41 @@ impl<'a> Interpreter<'a> {
                     self.scan_buffer_nonpass();
                 }
                 return Err(error);
+            }
+            #[cfg(test)] let call_bit=self.p0_scan_entry.map_or(0,|entry| {
+                if callee==entry.scan {1} else if entry.initializers.iter().any(|r|r.helper==callee) {2} else {0}
+            });
+            #[cfg(test)] let keep=matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::KeepConsumedArgument {calls}) if calls & call_bit != 0);
+            #[cfg(not(test))] let keep=false;
+            #[cfg(test)] if call_bit==1 && matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::MisbindConsumedArgument)) {
+                self.p0_s2_source_fault.take();
+                if let Some(atom)=arguments.get(2).and_then(|id|caller.values.get(*id)).and_then(|v|v.ownership_atom.expand()) {
+                    frame.owned_values[atom]=None;
+                }
+            }
+            let binding = (|| {
+                if keep { return Ok(()); }
+                if parameters.len() != arguments.len() { return Err(()); }
+                for (id, parameter) in arguments.iter().zip(parameters) {
+                    if parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
+                        let Some(Some(RuntimeValue::P0S2Owner(token))) = frame.values.get(*id) else { return Err(()); };
+                        Self::scan_write_owner_binding(caller, *id, *token, frame).map_err(|_| ())?;
+                    }
+                }
+                Ok(())
+            })();
+            if binding.is_err() {
+                let _ = self.p0_scan_frames.as_mut().unwrap().recycle_arguments(depth, args);
+                return Err(self.scan_buffer_nonpass());
+            }
+            // P1: all checks succeeded before retiring any caller authority.
+            // The already-leased argument buffer carries the aliases to callee.
+            for (id, parameter) in arguments.iter().zip(parameters) {
+                if !keep && parameter.ownership == crate::lir::types::ParameterOwnership::Consumed {
+                    let atom = caller.values[*id].ownership_atom.unwrap();
+                    frame.owned_values[atom] = None;
+                    frame.values[*id] = None;
+                }
             }
             let called = self.call(callee, &args);
             let recycled = self.p0_scan_frames.as_mut().unwrap().recycle_arguments(depth, args);
@@ -2807,6 +3046,218 @@ impl<'a> Interpreter<'a> {
         result
     }
 
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn scan_local_pool_dropped(&mut self, observed: P0ScanLocalDropTrace) {
+        if !observed.completed { return; } // helper failure or committed pool: leave existing channels alone
+        let release = &mut self.p0_scan_release_trace;
+        let pool = &mut self.p0_scan_pool_trace;
+        let valid = !observed.overflow && !pool.overflow && !release.overflow
+            && !self.p0_s2_source_trace.source_entered && self.p0_scan_frames.is_none()
+            && pool.released == 0 && observed.count == pool.acquired
+            && observed.count <= pool.records.len()
+            && release.pool_reread.iter().all(|&p| p == 0)
+            && release.pool_state.iter().all(|&p| p == 0);
+        if !valid { pool.overflow = true; release.overflow = true; }
+        else {
+            for site in 0..observed.count {
+                let actual = observed.identities[site];
+                let row = &mut pool.records[site];
+                if actual == 0 || actual != row.identity || row.released_identity != 0 {
+                    pool.overflow = true; release.overflow = true;
+                } else {
+                    release.pool_reread[site] = actual; release.pool_state[site] = 1;
+                    row.released_identity = actual; pool.released += 1;
+                }
+            }
+        }
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn scan_pool_reread(&mut self) -> usize {
+        let Some(pool)=self.p0_scan_frames.as_ref() else {return 0;};
+        let trace=&mut self.p0_scan_release_trace;
+        let mut record=|k:usize, pointer:usize, state:u8| {
+            if k>=trace.pool_state.len() {trace.overflow=true;return;}
+            trace.pool_reread[k]=pointer;trace.pool_state[k]=state;
+        };
+        record(0,pool.frames.as_ptr() as usize,1);
+        let mut k=1;
+        for frame in &pool.frames {
+            if let Some(frame)=frame {
+                record(k,frame.values.as_values_slice().as_ptr() as usize,1);
+                record(k+1,frame.owned_values.as_values_slice().as_ptr() as usize,1);
+            } else {record(k,0,3);record(k+1,0,3);}
+            k+=2;
+        }
+        if let Some(buffers)=&pool.buffers {
+            for slots in [&buffers.arguments,&buffers.returns] {
+                record(k,slots.as_ptr() as usize,1);k+=1;
+                for slot in slots {
+                    if let Some(words)=&slot.words {
+                        record(k,words.as_ptr() as usize,1);
+                    } else {record(k,0,2);}
+                    k+=1;
+                }
+            }
+        }
+        k
+    }
+    #[cfg(all(test, target_pointer_width = "64"))]
+    fn scan_pool_dropped(&mut self, count:usize) {
+        for site in 0..count.min(self.p0_scan_release_trace.pool_state.len()).min(self.p0_scan_pool_trace.records.len()) {
+            if self.p0_scan_release_trace.pool_state[site]==1 {
+                let actual=self.p0_scan_release_trace.pool_reread[site];
+                let row=&mut self.p0_scan_pool_trace.records[site];
+                if actual!=row.identity || row.released_identity!=0 {self.p0_scan_pool_trace.overflow=true;}
+                row.released_identity=actual;self.p0_scan_pool_trace.released+=1;
+            }
+        }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_environment_slot(&self, handle: EnvironmentHandle) -> Option<usize> {
+        let rows = &self.p0_scan_entry.as_ref()?.initializers;
+        let object = self.heap.environments.get(handle)?;
+        if object.storage != EnvironmentStorage::RcHeap { return None; }
+        rows.iter().position(|r| r.site == object.site && r.layout == object.layout)
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_initializer_return_view(&self, function: &LirFunction, values: &[ValueId],
+        frame: &InterpreterFrame) -> scan_owner::InitializerReturnView
+    {
+        use crate::lir::function::ValueOwnership;
+        let mut view = scan_owner::InitializerReturnView { lanes: values.len(), ..Default::default() };
+        if let Some(Some(RuntimeValue::Function(code))) = values.first().and_then(|v| frame.values.get(*v)) { view.code = Some(*code); }
+        if let Some(Some(RuntimeValue::Environment(handle))) = values.get(1).and_then(|v| frame.values.get(*v)) {
+            view.handle = Some(*handle);
+            view.slot = self.scan_environment_slot(*handle);
+            if let Some(object) = self.heap.environments.get(*handle).filter(|o| o.alive) {
+                view.strong = object.strong_count;
+                view.capture_count = object.captures.len();
+                if let Some(RuntimeValue::Function(code)) = object.captures.first() { view.capture_code = Some(*code); }
+            }
+        }
+        for (atom, bound) in frame.owned_values.iter() {
+            if let Some(bound) = bound {
+                view.live_owners += 1;
+                view.owner_exact = values.get(1) == Some(bound)
+                    && values.iter().filter(|v| **v == *bound).count() == 1
+                    && function.values.get(*bound).is_some_and(|v|
+                        v.ownership_atom.expand() == Some(atom) && matches!(v.ownership, ValueOwnership::Owned { .. }))
+                    && function.ownership_provenance.atoms.get(atom).is_some_and(|a|
+                        matches!(a.origin, crate::lir::provenance::OwnershipAtomOrigin::Owned { .. }));
+            }
+        }
+        view
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    fn scan_environment_cleanup(&mut self, function: &LirFunction, site: FailureSite, actions: &[CleanupAction],
+        frame: &mut InterpreterFrame) -> Result<(), crate::lir::types::p0_s2::P0S2Failure>
+    {
+        use crate::lir::function::ValueOwnership;
+        use crate::lir::provenance::OwnershipAtomOrigin;
+        use crate::lir::types::{LirType, p0_s2::P0S2Failure as Failure};
+        let bad = Failure::InterpreterPlanNonpass;
+        let mut view = scan_owner::EnvironmentCleanupView::default();
+        // The admitted module's largest atom table has 28 rows (AD5). This is
+        // an inline action holder, never a growing collection or an authority.
+        let mut store_actions = [CleanupAction::ReleaseAtom(crate::lir::ids::OwnershipAtomId::from_u32(0)); 28];
+        let mut store_count = 0;
+        for action in actions {
+            let environmental = match action {
+                CleanupAction::ReleaseAtom(atom) => frame.owned_values.get(*atom).and_then(|v| *v)
+                    .and_then(|v| frame.values.get(v)).is_some_and(|cell| matches!(cell, Some(RuntimeValue::Environment(_)))),
+                _ => false,
+            };
+            if environmental {
+                let index = view.count;
+                view.count += 1;
+                if index < 2 {
+                    let CleanupAction::ReleaseAtom(atom) = *action else { unreachable!(); };
+                    let value = frame.owned_values.get(atom).and_then(|v| *v);
+                    let handle = value.and_then(|v| frame.values.get(v)).and_then(|v| match v {
+                        Some(RuntimeValue::Environment(h)) => Some(*h), _ => None,
+                    });
+                    let metadata = function.ownership_provenance.atoms.get(atom);
+                    let binding = value.and_then(|v| function.values.get(v)).map_or(Default::default(), |v|
+                        scan_owner::EnvironmentBindingSummary {
+                            atom: v.ownership_atom.expand(), owned: matches!(v.ownership, ValueOwnership::Owned { .. }),
+                            environment: v.lir_type == LirType::EnvironmentRef,
+                            representation_agrees: metadata.is_some_and(|a| a.representation == Some(v.representation)),
+                            owned_origin: metadata.is_some_and(|a| matches!(a.origin, OwnershipAtomOrigin::Owned { .. })),
+                        });
+                    view.entries[index] = scan_owner::EnvironmentCleanupEntry { atom: Some(atom), value, binding,
+                        handle, slot: handle.and_then(|h| self.scan_environment_slot(h)),
+                        strong: handle.and_then(|h| self.heap.environments.get(h)).filter(|o| o.alive).map_or(0, |o| o.strong_count) };
+                }
+            } else {
+                if store_count == store_actions.len() { return Err(bad); }
+                store_actions[store_count] = *action;
+                store_count += 1;
+            }
+        }
+        // All real-state checks precede the split. The immutable source and the
+        // exclusive Interpreter keep these code-only slots stable through commit.
+        #[cfg(not(test))] let _=site;
+        #[cfg(test)] let before=view.entries.map(|e|e.value.into());
+        #[cfg(test)] if view.count>0 && matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::EnvironmentCleanup(_))) {
+            let Some(P0S2SourceFault::EnvironmentCleanup(field))=self.p0_s2_source_fault.take() else { unreachable!(); };
+            match field {
+                EnvironmentCleanupFault::ExtraAction=>view.count=3,
+                EnvironmentCleanupFault::ForeignHandle=>view.entries[0].slot=None,
+                EnvironmentCleanupFault::AliasHandle=>view.entries[1].handle=view.entries[0].handle,
+                EnvironmentCleanupFault::SharedCount=>view.entries[0].strong=2,
+                EnvironmentCleanupFault::SwappedBinding=>{
+                    let atoms=view.entries.map(|e|e.atom);view.entries.swap(0,1);
+                    for (e,atom) in view.entries.iter_mut().zip(atoms) {e.atom=atom;}
+                }
+            }
+        }
+        if let Err(clause)=view.check() {
+            #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::EnvironmentCheck {
+                function:frame.function,site,clause,before,after:before,strong:view.entries.map(|e|e.strong) });
+            #[cfg(not(test))] let _=clause;
+            return Err(bad);
+        }
+        if view.count * 3 > self.ownership_events.capacity() - self.ownership_events.len() { return Err(bad); }
+        for e in &view.entries[..view.count] {
+            frame.owned_values[e.atom.unwrap()] = None;
+        }
+        let store_result = match self.p0_s2_prepared.as_mut() {
+            Some(store) => match scan_cleanup::CheckedScanCleanup::prepare(function, frame.function,
+                &store_actions[..store_count], frame, store) {
+                Ok(checked) => { checked.commit(#[cfg(test)] &mut self.p0_s2_source_trace.prefix); Ok(()) }
+                Err(error) => Err(error),
+            },
+            None => Err(bad),
+        };
+        if let Err(error) = store_result {
+            for e in &view.entries[..view.count] { frame.owned_values[e.atom.unwrap()] = e.value; }
+            #[cfg(test)] if view.count>0 { self.p0_scan_release_trace.push(ScanReleaseEvent::EnvironmentCheck {
+                function:frame.function,site,clause:0,before,
+                after:view.entries.map(|e|e.atom.and_then(|a|frame.owned_values.get(a)).and_then(|v|*v).into()),
+                strong:view.entries.map(|e|e.strong) }); }
+            return Err(error);
+        }
+        #[cfg(test)] if view.count>0 { self.p0_scan_release_trace.push(ScanReleaseEvent::EnvironmentCheck {
+            function:frame.function,site,clause:0,before,
+            after:view.entries.map(|e|e.atom.and_then(|a|frame.owned_values.get(a)).and_then(|v|*v).into()),
+            strong:view.entries.map(|e|e.strong) }); }
+        for e in &view.entries[..view.count] {
+            let handle = e.handle.unwrap();
+            #[cfg(test)]
+            self.p0_s2_release_environment_observed_for_test(handle).map_err(|_| bad)?;
+            #[cfg(not(test))]
+            self.release_handle(handle).map_err(|_| bad)?;
+            frame.values[e.value.unwrap()] = None;
+            #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::Environment {function:frame.function,site,handle});
+        }
+        Ok(())
+    }
+
     #[cfg(target_pointer_width = "64")]
     fn scan_cleanup(&mut self, function: &LirFunction, site: FailureSite,
         before_execution: bool, frame: &mut InterpreterFrame) -> Option<Result<(), String>>
@@ -2835,10 +3286,30 @@ impl<'a> Interpreter<'a> {
                 // absent plan can pass only with no active owner obligations.
                 first.map_or(&[][..], |row| row.actions())
             };
-            let store = self.p0_s2_prepared.as_mut().ok_or(bad)?;
-            let guard = scan_cleanup::CheckedScanCleanup::prepare(function, frame.function, actions, frame, store)?;
-            guard.commit(#[cfg(test)] &mut self.p0_s2_source_trace.prefix);
-            Ok(())
+            // The report belongs to the separately borrowed module/report; copy
+            // its fixed action row before taking the exclusive Interpreter.
+            let mut copy = [CleanupAction::ReleaseAtom(crate::lir::ids::OwnershipAtomId::from_u32(0)); 28];
+            if actions.len() > copy.len() { return Err(bad); }
+            copy[..actions.len()].copy_from_slice(actions);
+            let count = actions.len();
+            #[cfg(test)] let tokens={
+                let mut tokens=[None;1]; let mut n=0;
+                for action in &copy[..count] {
+                    if let CleanupAction::ReleaseAtom(atom)=action {
+                        if let Some(Some(RuntimeValue::P0S2Owner(token)))=frame.owned_values.get(*atom).and_then(|v|*v).and_then(|v|frame.values.get(v)) {
+                            if n<tokens.len() { tokens[n]=Some(*token);n+=1; } else {self.p0_scan_release_trace.overflow=true;}
+                        }
+                    }
+                }
+                tokens
+            };
+            #[cfg(test)] let event_index=self.p0_scan_release_trace.count;
+            #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::Cleanup {
+                function:frame.function,site,pre:before_execution,count,tokens,completed:false });
+            let result=self.scan_environment_cleanup(function, site, &copy[..count], frame);
+            #[cfg(test)] if let Some(Some(ScanReleaseEvent::Cleanup {completed,..}))=
+                self.p0_scan_release_trace.events.get_mut(event_index) { *completed=result.is_ok(); }
+            result
         })();
         Some(result.map_err(|failure| {
             self.p0_s2_first_failure.get_or_insert(failure);
@@ -3154,6 +3625,11 @@ impl<'a> Interpreter<'a> {
                     }
                     self.cleanup_failed_instruction(function, current_block, inst_id, frame)
                         .map_err(|cleanup| {
+                            #[cfg(target_pointer_width = "64")]
+                            if self.p0_scan_frames.is_some() {
+                                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+                                return String::new();
+                            }
                             format!("{error}; interpreter cleanup failed: {cleanup}")
                         })?;
                     *scan_cleanup_completed = true;
@@ -3231,6 +3707,38 @@ impl<'a> Interpreter<'a> {
                     #[cfg(target_pointer_width = "64")]
                     if self.p0_scan_frames.is_some() {
                         let depth = self.call_depth as usize;
+                        if let Some((ordinal, row)) = self.p0_scan_entry.as_ref().and_then(|entry|
+                            entry.initializers.iter().copied().enumerate().find(|(_, row)| row.initializer == frame.function)) {
+                            let view = self.scan_initializer_return_view(function, values, frame);
+                            #[cfg(test)] let view={
+                                let mut view=view;
+                                if matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::InitializerReturn { initializer, .. }) if initializer==frame.function) {
+                                    let Some(P0S2SourceFault::InitializerReturn { field, .. })=self.p0_s2_source_fault.take() else { unreachable!(); };
+                                    match field {
+                                        InitializerReturnFault::ExtraLane=>view.lanes=3,
+                                        InitializerReturnFault::WrongCode=>view.code=self.p0_scan_entry.map(|e|e.entry),
+                                        InitializerReturnFault::ForeignSlot=>view.slot=Some(1-ordinal),
+                                        InitializerReturnFault::SharedEnvironment=>view.strong=2,
+                                        InitializerReturnFault::ForeignCapture=>view.capture_code=self.p0_scan_entry.map(|e|e.entry),
+                                        InitializerReturnFault::ExtraOwner=>view.live_owners=2,
+                                    }
+                                }
+                                view
+                            };
+                            #[cfg(test)] self.p0_scan_release_trace.push(ScanReleaseEvent::Initializer {
+                                function:frame.function,clause:view.check(ordinal,row).err().unwrap_or(0),strong:view.strong });
+                            let prepared = scan_owner::CheckedInitializerReturn::prepare(
+                                self.p0_scan_frames.as_mut().unwrap(), depth, frame, values, view, ordinal, row);
+                            match prepared {
+                                Ok(checked) => return Ok(checked.commit()),
+                                Err(_) => {
+                                    self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
+                                    self.scan_edge_refusal_cleanup(function, current_block, frame)?;
+                                    *scan_cleanup_completed = true;
+                                    return Err(String::new());
+                                }
+                            }
+                        }
                         let prepared = match self.p0_s2_prepared.as_ref() {
                             Some(store) => scan_owner::CheckedScanReturn::prepare(
                                 self.p0_scan_frames.as_mut().unwrap(), depth,
@@ -3605,7 +4113,13 @@ impl<'a> Interpreter<'a> {
                     let result = match (operation, a) {
                         (P::Import, RuntimeValue::I64(slot)) => store.source_task(slot).map(RuntimeValue::P0S2Task),
                         (P::ReadTask, RuntimeValue::P0S2Task(token)) => store.source_read(token, true, index.unwrap()).map(RuntimeValue::I64),
-                        (P::Read, RuntimeValue::P0S2Owner(token)) => store.source_read(token, false, index.unwrap()).map(RuntimeValue::I64),
+                        (P::Read, RuntimeValue::P0S2Owner(token)) => {
+                            let read=store.source_read(token, false, index.unwrap());
+                            #[cfg(test)] if self.p0_scan_frames.is_some() && let Ok(value)=read {
+                                self.p0_scan_release_trace.read(index.unwrap(),value);
+                            }
+                            read.map(RuntimeValue::I64)
+                        },
                         (P::Write, RuntimeValue::P0S2Owner(token)) => {
                             if self.p0_scan_frames.is_some() {
                                 Self::scan_write_owner_binding(function, operands[0], token, frame)
@@ -3652,7 +4166,10 @@ impl<'a> Interpreter<'a> {
                             // the store; the frame still forgets it below, as for a release.
                             #[cfg(test)]
                             P::Drop if self.p0_l1_loop_fault==Some(P0L1LoopFault::KeepOwner) => self.p0_l1_loop_fault=None,
-                            P::Drop => store.source_release_recorded(owner, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| { failure.get_or_insert(e); String::new() })?,
+                            P::Drop => {
+                                store.source_release_recorded(owner, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| { failure.get_or_insert(e); String::new() })?;
+                                #[cfg(test)] if self.p0_scan_frames.is_some() { self.p0_scan_release_trace.push(ScanReleaseEvent::SemanticDrop {function:frame.function,instruction:inst_id,token:owner}); }
+                            },
                             P::NewZero => unreachable!(),
                         }
                         if matches!(operation, P::Drop | P::Transfer) {
@@ -3924,7 +4441,7 @@ impl<'a> Interpreter<'a> {
                 args,
             } => {
                 #[cfg(target_pointer_width = "64")]
-                if let Some(result) = self.scan_call(*callee_id, args, &inst_data.results, frame) {
+                if let Some(result) = self.scan_call(function, *callee_id, &self.module.functions[*callee_id].abi_signature.params, args, &inst_data.results, frame) {
                     result?; return Ok(());
                 }
                 let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
@@ -4349,7 +4866,7 @@ impl<'a> Interpreter<'a> {
             }
             Instruction::CallIndirect {
                 callee,
-                signature: _,
+                signature,
                 arguments,
             } => {
                 let callee_val = frame.values[*callee]
@@ -4365,7 +4882,7 @@ impl<'a> Interpreter<'a> {
                 };
 
                 #[cfg(target_pointer_width = "64")]
-                if let Some(result) = self.scan_call(function_id, arguments, &inst_data.results, frame) {
+                if let Some(result) = self.scan_call(function, function_id, &self.module.abi_signatures[*signature].params, arguments, &inst_data.results, frame) {
                     result?; return Ok(());
                 }
                 let mut resolved_args = SmallVec::<[RuntimeValue; 4]>::new();
@@ -4436,6 +4953,19 @@ impl<'a> Interpreter<'a> {
                     .clone()
                     .ok_or_else(|| "Uninitialized release value".to_string())?
                 {
+                    #[cfg(target_pointer_width = "64")]
+                    RuntimeValue::Environment(handle) if self.p0_scan_frames.is_some() => {
+                        if self.scan_environment_slot(handle).is_none() { return Err(self.scan_buffer_nonpass()); }
+                        let atom = function.values[*value].ownership_atom.expand().ok_or_else(|| self.scan_buffer_nonpass())?;
+                        if frame.owned_values.get(atom).and_then(|v| *v) != Some(*value) { return Err(self.scan_buffer_nonpass()); }
+                        #[cfg(test)] self.p0_s2_release_environment_observed_for_test(handle)?;
+                        #[cfg(not(test))] self.release_handle(handle)?;
+                        #[cfg(test)] let clear=if matches!(self.p0_s2_source_fault,Some(P0S2SourceFault::SkipReleaseAtomClear)) {
+                            self.p0_s2_source_fault.take();false
+                        } else {true};
+                        #[cfg(not(test))] let clear=true;
+                        if clear { frame.owned_values[atom] = None; }
+                    }
                     #[cfg(all(test,target_pointer_width="64"))]
                     RuntimeValue::Environment(handle) if self.p0_s2_prepared.is_some() => self.p0_s2_release_environment_observed_for_test(handle)?,
                     RuntimeValue::Environment(handle) => self.release_handle(handle)?,

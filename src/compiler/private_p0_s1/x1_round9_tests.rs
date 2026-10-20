@@ -80,7 +80,7 @@ fn scan_r9_source_boundary_retains_exact_occurrences_roles_and_original_order() 
 
 #[test]
 fn scan_r9_incomplete_requirements_refuse_before_custody_analysis() {
-    let source = transport(SCAN);
+    let source = transport(&super::l2_round3_tests::two_calls(false));
     held(scan_preparation::require_realized(source.transport()).unwrap_err());
     let error = PrivateSequenceOwnershipProgram::analyze(source,
         PrivateSequenceAnalysisLimits { path_states: 16_384, steps: 1_048_576 }).err().unwrap();

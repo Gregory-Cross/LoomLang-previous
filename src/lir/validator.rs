@@ -1274,7 +1274,7 @@ impl LirValidator {
             "private executable source authority is missing or detached"
         );
         if let Some(source) = &module.private_p0_s1 {
-            source.validate_module(module)?;
+            source.validate_module_structure(module)?;
         }
 
         Self::validate_p0_runtime_identity(module)?;
