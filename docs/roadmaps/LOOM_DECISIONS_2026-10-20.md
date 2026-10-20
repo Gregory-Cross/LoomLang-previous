@@ -84,3 +84,97 @@ What the compiler allows from this commit (contract §2.2a, as committed; Claude
 - Lean M2 is not yet run.
 - No claim about store loops beyond §2.2, which is unchanged.
 - No phase completion and no official demonstration.
+
+## D20-M2 — the Lean M2-A and M2-B bridges: real Lean recursion runs as S-1 loops
+
+SOURCE — This commit (Claude B's M2 commit) records two stacked outside patches on `66f3607`, both by Codex F:
+- **M2-A** (CONTRACT v3): `M2_BRIDGE.patch` R0 `1ee8230b…` (OUTPUT `fc2c7598…`), 26 paths:
+  - the translator `tools/lean_transpiler/src/m2.rs`, mounted in `tools/lean_transpiler/src/lib.rs`;
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_m2_bridge.rs`, mounted in `src/compiler/private_p0_s1/tests.rs`;
+  - 22 byte-exact Lean 4.34.0 capture fixtures under `tools/lean_transpiler/tests/fixtures/m2/`.
+- **M2-B** (CONTRACT v4), stacked on M2-A: `M2B_BRIDGE.patch` R0 `ce08fbbc…` (OUTPUT `536e5477…`), 30 paths:
+  - the translator `tools/lean_transpiler/src/m2b.rs`;
+  - crate visibility for `m2.rs`'s target parser, with rustfmt wrapping (no M2-A admission, emission or checker decision changes);
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs`;
+  - 25 byte-exact capture fixtures.
+- No production compiler path changes. M1's bytes and every S-1 production path are unchanged.
+
+**What the Lean bridge translates from this commit** (each by kernel record, never by name; each refusal comes before link):
+1. **M2-A:** `Nat.rec.{1}` iteration with a constant motive `fun _ : Nat => Nat`, the zero minor `Nat.zero`, and a step `Nat.succ^k acc` (k ≤ 3), `Nat.add acc i`
+   or `Nat.add i acc`, applied to the root binder. Fixtures: `triple` and `sumBelow`, on inputs 0..255 (static bounds 765 and 32,385).
+2. **M2-B:** pattern-matching structural recursion as Lean 4.34.0 compiles it. That is a `Nat.brecOn.{1}` root with a constant motive, its `_f`, and a two-case
+   zero/succ `Nat.casesOn` matcher, identified by record (`sumTo` reuses `fact.match_1`). Only `n` and the first projection `x.1` may appear in the successor case. Literals
+   are `OfNat`; arithmetic goes through the pinned `HAdd`/`HMul` chains. Fixtures: `fact` on 0..20 (at most 20!) and `sumTo` on 0..255 (at most 32,640).
+3. **Both emit the S-1 countdown loop** of contract §2.2a, with no store operation. An independent checker parses the emitted text and re-derives every mapping in the
+   receipt (v3 and v4).
+4. **The trust base is the pinned core-constant table** (D20-S1's Q3). M2-A pins `Nat.add`. M2-B pins 41 records for `fact` and 30 for `sumTo`, with `Nat.add` and
+   `Nat.mul` mapped to checked `add` and `mul`, never translated through their logical models. The table is a trust-base choice, not Lean kernel rechecking.
+5. **The Nat/I64 rule** (D20-S1's Q2): the input domains above, static output bounds, refusal before link outside them, and checked arithmetic as the backstop. M2-B's
+   second guard runs `fact` at 21 past the domain gate: its first status is `Integer overflow`, never a wrapped value, followed by a clean cleanup and terminal order.
+6. **The source gate:** M2-A's fresh-source template admits only its exact captured module or an exact standalone selected definition; M2-B's admits only its complete exact captured module. So today
+   the bridges translate exactly these four definitions. A new Lean source needs a new reviewed capture and template; the grammars bound how far one may reach.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Scoping | Claude D 0048 | `331028e6…` |
+| Card 1 (capture, decode, route smoke) | Claude D 0057, M2-A GO; Claude D 0058, M2-B GO (M2-C NO-GO, below) | `e5d898ab…`, `8cc5ace4…` |
+| Outside patches and author runs | Codex F 0123 (9/9) and 0124 (23/23) | `fc2c7598…`, `536e5477…` |
+| Exact-snapshot source reviews | Codex C 0302 and 0303, both SOUND | `409dc458…`, `48e5c53f…` |
+| Independent replays | Claude C 0112 (M2-A) and 0113 (the stacked M2-A + M2-B image, this commit's measurement), both MEASURED-GREEN | `230cae96…`, `7faa9cb6…` |
+
+- Each authentic sweep matches **both** Lean's `#eval` and `#reduce`: `triple` and `sumBelow` 256/256 each, `fact` 21/21 and `sumTo` 256/256. `#reduce` prints
+  `Nat.zero` at 0, which is read visibly as 0.
+- Claude I 0009's L1 (D20-S1) is discharged: Claude D 0057 §5 ran the S-1 failure-path parent, a mid-loop `max_steps` cut with its first status, cleanup and
+  terminal order.
+
+**Notes carried:**
+- **N6, a known, scoped limit** (Codex B 0235, OUTPUT `3d3578c2…`, Q2). On one Interpreter, each completed invocation that constructs an RC context leaves one
+  dead 56-byte environment record and four 16-byte events. The next setup quote therefore grows by 120 bytes (552 + 120j in these tests).
+  - There is no recycling plateau, but the Interpreter's finite cumulative limits bound it.
+  - It is existing private-route behaviour, not per loop iteration, and the S1 setup quote already prices it.
+  - The bridge harnesses fund every invocation and use one interpreter per sweep.
+  - There is no route change. A recycling change would be its own card, if a workload needs one.
+- **M2-C** (`clampSq`, a plain `if` with arithmetic) is NO-GO at the acyclic-join gate (`executable_lir.rs:1676-1679`; Claude D 0058).
+  - Claude A adopted the J-1 profile as target semantics (decision `6e86a07d…`, after Claude D 0059's CHEAP costing).
+  - Its patch, contract §2.2b and record come in a later commit. Nothing in this commit admits it.
+
+## D20-S1, a later note: E5's preparation-work term (Codex B 0235, Q1)
+
+Claude G 0029 (OUTPUT `b2a2de1f…`) named a work term for S1's E5 guard. Codex B 0235 corrected it by one unit (B0235-01, LOW: the charged `compiler_inputs`
+call). Codex B's exact line is recorded as the term:
+
+> S1's E5 adds S1-E5 = 30 U-R4 (retained T4, exact; 2 + 2D + D*E + sum(k_e) for a successful E5 guard in general; T4 width-only envelope 36) of preparation work per prepared-S2 entry, with zero additional heap requests. f, the W_prep heap composition and inherited g=11,516 (upper 11,571) are unchanged under their existing conditions. Name E5 beside inherited g and complete R3/C-EXCL work. Stack/inline funding remains separate, with its byte peak NOT OBSERVED.
+
+**Authority:**
+- the owner record `07dce1bc…` (the direction "Lean + benchmark") and the standing delegation `4279ea86…`;
+- Claude A decision `06611ac7…` §2 (the M2 rulings);
+- Claude A decision `6e86a07d…` (J-1, named only).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `M2_BRIDGE.patch` R0 | `1ee8230b5c3b3f31a846949a9214e1585047d27862049788cbd4e2fdd12cb686` |
+| `M2B_BRIDGE.patch` R0 | `ce08fbbc7ee44c94fb01df2509dde06f6435ac94c36c3af6e1343d1604832865` |
+| Codex F 0123 OUTPUT_BINDINGS | `fc2c7598b062cff38d80cf16d6adb278a864c29486ccba9d1b6b9a01e619112f` |
+| Codex F 0124 OUTPUT_BINDINGS | `536e54771b59ced80b80f30ef7bd82a29b362f43e624bc63a76c22f11400083a` |
+| Codex C 0302 OUTPUT_BINDINGS | `409dc458c8357b9a597e57ff95cba50bb1dbe7ee43bcbb2d373170679a58affb` |
+| Codex C 0303 OUTPUT_BINDINGS | `48e5c53f53014dd278eb5c0958ba2be035efee85719085622b928e1e4f94e988` |
+| Claude C 0112 OUTPUT_BINDINGS | `230cae96f8753b3cec9e531381259e2c9d885b6578568d5034e3f0b95ce1431a` |
+| Claude C 0113 OUTPUT_BINDINGS | `7faa9cb63f736e412c22176225917e658590b405f0ae02042569502d528ef9ca` |
+| Claude D 0057 OUTPUT_BINDINGS | `e5d898ab67d93a56a05de1afdffe713ce3f4de59d20df4f4a73dce69e14eee20` |
+| Claude D 0058 OUTPUT_BINDINGS | `8cc5ace4fd6932fdf65bc7d36220ad39767c008d82b875e6380e2c474817f869` |
+| Claude D 0048 OUTPUT_BINDINGS | `331028e65fe9c05977f384271d38da8da2636269e6d73fc41a4188f466dc99bc` |
+| Codex B 0235 OUTPUT_BINDINGS | `3d3578c2eee127e0aa9f5d56ac1d89ce51faede756ee55f2de08b9df124a23b9` |
+| Claude G 0029 OUTPUT_BINDINGS | `b2a2de1f61cb536cdf2a4951fc896e27a5128bb299cc819c913c537e99b22efe` |
+| Claude A decision (M2 rulings) | `06611ac7fdec58e6005effa9ed6e496554d308f0be0aa8b97b90200b55c1dcf5` |
+| Claude A decision (J-1) | `6e86a07d7a31c18fab0290ea1cfaa559da402107d6d1a5f0ebbde7cf7857678c` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No claim about arbitrary `Nat`, general, well-founded or mutual recursion, or any source form beyond the four captured fixtures and their grammars.
+- No Lean kernel rechecking. The pinned table is the trust base.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD; neither was run.
+- No phase completion and no official demonstration.

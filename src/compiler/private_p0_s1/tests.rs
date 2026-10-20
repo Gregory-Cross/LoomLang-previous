@@ -4503,3 +4503,11 @@ fn private_executable_event_reserve_bounds_run_and_refuses_capacity_breach() {
 // M1 experiment receiving adapter; no production entrance or existing test body change.
 #[cfg(target_pointer_width = "64")]
 mod lean_m1_bridge;
+
+// M2-A test-only bridge, unchanged production route.
+#[cfg(target_pointer_width = "64")]
+mod lean_m2_bridge;
+
+// M2-B test-only bridge; no production route changes.
+#[cfg(target_pointer_width = "64")]
+mod lean_m2b_bridge;
