@@ -1,0 +1,188 @@
+CUSTODY main Custody imported 2358
+CUSTODY root LeanLoomM4.shiftedWindowMass reached 90
+CUSTODY LeanLoomM4.shiftedWindowMass Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM1.bump module M4Support kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM2.sumTo.match_1 module M4Support kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM3.countBelow module M4Support kind definition safety=safe hints=regular6 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM3.countBelow._f module M4Support kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM3.sumBelowCut module M4Support kind definition safety=safe hints=regular6 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM3.sumBelowCut._f module M4Support kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass LeanLoomM4.shiftedWindowMass module MilestoneM4 kind definition safety=safe hints=regular7 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.shiftedWindowMass rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomM4.regularizedPrefixEnergy reached 95
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM1.bump module M4Support kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM2.clampSq module M4Support kind definition safety=safe hints=regular6 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM2.sumTo module M4Support kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM2.sumTo._f module M4Support kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM2.sumTo.match_1 module M4Support kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM2.triple module M4Support kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM3.countBelow module M4Support kind definition safety=safe hints=regular6 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM3.countBelow._f module M4Support kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM3.sumBelowCut module M4Support kind definition safety=safe hints=regular6 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM3.sumBelowCut._f module M4Support kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM4.regularizedPrefixEnergy module MilestoneM4 kind definition safety=safe hints=regular8 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy LeanLoomM4.shiftedWindowMass module MilestoneM4 kind definition safety=safe hints=regular7 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomM4.regularizedPrefixEnergy rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false

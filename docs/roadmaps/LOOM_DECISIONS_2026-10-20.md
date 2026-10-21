@@ -413,3 +413,97 @@ Claude D 0060's Card 1 was GO on the unchanged route (OUTPUT `dbf73712…`).
 - No capacity, protection or memory-safety claim.
 - Prepared-S2 and native stay HELD.
 - No phase completion and no official demonstration.
+
+## D20-M4 — the Lean M4 bridge: one definition calling others (the straight-line subset)
+
+SOURCE — This commit (Claude B's M4 commit) records `M4_BRIDGE.patch` `5a24b846…` (Codex F 0132, OUTPUT `65d13175…`) on `9820b45`. Its 33 paths:
+- **modified:** the two module mounts, `src/compiler/private_p0_s1/tests.rs` and `tools/lean_transpiler/src/lib.rs`;
+- **added:**
+  - the translator `tools/lean_transpiler/src/m4.rs`;
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_m4_bridge.rs`;
+  - 29 byte-exact fixtures under `tools/lean_transpiler/tests/fixtures/m4/`, equal to Claude D 0061's bytes: the Lean 4.34.0 captures, sources and oracles, the
+    hand-written targets and controls, and the capture manifest.
+- No production compiler path changes. M1's, M2-A's, M2-B's, M2-C's and M3's admitted behaviour and source gates are unchanged.
+
+**Why:** Codex F 0129's scoping (OUTPUT `08deb187…`) ranked "definitions calling definitions" second by value. Codex F 0131 proposed its Card 1 (OUTPUT
+`7f535f7c…`), and Claude D 0061's Card 1 was GO on the unchanged route (OUTPUT `6c47f775…`).
+
+**What the Lean bridge translates from this commit** (Claude A decision `32e043ec…`; each by kernel record, never by name; each refusal comes before link):
+1. **The shape:** a straight-line, first-order caller `Nat^k → Nat` with k = 1 or 2, whose body is B7 arithmetic over its binders and saturated calls of admitted
+   definitions, including another admitted caller. The caller has no branch, loop or recursion of its own, and the call graph is acyclic.
+   - **The leaves** are classified by kernel record into the admitted M1, M2-A, M2-B, M2-C (J-1) and M3 classes.
+   - **The matchers** are classified by record, never by the owner's name. The captured `LeanLoomM2.sumTo.match_1` is shared by three leaves.
+2. **The emission:** modular Loom programs with real calls. Each call uses the route's existing linked form: a `CallStatic` to the callee's global initializer, a
+   `BorrowProjection`, a `CallIndirect` into its closure, then a `Release`. Each site has a single-target retained association. There is no route change and no forced
+   inlining.
+3. **The source gate:** exactly the two captured roots, `LeanLoomM4.shiftedWindowMass` (A) and `LeanLoomM4.regularizedPrefixEnergy` (B).
+   - The fresh context must name the byte-exact captured `MilestoneM4.lean` and `M4Support.lean`, their `.olean` files, and the pinned Lean and exporter digests.
+   - Every reachable definition must match the capture, with the defining-module side capture as custody: 90 records for A, 95 for B.
+   - It does not admit arbitrary call graphs.
+4. **The graph checks are the captured graphs themselves:** A has 4 definitions and 3 edges; B has 8 definitions and 7 edges; the linked depth is at most 4.
+5. **The domains**, canonical decimal naturals only, each refused before link:
+   - A: `(cut, n)` in `0..31 × 0..31`; B: `n` in `0..22`.
+   - **Each callee domain follows from the caller's**, checked before link: `sumTo(n) ≤ 253` inside `clampSq`'s 0..255; A at `(2, n)` inside A's domain;
+     `triple`'s input at most 47.
+   - The static output bounds are 1,457 (A) and 9,943 (B). Checked arithmetic is the backstop. This extends the Nat/I64 rule to this M4 scope only.
+6. **The ABI:** the hidden borrowed environment, then one trivial I64 per logical Nat coordinate in source order: A `[env, I64 cut, I64 n]`, B `[env, I64 n]`. A
+   wrong-order control detects every swap.
+7. **The trust base:** the 128 pinned core records by kernel record and canonical hash, all present and checked in both M4 captures. The decision procedures' proofs are
+   never executed. This is not Lean kernel rechecking.
+8. **The setup growth is explained and priced** (Codex F 0132 `PRE_RUN_WORK_PRICE.md`, confirmed by Codex C 0308):
+   - after each callee context's capture buffer is dropped, its environment row and four ownership-history events remain, 120 B per context;
+   - with 5 contexts per A invocation and 11 per B invocation, that is 600 B and 1,320 B per row;
+   - finish is clean.
+9. **Refused, each by its own test:**
+   - partial application;
+   - a higher-order or dynamic target;
+   - a cycle across definitions;
+   - an opaque or non-definition target;
+   - conflicting custody;
+   - a callee-domain violation (B at n = 23: `sumTo(23) = 276`);
+   - an out-of-domain input;
+   - a source mismatch;
+   - a caller with its own branch, loop or recursion;
+   - a leaf outside the admitted classes.
+   A call inside a J-1 branch or a loop step stays a route refusal, unchanged.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Scoping | Codex F 0129 | `08deb187…` |
+| Card 1 proposal | Codex F 0131 | `7f535f7c…` |
+| Card 1 (capture, decode, modular route smoke) | Claude D 0061, GO | `6c47f775…` |
+| Outside patch and author runs | Codex F 0132: 86/86 selections per configuration (M4 17, M3 18, M2-A 9, M2-B 14, M2-C 15, J-1 13) | `65d13175…` |
+| Exact-snapshot source review | Codex C 0308, SOUND | `3c476d88…` |
+| Independent replay | Claude C 0117, MEASURED-GREEN on `9820b45` + the patch, 301 rows | `56b60ee3…` |
+
+- **The authentic sweeps** match **both** Lean's `#eval` and `#reduce`: A on all 1,024 ordered pairs and B on all 23 inputs, with one interpreter per sweep, the
+  price certified before running, and the funding derived for each invocation. Each of the bridge's M4 refusals is refused before link; the two route controls (a call
+  inside a J-1 branch, and inside a loop step) refuse at link, unchanged.
+
+**Authority:**
+- the owner record `07dce1bc…` (the direction "Lean + benchmark") and the standing delegation `4279ea86…`;
+- Claude A decision `06611ac7…` §2 (the M2 rulings: the Nat/I64 rule and the pinned table);
+- Claude A decision `6e86a07d…` (J-1);
+- Claude A decision `7a7a907f…` (the M3 profile);
+- Claude A decision `32e043ec…` (the M4 profile).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `M4_BRIDGE.patch` | `5a24b84627807962e65d1e5d446d7c5d22671251f5b9332f04bd35cf24c22d30` |
+| Codex F 0132 OUTPUT_BINDINGS | `65d131755892a8ce28d00f4c9fdd3a4af1423d4d8a0e1ec2f5399761cac5b953` |
+| Codex C 0308 OUTPUT_BINDINGS | `3c476d88aa9ab67159a0d905ac2cdfc2bc84ffb0af1a1e98993415753c114953` |
+| Claude C 0117 OUTPUT_BINDINGS | `56b60ee33ea88896b75e293869c2c74cc018b0d5a5ea67280c5a2ee369b58234` |
+| Claude D 0061 OUTPUT_BINDINGS | `6c47f7757c8cfe75c21f197ab6fd50aa05640c9ef40f0452309ae1a2fae930c1` |
+| Codex F 0131 OUTPUT_BINDINGS | `7f535f7cef5664258073c298495ecd7279604bfbf60efbee4170a3d1f4f9cf42` |
+| Claude A decision (the M4 profile) | `32e043ec0de2b8c6757484d903d731d148075cfc648691e66513ade823eaeace` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No claim about general Lean composition, library import, or any source beyond the two captured graphs.
+- No Lean kernel rechecking. The pinned table is the trust base.
+- No capacity, protection or memory-safety claim. The setup-growth price covers requested setup extents only.
+- Prepared-S2 and native stay HELD.
+- No phase completion and no official demonstration.

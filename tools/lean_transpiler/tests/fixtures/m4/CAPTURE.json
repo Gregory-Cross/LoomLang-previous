@@ -1,0 +1,574 @@
+{
+ "label": "SOURCE: the actual offline capture (Claude D card 0061); no download, elan default or lake",
+ "environment": {
+  "LEAN_SYSROOT": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0",
+  "LEAN_PATH": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+  "PATH_prefix": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin",
+  "set_in": "this process tree only"
+ },
+ "tools": {
+  "lean.exe": {
+   "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+   "sha256": "a8040e2cab341c12116ab591fed9f761816f5f6b08554f6cc1680e86dfbba0a2",
+   "pinned": "a8040e2cab341c12116ab591fed9f761816f5f6b08554f6cc1680e86dfbba0a2"
+  },
+  "lean4export.exe": {
+   "path": "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+   "sha256": "13a1b9ec6784d79c9770845c536f1cebf73b8c66b8cb8a4f8a910b7b4ca81bd3",
+   "pinned": "13a1b9ec6784d79c9770845c536f1cebf73b8c66b8cb8a4f8a910b7b4ca81bd3"
+  }
+ },
+ "sources_before_run": {
+  "Custody.lean": "7f1ea43644e7b9afdc0b85b0aef633a8c60e9bea3e468336da8d3999c8e16cf8",
+  "M4Ambig.lean": "10dc6afb97254dc54752a71be58391c23f2960773fec537487c6665485b57dc5",
+  "M4Dup.lean": "6d69bbf4c3577d0e4fa778c073254d9eee03d61d304001430c449325c285e29e",
+  "M4Negatives.lean": "3bba008031827974f7e24a16c2dc298786722e13d0fec05e069dbea02c94ab56",
+  "M4Support.lean": "e5f12d6848100eb2024da766b00ba92ec0f3a20fff989b98416dae62c8cb8a82",
+  "MilestoneM4.lean": "1fed28f85ac8c132704986476ac2c2a9eb476743f05d9fe94efb499745d07afb",
+  "OracleEval_energy.lean": "162351f64be903e9ddb0258c93e552cc6c03a33278b84c453a7a8b911c953367",
+  "OracleEval_mass.lean": "f7b37d20ed8e46bc84fe983accf95e6cfe32faa14a11daae6dcba247940aff23",
+  "OracleReduce_energy.lean": "4996c05aa329b9deada22637f6f2c77e2532fc4bc1a3ccdf44013d10cae0ff32",
+  "OracleReduce_mass.lean": "1a440986599b0400bbe3c8f7b91f95b10758fe49578d64342aeafc4e819c8545"
+ },
+ "steps": [
+  {
+   "step": "version",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "--version"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:32.549219+00:00",
+   "ended_utc": "2026-10-21T16:46:32.655828+00:00",
+   "wall_s": 0.10662790003698319,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "lean-version.stdout",
+    "bytes": 104,
+    "sha256": "22b2a7b07d8cf2dd036853226f0f7ec55987cbd55c285e1d7282c8ba4840939b"
+   },
+   "stderr": {
+    "file": "lean-version.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "compile-support",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "-o",
+    "M4Support.olean",
+    "M4Support.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:32.657201+00:00",
+   "ended_utc": "2026-10-21T16:46:51.283442+00:00",
+   "wall_s": 18.626272600027733,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "support-compile.stdout",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "stderr": {
+    "file": "support-compile.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "compile-milestone",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "-o",
+    "MilestoneM4.olean",
+    "MilestoneM4.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:51.283935+00:00",
+   "ended_utc": "2026-10-21T16:46:51.997528+00:00",
+   "wall_s": 0.7136097999755293,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "milestone-compile.stdout",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "stderr": {
+    "file": "milestone-compile.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "export-mass",
+   "argv": [
+    "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+    "MilestoneM4",
+    "--",
+    "LeanLoomM4.shiftedWindowMass"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:51.998017+00:00",
+   "ended_utc": "2026-10-21T16:46:52.746334+00:00",
+   "wall_s": 0.7483345000073314,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "mass.ndjson",
+    "bytes": 199554,
+    "sha256": "9449e06f9b4283b71c4ea425bbaedc5773ae442d946029ff0edc1ee3ba425722"
+   },
+   "stderr": {
+    "file": "export-mass.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "export-energy",
+   "argv": [
+    "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+    "MilestoneM4",
+    "--",
+    "LeanLoomM4.regularizedPrefixEnergy"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:52.753736+00:00",
+   "ended_utc": "2026-10-21T16:46:53.447341+00:00",
+   "wall_s": 0.6936231000581756,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "energy.ndjson",
+    "bytes": 202877,
+    "sha256": "ed67ba133708a3710b8f0981529708934d74456d6f01d649e0ed8ec9577f41ce"
+   },
+   "stderr": {
+    "file": "export-energy.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "eval-mass",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "OracleEval_mass.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:53.456189+00:00",
+   "ended_utc": "2026-10-21T16:46:54.217061+00:00",
+   "wall_s": 0.7608907000394538,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "eval-mass.stdout",
+    "bytes": 16326,
+    "sha256": "2110084a2e5769073fa794fed1f0628e19a8b1cf335a22d260d78b1ceb7fbcbe"
+   },
+   "stderr": {
+    "file": "eval-mass.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "eval-energy",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "OracleEval_energy.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:54.226489+00:00",
+   "ended_utc": "2026-10-21T16:46:54.948557+00:00",
+   "wall_s": 0.7220861000241712,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "eval-energy.stdout",
+    "bytes": 266,
+    "sha256": "16cd70346cbd45a29c183ff6efe6aa3bafb5e9280131cf28a8e5da42029f3883"
+   },
+   "stderr": {
+    "file": "eval-energy.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "reduce-mass",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "OracleReduce_mass.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:54.955351+00:00",
+   "ended_utc": "2026-10-21T16:46:56.136773+00:00",
+   "wall_s": 1.1814436999848112,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "reduce-mass.stdout",
+    "bytes": 14845,
+    "sha256": "b96349151076f429fc5b14efe7b3f7fbcd0579b172290f7e40527158f7568724"
+   },
+   "stderr": {
+    "file": "reduce-mass.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "reduce-energy",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "OracleReduce_energy.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:56.151649+00:00",
+   "ended_utc": "2026-10-21T16:46:56.869989+00:00",
+   "wall_s": 0.7183596000541002,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "reduce-energy.stdout",
+    "bytes": 248,
+    "sha256": "a78d90cbd48bbb6ccf71656187c923d4e5e24f53228ac9b5e1c7be0030aa7dec"
+   },
+   "stderr": {
+    "file": "reduce-energy.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "custody",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "Custody.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:46:56.880289+00:00",
+   "ended_utc": "2026-10-21T16:47:47.579850+00:00",
+   "wall_s": 50.69957840000279,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "custody.stdout",
+    "bytes": 31461,
+    "sha256": "b10f94e8ccea627e8169169f07a049c1f6744657c60e81789b174916632d5d30"
+   },
+   "stderr": {
+    "file": "custody.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "compile-negatives",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "-o",
+    "M4Negatives.olean",
+    "M4Negatives.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:47.589771+00:00",
+   "ended_utc": "2026-10-21T16:47:48.427254+00:00",
+   "wall_s": 0.8375070999609306,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "negatives-compile.stdout",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "stderr": {
+    "file": "negatives-compile.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "export-neg_partial",
+   "argv": [
+    "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+    "M4Negatives",
+    "--",
+    "LeanLoomM4Neg.partialCount"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:48.427970+00:00",
+   "ended_utc": "2026-10-21T16:47:49.217841+00:00",
+   "wall_s": 0.7898906000191346,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "neg_partial.ndjson",
+    "bytes": 186088,
+    "sha256": "4e7366c8a374b1c2e92367a95e825652afc260069f26914ad47a4d5519e341f0"
+   },
+   "stderr": {
+    "file": "export-neg_partial.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "export-neg_higher_order",
+   "argv": [
+    "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+    "M4Negatives",
+    "--",
+    "LeanLoomM4Neg.higherOrder"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:49.226030+00:00",
+   "ended_utc": "2026-10-21T16:47:49.943755+00:00",
+   "wall_s": 0.7177571000065655,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "neg_higher_order.ndjson",
+    "bytes": 4080,
+    "sha256": "0f46c7ab17c546f09ad0cf18c81e2f27a1ca30b1669a438196955e1ca36b9657"
+   },
+   "stderr": {
+    "file": "export-neg_higher_order.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "export-neg_cycle",
+   "argv": [
+    "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+    "M4Negatives",
+    "--",
+    "LeanLoomM4Neg.evenSteps"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:49.951791+00:00",
+   "ended_utc": "2026-10-21T16:47:50.643266+00:00",
+   "wall_s": 0.6915045999921858,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "neg_cycle.ndjson",
+    "bytes": 38433,
+    "sha256": "ee59383e466862f8bcd945186c64cc896db3fa8b72965e78c5b911daec964d34"
+   },
+   "stderr": {
+    "file": "export-neg_cycle.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "export-neg_opaque",
+   "argv": [
+    "C:\\Users\\grego\\lean-import\\lean4export\\.lake\\build\\bin\\lean4export.exe",
+    "M4Negatives",
+    "--",
+    "LeanLoomM4Neg.callsOpaque"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:50.652946+00:00",
+   "ended_utc": "2026-10-21T16:47:51.364268+00:00",
+   "wall_s": 0.7113403999246657,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "neg_opaque.ndjson",
+    "bytes": 38057,
+    "sha256": "3085d435710ebf8c0ad269b10f88fbe5a82e1349f4eb5c0f96be616149ef7e31"
+   },
+   "stderr": {
+    "file": "export-neg_opaque.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "compile-dup",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "-o",
+    "M4Dup.olean",
+    "M4Dup.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:51.373502+00:00",
+   "ended_utc": "2026-10-21T16:47:52.086147+00:00",
+   "wall_s": 0.7126654000021517,
+   "exit_code": 0,
+   "timed_out": false,
+   "stdout": {
+    "file": "dup-compile.stdout",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "stderr": {
+    "file": "dup-compile.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 0
+  },
+  {
+   "step": "compile-ambig",
+   "argv": [
+    "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe",
+    "-o",
+    "M4Ambig.olean",
+    "M4Ambig.lean"
+   ],
+   "cwd": "C:\\Users\\grego\\.codex\\reviews\\2026-10-21-CLAUDE-D-M4-CARD1-GO-NOGO\\subject",
+   "started_utc": "2026-10-21T16:47:52.087240+00:00",
+   "ended_utc": "2026-10-21T16:47:52.594815+00:00",
+   "wall_s": 0.5075926000718027,
+   "exit_code": 1,
+   "timed_out": false,
+   "stdout": {
+    "file": "ambig-compile.stdout",
+    "bytes": 108,
+    "sha256": "469d7c1dd712b816b7f301f8a8acaa9594d6421b219404675ef60d20006390c1"
+   },
+   "stderr": {
+    "file": "ambig-compile.stderr",
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "expected_exit": 1
+  }
+ ],
+ "failed_steps": [],
+ "produced": {
+  "M4Support.olean": {
+   "bytes": 48560,
+   "sha256": "e15d7cfeebf3f244f17cff0e086b025a9707932c59583cbb2852b43a243c3c9b"
+  },
+  "MilestoneM4.olean": {
+   "bytes": 14920,
+   "sha256": "def762c12c7f3a0e8303d9043d03f153531f46f6be1137dc42f1c4eed646aac9"
+  },
+  "M4Negatives.olean": {
+   "bytes": 36992,
+   "sha256": "57354ab15edec793d7bb742c281f6f44761f3ce6570f6f89ba71b4827a3ef461"
+  },
+  "M4Dup.olean": {
+   "bytes": 8000,
+   "sha256": "9d1d69352dc0075685acbea5b5dadb9cfc2e813a12b4727f36173da33c192556"
+  },
+  "custody.stdout": {
+   "bytes": 31461,
+   "sha256": "b10f94e8ccea627e8169169f07a049c1f6744657c60e81789b174916632d5d30"
+  },
+  "mass.ndjson": {
+   "bytes": 199554,
+   "sha256": "9449e06f9b4283b71c4ea425bbaedc5773ae442d946029ff0edc1ee3ba425722"
+  },
+  "energy.ndjson": {
+   "bytes": 202877,
+   "sha256": "ed67ba133708a3710b8f0981529708934d74456d6f01d649e0ed8ec9577f41ce"
+  },
+  "neg_partial.ndjson": {
+   "bytes": 186088,
+   "sha256": "4e7366c8a374b1c2e92367a95e825652afc260069f26914ad47a4d5519e341f0"
+  },
+  "neg_higher_order.ndjson": {
+   "bytes": 4080,
+   "sha256": "0f46c7ab17c546f09ad0cf18c81e2f27a1ca30b1669a438196955e1ca36b9657"
+  },
+  "neg_cycle.ndjson": {
+   "bytes": 38433,
+   "sha256": "ee59383e466862f8bcd945186c64cc896db3fa8b72965e78c5b911daec964d34"
+  },
+  "neg_opaque.ndjson": {
+   "bytes": 38057,
+   "sha256": "3085d435710ebf8c0ad269b10f88fbe5a82e1349f4eb5c0f96be616149ef7e31"
+  }
+ },
+ "slot_events": [
+  {
+   "utc": "2026-10-21T16:46:32.494205+00:00",
+   "argv": [
+    "C:\\Python314\\python.exe",
+    "-B",
+    "C:\\Users\\grego\\mods\\loom-build-slot\\slot.py",
+    "try",
+    "claude-d",
+    "card 0061 Lean M4 capture (compile, export, #eval, #reduce, custody)",
+    "--slot",
+    "build"
+   ],
+   "exit_code": 0,
+   "stdout": "acquired"
+  },
+  {
+   "utc": "2026-10-21T16:46:32.549133+00:00",
+   "argv": [
+    "C:\\Python314\\python.exe",
+    "-B",
+    "C:\\Users\\grego\\mods\\loom-build-slot\\slot.py",
+    "try",
+    "claude-d",
+    "card 0061 Lean M4 capture (compile, export, #eval, #reduce, custody)",
+    "--slot",
+    "run"
+   ],
+   "exit_code": 0,
+   "stdout": "acquired"
+  },
+  {
+   "utc": "2026-10-21T16:47:52.664324+00:00",
+   "argv": [
+    "C:\\Python314\\python.exe",
+    "-B",
+    "C:\\Users\\grego\\mods\\loom-build-slot\\slot.py",
+    "release",
+    "claude-d",
+    "--slot",
+    "run"
+   ],
+   "exit_code": 0,
+   "stdout": "released"
+  },
+  {
+   "utc": "2026-10-21T16:47:52.735148+00:00",
+   "argv": [
+    "C:\\Python314\\python.exe",
+    "-B",
+    "C:\\Users\\grego\\mods\\loom-build-slot\\slot.py",
+    "release",
+    "claude-d",
+    "--slot",
+    "build"
+   ],
+   "exit_code": 0,
+   "stdout": "released"
+  }
+ ],
+ "slots_released": true,
+ "error": null
+}

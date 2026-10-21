@@ -4529,3 +4529,6 @@ mod lean_m2c_bridge;
 
 #[cfg(target_pointer_width = "64")]
 mod lean_m3_bridge;
+
+#[cfg(target_pointer_width = "64")]
+mod lean_m4_bridge;

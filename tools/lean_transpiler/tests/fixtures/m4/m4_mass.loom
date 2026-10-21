@@ -1,0 +1,6 @@
+fn{m4_mass,{p},add{mul{m4_count{p},m4_bump{p0_field{p,1}}},m4_sum{p}}}
+fn{m4_count,{a},m4_count_loop{{{p0_field{a,1},0},{p0_field{a,0},0}}}}
+fn{m4_count_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{p0_field{f,1},1},m4_count_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},0},add{p0_field{p0_field{f,1},1},if{<{p0_field{p0_field{f,0},1},p0_field{p0_field{f,1},0}},1,0}}}}}}}
+fn{m4_bump,{x},add{x,1}}
+fn{m4_sum,{a},m4_sum_loop{{{p0_field{a,1},0},{p0_field{a,0},0}}}}
+fn{m4_sum_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{p0_field{f,1},1},m4_sum_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},0},add{p0_field{p0_field{f,1},1},if{<{p0_field{p0_field{f,0},1},p0_field{p0_field{f,1},0}},p0_field{p0_field{f,0},1},0}}}}}}}

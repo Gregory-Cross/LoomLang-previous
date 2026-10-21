@@ -1,0 +1,2 @@
+fn{m4_overflow_caller,{x},m4_overflow_callee{x}}
+fn{m4_overflow_callee,{x},mul{x,4611686018427387904}}

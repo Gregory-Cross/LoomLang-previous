@@ -1,0 +1,3 @@
+fn{m4_step_caller,{a},m4_step_loop{{{a,0},0}}}
+fn{m4_step_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{f,1},m4_step_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},m4_step_helper{p0_field{f,1}}}}}}
+fn{m4_step_helper,{x},add{x,1}}

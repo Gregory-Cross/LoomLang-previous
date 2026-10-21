@@ -1,0 +1,12 @@
+fn{m4_energy,{n},add{m4_clamp{m4_sum_to{n}},m4_triple{m4_mass{{2,n}}}}}
+fn{m4_clamp,{x},if{<{x,100},add{mul{x,x},1},x}}
+fn{m4_sum_to,{a},m4_sum_to_loop{{{a,0},0}}}
+fn{m4_sum_to_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{f,1},m4_sum_to_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},add{add{p0_field{p0_field{f,0},1},1},p0_field{f,1}}}}}}
+fn{m4_triple,{a},m4_triple_loop{{{a,0},0}}}
+fn{m4_triple_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{f,1},m4_triple_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},add{add{add{p0_field{f,1},1},1},1}}}}}
+fn{m4_mass,{p},add{mul{m4_count{p},m4_bump{p0_field{p,1}}},m4_sum{p}}}
+fn{m4_count,{a},m4_count_loop{{{p0_field{a,1},0},{p0_field{a,0},0}}}}
+fn{m4_count_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{p0_field{f,1},1},m4_count_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},0},add{p0_field{p0_field{f,1},1},if{<{p0_field{p0_field{f,0},1},p0_field{p0_field{f,1},0}},1,0}}}}}}}
+fn{m4_bump,{x},add{x,1}}
+fn{m4_sum,{a},m4_sum_loop{{{p0_field{a,1},0},{p0_field{a,0},0}}}}
+fn{m4_sum_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{p0_field{f,1},1},m4_sum_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},0},add{p0_field{p0_field{f,1},1},if{<{p0_field{p0_field{f,0},1},p0_field{p0_field{f,1},0}},p0_field{p0_field{f,0},1},0}}}}}}}

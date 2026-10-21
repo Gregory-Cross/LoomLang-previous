@@ -1,0 +1,2 @@
+fn{m4_branch_caller,{x},if{<{x,1},m4_branch_callee{x},x}}
+fn{m4_branch_callee,{x},add{x,1}}
