@@ -4523,3 +4523,6 @@ mod lean_m2b_bridge;
 // J-1 scalar acyclic joins; independent review pending.
 #[cfg(target_pointer_width = "64")]
 mod j1_scalar_joins;
+
+#[cfg(target_pointer_width = "64")]
+mod lean_m2c_bridge;

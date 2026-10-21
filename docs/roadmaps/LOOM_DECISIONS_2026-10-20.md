@@ -265,3 +265,76 @@ Only the taken branch is evaluated. The rules around it:
 - Prepared-S2 and native stay HELD for a module with a J-1 function.
 - No Lean `if` is translated yet.
 - No phase completion and no official demonstration.
+
+## D20-M2C — the Lean M2-C bridge: Lean's `if` runs as a J-1 scalar join
+
+SOURCE — This commit (Claude B's M2-C commit) records `M2C_BRIDGE.patch` R0 `67b346ff…` (Codex F 0128, OUTPUT `46c13a55…`) on `36d1f5f`. Its 9 paths:
+- **modified:** the two module mounts, `src/compiler/private_p0_s1/tests.rs` and `tools/lean_transpiler/src/lib.rs`;
+- **added:**
+  - the translator `tools/lean_transpiler/src/m2c.rs`;
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs`;
+  - 5 byte-exact Lean 4.34.0 capture fixtures under `tools/lean_transpiler/tests/fixtures/m2c/`, including the binary `MilestoneBC.olean`.
+- No production compiler path changes. M1's, M2-A's and M2-B's admitted behaviour is unchanged.
+
+**Why:** Claude D 0058 found M2-C NO-GO at the private route's acyclic-join gate. J-1 (D20-J1, committed in `36d1f5f`) admits a pure-scalar `if` outside a loop. This bridge
+is the Lean side.
+
+**What the Lean bridge translates from this commit** (Claude D 0058 `RESULTS.md` §3, C1–C5; each by kernel record, never by name; each refusal comes before link):
+1. **The shape:** a monomorphic definition `Nat → Nat` whose value is `fun n => @ite.{1} Nat P D T E`.
+   - P is `LT.lt.{0} Nat instLTNat A B`, and D is `Nat.decLt A B` with the same operands.
+   - A, B, T and E are in M2-B's B7 arithmetic grammar over the root binder.
+2. **The emission:** the straight-line Loom `if{<{A,B},T,E}`, which runs on the private route under J-1. Only the taken branch is evaluated.
+3. **The trust base:** a pinned table of 128 record-pinned C4 + B7 entries.
+   - The table's trust claim is that `Nat.decLt` equals Loom `<` on the Nat/I64 domain.
+   - The decision procedure's proofs are never executed. This is not Lean kernel rechecking.
+4. **The Nat/I64 rule:** inputs 0..255, output at most 9,802, refusal before link outside the domain, and checked arithmetic as the backstop.
+5. **The source gate:** only `LeanLoomM2.clampSq` from the byte-exact captured `MilestoneBC.lean` is selected, and its whole root record must equal the authentic captured
+   root (Codex F 0128 `CONTRACT.md`). It does not admit arbitrary Nat conditionals.
+6. **Refused, each by its own test:**
+   - `dite`;
+   - Bool `cond`;
+   - other Decidable instances (`Nat.decEq`, `Nat.decLe` directly, `And`, `Or`, `Not`);
+   - mismatched decision operands;
+   - a comparison on a non-Nat;
+   - a source mismatch;
+   - an out-of-domain input.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Card 1 (capture, decode, route smoke) | Claude D 0058, M2-C NO-GO at the join gate (M2-B GO) | `8cc5ace4…` |
+| The route | J-1, committed `36d1f5f` (Claude B 0208) | `a8b16e3c…` |
+| Outside patch and author runs | Codex F 0128: D's hand-written text passes the route 256/256 first; 51/51 selections per configuration | `46c13a55…` |
+| Exact-snapshot source review | Codex C 0306, SOUND | `f6740422…` |
+| Independent replay | Claude C 0115, MEASURED-GREEN on `36d1f5f` + R0, 231 rows | `0e6c4dee…` |
+
+- **Claude C 0115's 231 rows:**
+  - F 0128's 51 selections (M2-C 15, M2-A 9, M2-B 14, J-1 13) in both configurations;
+  - the 13 Lean M1 selections in both configurations;
+  - the `lean_transpiler` suite.
+  The non-test check is 174 = 174 in both configurations.
+- **The authentic sweep** matches **both** Lean's `#eval` and `#reduce` on all 256 inputs. Each M2-C refusal is refused before link.
+
+**Authority:**
+- the owner record `07dce1bc…` (the direction "Lean + benchmark") and the standing delegation `4279ea86…`;
+- Claude A decision `06611ac7…` §2 (the M2 rulings: the Nat/I64 rule and the pinned table);
+- Claude A decision `6e86a07d…` (J-1).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `M2C_BRIDGE.patch` R0 | `67b346ffe6dd6dba750c1e0dd86c584dc5fd532ba1b0f525244423ce0903a90f` |
+| Codex F 0128 OUTPUT_BINDINGS | `46c13a556c3e10d74cd31275f25380caf1e6ef84e284ff28999be0e0b009b62d` |
+| Codex C 0306 OUTPUT_BINDINGS | `f6740422a225ee102429ce0a8bf8c797d700bd6869af8afe1a6494c257ca0dd9` |
+| Claude C 0115 OUTPUT_BINDINGS | `0e6c4dee6c8f6c9e2cd22f26138f184bd3a71f2427dc507860db23f1c8be5209` |
+| Claude D 0058 OUTPUT_BINDINGS | `8cc5ace4fd6932fdf65bc7d36220ad39767c008d82b875e6380e2c474817f869` |
+| Claude B 0208 OUTPUT_BINDINGS | `a8b16e3ca341a0832cb78c2847f0f1fed5ed9294f3f16b409523e2603cd08528` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No claim about arbitrary Nat conditionals, other comparisons or Decidable instances, or any source beyond the captured `clampSq`.
+- No Lean kernel rechecking. The pinned table is the trust base.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD.
+- No phase completion and no official demonstration.
