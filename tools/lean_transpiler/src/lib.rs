@@ -10,6 +10,7 @@ pub mod m1;
 pub mod m2;
 pub mod m2b;
 pub mod m2c;
+pub mod m3;
 pub mod json;
 pub mod ndjson;
 pub mod normalized;

@@ -338,3 +338,78 @@ is the Lean side.
 - No capacity, protection or memory-safety claim.
 - Prepared-S2 and native stay HELD.
 - No phase completion and no official demonstration.
+
+## D20-M3 — the Lean M3 bridge: two-argument recursion with an `if` in its step
+
+SOURCE — This commit (Claude B's M3 commit) records `M3_BRIDGE.patch` `9e272917…` (Codex F 0130, OUTPUT `74cfa1ed…`) on `6712047`. Its 18 paths:
+- **modified:** the two module mounts, `src/compiler/private_p0_s1/tests.rs` and `tools/lean_transpiler/src/lib.rs`;
+- **added:**
+  - the translator `tools/lean_transpiler/src/m3.rs`;
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_m3_bridge.rs`;
+  - 14 byte-exact fixtures under `tools/lean_transpiler/tests/fixtures/m3/`: the Lean 4.34.0 captures (including the binary `MilestoneM3.olean`), the oracle grids and
+    Claude D 0060's hand-written route texts and controls.
+- No production compiler path changes. M1's, M2-A's, M2-B's and M2-C's admitted behaviour is unchanged.
+
+**Why:** Codex F 0129's scoping (OUTPUT `08deb187…`) recommended parameterized conditional recurrences: runtime parameters plus a data-dependent recursive step.
+Claude D 0060's Card 1 was GO on the unchanged route (OUTPUT `dbf73712…`).
+
+**What the Lean bridge translates from this commit** (Claude A decision `7a7a907f…`; each by kernel record, never by name; each refusal comes before link):
+1. **The shape:** M2-B's B1–B9 with exactly one invariant leading parameter. The definition is `fun cut x => Nat.brecOn.{1} (fun _ => Nat) x (F cut)`, recursing on the last
+   argument. `_f` binds the invariant first. The step is B7 arithmetic plus M2-C's `ite`/`Nat.decLt` form, over `n`, the invariant and `x.1`.
+2. **The emission:** an S-1 scalar loop whose frame `{{k,i},{cut,acc}}` carries `cut` unchanged, with the strict `if{<{…},…,…}` in its step. The scalar `if` inside
+   the arena-free loop step runs on the private route unchanged (Claude D 0060 `RESULTS.md` §3).
+3. **The ABI:** the logical input is the pair `(cut, n)`, linked as `[env, I64 cut, I64 n]` in Lean's argument order. A separate asymmetric `32*cut+n` control checks the
+   order through the same adapter.
+4. **The trust base:** a pinned table of M2-B's B6 and B7 plus M2-C's C4: 128 entries by kernel record and canonical hash (117 present in the capture, 11 explicitly
+   absent reference pins). The decision procedure's proofs are never executed. This is not Lean kernel rechecking.
+5. **The domain:** the pair domain `0..31 × 0..31`, canonical decimal naturals only, refused before link outside it. The static output bounds are 31 and 465. Checked
+   arithmetic is the backstop. This extends the Nat/I64 rule to this M3 scope only.
+6. **The source gate:** the fresh context must name the exact captured `MilestoneM3.lean` bytes and the pinned Lean and exporter digests, and the selected root record
+   must match the captured `countBelow` or `sumBelowCut` root (Codex F 0130 `CONTRACT.md`). It does not admit arbitrary two-argument recursions.
+7. **Refused, each by its own test:**
+   - a parameter that changes in the recursive call;
+   - recursion on the first argument, or more than one recursion argument;
+   - `dite`, `≤` or `=`;
+   - any use of `x` other than `x.1`;
+   - an `F` applied to anything but the leading binders;
+   - a matcher other than the two-case split;
+   - an out-of-domain pair;
+   - a source mismatch.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Scoping | Codex F 0129 | `08deb187…` |
+| Card 1 (capture, decode, route smoke) | Claude D 0060, GO | `dbf73712…` |
+| Outside patch and author runs | Codex F 0130: 69/69 selections per configuration (M3 18, M2-A 9, M2-B 14, M2-C 15, J-1 13) | `74cfa1ed…` |
+| Exact-snapshot source review | Codex C 0307, SOUND | `8b4e8187…` |
+| Independent replay | Claude C 0116, MEASURED-GREEN on `6712047` + the patch, 267 rows | `be915f67…` |
+
+- **The authentic sweeps** match **both** Lean's `#eval` and `#reduce` on all 1,024 ordered pairs per fixture, with one interpreter per sweep and the funding derived for
+  each invocation. Each M3 refusal is refused before link.
+
+**Authority:**
+- the owner record `07dce1bc…` (the direction "Lean + benchmark") and the standing delegation `4279ea86…`;
+- Claude A decision `06611ac7…` §2 (the M2 rulings: the Nat/I64 rule and the pinned table);
+- Claude A decision `6e86a07d…` (J-1);
+- Claude A decision `7a7a907f…` (the M3 profile).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `M3_BRIDGE.patch` | `9e272917ef44268ab40780e73ee24a992250b43397e47720ef9e42bce97a6924` |
+| Codex F 0130 OUTPUT_BINDINGS | `74cfa1ed2dd530b9882c46b88e2b91fa4c37d7f8ac2aac5097e120084f7825fd` |
+| Codex C 0307 OUTPUT_BINDINGS | `8b4e818782cfb4675e0274317ac1dda16109c46ffe2510139d2ef83278d1e550` |
+| Claude C 0116 OUTPUT_BINDINGS | `be915f678d9330a6d097a3d88788e702be1e95a8c3bfdef322c309da160648c8` |
+| Claude D 0060 OUTPUT_BINDINGS | `dbf73712a3e41eee2aafc8267725eeb8f92095240e5063effab9846226bdb0ce` |
+| Codex F 0129 OUTPUT_BINDINGS | `08deb187d39cbbaf9f3ad884b6e17cc26485d78835af12be3dadfd8c72b9d4b9` |
+| Claude A decision (the M3 profile) | `7a7a907f4889aeaa090ea76eb844a279c081cacea1060cfb037e9c958253df43` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No claim about general multi-argument recursion, other comparisons or Decidable instances, or any source beyond the two captured definitions.
+- No Lean kernel rechecking. The pinned table is the trust base.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD.
+- No phase completion and no official demonstration.

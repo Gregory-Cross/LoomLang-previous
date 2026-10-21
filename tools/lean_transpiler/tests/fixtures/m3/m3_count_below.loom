@@ -1,0 +1,2 @@
+fn{m3_fn0,{m3_arg0},m3_loop0{{{p0_field{m3_arg0,1},0},{p0_field{m3_arg0,0},0}}}}
+fn{m3_loop0,{f},if{eq{p0_field{p0_field{f,0},0},0},p0_field{p0_field{f,1},1},m3_loop0{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},0},add{p0_field{p0_field{f,1},1},if{<{p0_field{p0_field{f,0},1},p0_field{p0_field{f,1},0}},1,0}}}}}}}
