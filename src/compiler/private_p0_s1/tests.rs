@@ -2675,26 +2675,34 @@ fn private_executable_native_storage_boundary_remains_closed() {
 
 #[test]
 fn private_executable_cfg_and_c1_refuse_before_publication() {
-    for source in [
+    for (index, source) in [
         "fn{main,{n},if{eq{n,0},p0_drop{p0_zero{n}},p0_drop{p0_zero{sub{n,1}}}}}",
         "fn{main,{n},let{b,p0_zero{n},let{x,p0_length{b},p0_field{{x,p0_drop{b}},0}}}}",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let file = SourceFile::new(source);
-        assert!(
-            Linker::new()
-                .link_p0_s1_executable_lir_for_target(
-                    file.path(),
-                    context("r13-refusal"),
-                    SelectedTarget::bootstrap_host()
-                        .with_private_p0_s1_runtime()
-                        .unwrap(),
-                    super::sequence_ownership::PrivateSequenceAnalysisLimits {
-                        path_states: 16_384,
-                        steps: 65_536
-                    }
-                )
-                .is_err()
-        );
+        let error = Linker::new()
+            .link_p0_s1_executable_lir_for_target(
+                file.path(),
+                context("r13-refusal"),
+                SelectedTarget::bootstrap_host()
+                    .with_private_p0_s1_runtime()
+                    .unwrap(),
+                super::sequence_ownership::PrivateSequenceAnalysisLimits {
+                    path_states: 16_384,
+                    steps: 65_536,
+                },
+            )
+            .err()
+            .expect("store-in-arms and C1 remain refused");
+        if index == 0 {
+            assert_eq!(
+                error.to_string(),
+                "private executable CFG ownership joins/stack frame plans remain unfinished"
+            );
+        }
     }
 }
 
@@ -4511,3 +4519,7 @@ mod lean_m2_bridge;
 // M2-B test-only bridge; no production route changes.
 #[cfg(target_pointer_width = "64")]
 mod lean_m2b_bridge;
+
+// J-1 scalar acyclic joins; independent review pending.
+#[cfg(target_pointer_width = "64")]
+mod j1_scalar_joins;

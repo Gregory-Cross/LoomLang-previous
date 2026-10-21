@@ -3317,6 +3317,9 @@ impl BackendLegalLirModule {
         let Some(source) = self.private_p0_s1_source() else { return Ok(Vec::new()); };
         let private = source.private_p0_s1.as_ref()
             .ok_or_else(|| anyhow::anyhow!("native L1 retained source is absent"))?;
+        // J-1 must refuse even in a loop-free, store-free private module.
+        anyhow::ensure!(!private.has_acyclic_scalar_joins()?,
+            "native HELD: J-1 scalar acyclic join (contract section 2.2b)");
         if !private.has_native_l1_loops() { return Ok(Vec::new()); }
         // S-1 (contract section 2.2a): a module with a scalar-frame loop stays
         // HELD on native until separately reviewed.

@@ -178,3 +178,90 @@ call). Codex B's exact line is recorded as the term:
 - No capacity, protection or memory-safety claim.
 - Prepared-S2 and native stay HELD; neither was run.
 - No phase completion and no official demonstration.
+
+## D20-J1 — J-1, the scalar acyclic join (contract §2.2b): a plain `if` outside a loop is admitted
+
+SOURCE — This commit (Claude B's J-1 commit) records `J1_SCALAR_JOIN.patch` R2 `d6ff2cbf…` (Codex F 0127, OUTPUT `a310ca97…`) on `3aed1f8`. Its 7 paths:
+- **production:**
+  - `src/compiler/private_p0_s1/executable_lir.rs`: the J-1 admission at the emission gate, the `Jump`/`Branch` rules, and the reserve walk with its test twin;
+  - `src/lir/interpreter.rs`: the prepared-S2 HELD guard;
+  - `src/lir/backend_legal.rs`: the native HELD guard;
+- **docs:** the contract's new §2.2b in `docs/compiler/loops/P0_L_CONTRACT_V1.md`, with its §1 table and the ledger L18 note;
+- **tests:**
+  - `src/compiler/private_p0_s1/tests/j1_scalar_joins.rs` (new), mounted in `src/compiler/private_p0_s1/tests.rs`;
+  - `src/lir/interpreter/scan_owner_tests.rs`: the exact source pins in two tests (Codex F 0125 `SOURCE_PINS.md`, re-updated in R1):
+    - the length and whole-file SHA-256 of `executable_lir.rs`;
+    - two SCAN-window byte offsets and their line-number assertions;
+    - the interpreter's S2 window offset.
+    The three window hashes are unchanged.
+
+**Why:** Claude D 0058 found M2-C's `clampSq` refused at link by the acyclic-join gate. Claude D 0059 costed the narrowest extension as **CHEAP**.
+- The refusal was a first-slice scope boundary, not a derived hazard for pure scalar code.
+- Claude A adopted J-1 under the owner's "Change it if cheap" test, applied by analogy, and the standing delegation (decision `6e86a07d…`).
+
+**What the compiler allows from this commit** (contract §2.2b, the profile text of Claude D 0059 `COST.md` §2.1). A private function that is not an admitted loop may emit more
+than one block when all of these hold:
+1. its CFG is acyclic;
+2. it performs only scalar instructions: constants, Unit, products and logical fields of scalars, and core primitives. It performs no store operation (S1 or S2), closure
+   construction, static reference or call;
+3. every join carries only I64 and Bool components;
+4. no owned value is live at any branch or join.
+
+Only the taken branch is evaluated. The rules around it:
+- **The reading of "core primitives"** (Claude A ruling `453c6845…`, N01): the scalar `Core` operations the private route already admits in a single-block function,
+  including the existing wrapping and saturating integer variants. The contract's parenthesis "(checked arithmetic and comparisons)" names the common ones; it is not a
+  closed list. J-1 adds no primitive.
+- **Every rejection of the profile keeps the existing refusal text:** `private executable CFG ownership joins/stack frame plans remain unfinished` (the same ruling,
+  C304-01). That covers a cyclic CFG, a non-scalar instruction, a non-scalar join, and a live owner at a branch.
+- **Two routes stay HELD** for a module with a J-1 function, each with an explicit guard and its own text: the prepared-S2 route (`P0-S2 HELD: J-1 scalar acyclic join on the prepared route`) and native compilation (`native HELD: J-1 scalar acyclic join (contract section 2.2b)`).
+- An arena through a join, and calls and constructions in branches, stay refused.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The refusal found | Claude D 0058 (M2-C NO-GO at `executable_lir.rs:1676-1679`) | `8cc5ace4…` |
+| The costing | Claude D 0059, CHEAP (`COST.md` `478fc4a1…`) | `a9f35f06…` |
+| Outside patch and author runs | Codex F 0125 (R0, 37/37), 0126 (R1, the three refusal literals; stopped on a control that never reached its guard) and 0127 (R2, reachable owner-guard controls; 39/39 in both configurations) | `d92db1f8…`, `00382c78…`, `a310ca97…` |
+| Exact-snapshot source reviews | Codex C 0304, REVISIONS REQUIRED (C304-01 MEDIUM; N01 LOW); its re-check 0305, SOUND (C304-01 CLOSED, N01 RESOLVED) | `3cb21ecf…`, `28a8cbea…` |
+| Targeted serial measurement | Claude C 0114, MEASURED-GREEN on `3aed1f8` + R2 | `17a063d2…` |
+
+- **Claude C 0114's measurement** covers 474 rows: Claude C 0111's 398-row set (S1 changed the same three production files) plus F 0127's 39 selections in both configurations.
+  The result is 472 PASS and the 2 expected IGNORED. The non-test check is 174 = 174 in both configurations.
+- **Each J-1 control holds in both configurations:**
+  - `clampSq` on 0..255;
+  - the untaken overflowing arm is never evaluated;
+  - a taken-arm overflow gives the first status `Integer overflow`, then a balanced cleanup, then the terminal order;
+  - both HELD guards;
+  - both owner guards, with the full existing text.
+
+**Notes carried:**
+- **M2-C's bridge** (the Lean `if` translator) is next. Nothing in this commit translates Lean source.
+- **The lane:** this commit changes the contract's bytes again. The policy's contract routes stay STALE until Claude A installs the policy for the new bytes.
+
+**Authority:**
+- the owner record `07dce1bc…` ("Change it if cheap", for the loop rule) and the standing delegation `4279ea86…`;
+- Claude A decision `6e86a07d…` (the adoption);
+- Claude A ruling `453c6845…` (C304-01 and N01).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `J1_SCALAR_JOIN.patch` R2 | `d6ff2cbf8faea0a2b2f54ae1cecbd474fde2cc4cd78a44a5afba04f0e3ee08db` |
+| Codex F 0127 OUTPUT_BINDINGS | `a310ca972c06446c6d7c6c680c57aeae1cc7ba6bd4849ace00b2eab3948af06b` |
+| Codex F 0126 OUTPUT_BINDINGS | `00382c785e7ba75038f7739e82a88e8c6b12a1bff373a5f8f669e379a6a3d195` |
+| Codex F 0125 OUTPUT_BINDINGS | `d92db1f8b151ac872516707779f421de6440e8020c7385989049054763b5bd37` |
+| Codex C 0305 OUTPUT_BINDINGS | `28a8cbea385e9c6942ae8602e9e23c2dc340f128a57f0fe5c7c0faa537f1ad55` |
+| Codex C 0304 OUTPUT_BINDINGS | `3cb21ecf86c28d90269ff0ea5114dbc35795cfae0640310a16badbb7494942e0` |
+| Claude C 0114 OUTPUT_BINDINGS | `17a063d2000e064601cd079634aeead133825151930e882d6e2f2dc0389c9ea3` |
+| Claude D 0059 OUTPUT_BINDINGS | `a9f35f06af43d86b813905282390c558c175b931457d9b9726e0b3fe313dbfa1` |
+| Claude D 0058 OUTPUT_BINDINGS | `8cc5ace4fd6932fdf65bc7d36220ad39767c008d82b875e6380e2c474817f869` |
+| Claude A decision (J-1) | `6e86a07d7a31c18fab0290ea1cfaa559da402107d6d1a5f0ebbde7cf7857678c` |
+| Claude A ruling (C304) | `453c6845c2b34a745eca4d06e7ae7e9a73fe557964e27b7b0ad19b0c959f971a` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD for a module with a J-1 function.
+- No Lean `if` is translated yet.
+- No phase completion and no official demonstration.

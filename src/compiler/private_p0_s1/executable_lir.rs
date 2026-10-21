@@ -1,7 +1,8 @@
 //! Private source producer for actual shared LIR bodies. No RuntimeShim or
 //! ordinary definition/signature ID is substituted for private source authority.
 //! R13 admits straight-line functions and scalar/Unit captures with RC storage;
-//! CFG ownership joins and stack lifetime planning remain explicit refusals.
+//! J-1 adds scalar acyclic joins (contract section 2.2b); ownership joins
+//! outside admitted loops and stack lifetime planning remain explicit refusals.
 pub(crate) use self::scan_slots::PrivateScanRuntimeRow;
 pub(crate) use super::scan_preparation::PrivateScanHeldProof;
 use super::capture_reads::{PrivateCaptureRead, PrivateCaptureReadBinding};
@@ -307,7 +308,8 @@ fn interpreter_bound_core(source: &PrivateLirCompilerInputs<'_>, plan: &Emission
             // L1: an admitted loop body constructs and calls nothing (owner Q2
             // admission), so every static site is still counted once.
             ensure!(
-                function.blocks.len() == 1 || loop_definition(source, definition),
+                function.blocks.len() == 1 || loop_definition(source, definition)
+                    || admit_acyclic_scalar_joins(transport.transport(), function).is_ok(),
                 "private reserve requires a straight-line source body"
             );
             let mut bound = PrivateInterpreterBound::default();
@@ -512,7 +514,8 @@ impl PrivateExecutableSource {
             // L1: an admitted loop body constructs and calls nothing (owner Q2
             // admission), so every static site is still counted once.
             ensure!(
-                function.blocks.len() == 1 || loop_definition(&source.source.compiler_inputs(), definition),
+                function.blocks.len() == 1 || loop_definition(&source.source.compiler_inputs(), definition)
+                    || admit_acyclic_scalar_joins(transport.transport(), function).is_ok(),
                 "private reserve requires a straight-line source body"
             );
             let mut bound = PrivateInterpreterBound::default();
@@ -1670,13 +1673,12 @@ fn emit_function(
 ) -> Result<Option<scan_slots::PrivateScanPhysicalSlots>> {
     let execution = super::scan_preparation::execution_function(transport,function)?;
     let function = execution.as_ref();
-    // L1: only a function whose loop the sequence analysis admitted emits more
-    // than one block. Acyclic CFG joins keep their explicit refusal.
+    // J-1 admits only scalar acyclic joins outside the existing loop profile.
     let looped = loop_definition(source, function.definition);
-    ensure!(
-        function.blocks.len() == 1 || looped,
-        "private executable CFG ownership joins/stack frame plans remain unfinished"
-    );
+    let acyclic = !looped && function.blocks.len() > 1;
+    if acyclic {
+        admit_acyclic_scalar_joins(transport, function)?;
+    }
     if looped {
         admit_loop_frames(source, transport, function)?;
     }
@@ -1864,7 +1866,7 @@ fn emit_function(
                 )?;
             }
             Some(PrivateTerminator::Jump { target, value }) => {
-                ensure!(looped, "private executable straight-line function has no return");
+                ensure!(looped || acyclic, "private executable straight-line function has no return");
                 let mut args = body.bundle(*value)?;
                 let edge = CfgEdgeId {
                     source: body.block,
@@ -1944,7 +1946,7 @@ fn emit_function(
                 then_block,
                 else_block,
             }) => {
-                ensure!(looped, "private executable straight-line function has no return");
+                ensure!(looped || acyclic, "private executable straight-line function has no return");
                 let condition = body.bundle(*condition)?;
                 ensure!(
                     condition.len() == 1,
@@ -1952,6 +1954,9 @@ fn emit_function(
                 );
                 // L1 R8 (Stop 2): both arms receive every live owner.
                 let live = live_owned_after(&body, &atom_block, &dominators, private)?;
+                if acyclic {
+                    ensure!(live.is_empty(), "private executable CFG ownership joins/stack frame plans remain unfinished");
+                }
                 let then_args = carry_into(
                     &mut body, &mut carries, &phis, &blocks, *then_block, &live, &anchor,
                 )?;
@@ -2921,6 +2926,53 @@ fn emit_block(
 
 /// Reverse postorder of a private CFG from its entry. The sequence analysis has
 /// already admitted only reducible loops; every block is reachable.
+/// J-1 (contract section 2.2b): pure scalar instructions and scalar joins on
+/// an acyclic CFG. Reused by emission and the reserve walk; no construction or
+/// call can consume reserve. Native and prepared-S2 have explicit HELD guards.
+fn admit_acyclic_scalar_joins(
+    transport: &PrivateTransport,
+    function: &PrivateFunction,
+) -> Result<()> {
+    ensure!(
+        function.instructions.iter().all(|i| matches!(
+            i.operation,
+            Op::Unit | Op::Constant(_) | Op::Product | Op::LogicalField(_) | Op::Core(_)
+        )),
+        "private executable CFG ownership joins/stack frame plans remain unfinished"
+    );
+    let order = private_order(function)?;
+    let rank: BTreeMap<u32, usize> = order.iter().enumerate().map(|(r, b)| (*b, r)).collect();
+    for (block, data) in function.blocks.iter().enumerate() {
+        let successors = match &data.terminator {
+            Some(PrivateTerminator::Jump { target, .. }) => vec![*target],
+            Some(PrivateTerminator::Branch {
+                then_block,
+                else_block,
+                ..
+            }) => vec![*then_block, *else_block],
+            Some(PrivateTerminator::Return(_)) | None => vec![],
+        };
+        for target in successors {
+            ensure!(
+                rank[&target] > rank[&(block as u32)],
+                "private executable CFG ownership joins/stack frame plans remain unfinished"
+            );
+        }
+    }
+    for block in function.blocks.iter().skip(1) {
+        let Some(parameter) = block.parameter else {
+            continue;
+        };
+        let row = &transport.representations
+            [function.values[parameter.0 as usize].representation as usize];
+        ensure!(
+            row.components.iter().all(|k| matches!(k, C::I64 | C::Bool)),
+            "private executable CFG ownership joins/stack frame plans remain unfinished"
+        );
+    }
+    Ok(())
+}
+
 fn private_order(function: &PrivateFunction) -> Result<Vec<u32>> {
     let successors = |block: usize| -> Vec<u32> {
         match &function.blocks[block].terminator {
@@ -3358,6 +3410,18 @@ impl PrivateExecutableSource {
 }
 
 impl PrivateExecutableSource {
+    /// Module-wide J-1 census, before either unreviewed backend's early return.
+    pub(crate) fn has_acyclic_scalar_joins(&self) -> Result<bool> {
+        let source = self.source.compiler_inputs();
+        let transport = source.transport().transport();
+        for function in transport.functions.values() {
+            if function.blocks.len() > 1 && !loop_definition(&source, function.definition) {
+                admit_acyclic_scalar_joins(transport, function)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
     pub(crate) fn has_native_l1_loops(&self) -> bool {
         !self.source.source().source().source().report().loop_edges.is_empty()
     }

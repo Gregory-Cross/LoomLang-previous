@@ -116,8 +116,8 @@ AUTHORITY verifies original session question68740/answer68741, linked tool `tool
 | Every Sum representation | `p0/transport.rs:303-305` |
 | Owner captures ("requires separate C1 transport") | `p0/transport.rs:447-451`, 487-490 |
 | Cyclic CFG | `p0/sequence_ownership.rs:292-295` |
-| Multi-block emission | `p0/executable_lir.rs:870-873` |
-| Recursive or multi-block reserve graph | `p0/executable_lir.rs:96-99`, 106-109 |
+| Multi-block emission outside admitted loops (§2.2/§2.2a) or J-1 (§2.2b) | `p0/executable_lir.rs:emit_function` |
+| Recursive reserve graph; multi-block reserve outside admitted loops or J-1 | `p0/executable_lir.rs:interpreter_bound_core` and its test twin |
 
 `p0/sequence_ownership.rs:111-112` notes: "Physical fuel/status edges must consume this later."
 
@@ -229,6 +229,31 @@ and its frame `F` are unchanged.
 - **Enforcement** is frame admission at the emission gate (`admit_loop_frames`), as for §2.2. As there, the fuel
   scalar's identity and evolving state (A05) are not checked structurally (F0008-01).
 <!-- S-1 CHANGE D0053 END -->
+
+<!-- J-1 CHANGE F0125 BEGIN; Claude A decision 2026-10-20 -->
+> **J-1 change F0125** — Claude A decision `claude-a-decision-2026-10-20-j1-scalar-acyclic-join-profile.md`
+> (`6e86a07d7a31c18fab0290ea1cfaa559da402107d6d1a5f0ebbde7cf7857678c`), under the owner's
+> 2026-10-16 standing delegation. Effective only through independent smoke, source review,
+> targeted measurement and Claude B's commit with its decision record. PARTIAL; qualified domains: NONE.
+
+### 2.2b J-1: the scalar acyclic join (first profile)
+
+**J-1: the scalar acyclic join (first profile).** A private function that is not an admitted loop may emit more than one
+block when all of these hold:
+1. its CFG is acyclic;
+2. it performs only scalar instructions: constants, Unit, products and logical fields of scalars, and core primitives
+   (checked arithmetic and comparisons). It performs no store operation (S1 or S2), closure construction, static
+   reference or call;
+3. every join, meaning a non-entry block with a parameter, carries only I64 and Bool components;
+4. no owned value is live at any branch or join.
+
+Only the taken branch is evaluated. A module containing such a function stays **HELD on the prepared-S2 route and on
+native** until separately reviewed. An arena through a join stays HELD (L19, X6), and so do calls and constructions in
+branches.
+
+**Limits ledger L18:** acyclic CFG joins are admitted only by J-1; other non-loop multi-block functions keep
+`private executable CFG ownership joins/stack frame plans remain unfinished`. L19/X6 stays HELD.
+<!-- J-1 CHANGE F0125 END -->
 
 ## 3. Semantics
 

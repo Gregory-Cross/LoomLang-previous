@@ -1021,6 +1021,10 @@ impl<'a> Interpreter<'a> {
         if source.has_s1_scalar_loops().map_err(|e| e.to_string())? {
             return Err("P0-S2 HELD: S-1 scalar loop on the prepared route".into());
         }
+        // J-1 (contract section 2.2b): scalar acyclic joins stay HELD here.
+        if source.has_acyclic_scalar_joins().map_err(|e| e.to_string())? {
+            return Err("P0-S2 HELD: J-1 scalar acyclic join on the prepared route".into());
+        }
         if tasks.len()!=2 { return Err("P0-S2 HELD: prepared source plan requires the two-slot input class".into()); }
         if profile.root_records!=3 || self.heap.environments.len()!=1
             || self.ownership_events.len()!=1 || self.live_root_tokens.len()!=1
