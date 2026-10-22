@@ -1,0 +1,3 @@
+fn{ctl_step_call,{n},ctl_step_call_loop{{{n,0},{0,1}}}}
+fn{ctl_step_call_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},{p0_field{p0_field{f,1},0},p0_field{p0_field{f,1},1}},ctl_step_call_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},1},ctl_step_add{{p0_field{p0_field{f,1},0},p0_field{p0_field{f,1},1}}}}}}}}
+fn{ctl_step_add,{q},add{p0_field{q,0},p0_field{q,1}}}

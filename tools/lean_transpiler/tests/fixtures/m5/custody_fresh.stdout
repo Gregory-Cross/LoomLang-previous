@@ -1,0 +1,87 @@
+CUSTODY main CustodyFresh imported 2357
+CUSTODY root LeanLoomPairFresh.freshAffine reached 42
+CUSTODY LeanLoomPairFresh.freshAffine Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine LeanLoomPairFresh.freshAffine module LeanLoomPairFresh kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshAffine outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairFresh.freshMix reached 42
+CUSTODY LeanLoomPairFresh.freshMix Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix LeanLoomPairFresh.freshMix module LeanLoomPairFresh kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairFresh.freshMix outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false

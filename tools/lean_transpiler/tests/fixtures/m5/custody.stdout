@@ -1,0 +1,490 @@
+CUSTODY main Custody imported 2360
+CUSTODY root LeanLoomPair1.fibState reached 31
+CUSTODY LeanLoomPair1.fibState Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState LeanLoomPair1.fibState module LeanLoomPair1 kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibState outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPair1.momentsState reached 31
+CUSTODY LeanLoomPair1.momentsState Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState LeanLoomPair1.momentsState module LeanLoomPair1 kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsState outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPair1.fibValue reached 31
+CUSTODY LeanLoomPair1.fibValue Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue LeanLoomPair1.fibValue module LeanLoomPair1 kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.fibValue outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPair1.momentsValue reached 31
+CUSTODY LeanLoomPair1.momentsValue Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue LeanLoomPair1.momentsValue module LeanLoomPair1 kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPair1.momentsValue outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairPad.padCarry reached 31
+CUSTODY LeanLoomPairPad.padCarry Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry LeanLoomPairPad.padCarry module LeanLoomPairPad kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padCarry outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairPad.padZero reached 41
+CUSTODY LeanLoomPairPad.padZero Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero LeanLoomPairPad.padZero module LeanLoomPairPad kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairPad.padZero outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairNeg.bigOutput reached 34
+CUSTODY LeanLoomPairNeg.bigOutput HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput LeanLoomPairNeg.bigOutput module LeanLoomPairNeg kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.bigOutput outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairNeg.hiddenIntermediate reached 42
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate LeanLoomPairNeg.hiddenIntermediate module LeanLoomPairNeg kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.hiddenIntermediate outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairNeg.letInStep reached 42
+CUSTODY LeanLoomPairNeg.letInStep Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep HMul module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep HMul.hMul module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep HMul.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep LeanLoomPairNeg.letInStep module LeanLoomPairNeg kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Mul module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Mul.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Mul.mul module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.mul module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.mul._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep instHMul module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep instMulNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.letInStep outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairNeg.iteInStep reached 63
+CUSTODY LeanLoomPairNeg.iteInStep Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep LeanLoomPairNeg.iteInStep module LeanLoomPairNeg kind definition safety=safe hints=regular6 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.iteInStep rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairNeg.prodPair reached 33
+CUSTODY LeanLoomPairNeg.prodPair Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair LeanLoomPairNeg.prodPair module LeanLoomPairNeg kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Prod module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Prod.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Prod.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair Prod.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairNeg.prodPair outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairDiag.tailDiag reached 31
+CUSTODY LeanLoomPairDiag.tailDiag Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag LeanLoomPairDiag.tailDiag module LeanLoomPairDiag kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag LeanLoomPairDiag.tailDiag._f module LeanLoomPairDiag kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag LeanLoomPairDiag.tailDiag.match_1 module LeanLoomPairDiag kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.tailDiag outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root LeanLoomPairDiag.momentsStatePM reached 35
+CUSTODY LeanLoomPairDiag.momentsStatePM Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM LeanLoomPairDiag.momentsStatePM module LeanLoomPairDiag kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM LeanLoomPairDiag.momentsStatePM._f module LeanLoomPairDiag kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM LeanLoomPairDiag.momentsStatePM.match_1 module LeanLoomPairDiag kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM PProd.fst module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM PProd.snd module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY LeanLoomPairDiag.momentsStatePM outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false

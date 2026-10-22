@@ -1,0 +1,2 @@
+fn{ctl_overflow,{n},ctl_overflow_loop{{{n,0},{0,2}}}}
+fn{ctl_overflow_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},{p0_field{p0_field{f,1},0},p0_field{p0_field{f,1},1}},ctl_overflow_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},0},mul{p0_field{p0_field{f,1},1},4611686018427387904}}}}}}

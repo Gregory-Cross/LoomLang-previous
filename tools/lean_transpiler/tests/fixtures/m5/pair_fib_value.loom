@@ -1,0 +1,2 @@
+fn{pair_fib_value,{n},p0_field{pair_fib_value_loop{{{n,0},{0,1}}},0}}
+fn{pair_fib_value_loop,{f},if{eq{p0_field{p0_field{f,0},0},0},{p0_field{p0_field{f,1},0},p0_field{p0_field{f,1},1}},pair_fib_value_loop{{{sub{p0_field{p0_field{f,0},0},1},add{p0_field{p0_field{f,0},1},1}},{p0_field{p0_field{f,1},1},add{p0_field{p0_field{f,1},0},p0_field{p0_field{f,1},1}}}}}}}

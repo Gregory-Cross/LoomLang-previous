@@ -507,3 +507,115 @@ SOURCE — This commit (Claude B's M4 commit) records `M4_BRIDGE.patch` `5a24b84
 - No capacity, protection or memory-safety claim. The setup-growth price covers requested setup extents only.
 - Prepared-S2 and native stay HELD.
 - No phase completion and no official demonstration.
+
+## D20-M5 — the Lean pair-state bridge: admission by checked shape, within the target envelope
+
+SOURCE — This commit (Claude B's M5 commit) records `PAIR_BRIDGE.patch` R1 `45fe6fc3…` (Claude D 0064, OUTPUT `fcebde16…`) on `8efeea8`. Its 141 paths:
+- **modified:** the two module mounts, `src/compiler/private_p0_s1/tests.rs` and `tools/lean_transpiler/src/lib.rs` (`pub mod m5;`);
+- **added:**
+  - the translator and checker `tools/lean_transpiler/src/m5.rs`;
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_pair_bridge.rs`;
+  - 137 byte-exact fixtures under `tools/lean_transpiler/tests/fixtures/m5/`: the Lean 4.34.0 captures, sources and oracles, the new reference
+    capture `pair_core.ndjson`, the targets, the controls and the manifests.
+- No production compiler path changes. The M1–M4 sources, tests and admitted behaviour, and the shared parser `m2.rs`, are unchanged.
+
+**Why:**
+- Codex F 0133 costed the Lean gaps and put a bounded pair-state recurrence first (OUTPUT `0876425d…`).
+- Claude D 0062's Card 1 was GO on the unchanged route (OUTPUT `43fcdb49…`).
+- The owner chose the F + H flagship (record `4ed613ad…`) and moved the critical-path author role to a Claude Opus max session (record `d3536ece…`).
+
+**What the Lean bridge translates from this commit** (Claude A decisions `13039b01…` and `43038374…`; identity is the canonical record hash, never a
+name alone; the receiving adapter checks source, target, receipt and inputs before link):
+1. **The shape, admitted by structure, with no per-file allowlist:**
+   - an explicit `Nat.rec.{1}` with a constant `PProd.{1,1} Nat Nat` motive, whose major is the root's single Nat argument;
+   - a zero case `PProd.mk` of literal seeds;
+   - a successor `fun i p` that builds `PProd.mk` of B7 addition and multiplication over Nat literals, the index `i` and the old components (`PProd.fst` and
+     `PProd.snd` of `p`, or kernel projections);
+   - an optional outer `.fst` or `.snd` readout.
+2. **The target envelope (known scoped limit M5-N1):** the profile admits any program of that shape whose emitted target fits the existing caps.
+   - **The caps:** a parse depth of at most 32 and at most 8,192 target bytes.
+   - **How they are checked:** at admission, from memoised per-node values over the export's DAG, without expanding it, before range evaluation,
+     emission or link.
+   - **A refusal** is a typed `Envelope`. Receipt v9 binds the target's depth and byte count, and `translate` and `check` require the text to match.
+   - **These are implementation capacities, not language rules.** The depth limit is shared with M1–M4 through the unchanged
+     parser; 8,192 B is this checker's existing size cap.
+3. **Closure and custody:**
+   - every reached record other than the root must be in the pinned core table and equal its pinned canonical record;
+   - Lean's side capture must list exactly the reached records;
+   - the root must be a safe kernel definition, with no `extern`, `implemented_by` or `noncomputable`;
+   - the receipt binds the source, `.olean` and custody bytes, the tool digests, the core-capture digest, and every reached record's hash.
+4. **The trust base:** the new reference capture `pair_core.ndjson` (`f5eaa522…`).
+   - It holds the full records of `PProd`, `PProd.mk`, `PProd.fst`, `PProd.snd` and `Nat.rec`, and the values of `instAddNat`, `instMulNat` and
+     `instOfNatNat`.
+   - The tool digests and the capture identity are pinned as in M2–M4.
+   - No decision procedure is in the profile, and no proof is executed. This is not Lean kernel rechecking.
+5. **The emission:** an S-1 loop over the frame `((remaining, index), (a, b))`, with a simultaneous update (both updates read only the old frame).
+   - The loop is `[env, remaining, index, a, b]` → `[a, b]`.
+   - The root is `[env (borrowed), I64 n]` → the pair, or the selected lane.
+   - The route is unchanged.
+6. **The domain:** canonical decimal `n` in 0..32 only, refused before link otherwise.
+   - Before link, every subterm is evaluated exactly in checked I64 for every `n` in 0..32, for both lanes even when the root reads one.
+   - A negative value or an overflow refuses. Checked arithmetic is the runtime backstop.
+   - This is a new bounded profile; it does not change M3's or M4's domains.
+7. **Refused, each by its own test:**
+   - **Card 1's 17 decode controls;**
+   - **the envelope:** depth 33, 8,193 B, the review's width shape, and doubling-DAG mutations, each refused without expansion;
+   - **domain and range:** the domain refusals, and the range refusals, including a hidden oversized intermediate and an output-bound mutation;
+   - **the held forms:** pattern matching through `brecOn`, and a tail helper;
+   - **integrity:** foreign or unpinned core records, custody mismatches, and tampered targets and receipts.
+   - A call or a store inside a loop step stays a route refusal, unchanged.
+8. **Order and setup:** observation stops are terminal; the setup grows by 120 B per context per invocation (552 B first), asserted on every
+   invocation; finish is clean.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Gap costing | Codex F 0133 | `0876425d…` |
+| Card 1 (capture, decode, route smoke) | Claude D 0062, GO | `43fcdb49…` |
+| R0 patch and author runs | Claude D 0063: 136/136 per configuration | `7b5339ae…` |
+| R0 source review: translation, emission, range checker, tests and interface | Codex F 0136, SOUND WITH NOTES (N01, N02) | `ee035112…` |
+| R0 source review: custody, boundary and order | Codex C 0310, REVISIONS REQUIRED (C310-01, the target envelope) | `5bdd71d8…` |
+| R0 independent replay | Claude C 0118, MEASURED-GREEN, 375 rows | `2d2d93b6…` |
+| **R1 patch and author runs** (C310-01 and N01) | Claude D 0064: 142/142 per configuration (`lean_pair_bridge` 43, plus 99 owning regressions) | `fcebde16…` |
+| **R1 delta review,** F's lane | Codex F 0138, SOUND WITH NOTES | `7cd69aa2…` |
+| **R1 delta review,** C's lane | Codex C 0313, SOUND WITH NOTES | `73787d3a…` |
+| **R1 independent replay** | Claude C 0119, MEASURED-GREEN on `8efeea8` + R1, 387 rows | `a7810d8c…` |
+
+- **The sweeps match both Lean's `#eval` and `#reduce`** on 0..32, 33/33 each:
+  - Card 1's four roots, two padding lanes and the fresh program's two roots;
+  - the depth-32 boundary roots;
+  - **N01, closed: three modules produced by lane B's renderer** (coefficients 0, 1 and 2, both readouts, a padded d = 1), six roots.
+  Each sweep runs on one interpreter, with balanced receipts.
+- **N02 stays open:** the fresh and rendered programs' tuples were chosen by the bridge's own author. The plan's different-author challenge remains
+  for a later card.
+- **Recorded, not a defect:** the envelope admits programs whose per-visit price exceeds this test adapter's run ceiling (2,286 against 2,000 ticks).
+  They link but are not run; their execution belongs to the census-priced receiving work.
+
+**Authority:**
+- the owner records `4ed613ad…` (the F + H flagship) and `d3536ece…` (the author role), and the standing delegation `4279ea86…`;
+- Claude A decision `06611ac7…` §2 (the Nat/I64 rule and the pinned table);
+- Claude A decision `6e86a07d…` (J-1);
+- Claude A decision `7a7a907f…` (the M3 profile);
+- Claude A decision `32e043ec…` (the M4 profile);
+- Claude A decision `13039b01…` (the pair-state profile), amended by `43038374…` (the target envelope).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `PAIR_BRIDGE.patch` (R1) | `45fe6fc365e8729b39081424f150bcde60fec863d19252eeeaf1fc9616f32b84` |
+| `DELTA_R0_R1.patch` | `57c22e03b8272fd260eff5ebf0d538cf006729cbd6cb703035009e378eefd594` |
+| Claude D 0064 OUTPUT_BINDINGS | `fcebde16108f1462bbad3b886334f74bce47121b99607e7c5d892d0b7884b0a7` |
+| Codex F 0138 OUTPUT_BINDINGS | `7cd69aa212a94508abcb6c3332e31192a93240f6dee4a7c25f5188926330403b` |
+| Codex C 0313 OUTPUT_BINDINGS | `73787d3a0d9e1c4454557fd5167b6645397238db6b41930edcad69d9bf130b56` |
+| Claude C 0119 OUTPUT_BINDINGS | `a7810d8cf58b13e94a5e1609b89f7822bb5f827a4b46a0fe8b3274b6022da9e5` |
+| Claude A decision (the target envelope) | `43038374f968f68a91eb7e2cfca36f72568706d35afb8440fc092fecd3c5c7dd` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No claim about general Lean recursion, tail helpers, pattern matching, library import, or any source outside the admitted profile and its envelope.
+- The bridge binds the source, `.olean` and custody bytes, but it does not prove that the `.olean` was built from the source.
+- No Lean kernel rechecking: the pinned table is the trust base.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD.
+- No phase completion and no official demonstration.
