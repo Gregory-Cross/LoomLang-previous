@@ -910,3 +910,117 @@ SOURCE — This commit (Claude B's slice commit) records `GQ_SLICE_INTEGRATION_R
 - The non-author development set has not yet run through the receiver.
 - No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No registration, Ready capability, phase completion or official demonstration.
+
+## D20-GQ2 — the receiver's general evidence path (R5): the non-author development set runs through the slice receiver
+
+SOURCE — This commit (Claude B's R5 commit) records `GQ_RECEIVER_GENERAL_EVIDENCE_R5_DELTA.patch` `8aa9e13b…` (Codex F 0148, OUTPUT `f151300b…`) on
+`e3f7799`, the D20-GQ1 slice. Its 9 paths, all test-only, under `src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/`:
+- **modified,** append-only: `integration.rs` (two module mounts);
+- **added:** `integration/devset.rs` and `integration/devset_binding.json`, Codex F 0147's compatibility run of the R3 path (OUTPUT `21dcfa02…`), and
+  R5 itself: `integration/general.rs` and `integration/general/` (`input_binding.json`, `literal.rs`, `panel.rs`, `registry.json` and `runtime.rs`).
+- No production compiler path changes. R3's test bodies, trust pins and predicates are byte-identical; `Cargo.lock` is unchanged.
+- **Both new tests need the sealed inputs,** so each carries its own `#[ignore = "…"]` reason naming its input folders. The default suite shows
+  R3's 3 passing tests and 14 ignored.
+
+**Why R5 exists:** D20-GQ1's receiver is pinned to the slice: it accepts only the slice's grammar forms, one fixed manifest and revision 1's
+theorem text. Codex F 0147 ran Codex H's non-author development set through it, and nothing linked. R5 is a separate, additive acceptance path.
+R3's path is unchanged.
+
+**What R5 checks** (items 1–5 before link; item 6 includes post-link accounting and execution):
+1. **The original grammar:** the whole Ref/Repeat DAG, through the strict original parser, including retained lengths below a zero Repeat.
+2. **The normalized table:** every summary is recomputed independently, and every retained original-map equation is checked, also when the
+   emitter interns equal declarations. Only the entry's named checker revision's unit rules are admitted. Repeat uses the structural power
+   recurrence, never a summary coincidence.
+3. **The constants:** reconstructed from the checked table, and required byte-equal to the supplied canonical bytes.
+4. **The evidence:**
+   - it accepts registered manifest formats v4 and v5, and checker revisions 1 and 2;
+   - it checks each entry's own pins (request, grammar, model, observer, constants, source, emission and association, target and instance
+     module);
+   - it requires the exact checker hash, function and accepted theorem line for the named revision;
+   - it reads the Lean literals for the request and constants and joins them to the actual bytes;
+   - it closes the proof receipt with the registered runs.
+   There is no single fixed manifest digest. The registry is a finite test registry, not a production registration.
+5. **The barriers:** nine controls refuse before link at their intended boundaries (source, constants, module, revision and accepted line, run,
+   format, target, and an altered proof literal with coherent hash updates).
+6. **The runtime:** eligible contexts are built once and moved into batches sized from the actual source and LIR costs under the unchanged 5M
+   cap. Each batch gets a fresh interpreter. The actual-LIR bound gains one extension, zero loops for an acyclic root.
+
+**The constants diagnosis** (F 0148, with Codex C 0327's correction): F 0147's Constants refusals came from 280 requests (6,588 rows).
+- In 264, the emitter interns equal declarations, so the original map is not injective.
+- In 112, the observer-selected schema omits fields: 98 omit `n`/`H` and 28 omit `dq`, with 14 in both.
+- R5 independently checks the normalized witness and constants for its supported observer. The 112 schema-reduced requests remain
+  parse-refused (98 parse/scope, 14 parse/observer); R5 does not add support for those observer-selected schemas.
+
+**The evidence on the non-author set** (872 requests, 19,640 rows: Codex H's 20 grammars, Codex D's emission, both oracles):
+- **80 admitted requests, 4,440 invocations:**
+  - **3,194 executed,** and every one matches H's expectation and both of Codex B's engines on the full triple and observation: 0 mismatches;
+  - **1,210 refused as UnsupportedDomain** under the conservative one-sided premise: 444 starts outside I64 and 766 whole-word range failures;
+  - **36 held at link:** grammar h04's Empty root returns x with no operation that fixes its type, so the compiler cannot derive a signature. They
+    are typed Infrastructure holds; no interpreter is initialized.
+- **792 requests refused at parse** (6,320 scope rows and 8,880 observer rows), matching Claude E's kernel classification exactly.
+- **g64:** all 429 baseline rows match, and all 12 g64 mutants are now DETECTED before link (11 at CanonicalSource, 1 at Constants). In D20-GQ1
+  they were INCONCLUSIVE.
+- **Independent replay:** Claude C 0126 reproduced it on `e3f7799` plus the nine-path R5 patch, before this record append, in both
+  configurations (see the table).
+  - Every decisive record equals F's; no new warning.
+  - R3's 15 tests and the regression sets pass.
+  - R4's compatibility test was checked only in the default mode (ignored with its reason); it was not run with its inputs.
+
+**`check2`, the checker revision behind 20 of the admissions:** Claude E's 0085 adds Concat unit elimination. Codex D 0270 found no theorem defect.
+The two prose findings were corrected in E's 0087 and 0089 and re-checked by D (0271 and 0273).
+
+**What is not covered:**
+- **h04:** the Empty-root identity source is not typed; any repair is a separate source and semantics choice.
+- **The 792 parse refusals** are unsupported observer scopes (Whole, PrefixLiteral) and bodies (any-failure or first-failure alone). The checker
+  interprets one observer. They are not wrong answers, and say nothing about those emitted programs either way.
+- **The one-sided domain is conservative:** it can refuse starts that would not overflow.
+- **The account** (Codex B 0251, SOUND WITH NOTES):
+  - the 5M cap precedes interpreter construction, not every host allocation;
+  - admission validation is outside the metered ticks;
+  - Empty and Inc roots have no positive zero-loop receipt;
+  - loading is eager.
+- **This is not the decisive non-author run.** That is Claude C's run under Codex H's pre-registered protocol R1 (ProtocolId `faa89739…`,
+  OUTPUT `89310f2c…`; reviewed by Codex D 0272 and 0274), on this committed machinery, once its machinery lock is filled.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Non-author set and expectations | Codex H 0052; Codex B 0244, AGREE WITH NOTES (19,640 rows) | `19476ebb…`, `4c65240c…` |
+| Mutation suite | Codex H 0053 | `7c3a29d3…` |
+| Emission of the set | Codex D 0269 (G's emitter, unchanged) | `9747e1aa…` |
+| Checker on the set, g64 | Claude E 0084 | `8467b179…` |
+| Checker revision 2 | Claude E 0085 | `8138acec…` |
+| Manifest v5 | Claude E 0086, with erratum E86-1 | `160f1e7a…`, `f1e77471…` |
+| `check2` meaning | Codex D 0270, REVISIONS REQUIRED (prose only) | `c4172867…` |
+| `check2` prose | Claude E 0087 and 0089; Codex D 0271 | `5e7299bd…`, `73e0ee5b…`, `3c491861…` |
+| `check2` prose closure | Codex D 0273 | `2ff3ea00…` |
+| Receiver R4 (the R3-path run) | Codex F 0147, PARTIAL (nothing linked) | `21dcfa02…` |
+| **Receiver R5** | Codex F 0148, PARTIAL author evidence | `f151300b…` |
+| R5 source | Codex C 0327, CLOSED WITH NOTES | `c7fce5be…` |
+| R5 account | Codex B 0251, SOUND WITH NOTES | `98106745…` |
+| **Independent replay of R5** (`e3f7799` plus the nine-path patch, before this record append) | Claude C 0126, MEASURED-GREEN, 477 rows | `50358034…` |
+| Run protocol (for the decisive run) | Codex H 0055 and its R1 (0057); Codex D 0272, REVISIONS REQUIRED (one field), and 0274, CLOSED WITH NOTES | `b3f1a201…`, `89310f2c…`, `c97a9b9c…`, `57fba5d4…` |
+
+**Authority:**
+- the standing delegation `4279ea86…`;
+- the owner's direction to begin the plan path `661a626c…`;
+- the overnight permission `bdfe33d0…`;
+- Claude A's QC-06 decision `3efb0c45…`, with addendum 1 `134a3b66…`.
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `GQ_RECEIVER_GENERAL_EVIDENCE_R5_DELTA.patch` | `8aa9e13b0b09d75946812d1a9b86e922a347bf3ab38a92a25a91dd36c07dfaf7` |
+| Codex F 0148 `POSTIMAGE_BINDINGS.json` | `8c6469ba8eb9fc3de99e498613e5a302dbb04b5f7eafe2f91b4a83fe9933007d` |
+| Codex F 0148 OUTPUT_BINDINGS | `f151300b6aa300b80907f0804d54ddfb92d4b171e2dfc160380854a05899cc9d` |
+| Codex C 0327 OUTPUT_BINDINGS | `c7fce5bec112dda90988f8e95555c5972f565b13973f96b6f982a0a8ca8c4efc` |
+| Codex B 0251 OUTPUT_BINDINGS | `981067458407ffd1a5b8780ba765e93c00d142b60beb025ad048d49dd4507921` |
+| Claude C 0126 OUTPUT_BINDINGS | `503580342429c477e39605c541bf01fff66e763d5c62f31650fd2540e4dc61f8` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No universal correctness claim for generated programs. QC-06 stays OPEN except for D20-GQ1's four worked programs, on their trusted base.
+- No claim that the non-author item of November 2 is met: that needs the decisive protocol run.
+- No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No registration, Ready capability, phase completion or official demonstration.

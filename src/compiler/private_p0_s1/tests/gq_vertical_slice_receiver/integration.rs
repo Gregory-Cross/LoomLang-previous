@@ -1453,3 +1453,7 @@ fn gq_slice_funding_meter_cleanup_and_terminal_boundaries() {
     assert!(decode(&[1, 1, 0], 1, false).is_err());
     assert!(decode(&[0, 0, 1], 1, true).is_err());
 }
+
+mod devset;
+
+mod general;
