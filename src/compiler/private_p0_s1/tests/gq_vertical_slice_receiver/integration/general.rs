@@ -459,6 +459,17 @@ fn prelink(s: &Submission, f: &Funding, c: &mut Seen, trace: &mut Vec<Value>) ->
     let rev = stage(trace, "evidence-revision", revision(s))?;
     let (r, model) = stage(trace, "normalization/constants", normalized(s, rev))?;
     stage(trace, "canonical-source", canonical::check(s, &r, model))?;
+    // Frozen request-level template exclusion: exactly normalized Empty or Inc.
+    // A normalized Concat root is not excluded here, regardless of word length,
+    // original grammar, model, initial value or K. This precedes domain/link.
+    stage(
+        trace,
+        "source-route",
+        require(
+            !matches!(r.nodes[r.root], Node::Empty | Node::Inc(_)),
+            Refusal::UnsupportedAcyclicDiagnostic,
+        ),
+    )?;
     stage(trace, "target-association", association::check(s, &r))?;
     stage(trace, "evidence", evidence(s, &r, model, rev))?;
     require(
@@ -511,3 +522,5 @@ fn prelink(s: &Submission, f: &Funding, c: &mut Seen, trace: &mut Vec<Value>) ->
         source_id: digest(s.source.as_bytes()),
     })
 }
+
+mod registration;

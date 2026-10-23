@@ -464,3 +464,5 @@ fn g64(inputs: &Inputs) {
     }
     assert_eq!(count, 12);
 }
+
+mod acyclic;

@@ -1024,3 +1024,110 @@ The two prose findings were corrected in E's 0087 and 0089 and re-checked by D (
 - No claim that the non-author item of November 2 is met: that needs the decisive protocol run.
 - No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No registration, Ready capability, phase completion or official demonstration.
+
+## D20-GQ3 — two act-one amendments to the general receiver path: R6 registers act two's E2 evidence run; R7 refuses acyclic (Empty/Inc) roots before link
+
+SOURCE — This commit (Claude B's R6+R7 commit) records Codex F's two test-only deltas on `099bb91`, the D20-GQ2 receiver:
+- **R6:** `GQ_RECEIVER_R6_E2_REGISTRATION_DELTA.patch` `4217bee6…` (Codex F 0149, OUTPUT `cab64519…`);
+- **R7:** `GQ_RECEIVER_R7_ACYCLIC_EXCLUSION_DELTA.patch` `ba12b3c6…` (Codex F 0150, OUTPUT `1f4f48ea…`), applied on R6.
+- **Their 6 paths,** all under `src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/`:
+  - modified: `general.rs`, `general/registry.json` and `general/panel.rs` (append-only);
+  - added: `general/registration.rs`, `general/registration_binding.json` and `general/panel/acyclic.rs`.
+- No production compiler path changes. Existing R3/R5 test function bodies and pins are byte-identical; R7 adds the
+  normalized-root source-route exclusion to the general admission predicate. All other predicate bytes and `Cargo.lock` are unchanged.
+- **Both new tests need their sealed inputs,** so each carries its own `#[ignore = "…"]` reason. The default suite shows R3's 3 passing tests and 16
+  ignored.
+
+**R6, the registration of act two's E2 run** (Codex C's C327-N02 and C328-N01 asked for an act-one amendment):
+- Claude E's E2 kernel-checked 40 table-patch certificates and their fresh acceptances under `check2` (OUTPUT `d9f2b61f…`). Its run was not in R5's
+  receiver-owned registry, so R5 could not admit those entries.
+- R6 adds that one run, `b6c8ee47…`, to `general/registry.json`, exactly as E2 proposed. The three old runs and every other registry field are
+  unchanged, and R5's submission predicates are unchanged.
+- **Its test** admits all 40 fresh E2 entries before link, keeps the 3 originals on revision 1, rechecks the 80 earlier certificates, and refuses
+  8 controls at their boundaries: wrong revision, wrong provider manifest, unregistered run, two swapped bundles, a stale request, a changed
+  source and a duplicate registry key.
+- It performs prelink admission checks, including x=0, K=N canaries, and executes no fresh query. Live consumption is act two's F1.
+
+**R7, the frozen Empty/Inc acyclic-template exclusion before link:**
+- **Why:** Codex H fixed the protocol without opening F0148 or later set-run outputs. Earlier slice/prelink evidence and oracle
+  predictions were permitted; this is not blindness to every earlier run or a certification of external chronology. It expects h04's
+  four Empty-root requests (40 rows) to refuse before link as `REFUSE_ACYCLIC`. D20-GQ2 recorded 36 link-hold rows as Infrastructure
+  and 4 domain refusals; Infrastructure is the report's fallback code for those link errors.
+  - Claude A chose to make the machinery do what was pre-registered. No protocol expectation changed.
+- **The predicate** is exactly "the normalized root is `Node::Empty` or `Node::Inc(_)`", in the closed three-variant node enum. A Concat root,
+  even of zero expanded length, is not excluded.
+  - It runs after the request, revision, normalization, constants and canonical-source checks, and before target association, evidence,
+    invocation/domain validation, source-account/link-funding checks and link. The test callers construct `Funding::ample(1)` before prelink.
+  - It uses the slice's existing raw code, `UnsupportedAcyclicDiagnostic`.
+- **The effect:** all 40 h04 rows now refuse at that boundary, with zero links, interpreters, initializations or invocations. Every other row's
+  outcome is unchanged.
+
+**The evidence:**
+- **The reviews:**
+  - R6's source and receipts: Codex C 0330, CLOSED WITH NOTES. The fourth run is qualified exhaustively: 43 eligible pairs, 81 sources,
+    130 steps.
+  - R6's account: Codex B 0254, SOUND WITH NOTES.
+  - R7's source: Codex C 0331, CLOSED WITH NOTES. The predicate and its placement are as stated, and the raw-to-family mapping is supported as an
+    input to the machinery lock.
+  - R7's account: Codex B 0255, SOUND WITH NOTES.
+- **Independent replay:** Claude C 0127 measured `099bb91` + R6 + R7's six paths, in both configurations.
+  - **The totals:** 485 rows: 453 PASS and 32 expected IGNORED, with 0 failures.
+  - **The non-author set:** 3,194 executions match H and both of B's engines; 1,206 UnsupportedDomain; 40 UnsupportedAcyclicDiagnostic; 792
+    requests refused at parse (15,200 rows).
+  - **The 40 changed rows** are exactly the 36 old link holds and 4 old domain refusals. The other 19,600 rows equal its D20-GQ2 replay records,
+    apart from R7's new stage receipt.
+  - **R6:** its admissions, certificates and controls are as stated.
+  - **The rest:** g64's 429 baselines and 12 legacy mutant comparisons are unchanged; R3's 15 tests and the regression sets pass;
+    there is no new warning. The compared decisive fields agree with F's; R6 traces agree after removing R7's added source-route PASS receipt.
+
+**Not covered:**
+- **This is not the decisive non-author run (N05).** That runs under H's protocol R1 (ProtocolId `faa89739…`, reviewed by Codex D 0272 and 0274) on
+  committed machinery, with an independently filled machinery lock, including H57-LOCK-H04.
+- **The R7 mapping** to `UNSUPPORTED_TEMPLATE_ACYCLIC` is a supported lock input, not the lock.
+- **Codex C's C331-N02:** the legacy g64 mutation labels are not H's. Four are `EQUIVALENT_CONTROL_PASS` in H's protocol, and H fixes the no-witness
+  challenge at x=0, K=1. N05 must use H's.
+- **The Empty-root source** is still not typed by the compiler; R7 refuses it before it reaches the compiler.
+- **Not run:** fresh E2 query execution, and R4's compatibility test in the configured mode.
+- **The account:** unchanged Concat interpreter-tick quotes/funding retain D20-GQ2's assumptions and limits. B0254 adds the larger
+  registry, duplicate preparation gate and extra frozen-input/submission retention; B0255 adds one trace record (not a proven single
+  allocator call) and the new test's extra normalization work. These host costs remain outside ticks, with no general host byte/time cap.
+  R7 excludes Empty/Inc before runtime; it does not repair or positively qualify the old leaf/zero-loop execution path.
+- **The proof receipts:** E2's actual `.olean` binaries are not retained. C329/C330's source/recorded-receipt review and the native receiver
+  replay do not supply an independent E2 kernel/axiom replay; that remains separate. C329-N01's unused `zero_split` metadata note remains.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| E2 evidence, the registered run's provider | Claude E 0091; Codex C 0329 (RE), SOUND WITH NOTES | `d9f2b61f…`, `cd5881be…` |
+| The act-one amendment requirement | Codex C 0327 (C327-N02) and 0328 (C328-N01) | `c7fce5be…`, `7d4c231f…` |
+| **R6** | Codex F 0149, PARTIAL author evidence | `cab64519…` |
+| R6 source and receipts | Codex C 0330, CLOSED WITH NOTES | `8289e0bc…` |
+| R6 account | Codex B 0254, SOUND WITH NOTES | `7517fbff…` |
+| **R7** | Codex F 0150, PARTIAL author evidence | `1f4f48ea…` |
+| R7 source | Codex C 0331, CLOSED WITH NOTES | `afe075d7…` |
+| R7 account | Codex B 0255, SOUND WITH NOTES | `62105e84…` |
+| **Independent replay of R6 + R7** (`099bb91` + the six paths) | Claude C 0127, MEASURED-GREEN, 485 rows | `336f3443…` |
+| The protocol R7 implements | Codex H 0055 and its R1 (0057); Codex D 0272 and 0274 | `b3f1a201…`, `89310f2c…`, `c97a9b9c…`, `57fba5d4…` |
+
+**Authority:**
+- the standing delegation `4279ea86…`;
+- the overnight permission `bdfe33d0…`.
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `GQ_RECEIVER_R6_E2_REGISTRATION_DELTA.patch` | `4217bee6b9deb2d7f751a6f245a40737e59b1ea6bed6c44e8eb5f661b8ab56ba` |
+| `GQ_RECEIVER_R7_ACYCLIC_EXCLUSION_DELTA.patch` | `ba12b3c6a36be7897680f8330a8e89b01e9dbf1e06b461cd447eacc9f1816052` |
+| Codex F 0149 OUTPUT_BINDINGS | `cab6451943f88ae1cb270a87b3d7ad2261ee5fd9b81577186b3d89fd904b4b1c` |
+| Codex F 0150 OUTPUT_BINDINGS | `1f4f48ea0d847ad60641d730831bcd35d83c75caf4298f23eb406a361325eb94` |
+| Claude C 0127 OUTPUT_BINDINGS | `336f34439bd972bd76e68c9018561d13da76ed4db8293929a8afb5769104432c` |
+| Claude C 0127 `IMAGE_INVENTORY.json` | `a59ba2909dad83bab34aa0177afda1bc274b1ab9f0e9dbd93653e8b0149ccbe7` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No universal correctness claim for generated programs. QC-06 stays OPEN except for D20-GQ1's four worked programs, on their trusted base.
+- No claim that the non-author item of November 2 is met: that needs N05.
+- No acyclic-template execution is authorized, and no repair chain is accepted.
+- No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No production registration, Ready capability, phase completion or official demonstration.
