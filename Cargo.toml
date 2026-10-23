@@ -74,3 +74,8 @@ required-features = ["loomlab-atomic-metric-pilot"]
 [[example]]
 name = "loomlab_b2d_symmetric_metric_audit"
 required-features = ["loomlab-atomic-metric-pilot"]
+
+# Tests request the optional meter across the crate boundary.
+# Cargo dev-feature unification may also enable it in non-test artifacts.
+[dev-dependencies]
+lean_transpiler = { path = "tools/lean_transpiler", features = ["m5-test-work-meter"] }

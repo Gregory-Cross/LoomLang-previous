@@ -13,6 +13,113 @@ use master_graph_types::canonical::sha256;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+/// Scoped deterministic diagnostics, absent when the feature is disabled.
+/// Cargo dev-feature unification can also enable this module in non-test artifacts.
+#[cfg(feature = "m5-test-work-meter")]
+#[doc(hidden)]
+pub mod admission_work {
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Work {
+        pub arithmetic_visits: usize,
+        pub distinct_nodes: usize,
+        pub processed_nodes: usize,
+        pub max_processings_per_node: usize,
+        pub expression_clones: usize,
+        pub evaluation_visits: usize,
+        pub emission_visits: usize,
+    }
+    struct Meter {
+        limit: usize,
+        expanded_limit: usize,
+        work: Work,
+        visited: BTreeSet<u32>,
+        processed: BTreeMap<u32, usize>,
+    }
+    thread_local! {
+        static ACTIVE: RefCell<Option<Meter>> = const { RefCell::new(None) };
+    }
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACTIVE.with(|active| *active.borrow_mut() = None);
+        }
+    }
+    /// The event ceiling panics in the test before an accidentally expanded DAG becomes enormous.
+    /// The guard also resets after a panic; measurements are local to this thread and this closure.
+    /// Explicit setup requires live TLS; passive probes instead treat unavailable TLS as inactive.
+    pub fn measure<T>(event_limit: usize, expanded_limit: usize, f: impl FnOnce() -> T) -> (T, Work) {
+        ACTIVE.with(|active| {
+            let mut active = active.borrow_mut();
+            assert!(active.is_none(), "nested M5 admission measurement");
+            *active = Some(Meter {
+                limit: event_limit,
+                expanded_limit,
+                work: Work::default(),
+                visited: BTreeSet::new(),
+                processed: BTreeMap::new(),
+            });
+        });
+        let _reset = Reset;
+        let value = f();
+        let work = ACTIVE.with(|active| active.borrow_mut().take().unwrap().work);
+        (value, work)
+    }
+    pub(super) fn visit(node: u32) {
+        let _ = ACTIVE.try_with(|active| {
+            if let Some(meter) = active.borrow_mut().as_mut() {
+                meter.work.arithmetic_visits += 1;
+                meter.visited.insert(node);
+                meter.work.distinct_nodes = meter.visited.len();
+                assert!(
+                    meter.work.arithmetic_visits + meter.work.expression_clones <= meter.limit,
+                    "M5 admission work budget exceeded"
+                );
+            }
+        });
+    }
+    pub(super) fn process(node: u32) {
+        let _ = ACTIVE.try_with(|active| {
+            if let Some(meter) = active.borrow_mut().as_mut() {
+                let count = meter.processed.entry(node).or_default();
+                *count += 1;
+                meter.work.processed_nodes += 1;
+                meter.work.max_processings_per_node = meter.work.max_processings_per_node.max(*count);
+            }
+        });
+    }
+    pub(super) fn clone_expression() {
+        let _ = ACTIVE.try_with(|active| {
+            if let Some(meter) = active.borrow_mut().as_mut() {
+                meter.work.expression_clones += 1;
+                assert!(
+                    meter.work.arithmetic_visits + meter.work.expression_clones <= meter.limit,
+                    "M5 admission work budget exceeded"
+                );
+            }
+        });
+    }
+    // Rejected over-envelope DAGs must never reach expanded range evaluation or emission.
+    // Charging these entrances also catches a regression that moves the envelope gate too late.
+    pub(super) fn expanded(emitting: bool) {
+        let _ = ACTIVE.try_with(|active| {
+            if let Some(meter) = active.borrow_mut().as_mut() {
+                if emitting {
+                    meter.work.emission_visits += 1;
+                } else {
+                    meter.work.evaluation_visits += 1;
+                }
+                assert!(
+                    meter.work.evaluation_visits + meter.work.emission_visits <= meter.expanded_limit,
+                    "M5 expanded traversal budget exceeded"
+                );
+            }
+        });
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     Reference,
@@ -895,7 +1002,8 @@ enum Term {
 /// carries memoised sizes instead: `nesting`, the arithmetic levels below it (the 32-level source guard); `height`, the
 /// parse nesting of its target text below its own node (an atom 0, a frame read `p0_field{p0_field{f,i},j}` 2); and
 /// `bytes`, the exact length of its target text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "m5-test-work-meter"), derive(Clone))]
 struct Expression {
     term: LeanExprRef,
     evidence: Vec<LeanExprRef>,
@@ -903,6 +1011,22 @@ struct Expression {
     nesting: usize,
     height: usize,
     bytes: u64,
+}
+// Test-feature equivalent of derive(Clone), additionally charging recursive clones if sharing regresses.
+// With the diagnostic feature disabled, the original derived Clone implementation is retained.
+#[cfg(feature = "m5-test-work-meter")]
+impl Clone for Expression {
+    fn clone(&self) -> Self {
+        admission_work::clone_expression();
+        Self {
+            term: self.term,
+            evidence: self.evidence.clone(),
+            kind: self.kind.clone(),
+            nesting: self.nesting,
+            height: self.height,
+            bytes: self.bytes,
+        }
+    }
 }
 /// `OfNat.ofNat.{0} Nat (lit k) (instOfNatNat (lit k))`, k within I64.
 fn literal(g: &NormalizedExportV1, c: &Canonical, r: LeanExprRef) -> Result<Expression, Refusal> {
@@ -966,12 +1090,16 @@ fn arithmetic(
     depth: usize,
     memo: &mut BTreeMap<u32, Rc<Expression>>,
 ) -> Result<Rc<Expression>, Refusal> {
+    #[cfg(feature = "m5-test-work-meter")]
+    admission_work::visit(r.0);
     require(depth <= 32, Refusal::ArithmeticShape)?;
     if let Some(e) = memo.get(&r.0) {
         // Its deepest node must lie within the source guard on this path too.
         require(depth + e.nesting <= 32, Refusal::ArithmeticShape)?;
         return Ok(e.clone());
     }
+    #[cfg(feature = "m5-test-work-meter")]
+    admission_work::process(r.0);
     let e = Rc::new(arithmetic_node(g, c, r, depth, memo)?);
     memo.insert(r.0, e.clone());
     Ok(e)
@@ -1076,6 +1204,8 @@ fn arithmetic_node(
 }
 /// Exact checked evaluation of one update; every subterm stays a natural within I64.
 fn evaluate(e: &Expression, index: i64, a: i64, b: i64, peak: &mut i64) -> Result<i64, Refusal> {
+    #[cfg(feature = "m5-test-work-meter")]
+    admission_work::expanded(false);
     let v = match &e.kind {
         Term::Literal(n) => *n,
         Term::Index => index,
@@ -1474,6 +1604,8 @@ fn receipt(a: &Admission, text: &str, mut mappings: Vec<Mapping>) -> Receipt {
     }
 }
 fn emit_expression(e: &Expression, out: &mut String, maps: &mut Vec<Mapping>) {
+    #[cfg(feature = "m5-test-work-meter")]
+    admission_work::expanded(true);
     let start = out.len();
     let (rule, slot) = match &e.kind {
         Term::Literal(n) => {

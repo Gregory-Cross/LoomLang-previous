@@ -1871,28 +1871,229 @@ fn pair_bridge_envelope_size_over_refuses() {
     let (g, r) = load(&SIZE_WIDTH);
     refusal(&g, r, context(&SIZE_WIDTH), Refusal::Envelope, "the width countermodel: 28,933 bytes");
 }
+// D is independently enumerated from the constructed update nodes below, not from meter output.
+// Each processed binary node has two child edges, there are two update roots, and at most two root clones.
+fn bounded_admission<T>(distinct: usize, expanded_limit: usize, label: &str, route: &str, f: impl FnOnce() -> T) -> T {
+    let (value, work) = m5::admission_work::measure(2 * distinct + 4, expanded_limit, f);
+    assert!(work.arithmetic_visits > 0, "{label} {route}: meter was not reached");
+    assert!(
+        work.distinct_nodes <= distinct,
+        "{label} {route}: unexpected arithmetic node"
+    );
+    assert!(
+        work.arithmetic_visits <= 2 * distinct + 2,
+        "{label} {route}: superlinear visits"
+    );
+    assert!(
+        work.processed_nodes <= work.distinct_nodes,
+        "{label} {route}: repeated processing"
+    );
+    assert!(
+        work.max_processings_per_node <= 1,
+        "{label} {route}: DAG node processed again"
+    );
+    assert!(
+        work.expression_clones <= 2,
+        "{label} {route}: recursive expression cloning"
+    );
+    assert!(
+        work.evaluation_visits + work.emission_visits <= expanded_limit,
+        "{label} {route}: expanded traversal before refusal"
+    );
+    println!("PAIR_ADMISSION_WORK {label} {route}: distinct bound {distinct}, {work:?}");
+    value
+}
+
+/// Worker-local control: AFTER registers before the first ordinary M5 probe. Destruction/access behavior varies
+/// by backend, so report observed availability. The destructor owns its inputs and never waits or reads AFTER.
+fn passive_meter_tls_teardown(g: NormalizedExportV1, r: usize, expected: Translation, checked: m5::Checked) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct After {
+        graph: NormalizedExportV1,
+        root: usize,
+        expected: Translation,
+        checked: m5::Checked,
+        outcome: Arc<AtomicUsize>,
+    }
+    impl Drop for After {
+        fn drop(&mut self) {
+            // Catch locally so a broken passive probe records a failing control instead of aborting the process.
+            // No measurement has been attempted on this worker before these ordinary translate/check calls.
+            let passive = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let translated = m5::translate(&self.graph, self.root, Some(context(&FIB_STATE))).unwrap();
+                assert_eq!(translated, self.expected);
+                let actual = m5::check(&self.graph, self.root, Some(context(&FIB_STATE)), &translated).unwrap();
+                assert_eq!(actual, self.checked);
+            }));
+            // Classify the key only after the passive calls. A successful empty measurement confirms an inactive
+            // available key; the pinned std access-panic message identifies unavailability. Other panics fail.
+            let availability = match std::panic::catch_unwind(|| m5::admission_work::measure(0, 0, || ())) {
+                Ok(((), work)) if work == m5::admission_work::Work::default() => 1,
+                Err(panic) => {
+                    let message = panic
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| panic.downcast_ref::<&str>().copied())
+                        .unwrap_or("");
+                    if message.starts_with("cannot access a Thread Local Storage value during or after destruction:") {
+                        2
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
+            };
+            self.outcome
+                .store(availability | if passive.is_ok() { 4 } else { 0 }, Ordering::Release);
+        }
+    }
+    thread_local! {
+        static AFTER: std::cell::RefCell<Option<After>> = const { std::cell::RefCell::new(None) };
+    }
+    let outcome = Arc::new(AtomicUsize::new(0));
+    let worker_outcome = outcome.clone();
+    std::thread::spawn(move || {
+        AFTER.with(|after| {
+            *after.borrow_mut() = Some(After {
+                graph: g,
+                root: r,
+                expected,
+                checked,
+                outcome: worker_outcome,
+            })
+        });
+        AFTER.with(|after| {
+            let after = after.borrow();
+            let owned = after.as_ref().unwrap();
+            let translated = m5::translate(&owned.graph, owned.root, Some(context(&FIB_STATE))).unwrap();
+            assert_eq!(translated, owned.expected);
+        });
+        // No measure call on the live worker: its first ordinary probe initialized the inactive ACTIVE key.
+    })
+    .join()
+    .unwrap();
+    let observed = outcome.load(Ordering::Acquire);
+    assert!(
+        matches!(observed, 5 | 6),
+        "requires matching passive translation/check during teardown and a classified TLS state: {observed}"
+    );
+    println!(
+        "PAIR_TLS_LIFECYCLE available_after_passive_calls={} passive_translate=true passive_check=true receipts_equal=true; no measurement during passive calls; worker joined",
+        observed == 5
+    );
+}
+
+
+#[test]
+fn pair_bridge_admission_work_meter_is_scoped_and_observational() {
+    let (g, r) = load(&FIB_STATE);
+    let baseline = m5::translate(&g, r, Some(context(&FIB_STATE))).unwrap();
+    // An admitted target has <=8192 arithmetic nodes in its text, with 528 total domain loop visits
+    // and one emission. Rejected DAG tests below instead permit exactly zero expanded visits.
+    let admitted_expansion = (528 + 1) * 8192;
+    let measured = bounded_admission(g.exprs.len(), admitted_expansion, "fibState", "translate", || {
+        m5::translate(&g, r, Some(context(&FIB_STATE))).unwrap()
+    });
+    assert_eq!(measured.source, baseline.source);
+    assert_eq!(measured.receipt, baseline.receipt);
+    assert!(
+        std::panic::catch_unwind(|| {
+            m5::admission_work::measure(0, admitted_expansion, || {
+                m5::translate(&g, r, Some(context(&FIB_STATE)))
+            })
+        })
+        .is_err(),
+        "a zero work ceiling must fail at the first event"
+    );
+    // A panic restores the inactive state; another scoped measurement and normal translation both succeed.
+    assert!(
+        std::panic::catch_unwind(|| {
+            m5::admission_work::measure(2 * g.exprs.len() + 4, 0, || {
+                m5::translate(&g, r, Some(context(&FIB_STATE)))
+            })
+        })
+        .is_err(),
+        "expanded-visit ceiling must be enforced during range evaluation"
+    );
+    let checked = bounded_admission(
+        g.exprs.len(),
+        admitted_expansion,
+        "fibState",
+        "check after panic",
+        || m5::check(&g, r, Some(context(&FIB_STATE)), &baseline),
+    );
+    assert!(checked.is_ok());
+    let after = m5::translate(&g, r, Some(context(&FIB_STATE))).unwrap();
+    assert_eq!(after.source, baseline.source);
+    assert_eq!(after.receipt, baseline.receipt);
+    passive_meter_tls_teardown(g, r, baseline, checked.unwrap());
+}
+
 // A typed decoded mutation (as Card 1's controls): fibState's first update replaced by a doubling DAG whose expansion
 // would be enormous (2^25 shared literal leaves, about 235 MB of target text; 2^30 frame reads). Admission memoises the
-// shared nodes and refuses at once, before any range evaluation; 33 levels still meet the source guard first.
+// shared nodes and refuses within the deterministic work ceiling, before range evaluation. Count every arithmetic
+// entry and Expression clone, and require each distinct node to be processed at most once; 33 levels still meet the
+// source guard first. The event ceiling stops a memoisation/recursive-clone regression without a timing dependency.
 #[test]
 fn pair_bridge_envelope_shared_dag_never_expanded() {
     for (levels, from_seed, expected, label) in [
-        (25, true, Refusal::Envelope, "2^25 shared literal leaves: bytes past the cap"),
+        (
+            25,
+            true,
+            Refusal::Envelope,
+            "2^25 shared literal leaves: bytes past the cap",
+        ),
         (30, false, Refusal::Envelope, "2^30 shared frame reads: target depth 37"),
-        (33, false, Refusal::ArithmeticShape, "33 doubling levels: the source guard"),
+        (
+            33,
+            false,
+            Refusal::ArithmeticShape,
+            "33 doubling levels: the source guard",
+        ),
     ] {
         let (mut g, r) = load(&FIB_STATE);
         let p = parts(&g, r);
         let (_, seeds) = spine(&g, p.args[1]);
         let (add, add_args) = spine(&g, p.mk_args[3]);
         let mut node = if from_seed { seeds[2] } else { p.mk_args[2] };
+        let mut distinct = std::collections::BTreeSet::from([node.0, p.mk_args[3].0, add_args[4].0, add_args[5].0]);
         for _ in 0..levels {
-            node = apply(&mut g, add, &[add_args[0], add_args[1], add_args[2], add_args[3], node, node]);
+            node = apply(
+                &mut g,
+                add,
+                &[add_args[0], add_args[1], add_args[2], add_args[3], node, node],
+            );
+            distinct.insert(node.0);
         }
         with_step(&mut g, r, &p, node, p.mk_args[3]);
-        let started = std::time::Instant::now();
-        refusal(&g, r, context(&FIB_STATE), expected, label);
-        println!("PAIR_ENVELOPE {levels} doubling levels refused in {:?}", started.elapsed());
+        let distinct = distinct.len();
+        let (good, gr) = load(&FIB_STATE);
+        let t = m5::translate(&good, gr, Some(context(&FIB_STATE))).unwrap();
+        let translated = bounded_admission(distinct, 0, label, "translate", || {
+            m5::translate(&g, r, Some(context(&FIB_STATE))).map(|_| ())
+        });
+        assert_eq!(translated, Err(expected));
+        let checked = bounded_admission(distinct, 0, label, "check", || {
+            m5::check(&g, r, Some(context(&FIB_STATE)), &t).map(|_| ())
+        });
+        assert_eq!(checked, Err(expected));
+        let mut counters = PairCounters::default();
+        let received = bounded_admission(distinct, 0, label, "receive", || {
+            receive(&g, r, context(&FIB_STATE), &t, &["0".into()], &[], &mut counters).map(|_| ())
+        });
+        assert_eq!(received, Err(BridgeError::Admission(expected)));
+        assert_eq!(
+            (
+                counters.checks,
+                counters.links,
+                counters.interpreters,
+                counters.invocations
+            ),
+            (1, 0, 0, 0)
+        );
     }
 }
 // Codex F's N01: three real modules from Claude E's renderer (render_candidate.py 4d8f5271..., the full update form):

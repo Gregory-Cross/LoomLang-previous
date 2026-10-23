@@ -5,3 +5,8 @@ edition = "2024"
 
 [dependencies]
 master_graph_types = { path = "../master_graph_types" }
+
+[features]
+# Optional diagnostics requested by the parent crate's admission regression tests.
+# Feature unification can enable this in non-test artifacts too.
+m5-test-work-meter = []

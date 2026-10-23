@@ -707,3 +707,95 @@ every refusal comes before link):
 - No capacity, protection or memory-safety claim.
 - Prepared-S2 and native stay HELD.
 - No phase completion and no official demonstration.
+
+## D20-M5-N03 — M5 follow-ups: a test-only admission work bound (N03), N02 closed, and erratum E-D20M5-1
+
+SOURCE — This commit (Claude B's N03 commit) records `N03_WORK_BOUND.patch` R1 `ddab5aa3…` (Codex F 0142, OUTPUT `fa5694c9…`) on `b242ac5`. Its 4 paths,
+all modified:
+- `Cargo.toml` (the root crate): its dev-dependency on `lean_transpiler` requests the feature `m5-test-work-meter`;
+- `tools/lean_transpiler/Cargo.toml`: declares the empty feature `m5-test-work-meter`;
+- `tools/lean_transpiler/src/m5.rs`: a test-only admission work meter, `m5::admission_work`, compiled only with that feature;
+- `src/compiler/private_p0_s1/tests/lean_pair_bridge.rs`: two changed selections.
+- `Cargo.lock` is unchanged. No production compiler path changes. M5's admitted profile, envelope, refusals and receipts are unchanged, and
+  removing the feature-gated code gives the base `m5.rs` byte for byte (Codex F's static check).
+
+**Why:** Codex F 0138's review of M5 R1 (SOUND WITH NOTES, OUTPUT `7cd69aa2…`), note N03: the shared-DAG test shows only that the DAG is never
+expanded; it should assert a work bound.
+
+**What this commit adds (test-only):**
+1. **The meter** counts, during one measured admission: arithmetic visits, distinct and processed nodes, the most processings of any node,
+   expression clones, and evaluation and emission visits. `measure` panics if the events exceed its budget; passive probes outside a
+   measurement record nothing.
+2. **`pair_bridge_envelope_shared_dag_never_expanded`:** three DAGs (2^25 shared literal leaves and 2^30 shared frame reads, each refused
+   `Envelope`; 33 doubling levels, refused `ArithmeticShape`), on `translate`, `check` and the receiving adapter.
+   - **D is enumerated independently** from the constructed update nodes, not from the meter's output.
+   - **Asserted:** at least one arithmetic visit and at most 2D + 2; at most D distinct nodes; each node processed at most once; at most two
+     clones; and zero evaluation and emission visits before the refusal. The measurement's budget is 2D + 4 events.
+   - **Recorded** (identical in both configurations and on all three routes): D = 29, 33 and 36, with 54, 64 and 34 visits.
+3. **`pair_bridge_admission_work_meter_is_scoped_and_observational`:** the meter observes and does not change results. A worker-thread control
+   checks that ordinary translation still matches during thread-local teardown.
+4. **H48-F01** (Codex H 0048, REVISIONS REQUIRED, OUTPUT `d3b4a536…`): a passive probe during thread-local teardown could panic. In R1 the
+   probes use `try_with`, and an unavailable key behaves as inactive. Codex H 0050: CLOSED WITH NOTES (OUTPUT `d01f240f…`).
+   - **The limit:** on this platform the key was still available during the control (`available_after_passive_calls=true`), so the
+     unavailable-key branch is supported by source inspection only.
+5. **The feature's reach** (Claude C, from the build metadata):
+   - off in an ordinary non-test build of the root crate (`check --lib`);
+   - on in the root test builds and under `--all-targets`, where Cargo's dev-dependency feature unification compiles the meter into that
+     invocation's non-test root artifacts too, as the manifest comments say;
+   - on in `test -p lean_transpiler` run from the root (observed; the cause was not investigated).
+
+**N02, closed** (D20-M5 left it open: the fresh programs' tuples were chosen by the bridge's own author):
+- Codex B 0236 wrote five fresh M5 programs, with independent expected rows (OUTPUT `dd75672c…`).
+- Claude C 0120 captured them with fresh custody and ran them through the committed M5 (OUTPUT `407380c5…`): the four admitted roots agree
+  with Lean's `#eval`, Lean's `#reduce` and B's expected values on all 33 inputs in both configurations, including `depth32Swap` at the exact
+  depth edge; every receipt's depth and bytes equal B's predictions; `maskedOverflow` is refused (`Range`) before link.
+
+**Erratum E-D20M5-1** (to D20-M5, item 2): "The depth limit is shared with M1–M4 through the unchanged parser" is overbroad. Codex B 0237's caps
+account found it (OUTPUT `91754650…`), and the committed sources confirm:
+- M5's target-depth cap of 32 (`TARGET_DEPTH`) is the nesting limit of the shared target parser `m2::parse` in `m2.rs`, which `m2b.rs` also
+  imports;
+- `m2c.rs`, `m3.rs` and `m6.rs` parse targets with their own local copies, also capped at 32;
+- `m4.rs`'s local parser allows 48;
+- `m1.rs` has its own checker with an inline target parser for its bounded successor grammar; it does not use `m2::parse`.
+- **Unchanged:** M5's caps, 32 and 8,192 B, and everything else D20-M5 records.
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The N03 note | Codex F 0138, SOUND WITH NOTES | `7cd69aa2…` |
+| R0 patch | Codex F 0140 | `9f0d2bf4…` |
+| R0 review | Codex H 0048, REVISIONS REQUIRED (H48-F01) | `d3b4a536…` |
+| **R1 patch and author runs** | Codex F 0142: F's 2 changed selections per configuration | `fa5694c9…` |
+| **R1 re-check** | Codex H 0050, CLOSED WITH NOTES | `d01f240f…` |
+| R1 replay on `69c3e9f` | Claude C 0122, MEASURED-GREEN, 389 rows | `f35c51d6…` |
+| **R1 replay on `b242ac5`** (this commit's image) | Claude C 0123, MEASURED-GREEN, 411 rows | `1fd3a2e1…` |
+| N02's programs | Codex B 0236 | `dd75672c…` |
+| N02's measurement | Claude C 0120, N02 CLOSED | `407380c5…` |
+| The erratum's source | Codex B 0237 | `91754650…` |
+
+- **On this commit's exact image:** all 44 `lean_pair_bridge` tests, M6's 11 and the M1–M4, M2-x and J-1 sets, 154 rows per configuration, plus the
+  `lean_transpiler` suite once; no new warning against unchanged-base twins.
+
+**Authority:**
+- the standing delegation `4279ea86…`;
+- the owner's general-compiler-work direction `1badc4c8…`;
+- the D20-M5 record and its decisions, unchanged.
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `N03_WORK_BOUND.patch` (R1) | `ddab5aa33bd6c5cba5e2213242e71031c93454243fde64afde4618c4f4f00a6a` |
+| Codex F 0142 `POSTIMAGE_BINDINGS.json` | `6c0d6caa98bd54bb813b6ce3d5594a8bbe6ec701f29db396904c6115feb301c7` |
+| Codex F 0142 OUTPUT_BINDINGS | `fa5694c9a29448cbbb229a1f8868ef741bd94a02aaa4642fae8d0f7c894109ab` |
+| Codex H 0050 OUTPUT_BINDINGS | `d01f240fad3a64fae0cd78687682fcc08b0005a8da66e9fba0bda8ac413518a9` |
+| Claude C 0123 OUTPUT_BINDINGS | `1fd3a2e1f356ae20aac3d3b1ce4a1675b6bc43f395ca934579bd8a8ba1b4c2f9` |
+| Claude C 0120 OUTPUT_BINDINGS | `407380c5d27ba3ee0d4337e2174885d3fc4d21779be6821feb06db4a678eadd6` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- The work bound covers arithmetic entrances and clones during admission, not all import, canonicalization, allocation or CPU work.
+- No guarantee of thread-local destruction order, and no reproduction of an uncaught abort.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD.
+- No phase completion and no official demonstration.
