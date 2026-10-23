@@ -799,3 +799,114 @@ account found it (OUTPUT `91754650…`), and the committed sources confirm:
 - No capacity, protection or memory-safety claim.
 - Prepared-S2 and native stay HELD.
 - No phase completion and no official demonstration.
+
+## D20-GQ1 — the AΣ October 26 vertical slice: generated query programs, checked evidence and a receiver, on the evidence route
+
+SOURCE — This commit (Claude B's slice commit) records `GQ_SLICE_INTEGRATION_R3.patch` `2084e614…` (Codex F 0146, OUTPUT `ba5c6b9d…`) on `7e06cb1`. Its 19 paths:
+- **modified,** append-only: `src/compiler/private_p0_s1/tests.rs` (one test-module mount);
+- **added:** the test-only receiver, `src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver.rs` and six submodules under
+  `src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/` (`integration.rs`, `integration/adversarial.rs`, `integration/association.rs`,
+  `integration/canonical.rs`, `template.rs` and `wire.rs`), and 11 fixtures under its `fixtures/` folder.
+- No production compiler path changes. M1–M6, N03, every manifest and `Cargo.lock` are unchanged.
+- **Twelve of the fifteen receiver tests require runtime folders,** so they carry
+  `#[ignore = "needs GQ_INPUT_DIR and GQ_RECEIVER_DIR: the sealed October 26 slice inputs"]`. They run with `--ignored` and both folders set,
+  as the patch's README describes. Nine consume `GQ_INPUT_DIR`; the three legacy panel tests use compiled fixtures and
+  require only `GQ_RECEIVER_DIR`. The other three tests run in the default suite.
+
+**What AΣ is:** for a grammar-compressed program of integer updates, a declared model and an observer:
+- **the constructor** (Codex G) derives each node's summary from the model and the observer;
+- **the emitter** (G) generates a GQ-L1 query program for Loom (one bounded continuation loop over five I64 state leaves) and its constants;
+- **Lean** (Claude E) checks the table and proves the request's Q0 result;
+- **the receiver** checks the request, canonical source, associations, evidence, physical domain and link funding before link;
+  linked-program accounting, execution and cleanup checks follow.
+- **The contracts are Q0 R2** (Codex A 0319, CLOSED by Codex B 0241), under Claude A's O1–O6 decision `321896d8…`.
+
+**What the slice does** (each check is before link unless noted):
+1. **It takes the emitter's exact output** (G R1) for seven requests: the worked and g16 grammars in the checked I64, wrapping I64 and lower-only
+   models, and the worked grammar in the upper-only model.
+2. **It re-renders the complete canonical source** from the validated request and the certified table, and requires byte equality with the buffer
+   it compiles.
+3. **It checks the association sidecars** against Q0 R2's ProfileId `831b119e…` and InterpretationId `a98c8a3c…`, and the implementation
+   association. Old or other associations are refused.
+4. **It requires exactly one accepted entry in E's evidence manifest v2,** matching the request, constants, source and target.
+5. **One-sided models:** it admits a start only under E's static realization premise. Otherwise it refuses with UnsupportedDomain, kept
+   distinct from a modeled failure.
+6. **Funding:** before link, it checks link funding against the source-analysis quote. After link, it reconstructs the conservative
+   interpreter-tick bound from the actual linked program, and checks initialization, entry and batch funding at their boundaries.
+7. **It runs the program in Loom,** decodes the Q0 triple with the receiver-owned original K, and publishes only after cleanup.
+
+**The evidence:**
+- **The frozen panel:** Codex H's baseline rows for the seven requests, 2,535 rows.
+  - **2,417 admitted rows** equal both H's expected triples and Codex B's reference oracle.
+  - **118 UnsupportedDomain refusals,** all before link.
+  - Claude C 0124 reproduced this independently, with its own oracle adapter, with 0 mismatches.
+- **The 268 original invocations** match too.
+- **H's mutation suite:** all 90 mutants are refused before link (78 at CanonicalSource, 12 at Constants).
+  - 78 DETECTED, 12 INCONCLUSIVE and 0 survivors.
+  - The 12 are the g64 mutants: their base program had no evidence entry when the suite ran.
+- **The controls:**
+  - Codex C's hostile canonical sources are refused before link.
+  - The association, decoder, status-injection, funding and terminal controls each publish no observation.
+
+**QC-06, the emitted program against the proved descent** (Claude A's decision `3efb0c45…`, addendum 1 `134a3b66…` and erratum 1
+`7c2c9ab9…`):
+- **For the four worked programs** (`worked_checked-i64`, `worked_wrapping-i64`, `worked_lower-only` and `worked_upper-only`, G R1's exact bytes):
+  - Claude E's 0082 and 0083 prove in Lean that the canonical template's fragment semantics returns the request's Q0 result for every admitted
+    start and every K ≤ 7.
+  - They also prove that G's bytes equal the Lean rendering.
+  - Codex B 0247 and 0248 confirmed that meaning, with notes.
+  - **The claim holds only on its trusted base:** that the Loom front end, lowering, ABI, interpreter primitives and the receiver's custody
+    behave as specified for these sources.
+- **For every other emitted program, QC-06 is OPEN.** The claim is finite: the exact generated sources produced the same complete results as the
+  independent oracles on the listed invocations.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Contracts | Codex A 0319, Q0 R2; Codex B 0241, CLOSED | `a348d4be…`, `6e8a2ac0…` |
+| Constructor | Codex G 0018; Codex D 0263, SOUND WITH NOTES | `93a25948…`, `643e513e…` |
+| Emitter | Codex G 0019; Codex C 0319, REVISIONS REQUIRED; G 0021 (R1); Codex B 0243, CLOSED WITH NOTES | `e9510b89…`, `f703e1e0…`, `3b9740f4…`, `4bedc02e…` |
+| Lean slice certificate | Claude E 0079; Codex H 0051, CONFIRMED WITH NOTES | `e100a2ce…`, `ac67c532…` |
+| Generic checker | Claude E 0080; Codex D 0267, REVISIONS REQUIRED (claim wording, closed by D 0268) | `be95449f…`, `b7648f5e…` |
+| Manifest v2 and D266 fix | Claude E 0081; Codex D 0268, CLOSED WITH NOTES | `7fe3ba82…`, `86378765…` |
+| QC-06 template | Claude E 0082; Codex B 0247, CONFIRMED WITH NOTES | `5b5c706c…`, `bf299fc9…` |
+| QC-06 slice subjects | Claude E 0083; Codex B 0248, CONFIRMED WITH NOTES | `174b9be9…`, `098c5c49…` |
+| Independent expectations | Codex B 0238 (reference oracle); Codex H 0052 (non-author set); Codex B 0244, AGREE WITH NOTES | `9f060e0c…`, `19476ebb…`, `4c65240c…` |
+| Mutation suite | Codex H 0053 | `7c3a29d3…` |
+| Receiver R0 | Codex F 0143; Codex A 0320, SOUND WITH NOTES | `83f77b67…`, `e51d6465…` |
+| Receiver R1 | Codex F 0144; Codex C 0322, REVISIONS REQUIRED; Codex B 0245, SOUND WITH NOTES | `ec7a03fc…`, `36b1ec4c…`, `3308cd34…` |
+| Receiver R2 | Codex F 0145; Codex C 0323, CLOSED WITH NOTES; Codex B 0246, SOUND WITH NOTES | `8336ef97…`, `cf5f46b2…`, `60c99ea2…` |
+| Independent replay of R2 | Claude C 0124, MEASURED-GREEN, 441 rows | `845ff6db…` |
+| **Receiver R3** (the `#[ignore]` gate, attribute-only) | Codex F 0146; Codex B 0249, CLOSED | `ba5c6b9d…`, `34693f24…` |
+| **Independent replay of R3** (this commit's image) | Claude C 0125, MEASURED-GREEN, 471 rows | `22dc28d1…` |
+
+**Authority:**
+- the standing delegation `4279ea86…`;
+- the owner's direction to begin the plan path `661a626c…`;
+- the owner's QC-06 message (transcript line 109058, `3965b851…`) and the overnight permission `bdfe33d0…`;
+- Claude A decisions `321896d8…` (Q0 O1–O6) and `3efb0c45…` (QC-06), with addendum 1 and erratum 1.
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `GQ_SLICE_INTEGRATION_R3.patch` | `2084e6149fa67e1b2c3ccd19379fcc9213ab0d8becec801511c89a0b1302a93b` |
+| Codex F 0146 `POSTIMAGE_BINDINGS.json` | `33e8cc439ae50fb40a619438f9d0889bbbb9fe574b0b20f955deb1ee06dab00f` |
+| Codex F 0146 OUTPUT_BINDINGS | `ba5c6b9db98f9a231eb9c0980beded58bdbdf91c68908b27ed163d40e0fc7275` |
+| Codex B 0249 OUTPUT_BINDINGS | `34693f241e711beba85a7704e692d723bd3ecd86e2228b756a0b044fd6f50d7c` |
+| Claude C 0125 OUTPUT_BINDINGS | `22dc28d1b7659d57ef6cc62b4751b3677424d6a5f5125c4b65bed10f489cde9f` |
+| Claude A decision (QC-06) | `3efb0c45f6589f20e52656553ff2e2f2bf0455b5ce962d6e2f140361795ffc79` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- This is an evidence-route slice pass under addendum 1. It is not a pass of the proof-bound gate wording in the unreviewed web plan.
+- No universal correctness claim for generated programs. QC-06 is OPEN except for the four worked programs, and those claims rest on the trusted
+  base named above.
+- **What is covered:** the seven programs use one observer, the prefix-parameter product of final value and first failure. It is the only one
+  E's checker interprets, so other observers and scopes have no evidence path yet. Inc-only acyclic targets are refused as unsupported.
+- **The one-sided domain is conservative:** it can refuse starts that would not overflow.
+- **The account covers conservative interpreter ticks only.** Codex B's reviews name the omitted costs: preparation, host memory, transfer
+  scratch, observation, the receiver's rendering, association and context work, and cleanup.
+- The non-author development set has not yet run through the receiver.
+- No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No registration, Ready capability, phase completion or official demonstration.

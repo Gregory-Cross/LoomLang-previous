@@ -1,0 +1,244 @@
+[
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "final-whole",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "whole"
+      ],
+      [
+        "final-value"
+      ]
+    ],
+    "id": "1cfa0c874d769a2551914eb6a15cb2d20679d6bc65f7f19ab2473d9ad0824cd5",
+    "bytes": 46,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b2277686f6c65225d2c5b2266696e616c2d76616c7565225d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "any-whole",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "whole"
+      ],
+      [
+        "any-failure"
+      ]
+    ],
+    "id": "8c6b10cdcc366138253dca2e6c833a6f534989c5037582df6d070302db14659f",
+    "bytes": 46,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b2277686f6c65225d2c5b22616e792d6661696c757265225d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "first-whole",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "whole"
+      ],
+      [
+        "first-failure"
+      ]
+    ],
+    "id": "723ab813dbf1262f9f2547ac4b859906ab589b335449eb6f85e6e00b12eaab81",
+    "bytes": 48,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b2277686f6c65225d2c5b2266697273742d6661696c757265225d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "diagnostic-whole",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "whole"
+      ],
+      [
+        "product",
+        [
+          "final-value"
+        ],
+        [
+          "first-failure"
+        ]
+      ]
+    ],
+    "id": "c471f0760c971900bf60b444204c8fb389ed696d02717c684dc20c4cb23f51cf",
+    "bytes": 76,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b2277686f6c65225d2c5b2270726f64756374222c5b2266696e616c2d76616c7565225d2c5b2266697273742d6661696c757265225d5d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "project-final-whole",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "whole"
+      ],
+      [
+        "project",
+        "left",
+        [
+          "product",
+          [
+            "final-value"
+          ],
+          [
+            "first-failure"
+          ]
+        ]
+      ]
+    ],
+    "id": "50b30acbbe154a2216384349adc8365806460755cab3bab8c9bf3c6da26952c2",
+    "bytes": 95,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b2277686f6c65225d2c5b2270726f6a656374222c226c656674222c5b2270726f64756374222c5b2266696e616c2d76616c7565225d2c5b2266697273742d6661696c757265225d5d5d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "final-prefix-k",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "prefix-parameter",
+        "k"
+      ],
+      [
+        "final-value"
+      ]
+    ],
+    "id": "4c9641ca6ef6226e1903511183c184dccffb32ee512f5df1b28c526563509ac2",
+    "bytes": 61,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b227072656669782d706172616d65746572222c226b225d2c5b2266696e616c2d76616c7565225d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "any-prefix-k",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "prefix-parameter",
+        "k"
+      ],
+      [
+        "any-failure"
+      ]
+    ],
+    "id": "dc83f6d2388e1ba8709ac9caeb414f499b8cfb38d528c3c781ef9f3b08e816dd",
+    "bytes": 61,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b227072656669782d706172616d65746572222c226b225d2c5b22616e792d6661696c757265225d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "first-prefix-k",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "prefix-parameter",
+        "k"
+      ],
+      [
+        "first-failure"
+      ]
+    ],
+    "id": "2981d1eee98e258f6cb4e830ee3511466e0d35f5d623dde05cf30e82bd03d3b4",
+    "bytes": 63,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b227072656669782d706172616d65746572222c226b225d2c5b2266697273742d6661696c757265225d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "diagnostic-prefix-k",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "prefix-parameter",
+        "k"
+      ],
+      [
+        "product",
+        [
+          "final-value"
+        ],
+        [
+          "first-failure"
+        ]
+      ]
+    ],
+    "id": "582c533e14b8433494612294495f6bc47040bf069b94780d37f724dbc1a943cc",
+    "bytes": 91,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b227072656669782d706172616d65746572222c226b225d2c5b2270726f64756374222c5b2266696e616c2d76616c7565225d2c5b2266697273742d6661696c757265225d5d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "project-final-prefix-k",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "prefix-parameter",
+        "k"
+      ],
+      [
+        "project",
+        "left",
+        [
+          "product",
+          [
+            "final-value"
+          ],
+          [
+            "first-failure"
+          ]
+        ]
+      ]
+    ],
+    "id": "46f8215d94d2ecfeb4c3a979e09f03ad7b33f099119bcfdfd4d4b92a0ecb4833",
+    "bytes": 110,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b227072656669782d706172616d65746572222c226b225d2c5b2270726f6a656374222c226c656674222c5b2270726f64756374222c5b2266696e616c2d76616c7565225d2c5b2266697273742d6661696c757265225d5d5d5d0a",
+    "registered": false
+  },
+  {
+    "claim": "PROPOSED",
+    "label_not_in_identity": "diagnostic-prefix-literal-2",
+    "body": [
+      "gq-observer",
+      "2",
+      [
+        "prefix-literal",
+        "2"
+      ],
+      [
+        "product",
+        [
+          "final-value"
+        ],
+        [
+          "first-failure"
+        ]
+      ]
+    ],
+    "id": "0a6620c78aa7e76bce7dcb3f62b646825121d34d5195bc6a8502d7f19ef06022",
+    "bytes": 89,
+    "canonical_bytes_hex": "5b2267712d6f62736572766572222c2232222c5b227072656669782d6c69746572616c222c2232225d2c5b2270726f64756374222c5b2266696e616c2d76616c7565225d2c5b2266697273742d6661696c757265225d5d5d0a",
+    "registered": false
+  }
+]

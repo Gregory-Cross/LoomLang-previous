@@ -1,0 +1,2480 @@
+[
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 792,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 793,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775811",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775811,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775811,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 794,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 795,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775812",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775812,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775812,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 796,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775809",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 797,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775813",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775813,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775813,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 798,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775810",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775807\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 799,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775809",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 800,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 801,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775810",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 802,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 803,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775811",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775811,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775811,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 804,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 805,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775812",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775812,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775812,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 806,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775809",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775806\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 807,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 808,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775805",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 809,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775809",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 810,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 811,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775810",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 812,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 813,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775811",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775811,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775811,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 814,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775805\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 815,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 816,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775804",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 817,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 818,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775805",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 819,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775809",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 820,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 821,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775810",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775810,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 822,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775804\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 823,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 824,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775803",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775803,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775803,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 825,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 826,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775804",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 827,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 828,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775805",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 829,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775809",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775809,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 830,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775803\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 831,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775805",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 832,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775802",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775802,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775802,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 833,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 834,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775803",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775803,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775803,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 835,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 836,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775804",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 837,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 838,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775805",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775802\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 839,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775804",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 1104,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 1105,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 1106,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 1107,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 1108,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 1109,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 1110,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775807\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 1111,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775807"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775807
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 1112,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 1113,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 1114,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 1115,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 1116,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 1117,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 1118,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775806\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 1119,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775806"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775806
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 1120,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775805",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775805,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 1121,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 1122,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 1123,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 1124,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 1125,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 1126,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775805\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 1127,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775805"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775805
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 1128,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775804",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775804,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 1129,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 1130,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 1131,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 1132,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 1133,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 1134,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775804\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 1135,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775804"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775804
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 1136,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775803",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775803,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 1137,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 1138,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 1139,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 1140,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 1141,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 1142,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775803\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 1143,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775803"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775803
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 1144,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775802",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775802,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 1145,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 1146,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 1147,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 1148,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 1149,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 1150,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "worked_upper-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775802\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 1151,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "9223372036854775802"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      9223372036854775802
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 2337,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 2338,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 2339,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 2340,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 2341,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 2342,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 2343,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 2344,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"19\"]]\n",
+    "H_frozen_row": 2345,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775808,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"38\"]]\n",
+    "H_frozen_row": 2346,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775806",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775806,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775807\",[\"k\",\"39\"]]\n",
+    "H_frozen_row": 2347,
+    "H_expected": [
+      "0",
+      [
+        "9223372036854775807",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "B_compressed": [
+      0,
+      9223372036854775807,
+      0
+    ],
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+    "H_frozen_row": 2436,
+    "H_expected": [
+      "0",
+      [
+        "-9223372036854775808",
+        "0"
+      ]
+    ],
+    "B_explicit": [
+      0,
+      -9223372036854775808,
+      0
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+    "H_frozen_row": 2437,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+    "H_frozen_row": 2438,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+    "H_frozen_row": 2439,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"4\"]]\n",
+    "H_frozen_row": 2440,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"5\"]]\n",
+    "H_frozen_row": 2441,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"6\"]]\n",
+    "H_frozen_row": 2442,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"7\"]]\n",
+    "H_frozen_row": 2443,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"19\"]]\n",
+    "H_frozen_row": 2444,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"38\"]]\n",
+    "H_frozen_row": 2445,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  },
+  {
+    "case": "g16_lower-only",
+    "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775808\",[\"k\",\"39\"]]\n",
+    "H_frozen_row": 2446,
+    "H_expected": [
+      "1",
+      [
+        "1",
+        "-9223372036854775808"
+      ]
+    ],
+    "B_explicit": [
+      1,
+      1,
+      -9223372036854775808
+    ],
+    "B_compressed": null,
+    "static_domain_admitted": false
+  }
+]

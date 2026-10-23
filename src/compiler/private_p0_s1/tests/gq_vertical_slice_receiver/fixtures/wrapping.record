@@ -1,0 +1,1 @@
+["gq-model","2",["state",["signed-interval","64"]],["increment",["signed-interval","64"]],["trial",["add-Z",["var","x"],["var","a"]]],["update",["signed-residue","64","trial"]],["guards",[]],["initial-domain","carrier"],["guard-time","trial-before-update"],["failure","stop-before-update"],["order","expanded-left-to-right"]]

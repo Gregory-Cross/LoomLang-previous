@@ -1,0 +1,2216 @@
+[
+  {
+    "case": "worked_checked-i64",
+    "kind": "checked",
+    "realization_interval": [
+      "-9223372036854775808",
+      "9223372036854775801"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          6,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"0\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          9223372036854775804
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          9223372036854775804
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          9223372036854775804
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          9223372036854775804
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775803\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          9223372036854775804
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775802,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"-9223372036854775808\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"dc3f7065dda6010a6e6250f838f235aa7fcd2e94e28d31222c00dae13d92c102\",\"9223372036854775807\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      }
+    ]
+  },
+  {
+    "case": "worked_wrapping-i64",
+    "kind": "wrapping",
+    "realization_interval": [
+      "-9223372036854775808",
+      "9223372036854775801"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          6,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"0\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775803\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775802,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"-9223372036854775808\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"db554e4a52aaa1315c933c62c17b01e668adb03e936ec468522384a7decf3aa1\",\"9223372036854775807\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "case": "worked_lower-only",
+    "kind": "lower",
+    "realization_interval": [
+      "-9223372036854775808",
+      "9223372036854775801"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-9223372036854775808\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775808
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-5\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -5
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-4\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"-1\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          6,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"0\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775801,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775802,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ab76ad3c6a19e59fbc757b22bd737d60a92f12fe5ded4d55947d233eb81c55eb\",\"9223372036854775801\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775803,
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "case": "worked_upper-only",
+    "kind": "upper",
+    "realization_interval": [
+      "-9223372036854775808",
+      "9223372036854775801"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775804,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775803,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775802,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"-9223372036854775808\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          6,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"0\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          5,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          6,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          0,
+          7,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"1\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          6,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          7,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          5,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          5,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"2\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          5,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          3,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          7,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"3\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          4,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"4\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          4
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          7,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"7\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          7
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          8,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"8\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          8
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775801,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"4\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"5\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"6\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"ad65f4dfe9063cb6bdbf67acaff64f7a7c54fa744c28ddde83e8c4ed047fbca2\",\"9223372036854775801\",[\"k\",\"7\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775801
+        ]
+      }
+    ]
+  },
+  {
+    "case": "g16_checked-i64",
+    "kind": "checked",
+    "realization_interval": [
+      "-9223372036854775807",
+      "9223372036854775806"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"0\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"0\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"9223372036854775807\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"9223372036854775807\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"-9223372036854775808\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"-9223372036854775808\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"1\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"1\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"1\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"1\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"1\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"a59897f0419cb3712ea3894e8422bf65ede5e2ad435c429553b66394cc385dc1\",\"1\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "case": "g16_wrapping-i64",
+    "kind": "wrapping",
+    "realization_interval": [
+      "-9223372036854775807",
+      "9223372036854775806"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"0\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"0\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"9223372036854775807\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"9223372036854775807\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"9223372036854775807\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"9223372036854775807\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"9223372036854775807\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"9223372036854775807\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"-9223372036854775808\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"-9223372036854775808\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"-9223372036854775808\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"-9223372036854775808\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"-9223372036854775808\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"-9223372036854775808\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775808,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"1\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"1\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"1\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"1\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"1\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"3ae12d97c44ccfb64c8c499c01989ff2c4fc2ed6263e7b16825f00b786a36b1b\",\"1\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "case": "g16_lower-only",
+    "kind": "lower",
+    "realization_interval": [
+      "-9223372036854775807",
+      "9223372036854775806"
+    ],
+    "rows": [
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775807\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775807\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775807\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775807\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775807\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-9223372036854775807\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -9223372036854775807
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-2\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-2\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -2
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-2\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -2
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-2\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -2
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-2\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -2
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-2\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          1,
+          1,
+          -2
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-1\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          -1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-1\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-1\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-1\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-1\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"-1\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"0\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"0\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"0\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          1
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"0\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          1
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"0\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          1
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"0\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          1,
+          2,
+          1
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"1\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"1\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"1\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"1\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"1\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"1\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775806\",[\"k\",\"0\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775806\",[\"k\",\"1\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775807,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775806\",[\"k\",\"2\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775806\",[\"k\",\"3\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775806\",[\"k\",\"38\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775805,
+          0
+        ]
+      },
+      {
+        "invocation": "[\"gq-invocation\",\"1\",\"9322d71a9259a0ae851ac948fdfef8cb16b1fcdb220bf90047fd35173eaec1b7\",\"9223372036854775806\",[\"k\",\"39\"]]\n",
+        "diagnostic": [
+          0,
+          9223372036854775806,
+          0
+        ]
+      }
+    ]
+  }
+]

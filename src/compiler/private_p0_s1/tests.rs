@@ -4540,3 +4540,7 @@ mod lean_pair_bridge;
 // M6 comparison/subtraction receiving adapter; independent review pending.
 #[cfg(target_pointer_width = "64")]
 mod lean_m6_bridge;
+
+// Candidate GQ receiver integration; test-only outside patch.
+#[cfg(target_pointer_width = "64")]
+mod gq_vertical_slice_receiver;
