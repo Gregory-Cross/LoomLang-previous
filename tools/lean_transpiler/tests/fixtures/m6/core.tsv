@@ -1,0 +1,81 @@
+Bool	a2cfd944971ed3f07b0cf4c47f667a479d14ecef2fdf2b48b6ea07eea6daad0f	Init.Prelude	kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+Bool.casesOn	2cc182fc2f9239711233e4fc6a3c04656776b5bcd9370a155ff34e8e34db3dfc	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Bool.decEq	a6bc6571a2c502afcf3c752aa2e1e93cf933cee45f4e245536d5586a031670ec	Init.Prelude	kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+Bool.decEq.match_1	eb20fb18eceefba27fbe479cfae5aa3175f0b0067f28b0e39a271848e40619fc	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Bool.false	893936d5d5ed7488ceeecc6c370893adb471afa281c6d7aed07588c65251dbcf	Init.Prelude	kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+Bool.noConfusion	580ea0097d1f63691f1048932699d8e08458ddb40a95948d799a7f2d8f5f27d6	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Bool.noConfusionType	fdfb1b052380190f4f4a1658e4a2f17f59f14637c2c40522135667fb2e422d88	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Bool.rec	d99eb14d21798593f6256db3bf95787b5f0128f1ce19f15da7415dd428b46fb9	Init.Prelude	kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+Bool.true	6cae9e0f08e0bca4ee883bacaf3ce3b0c52ba367a6e8cbe7151505a0eff7c644	Init.Prelude	kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+Decidable	aed479756a0e7f75a822a84fb3c6c0e6fdf3dd4fcb92234399b37cfdaee6e2f7	Init.Prelude	kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+Decidable.casesOn	7661d92e1d55765637ddacb1fed5048983ce256aa59a7f8fdb020ed81676a117	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Decidable.isFalse	ce3818943bc5c48eb3007e53731e729fd58ef14ed8c02679976e095135624412	Init.Prelude	kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+Decidable.isTrue	0f020a10d9c6db7ac978d0f9ac294cf22b0e78df33e2d5295f298b82767bea82	Init.Prelude	kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+Decidable.rec	a9540147f1d97b714a3bbe317969e91360295d95b35ec813308b29e62ede7347	Init.Prelude	kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+DecidableEq	1b150f6a277d52c9a7674fe66db3699a8ea4eade866f6814ca1228d5ed7c4e50	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Eq	cf2d662ca313593ca5f8f28e77ac55dc7696e306bcc00091c17a85ccc04647ca	Init.Prelude	kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+Eq.ndrec	9484dd30284b61d86cba08beec00b3324100a764d53a3581057c872d08d7f687	Init.Prelude	kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+Eq.rec	1e83d860bf53773ff2c3b8a937386956981098f3e52f1cdd66be652a79c45b67	Init.Prelude	kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+Eq.refl	fd196aa9b64f7f7af2be26b532bef07ed59cc4494b499d86dcdd2cf8042074e3	Init.Prelude	kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+False	545464d1064beb4fd9522a0f3e2edbe16d349bb7b489e6b924c25162a8e2b67e	Init.Prelude	kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+False.rec	312530cc9494214c8652dc4e3f496d179d0eab9852d7f247c5e3338208e77b82	Init.Prelude	kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+HSub	8dc87c1c4b4aaa50ef4a9dc790a4ea3910fbc4dad8e076a0ddab9716f3a5de23	Init.Prelude	kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+HSub.hSub	a60ed712f49b749480c3c2a7b24ebed6a496120a0e6a4c7f870d77cc00747f46	Init.Prelude	kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+HSub.mk	410f02d20ba92d4db4a438b099cb98736f747affb49377280faddebf2adc375a	Init.Prelude	kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+LE	a1c83491d3a7a2412b61b17327a9a3b47388a8f7e3bc466f0ee7774ad1c155c0	Init.Prelude	kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+LE.le	e402b40dd2ea3e4f291bcd57d3b5440deb417a903c113bc90049ae02546f666f	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+LE.mk	6ca4fd154ade921f53d371ef2943982391c4d7984fec1d660f42b15770d9b4d4	Init.Prelude	kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+Nat	a431e65e5e643ec844d31b6309bacd5f8b65679ab0c25784b48987a5d0ac3904	Init.Prelude	kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+Nat.below	f517fd0066d01d377791e87653b176d0309f3a9d25185c4bc3afc8d149b7ca09	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.beq	7fd6f7fb638260c14a1d64d5a0124e44d6e32a6b04ed78484fac0ad6378d17ad	Init.Prelude	kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+Nat.beq._f	c9715a1a42c24201a00bba21aa3046ee542c25ada27c81eea2b73ca0aa588aaa	Init.Prelude	kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+Nat.beq.match_1	0d7868ef55934bee2ea180194a47d43902a15e938e3622df6744f806a9111238	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.ble	8a01380a0a98560eed5460f9e6cbeeca9ca9412f873a3debe2579430a539de97	Init.Prelude	kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+Nat.ble._f	90e5f372142efdc27c5ae933da8eaa11f122d1965397de414026a0f15bfdcb52	Init.Prelude	kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+Nat.ble.match_1	30c17a19f3fb1ea844ef662bc7255a9737fe2a3dd46141dd644090eef5280b30	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.brecOn	0a544fa2e33efa1d32260a960a1e3438402550e94e88d5248cd675f6fa173c36	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.brecOn.go	6233e0856ed3deb5f3f4349583ad07aaf09c4397de06dc21659935a0b7f067c2	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.casesOn	7d85456093ebbfa9fe76108bf7761532b6f4e12695084107edae42be431aea9f	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.decEq	fce7d6dbb798792a8d9bbd82998d901c5f3649fe3c5380f28ce31fd7640c2eb9	Init.Prelude	kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+Nat.decEq.match_1	42b1ab89eec3bf7c2782f9791f7361404e73bb6431a3243f0f6d08aa038bf3bc	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.decLe	6c1b4153aa39956321cd3582e67b254068dae29e6af8a8c98568a61959424594	Init.Prelude	kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+Nat.eq_of_beq_eq_true	d3773eefa4ff80837310bc492c899a43869e31faf15151ea5fe28bc773693011	Init.Prelude	kind theorem levels 0 extern false implemented_by none noncomputable false
+Nat.le	e2d64c5329e43530f4a0a6753849149bac98cdd9a2e059f1de015ed09bd38a36	Init.Prelude	kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+Nat.le_of_ble_eq_true	fcbd02d28807c88d06706ce86c9561a7000cb371df7199c89d9f27242e5661a8	Init.Prelude	kind theorem levels 0 extern false implemented_by none noncomputable false
+Nat.mul.match_1	7283f15b197a412d33ae1be41c9dcc92ef37ef2ad63cc4d44b2ee6fb1c79a514	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.ne_of_beq_eq_false	eed79015b74be1c9e1dacb887b3a23ccb99abd420dc00e894f6937dd1995b0f7	Init.Prelude	kind theorem levels 0 extern false implemented_by none noncomputable false
+Nat.not_le_of_not_ble_eq_true	a36dd55d7d5b8ea2385f0b1ad96e8a293fab65ca249162646d188b6e2210ef21	Init.Prelude	kind theorem levels 0 extern false implemented_by none noncomputable false
+Nat.pow.match_1	5bb8fcd2dbf14683790524d6bf9a07cc0410d822e56c7137d8fabd7dccaa296c	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Nat.pred	cd6b6ca32035a4032b5021efaaf0936a6fda77fc89b1b7ec33caaee0d364a1a3	Init.Prelude	kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+Nat.rec	ec6dec712bfd0b99e0c4cf2e5a223cdd459cd94a363136e896a4b7c9f5ffb980	Init.Prelude	kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+Nat.sub	73b347ce569b485fe7d6a2fd548fc1cc7e89c6ccfe9c487ef7cf27dbb372707d	Init.Prelude	kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+Nat.sub._f	208ccadf9da25e7745e088495347e81640e046a09ccfef49c773822b009008e9	Init.Prelude	kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+Nat.succ	87fccc347c11d6de553a1e606acf7d7446e9a1c6cf6bb677882dbc35348cb6c1	Init.Prelude	kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+Nat.zero	ccc418f3006c75914724b8f232e060163bd222b8cc0c8bfb0e2093d7ab1b5725	Init.Prelude	kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+Ne	d51f300c466739a5ac4c701fb92568da9a3115671e32cffa83b3a2f954375a94	Init.Core	kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+Not	a23e1dcf240b3fcf983adcc12a339bc4fbb941b1b2155ab189b2abb3baf35925	Init.Prelude	kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+OfNat	da36af7cb33920baf36008b533df036316ed756b184ed95d2aab50a44e21cc38	Init.Prelude	kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+OfNat.mk	96cd1b4ac2c02c5286c55e1cd41595d2368756372a1528a48187dc8fc20f3093	Init.Prelude	kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+OfNat.ofNat	c544317238aaf3bc01f0983e74ca4e54ee386b6b6a2ebf6c5cdb6c604f356656	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+PProd	f4ec218476cfbc08518ee560b5fc1077ba51d14b33817db80ec9c5d80a53d697	Init.Prelude	kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+PProd.mk	77679aa2046a1037242b2021163fc6a4fdfe9565af04fa28e3867972d82a6dd3	Init.Prelude	kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+PUnit	40649d22167720a0bee0bd4fdd6205c6762ac7ad9973e05a9e7c316f17b49122	Init.Prelude	kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+PUnit.unit	5d7562ef23a42d2e71696f9ff5c40ef8eaa772d16f18c44ded86a89470760511	Init.Prelude	kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+Sub	e86928e1700203686d852fec5ce29ccfaa62666027b892ccc3dc2a6f48a42d0d	Init.Prelude	kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+Sub.mk	47bd9ecb215f112aecd986660bcb7031e8d0971e0a299a21f541e71e58a35527	Init.Prelude	kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+Sub.sub	33b80d608f59025bb283391b04ab5100c914474675c2eacdfef6200fb10201fd	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+Unit	15bc9b3b0da0114b0cd8fee98a4ca93e1d45ffdad316dd59adba5072bc3b877b	Init.Prelude	kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+Unit.unit	519ba8a03cdd8e8a43f9eb4264b8b69640e2928f6e6e7e5c489e94972978ce12	Init.Prelude	kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+absurd	d7f6596fde4af7b25f7ef903c7bd17447ceec735cb0ba1623736e997e5bde349	Init.Prelude	kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+dite	08bbf9cf212a5c1667b3188f65fc11b3c5c065aa4b90a4b1399e2ea440c798ac	Init.Prelude	kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+instDecidableAnd.match_1	f68cf06033df26d3264c794bb796b0945078150d8588a085ef0fa5181e654f36	Init.Prelude	kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+instDecidableEqBool	3af0846d4d276ef9a9d138109f8eae77583c86dca0ee91a057ce8ca9a0348b8a	Init.Prelude	kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+instDecidableEqNat	b681ca59abc69eb085b152334d1cf8eb86e64c3cb527445955b5e3b60f6cc888	Init.Prelude	kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+instDecidableNot	db09ad6d686d384b7c5e02c7856c52995f89f5a506375acce4692b3148f27adb	Init.Prelude	kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+instHSub	43fd3108834d065e6d0fd05b6538c8ea168e73b063762cc907372ccc373a67a3	Init.Prelude	kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+instLENat	5d14a2f7c5f8b41ceed5064d3bb323a95273a9cd7e68d581cc892090cfecdcac	Init.Prelude	kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+instOfNatNat	506a88089fc941b0e28ad178d84d9dc51024138f52f66933b802a27bb5af6fa8	Init.Prelude	kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+instSubNat	00b2d0340b6347cb6a401482cf243d9a41b4d2b515890e94ed6cc5d77a5b6cdb	Init.Prelude	kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+ite	e03945155585d026c215be4ea949f716169fda5f0a8df10a9865a3a4b6a0c0d7	Init.Prelude	kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+outParam	53e676397b3510f2489f76f6215f148d190ae07556575ae49029325f57b00ad8	Init.Prelude	kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+rfl	d65ed99a383e6fd44090270f4c2bc24de1bccf395eca78e79fe68474070ca5f1	Init.Prelude	kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false

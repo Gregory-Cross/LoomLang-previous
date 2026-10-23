@@ -619,3 +619,91 @@ name alone; the receiving adapter checks source, target, receipt and inputs befo
 - No capacity, protection or memory-safety claim.
 - Prepared-S2 and native stay HELD.
 - No phase completion and no official demonstration.
+
+## D20-M6 — the Lean M6 bridge: Lean's `if` on `≤`, `=` and `≠`, and truncated subtraction
+
+SOURCE — This commit (Claude B's M6 commit) records `M6_BRIDGE.patch` R2 `98397d1c…` (Codex F 0141, OUTPUT `f4a32cad…`) on `69c3e9f`. Its 32 paths:
+- **modified,** append-only: the two module mounts, `src/compiler/private_p0_s1/tests.rs` and `tools/lean_transpiler/src/lib.rs` (`pub mod m6;`);
+- **added:**
+  - the translator and checker `tools/lean_transpiler/src/m6.rs`;
+  - the test-only bridge tests `src/compiler/private_p0_s1/tests/lean_m6_bridge.rs`;
+  - 28 byte-exact fixtures under `tools/lean_transpiler/tests/fixtures/m6/`: the Lean 4.34.0 sources and `.olean` files, the root-scoped exports,
+    the `#eval` and `#reduce` oracles, the custody walk and the core table `core.tsv`.
+- No production compiler path changes. The M1–M5 sources, tests, fixtures and admitted behaviour are unchanged. M6 privately copies M2-C's parser,
+  byte-identical.
+
+**Why:**
+- Codex F 0133 costed the Lean gaps: `≤` and `=` at 1.5–3 agent-days, and subtraction at 2–3 (OUTPUT `0876425d…`).
+- Claude E 0073 captured the exact kernel forms of the missing arithmetic (OUTPUT `5b540670…`).
+- The owner asked for general compiler work while the F + H plan is paused (record `1badc4c8…`).
+
+**What the bridge translates from this commit** (Claude A decision `a28f0253…`; identity is the canonical record hash, never a name alone;
+every refusal comes before link):
+1. **Seven Nat-valued roots,** admitted by exact kernel shape, not by root or source equality:
+   - `leIf`, `eqIf` and `neIf`: Lean's `if` on `≤`, `=` and `≠`, through `Nat.decLe`, `Nat.decEq` and `instDecidableNot`, returning 1 or 0;
+   - `subFn`, `predFn`, `predNat` and `subNat`: truncated subtraction through `Nat.sub`, and `Nat.pred`.
+2. **The trust base:** 81 canonical core pins, with exact defining-module and execution facts, and fresh custody for every reached record.
+   - **The pinned walk stops at theorem types,** since proofs never execute.
+   - This claims neither proof-body integrity nor Lean kernel rechecking.
+3. **The ABI:**
+   - binary roots take one packed input, 16a + b, with a and b each in 0..15, decoded in the target by checked quotient and remainder by 16;
+   - unary roots take a direct input in 0..15.
+   - **The packing is a bounded workaround** for J-1's first-profile live-owner restriction on composite input frames (Codex G's G-M6-N01). It is
+     not a derived limit on two scalar inputs, and it adopts no broader ABI.
+4. **Truncated subtraction** branches to 0 when a < b, and evaluates checked subtraction only otherwise.
+5. **The domain:** 0..15 per coordinate, refused before link outside it.
+6. **Refusal controls:** four selected tests exercise 44 receiver refusal cases per configuration, each asserting the expected refusal before link with zero links, interpreters and invocations:
+   - out-of-domain inputs in either binary position and the unary position;
+   - malformed inputs in the first position;
+   - wrong arity and a Bool-valued root;
+   - selected mutations of core records, targets, receipts and custody.
+   - Input validation checks every coordinate; malformed-input rejection in either position is supported by source inspection.
+7. **Out of scope:**
+   - the Bool-valued roots and `ArithBool`;
+   - division and modulus. They exceed the importers' caps, and Codex B 0237 recommends a separate profile with its own caps (OUTPUT
+     `91754650…`).
+
+**The evidence** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| Gap costing | Codex F 0133 | `0876425d…` |
+| Kernel-form captures | Claude E 0073, CAPTURED | `5b540670…` |
+| Importer caps account (the scope boundary) | Codex B 0237 | `91754650…` |
+| Patch and author runs | Codex F 0141 R2: 11/11 new selections per configuration | `f4a32cad…` |
+| Source review | Codex G 0017, SOUND WITH NOTES (G-M6-N01 to N04) | `5b6c74d0…` |
+| Independent replay | Claude C 0121, MEASURED-GREEN, 409 rows | `930af899…` |
+
+- **The bridge matches fresh Lean `#eval` and `#reduce` on the whole admitted domain:** 1,312 domain rows plus 19 repeats per configuration.
+  - F's own tests compare against E's binary 0–7² and unary 0–15 oracles.
+  - Claude C's replay compared every printed row with fresh binary 0–15² and unary 0–15 oracles.
+  - C's freshly compiled `.olean` files and exports are byte-identical to the fixtures.
+- **M1–M5 are unchanged:** 129 M1–M5 selections plus 13 J-1 owning regressions pass per configuration; adding 11 M6 selections gives 153.
+  The `lean_transpiler` suite passes once in plain (83 library + 20 NDJSON tests). Unchanged-base `cargo check --lib` twins show no new warnings in either configuration.
+- **G-M6-N04,** an optional comment wording, is left as is.
+
+**Authority:**
+- the standing delegation `4279ea86…`;
+- the owner's general-compiler-work direction `1badc4c8…`;
+- Claude A decision `06611ac7…` §2 (the Nat/I64 rule and the pinned table);
+- Claude A decision `6e86a07d…` (J-1);
+- Claude A decision `a28f0253…` (the M6 profile).
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `M6_BRIDGE.patch` (R2) | `98397d1cd332bb54e555d401b037cc84eb94522cbce8067f7a50c939b9306ea8` |
+| Codex F 0141 `POSTIMAGE_BINDINGS.json` | `c1e6ce2851425b2d94d08ca0d635f2fe28d37c55ce7641b51be38fccd02be95d` |
+| Codex F 0141 OUTPUT_BINDINGS | `f4a32cad4c4e8e6483310b36114b180830c181a6ff1e8bc738623e6e39704b07` |
+| Codex G 0017 OUTPUT_BINDINGS | `5b6c74d0a24b94470f1acd700ed5d6d29d81860d2ae124f28e4a4073c1a7005a` |
+| Claude C 0121 OUTPUT_BINDINGS | `930af8995ff50a4adea935771240e2b2d76862d88e53bea005ca976f128d4076` |
+| Claude A decision (the M6 profile) | `a28f0253680f3e34af40ef371741e27069ad93685c1a5312805dab865c900932` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No claim about general Lean decision procedures, Bool, division or modulus, or library import.
+- The bridge binds the source, `.olean` and custody bytes, but it does not prove that the `.olean` was built from the source.
+- No Lean kernel rechecking: the pinned table is the trust base.
+- No capacity, protection or memory-safety claim.
+- Prepared-S2 and native stay HELD.
+- No phase completion and no official demonstration.

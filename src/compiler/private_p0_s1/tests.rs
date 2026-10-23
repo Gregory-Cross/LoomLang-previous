@@ -4536,3 +4536,7 @@ mod lean_m4_bridge;
 // M5 pair-state bridge (checked-shape admission); test-only receiving adapter, unchanged production route.
 #[cfg(target_pointer_width = "64")]
 mod lean_pair_bridge;
+
+// M6 comparison/subtraction receiving adapter; independent review pending.
+#[cfg(target_pointer_width = "64")]
+mod lean_m6_bridge;

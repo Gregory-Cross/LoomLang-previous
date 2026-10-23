@@ -24,3 +24,5 @@ pub mod structure_gen {
     pub struct LoomOperation {}
     pub struct LoomLaw {}
 }
+
+pub mod m6;

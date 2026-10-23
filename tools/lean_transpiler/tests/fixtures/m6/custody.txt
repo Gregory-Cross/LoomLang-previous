@@ -1,0 +1,990 @@
+CUSTODY root ArithCmp.bleFn reached 19
+CUSTODY ArithCmp.bleFn ArithCmp.bleFn module ArithCmp kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.bleFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.beqFn reached 21
+CUSTODY ArithCmp.beqFn ArithCmp.beqFn module ArithCmp kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqFn Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.leIf reached 55
+CUSTODY ArithCmp.leIf ArithCmp.leIf module ArithCmp kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leIf rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.eqIf reached 43
+CUSTODY ArithCmp.eqIf ArithCmp.eqIf module ArithCmp kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.eq_of_beq_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.ne_of_beq_eq_false module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf instDecidableEqNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqIf ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.neIf reached 48
+CUSTODY ArithCmp.neIf ArithCmp.neIf module ArithCmp kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf False.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.eq_of_beq_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.ne_of_beq_eq_false module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Ne module Init.Core kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf absurd module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf instDecidableAnd.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf instDecidableEqNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf instDecidableNot module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.neIf ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.leBool reached 51
+CUSTODY ArithCmp.leBool ArithCmp.leBool module ArithCmp kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Decidable.decide module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.leBool rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.eqBool reached 39
+CUSTODY ArithCmp.eqBool ArithCmp.eqBool module ArithCmp kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Decidable.decide module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.eq_of_beq_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.ne_of_beq_eq_false module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.eqBool instDecidableEqNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithCmp.beqOp reached 43
+CUSTODY ArithCmp.beqOp ArithCmp.beqOp module ArithCmp kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp BEq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp BEq.beq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp BEq.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Decidable.decide module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.eq_of_beq_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.ne_of_beq_eq_false module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp instBEqOfDecidableEq module Init.Prelude kind definition safety=safe hints=regular3 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithCmp.beqOp instDecidableEqNat module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithSub.subFn reached 33
+CUSTODY ArithSub.subFn ArithSub.subFn module ArithSub kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn HSub module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn HSub.hSub module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn HSub.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Sub module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Sub.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Sub.sub module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn instHSub module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn instSubNat module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subFn outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithSub.predFn reached 33
+CUSTODY ArithSub.predFn ArithSub.predFn module ArithSub kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn HSub module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn HSub.hSub module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn HSub.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Sub module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Sub.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Sub.sub module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn instHSub module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn instSubNat module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predFn outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithSub.predNat reached 16
+CUSTODY ArithSub.predNat ArithSub.predNat module ArithSub kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.predNat instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithSub.subNat reached 24
+CUSTODY ArithSub.subNat ArithSub.subNat module ArithSub kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithSub.subNat instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.boolTrue reached 3
+CUSTODY ArithBool.boolTrue ArithBool.boolTrue module ArithBool kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolTrue Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolTrue Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.andFn reached 6
+CUSTODY ArithBool.andFn ArithBool.andFn module ArithBool kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.andFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.andFn Bool.and module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable true
+CUSTODY ArithBool.andFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.andFn Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.andFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.orFn reached 6
+CUSTODY ArithBool.orFn ArithBool.orFn module ArithBool kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.orFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.orFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.orFn Bool.or module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable true
+CUSTODY ArithBool.orFn Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.orFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.notFn reached 6
+CUSTODY ArithBool.notFn ArithBool.notFn module ArithBool kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.notFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.notFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.notFn Bool.not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable true
+CUSTODY ArithBool.notFn Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.notFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.ifBool reached 30
+CUSTODY ArithBool.ifBool ArithBool.ifBool module ArithBool kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.ifBool rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.condFn reached 13
+CUSTODY ArithBool.condFn ArithBool.condFn module ArithBool kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn cond module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.condFn cond.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithBool.boolToNat reached 34
+CUSTODY ArithBool.boolToNat ArithBool.boolToNat module ArithBool kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithBool.boolToNat rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithDiv.divFn reached 113
+CUSTODY ArithDiv.divFn Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn ArithDiv.divFn module ArithDiv kind definition safety=safe hints=regular8 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Div module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Div.div module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Div.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn False.elim module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn False.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HDiv module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HDiv.hDiv module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HDiv.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HEq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HEq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HSub module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HSub.hSub module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn HSub.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.ctorIdx module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.div module Init.Prelude kind definition safety=safe hints=regular6 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.div.go module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.div.go._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.div.go.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.div_rec_fuel_lemma module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.instDiv module Init.Prelude kind definition safety=safe hints=regular7 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.le.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.le.rec module Init.Prelude kind recursor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.le.refl module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.le.step module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.lt_succ_self module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Sub module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Sub.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Sub.sub module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn True module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instHDiv module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instHSub module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn instSubNat module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn noConfusion_of_Nat module Init.Prelude kind theorem levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divFn rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithDiv.modFn reached 117
+CUSTODY ArithDiv.modFn Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn ArithDiv.modFn module ArithDiv kind definition safety=safe hints=regular9 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn False.elim module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn False.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HEq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HEq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HMod module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HMod.hMod module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HMod.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HSub module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HSub.hSub module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn HSub.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Mod module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Mod.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Mod.mod module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.ctorIdx module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.div.go.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.div_rec_fuel_lemma module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.instMod module Init.Prelude kind definition safety=safe hints=regular8 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.le.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.le.rec module Init.Prelude kind recursor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.le.refl module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.le.step module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.lt_succ_self module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.mod module Init.Prelude kind definition safety=safe hints=regular7 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.mod.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.modCore module Init.Prelude kind definition safety=safe hints=regular6 levels 0 extern true implemented_by none noncomputable true
+CUSTODY ArithDiv.modFn Nat.modCore.go module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable true
+CUSTODY ArithDiv.modFn Nat.modCore.go._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Sub module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Sub.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Sub.sub module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn True module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instHMod module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instHSub module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn instSubNat module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn namedPattern module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn noConfusion_of_Nat module Init.Prelude kind theorem levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modFn rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithDiv.divNat reached 105
+CUSTODY ArithDiv.divNat Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat ArithDiv.divNat module ArithDiv kind definition safety=safe hints=regular7 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat False.elim module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat False.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HEq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HEq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HSub module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HSub.hSub module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat HSub.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.ctorIdx module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.div module Init.Prelude kind definition safety=safe hints=regular6 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.div.go module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.div.go._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.div.go.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.div_rec_fuel_lemma module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.le.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.le.rec module Init.Prelude kind recursor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.le.refl module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.le.step module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.lt_succ_self module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Sub module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Sub.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Sub.sub module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat True module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instHSub module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat instSubNat module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat noConfusion_of_Nat module Init.Prelude kind theorem levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.divNat rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY root ArithDiv.modNat reached 109
+CUSTODY ArithDiv.modNat Add module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Add.add module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Add.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat ArithDiv.modNat module ArithDiv kind definition safety=safe hints=regular8 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.decEq module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.decEq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.false module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.noConfusion module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.noConfusionType module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Bool.true module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Decidable module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Decidable.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Decidable.isFalse module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Decidable.isTrue module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Decidable.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat DecidableEq module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Eq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Eq.ndrec module Init.Prelude kind definition safety=safe hints=abbrev levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Eq.rec module Init.Prelude kind recursor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Eq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat False module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat False.elim module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat False.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HAdd module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HAdd.hAdd module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HAdd.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HEq module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HEq.refl module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HSub module Init.Prelude kind inductive unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HSub.hSub module Init.Prelude kind definition safety=safe hints=abbrev levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat HSub.mk module Init.Prelude kind constructor unsafe=false levels 3 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat LE module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat LE.le module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat LE.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat LT module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat LT.lt module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat LT.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.add module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.add._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.add.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.below module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.beq module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.beq._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.beq.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.ble module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.ble._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.ble.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.brecOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.brecOn.go module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.ctorIdx module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.decLe module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.decLt module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.div.go.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.div_rec_fuel_lemma module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.le module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.le.casesOn module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.le.rec module Init.Prelude kind recursor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.le.refl module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.le.step module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.le_of_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.lt module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.lt_succ_self module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.mod module Init.Prelude kind definition safety=safe hints=regular7 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.mod.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.modCore module Init.Prelude kind definition safety=safe hints=regular6 levels 0 extern true implemented_by none noncomputable true
+CUSTODY ArithDiv.modNat Nat.modCore.go module Init.Prelude kind definition safety=safe hints=regular5 levels 0 extern false implemented_by none noncomputable true
+CUSTODY ArithDiv.modNat Nat.modCore.go._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.mul.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.not_le_of_not_ble_eq_true module Init.Prelude kind theorem levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.pow.match_1 module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.pred module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.rec module Init.Prelude kind recursor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.sub module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern true implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.sub._f module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.succ module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Nat.zero module Init.Prelude kind constructor unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Not module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat OfNat module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat OfNat.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat OfNat.ofNat module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat PProd module Init.Prelude kind inductive unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat PProd.mk module Init.Prelude kind constructor unsafe=false levels 2 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat PUnit module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat PUnit.unit module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Sub module Init.Prelude kind inductive unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Sub.mk module Init.Prelude kind constructor unsafe=false levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Sub.sub module Init.Prelude kind definition safety=safe hints=abbrev levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat True module Init.Prelude kind inductive unsafe=false levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat Unit.unit module Init.Prelude kind definition safety=safe hints=abbrev levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat dite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instAddNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instDecidableEqBool module Init.Prelude kind definition safety=safe hints=regular3 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instHAdd module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instHSub module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instLENat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instLTNat module Init.Prelude kind definition safety=safe hints=regular2 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instOfNatNat module Init.Prelude kind definition safety=safe hints=regular1 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat instSubNat module Init.Prelude kind definition safety=safe hints=regular4 levels 0 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat ite module Init.Prelude kind definition safety=safe hints=regular2 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat namedPattern module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat noConfusion_of_Nat module Init.Prelude kind theorem levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat outParam module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
+CUSTODY ArithDiv.modNat rfl module Init.Prelude kind definition safety=safe hints=regular1 levels 1 extern false implemented_by none noncomputable false
