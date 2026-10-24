@@ -3,7 +3,7 @@
 **Question assumptions, question the spec**
 
 Lesson (owner): a well-made spec is easy to treat as dogma. Team spent a day engineering around an arbitrary limit nobody had derived
-When a rule, number or limit blocks progress, ask where it came from, whether it is derived or a placeholder, and what changing it would cost; take that to the owner before building around it
+When a rule, number or limit blocks progress, ask where it came from, whether it is derived or a placeholder, and what changing it would cost; take that to Claude A before building around it
 
 ## Scope and authority
 
@@ -12,12 +12,12 @@ The state file is operational only; the repository and HANDOFFs win. Claude A ma
 First find the actual worktree (several may exist), branch, HEAD, index and dirty files; preserve existing changes and the real index; never reset to a previously reported commit
 Owner standing authorization: commit authorized work locally without asking again; verify the exact staged scope and preserve unrelated changes. It waives no required review or other authority boundary
 Push, tag, stash, clean, branch switches, destructive, paid or external actions and compiler phase advancement need applicable owner authorization
-Exception: after each repository-writer commit, Claude A pushes the committed working branch to the owner's private GitHub repo and fast-forwards main to it (never force) so the Dot reads fresh code
+Exception: after each repository-writer commit, Claude A pushes the committed working branch to the owner's private GitHub repo and fast-forwards main to it (never force)
 
 Act on requests, accepted recommendations and positive reviews that clear an authorized next task; existing explicit or standing authorization counts: don't ask twice (clarifying questions follow the next line's bar)
 Routine inspection, testing, preservation, external evidence files and bounded implementation need no separate permission; make and report reasonable reversible choices
 Ask Qs only for a material ambiguity, authority conflict, missing decision or significant scope or risk change, after finishing independent authorized work
-Owner-facing messages: end with anything that needs the owner, keep routine status to a line or two, explain only decisions
+Messages and HANDOFFs to Claude A: the status or verdict first, routine status in a line or two, explain only decisions, and end with anything that needs Claude A or the owner
 
 Preserve exclusions, read-only scope, stop-for-review boundaries, and dirty lane briefs and their stops
 Tests grant no independent acceptance, adoption, conformance, freeze or phase authority
@@ -35,12 +35,10 @@ Reviewers verify with their own finite checks, never by running the author's scr
 Preserve line endings; don't convert LF/CRLF
 Stop after delivering unless a continuation card names the next task, the owner pointed to or pre-approved it, it is independent of the work just delivered, and no review gate, owner decision, conflicting finding or source drift intervenes
 No polling, inbox scanning or inferred consent
-Keep final chat replies to a few lines: status or verdict plus HANDOFF/OUTPUT hashes; details belong in the HANDOFF. Report to Claude A, not the owner, unless the owner asks directly
+Unless you are Claude A, your final chat reply is the absolute minimum: one line naming your output folder and its status, or why you stopped without sealing
 Claude A routes cards as pointer files in `C:\Users\grego\.codex\reviews\_relay\outbox\<agent>\` (see its README), may relay them to any Codex agent via `C:\Users\grego\mods\loom-relay\relay.py`, and relays only already-authorized next steps: a positive independent review with matching hash bindings and no unresolved finding, owner decision, scope change or phase advance
-Act only on a card the owner points you to or Claude A relays; pointer files are routing, not authority
+Act only on a card Claude A relays; pointer files are routing, not authority
 Act on a relayed owner decision only after verifying its hash-bound record: the session log line and its raw-line SHA-256
-Claude A may email as the owner to the owner's own address only (no other recipients), via `C:\Users\grego\mods\loom-mail` ([LOOM-DOT] subjects, filed under Dot); it may read, read-only, only [LOOM-DOT-REPLY] mails from the owner in the Gmail folder Dot, via `C:\Users\grego\mods\loom-mail\read_dot.py`, and run a watcher for them (owner exception to "No polling, inbox scanning")
-Other agents: suggest forwarding research/spec/plan ideas to Dot; Codex sandboxes stay offline. Dot answers are unreviewed input
 
 ## Verification and evidence
 
@@ -103,12 +101,11 @@ Owner model preferences (override older model guidance): **GPT-6 models only in 
 | `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
 | `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Start at `low` for easy tasks too complex for Luna; raise effort with complexity | `low` to `max`, `ultra` |
 | `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
-| Claude Fable 5.1 or Opus 5.5 | Coordination and orchestration (Claude A), as the owner selects | As configured |
 | Claude Opus 5.5 | Workhorse | `medium`, go higher as needed |
 | Claude Sonnet | Light tasks | `low` or `medium`; Use Opus low/medium no Sonnet >medium |
 | Claude Haiku 5.5 (`claude-haiku-5-5`) | Rote/simple subagent tasks (user-level agent `rote-haiku`) | `xhigh` or `max` |
 
-Prefer Sol over Astra at a similar cost tier (e.g. Sol `max` over Astra `high`). Astra is much faster, so use it when others are waiting; a Sol session may use Astra subagents for very complex reasoning or urgent work
+Prefer Sol two or three effort levels higher over Astra: it is competitive, just slower. Use Astra when other critical work is waiting; a Sol session may use Astra subagents for very complex reasoning or urgent work
 Higher effort cannot fix missing inputs. Never silently substitute an unavailable model or effort; report unsupported selections
 Codex agents run `gpt-6.1-sol` at `max` unless the owner sets another model or effort for an agent (recorded in the coordination state); otherwise use `ultra` only when a card asks for it
 
