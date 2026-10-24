@@ -19,6 +19,16 @@ fn s4_p12_object_ordinary_funding_hold() {
     ));
 }
 
+#[test]
+fn s4_p12_object_layout_observation() {
+    println!(
+        "P12_OBJECT_LAYOUTS cfg_test=1 cfg_link={} unlinked={} values={:?}",
+        u8::from(cfg!(loom_c4_m2_link)),
+        cfg!(loom_c4_m2_unlinked),
+        P12_OBJECT_LAYOUTS
+    );
+}
+
 #[cfg(all(test, loom_c4_m2_link))]
 mod diagnostic {
     use super::*;
