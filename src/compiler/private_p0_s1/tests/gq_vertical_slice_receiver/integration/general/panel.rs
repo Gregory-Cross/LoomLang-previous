@@ -466,3 +466,5 @@ fn g64(inputs: &Inputs) {
 }
 
 mod acyclic;
+
+mod n05;

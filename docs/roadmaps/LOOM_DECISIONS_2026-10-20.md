@@ -1131,3 +1131,121 @@ SOURCE — This commit (Claude B's R6+R7 commit) records Codex F's two test-only
 - No acyclic-template execution is authorized, and no repair chain is accepted.
 - No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No production registration, Ready capability, phase completion or official demonstration.
+
+## D20-GQ4 — act one's N05 protocol harness (R8 through R4): Codex H's pre-registered non-author run as a test-only harness on the general receiver path
+
+SOURCE — This commit (Claude B's R8 commit) records Codex F's test-only harness chain on `67fbbb2`, the D20-GQ3 receiver. Each delta applies on the one before it:
+- **R8:** `GQ_N05_PROTOCOL_HARNESS_DELTA.patch` `9a2624e6…` (Codex F 0151, OUTPUT `ef5f65bb…`);
+- **R1:** `GQ_N05_PROTOCOL_HARNESS_R1_DELTA.patch` `5edc20f5…` (Codex F 0153, OUTPUT `0236a76c…`);
+- **R2:** `GQ_N05_PROTOCOL_HARNESS_R2_DELTA.patch` `f2d8c94a…` (Codex F 0155, OUTPUT `43b67e48…`);
+- **R3:** `GQ_N05_PROTOCOL_HARNESS_R3_DELTA.patch` `22d3561d…` (Codex F 0157, OUTPUT `068b1cfa…`);
+- **R4:** `GQ_N05_PROTOCOL_HARNESS_R4_DELTA.patch` `aac8b6ac…` (Codex F 0158, OUTPUT `810102fe…`).
+- **Its 5 paths:**
+  - modified: `src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general/panel.rs`, append-only (R8's module line);
+  - added, under `src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general/panel/`: `n05.rs`, `n05_binding.json` and `n05_mapping.json`;
+  - added: `tools/codex/gq_n05.py`, the in-image adapter that the test calls to compute H's PASS_RULES.
+- **Unchanged:** no production compiler path changes. The receiver, decoder and predicates, Codex H's frozen protocol files, expectations and
+  mapping, and `Cargo.lock` are byte-identical. R3's, R5's, R6's and R7's tests and pins are unchanged.
+- **The decision document:** the author images carried an older copy of this document. That difference is not taken; HEAD's document stays, plus
+  this section.
+- **The new test needs its sealed inputs,** so it carries an `#[ignore = "…"]` reason. The default suite shows R3's 3 passing tests and 17 ignored.
+
+**What the harness does** (H's protocol R1, ProtocolId `faa89739…`):
+- **Its rows:** all 872 non-author requests and 19,640 invocation rows per configuration, plus 2,964 baselines, 90 mutations and 4 decoder controls,
+  in frozen serial order.
+- **Batching:**
+  - It runs bounded batches: prelink per row, link per group, and validation, initialization and closing per batch.
+  - A refusal flushes the admitted span before the refusal is recorded.
+  - Publication is atomic.
+- **Its finalizer** binds each row to its own receiver trace: the exact stdout window, the batch, the context and the Report.
+- **What each revision fixed:**
+  - **R1:** exact-integer capture.
+  - **R2:** C332-R01, the frozen serial order, and C332-R02, each row's own status and lifecycle. Full row-stage closure finished in R4, under
+    C335-R02.
+  - **R3:** bounded batches and per-row traces.
+  - **R4:** C335-R02, the stage ledger after a post-decode receipt failure. The startup-containment fix for C335-R01 and B0260-R01's launch fix are
+    in F's external author runner (`RUNNER_R4_DELTA.patch`), which is not committed.
+
+**The evidence:**
+- **The reviews:**
+  - **R8 and R1:** source, Codex C 0332, REVISIONS REQUIRED: C332-R01 and R02. Account, Codex B 0257, SOUND WITH NOTES.
+  - **R3:** source, Codex C 0335, REVISIONS REQUIRED: C335-R01 and R02; it closed C332-R01. Account, Codex B 0260, REVISIONS REQUIRED: B0260-R01,
+    a launch race in F's external runner.
+  - **R4:** source, Codex D 0279, **CLOSED WITH NOTES**. It closes C335-R01 and R02, and B0260-R01's shared launch defect, at the source-review
+    level.
+  - **R4's account, Codex B 0261, REVISIONS REQUIRED,** with one finding, **B0261-R01**, in F's external runner only. Claude A's scope note
+    (`claude-a-scope-2026-10-23-b0261-r01-external-runner.md`, `6371687b…`) records that it does not cover the committed paths. It stays
+    OPEN for any use of that runner.
+- **The author run:** R4's plain author selection PASS in 1,536.5 s.
+  - 0 mismatches.
+  - Of the 90 mutations, 70 are DETECTED and 20 are equivalent controls.
+  - Its status is PARTIAL only for the missing lock and RUN_BINDING, and the second configuration.
+- **Independent replay:** Claude C 0129 measured `67fbbb2` + these 5 paths (1,667 files, with HEAD's decision document), in both configurations,
+  on Claude C's own runner. F's external runner was not used.
+  - **The totals:** 78 rows: 44 PASS and 34 expected IGNORED, with 0 failures. There is no new warning: `check --lib` gave 174 = 174 and the test
+    builds 70 = 70.
+  - **R8's PASS_RULES verdict, per configuration** (plain and `loom_c4_m2_link`): configuration data **PASS**. The overall status is PARTIAL, only for
+    the missing machinery lock and RUN_BINDING, plus the adapter's note that each configuration was captured in its own process. **0 mismatches.**
+  - **Its counts,** equal in both configurations and to F R4's plain verdict:
+    - 872 requests, 19,640 invocations, 2,964 baselines, 90 mutations (70 DETECTED, 20 EQUIVALENT_CONTROL_PASS), 4 decoder rows and 1,264 groups;
+    - 3,194 main and 2,846 baseline executions;
+    - g64's 429 baselines and 12 mutations;
+    - 19 synthetic negatives rejected;
+    - the batch trace PASS, with 149 batches and 6,041 row invocations.
+  - **Preservation:** every R3, R5, R6 and R7 capture equals Claude C's 0127 run, 36 of 36.
+  - **The commit image:** tree `d7fa512b…` on parent `67fbbb2`, before this record.
+
+**Not covered:**
+- **This is not N05.** N05 runs on this commit after Codex E's machinery lock, part 2. Claude C runs it, on Claude C's own runner, in both
+  configurations.
+- **Still open, and not in this commit:**
+  - B0261-R01, in the external runner;
+  - Codex C 0336's defensive admitted-source and x/K checks (the current callers are covered);
+  - the middle-row decode-failure control.
+
+  R8 R5 (Codex F 0161) addresses all three. Codex C 0338 is CLOSED WITH NOTES and Codex B 0264 SOUND WITH NOTES on it. Its native run and commit
+  follow N05.
+- **`general.rs:495-496`** maps every `InvocationContext::new` error to UnsupportedDomain (Codex C 0336). That label alone does not prove a
+  mathematical domain violation.
+- **Host costs:** the harness's trace windows, JSON, files and the finalizer's scans remain outside interpreter ticks. No host byte or time cap is
+  claimed.
+- **Not run:** R4's devset test in the configured mode, and all-targets and all-features builds.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| R8 | Codex F 0151 | `ef5f65bb…` |
+| R8 R1 | Codex F 0153; Codex C 0332; Codex B 0257 | `0236a76c…`, `32ed2887…`, `3c5b1ebb…` |
+| R8 R2 | Codex F 0155 | `43b67e48…` |
+| R8 R3 | Codex F 0157; Codex C 0335; Codex B 0260 | `068b1cfa…`, `d5b3e8e1…`, `d577d823…` |
+| **R8 R4** | Codex F 0158; Codex D 0279, CLOSED WITH NOTES; Codex B 0261 | `810102fe…`, `6a74d039…`, `87faedd3…` |
+| **Independent replay** | Claude C 0129, MEASURED-GREEN, 78 rows | `28a8d404…` |
+| The code-claim checks | Codex C 0336 | `5a41df96…` |
+| R8 R5, not in this commit | Codex F 0161; Codex C 0338, CLOSED WITH NOTES; Codex B 0264, SOUND WITH NOTES | `5125a8c6…`, `ae127920…`, `fb05d481…` |
+| The protocol | Codex H 0055 and its R1 (0057); Codex D 0272 and 0274 | `b3f1a201…`, `89310f2c…`, `c97a9b9c…`, `57fba5d4…` |
+
+**Authority:**
+- the standing delegation `4279ea86…`;
+- the overnight permission `bdfe33d0…`;
+- the owner's standing local-commit authorization.
+
+**Exact bindings** (SHA-256):
+
+| Item | SHA-256 |
+| --- | --- |
+| `GQ_N05_PROTOCOL_HARNESS_DELTA.patch` (R8) | `9a2624e6e2cfadbdf066a1482e55f89e60168ce38db8b4e2f4a35963fd62a4e8` |
+| `GQ_N05_PROTOCOL_HARNESS_R1_DELTA.patch` | `5edc20f5b55a7af3184d3eee69ae3e991c435f96cc01e0c7bbcd40a4c4855ff8` |
+| `GQ_N05_PROTOCOL_HARNESS_R2_DELTA.patch` | `f2d8c94acf5485bd7832eb2986ecf821d604a0d3624ce6ac99c5d9dc524baa49` |
+| `GQ_N05_PROTOCOL_HARNESS_R3_DELTA.patch` | `22d3561d25db00d889c3fd937436b83fde12c84233c4324943fee2c7517539f4` |
+| `GQ_N05_PROTOCOL_HARNESS_R4_DELTA.patch` | `aac8b6ac33f95a804e65edd16febded596234915a7db435729e3d34711c519cd` |
+| Codex F 0158 OUTPUT_BINDINGS | `810102fe465735e68a962ae9a9bd9a38755255ce4e36b7e988ecd85c5de16040` |
+| Claude C 0129 OUTPUT_BINDINGS | `28a8d4045bd061e2b0675b2b691c5e9606c8e309f19dd393b612f055c6a8b38f` |
+| Claude C 0129 `IMAGE_INVENTORY.json` | `7b8d4894f9a97be0ad6eda60daf848ca613b9b3f52479c26542431dd9b4c3829` |
+
+**Non-claims:** a PARTIAL intermediate milestone under the owner's two-tier bar. Qualified domains **NONE**.
+- No N05 result.
+- No universal correctness claim for generated programs. QC-06 stays OPEN except for D20-GQ1's four worked programs, on their trusted base.
+- No claim that the non-author item of November 2 is met: that needs N05.
+- No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No registration, Ready capability, phase completion or official demonstration.

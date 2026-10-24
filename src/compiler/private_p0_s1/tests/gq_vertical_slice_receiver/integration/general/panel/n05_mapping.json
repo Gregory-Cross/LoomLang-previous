@@ -1,0 +1,136 @@
+{
+  "label": "PROPOSED adapter table; independent source/mapping lock remains required",
+  "unmapped_rule": "No matching exact code/stage/predicate qualification -> OTHER and row FAIL; never broaden a family or replace first status",
+  "domain_qualification_function": "tools/codex/gq_n05.py:physical_failure",
+  "closed_receiver_basis": "sealed F0150 R7 bytes; no existing receiver changes",
+  "entries": [
+    {
+      "raw_code": "parse/scope",
+      "raw_stage": "request",
+      "family": "UNSUPPORTED_SCOPE",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general.rs",
+      "file": {
+        "bytes": 21999,
+        "sha256": "a20d2384f46cf782dee96c1f9a14fb9f9593a309266a44109237b34021eba06b"
+      },
+      "lines": [
+        24,
+        27
+      ],
+      "range_sha256": "d1dbc134915566ea234990ec35601ec12f2e69549cf95d2463a4bc8eea7bb5f2",
+      "predicate": "observer scope must be exactly prefix-parameter k"
+    },
+    {
+      "raw_code": "parse/observer",
+      "raw_stage": "request",
+      "family": "UNSUPPORTED_OBSERVER",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general.rs",
+      "file": {
+        "bytes": 21999,
+        "sha256": "a20d2384f46cf782dee96c1f9a14fb9f9593a309266a44109237b34021eba06b"
+      },
+      "lines": [
+        27,
+        30
+      ],
+      "range_sha256": "927f5e90fa6ec8632bd0bbda92df3cd31124692eac15736519db5ef5a0f4bbd2",
+      "predicate": "observer body must be the ordered product final-value first-failure"
+    },
+    {
+      "raw_code": "UnsupportedAcyclicDiagnostic",
+      "raw_stage": "source-route",
+      "family": "UNSUPPORTED_TEMPLATE_ACYCLIC",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general.rs",
+      "file": {
+        "bytes": 21999,
+        "sha256": "a20d2384f46cf782dee96c1f9a14fb9f9593a309266a44109237b34021eba06b"
+      },
+      "lines": [
+        464,
+        474
+      ],
+      "range_sha256": "f8e8b2fdc0dc2b9229c744117bd9a34e0767572373d2bf8d547330ed20fc3758",
+      "predicate": "exact normalized root Empty OR Inc; Cat is not excluded"
+    },
+    {
+      "raw_code": "UnsupportedDomain",
+      "raw_stage": "invocation/domain",
+      "family": "UNSUPPORTED_DOMAIN",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general.rs",
+      "file": {
+        "bytes": 21999,
+        "sha256": "a20d2384f46cf782dee96c1f9a14fb9f9593a309266a44109237b34021eba06b"
+      },
+      "lines": [
+        488,
+        511
+      ],
+      "range_sha256": "8bb3bc6b785705d5d2c655d2328b4f1975bd170370eeb4e7d7efcfef7bf1b40f",
+      "predicate": "physical-domain only, qualified by actual invocation identity/K and source-bound root extrema in physical_failure; other collapsed InvocationContext errors remain unmapped"
+    },
+    {
+      "raw_code": "CanonicalSource",
+      "raw_stage": "canonical-source",
+      "family": "CANONICAL_SOURCE",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/canonical.rs",
+      "file": {
+        "bytes": 6879,
+        "sha256": "e523c8c28eb8536710e12a13d8030f037dd2846e2c7ca975808d52abf34a9504"
+      },
+      "lines": [
+        185,
+        193
+      ],
+      "range_sha256": "f80d223dbc0c390830b5287839ff745f059f98f2935723cd80fce0a106d880ad",
+      "predicate": "actual source bytes equal canonical render of the checked normalized request and actual model"
+    },
+    {
+      "raw_code": "Constants",
+      "raw_stage": "normalization/constants",
+      "family": "CONSTANTS_INCONSISTENT",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general.rs",
+      "file": {
+        "bytes": 21999,
+        "sha256": "a20d2384f46cf782dee96c1f9a14fb9f9593a309266a44109237b34021eba06b"
+      },
+      "lines": [
+        104,
+        243
+      ],
+      "range_sha256": "be6cad91d48fb57350020d13a28747b50cc2b3b3bd46268007bed9c96198119a",
+      "predicate": "complete original/normalized witness and canonical constants consistency checks; not a scope refusal family"
+    },
+    {
+      "raw_code": "TargetAssociation",
+      "raw_stage": "target-association",
+      "family": "ASSOCIATION_MISMATCH",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/association.rs",
+      "file": {
+        "bytes": 7577,
+        "sha256": "649bddf912ba91b193d1008ee0127f04db8b25dd043585aeca25d94b5a804506"
+      },
+      "lines": [
+        75,
+        149
+      ],
+      "range_sha256": "a298a495f419842577bf7848699986960f3a8a716f6850dbbdfb18eb2e360dd4",
+      "predicate": "exact request/source/implementation/target association consistency; no semantic domain inference"
+    },
+    {
+      "raw_code": "InvalidResult",
+      "raw_stage": "decode",
+      "family": "INVALID_RESULT",
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration.rs",
+      "file": {
+        "bytes": 54947,
+        "sha256": "2f64e6c6039aeb2bd8be4c8ac43a2765e8f0254bfbfe28a1d647744b4c20cedb"
+      },
+      "lines": [
+        986,
+        991
+      ],
+      "range_sha256": "b51f09d5dc3d3638d87b1498d64bcde2ad85a84c2bf3b43129b171523e6e0c89",
+      "predicate": "actual decoder reports an invalid diagnostic, using receiver-owned immutable original K"
+    }
+  ]
+}
