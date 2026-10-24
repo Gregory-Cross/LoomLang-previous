@@ -1249,3 +1249,68 @@ SOURCE — This commit (Claude B's R8 commit) records Codex F's test-only harnes
 - No claim that the non-author item of November 2 is met: that needs N05.
 - No capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No registration, Ready capability, phase completion or official demonstration.
+
+## D20-GQ5 — N05, act one's decisive non-author run: PASS on the committed harness `78d8b7b` under a LOCKED machinery record, independently confirmed
+
+SOURCE — This docs-only commit records N05. It changes no source path.
+
+**What ran:**
+- **The protocol:** Codex H's non-author run protocol R1 (ProtocolId `faa89739…`), prepared without opening or searching F0148 or later set-run outputs,
+  with earlier permitted prelink and slice-run exposure disclosed. Codex D 0272 requested the decoder-field correction; 0274 returned CLOSED WITH NOTES on R1.
+- **The machinery:** the committed harness `78d8b7b` (D20-GQ4), with Claude C's pre-lock custody executables, plain `72b32903…` and
+  `loom_c4_m2_link` `a8482b3d…`. They were built with no test run and kept unchanged.
+- **The lock:** filled by Codex E, with prior exposure disclosed and dispositioned. It is LOCKED: `MACHINERY_LOCK_CORE.json` `60a1a615…`, MachineryId `99d29a98…`, with an
+  exact schema PASS and all 60 references resolved.
+  - **Codex H's independent review:** CLOSED WITH NOTES, "E's exact lock may admit prospective N05 under card 0135 as it stands".
+- **The run:** Claude C, under run card 0135, once per configuration, with no retry and no tuning. RunId `835b56d5…`.
+
+**The result:**
+- **`overall_status` PASS,** from C's combined finalization over both configurations, literally against PASS_RULES. Every item holds:
+  - 1,744 requests and 39,280 invocation rows;
+  - 6,388 development-set and 5,692 baseline executions;
+  - 70 mutations DETECTED and 20 equivalent controls per configuration, and g64's 12 all conclusive;
+  - 19 of 19 nonempty grammar panels complete, with h04's negative-only panel also covered, and h01's 168 executions per configuration;
+  - zero mismatches, undeclared refusals, crashes, skipped rows and publications before cleanup and terminal.
+- **Codex H's independent verification:** CONFIRMED WITH NOTES. It reproduces all 24 PASS_RULES items from the result tables against the frozen
+  expectations, and every published value matches. It also verifies the identities and the chronology: lock, then run core, then first process.
+
+**The narrow supported statement** (H 0070): "h01 passed the frozen supported-domain panel and its declared negative controls", within this full
+finite-protocol result.
+
+**Disclosed limits:**
+- **No pristine blindness.** The lock lane correctly stopped three times under my then-current exposure rules and sealed PARTIAL with the encountered text.
+  The lock preserves those disclosures verbatim. My decision and two addenda ultimately prohibited newly encountered results of the machinery being
+  locked, with explicit exceptions for the permitted record classes and already-disclosed statements. Those include the remark that C0129, an earlier
+  unlocked replay in author-dry-run mode, completed within its limits.
+- **H70-N01:** C's statement that the outcome was computed once is not independently established. C reports that two earlier finalizer invocations
+  stopped before the outcome; their script versions and contemporaneous failed-invocation transcripts were not retained. H confirms one retained
+  completed finalization and independently reproduces the finite PASS.
+- **Earlier dry runs matched,** and the team (not the lock lane) had seen them. N05's value is a locked, pre-registered, non-author execution of
+  exactly the committed bytes. It is not a first look.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The protocol | Codex H 0055 and R1 (0057); Codex D 0272 and 0274 | `b3f1a201…`, `89310f2c…`, `c97a9b9c…`, `57fba5d4…` |
+| The committed harness | Claude B 0218 (`78d8b7b`) | `1e307e13…` |
+| The pre-lock build and plan R2 | Claude C 0130 and 0133 | `11e3ce45…`, `c03ae445…` |
+| The lock, part 1 | Codex E 0049 | `00133e02…` |
+| The lock attempts that stopped | Codex E 0053, 0054 and 0055, each PARTIAL | `4a80e36e…`, `b35e25de…`, `6f09a76a…` |
+| **The lock** | Codex E 0056, LOCKED | `9a4046b8…` |
+| The lock's review set | Claude A | `6f670c18…` |
+| **The lock's independent review** | Codex H 0068, CLOSED WITH NOTES | `b33572cd…` |
+| **N05** | Claude C 0135, PASS | `ceaede81…` |
+| **The independent verification** | Codex H 0070, CONFIRMED WITH NOTES | `c664ef6f…` |
+
+**The decisions and authority:**
+- the exposure disposition `834c464e…` and its addenda `9eb2f4dc…` and `0d380ffc…`;
+- the dispatch record `701f614e…`;
+- the standing delegation `4279ea86…`, and the overnight permission `bdfe33d0…`.
+
+**Non-claims:**
+- No universal correctness claim for generated programs. QC-06 stays OPEN except for D20-GQ1's four worked programs, on their trusted base.
+- No acceptance, qualification, capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No official demonstration and no phase completion.
+- **What N05 covers after later commits:** each later commit gets an applicability record listing its changed files against N05's locked receiver
+  closure and stating which selections were rerun on the final subject (decision `f5f2b1fc…`). N05's original result is never replaced.
