@@ -1613,6 +1613,408 @@
           "sha256": "5dc3acc08c112effc95ac1fd92f65d8958df6538c7d91ff4339f9e7c967c90a8"
         }
       }
+    },
+    "f10354086fd7b479b93d608933e10711345f365b5b298f7f9d365543021424d3": {
+      "package": "2026-10-23-CLAUDE-E-ASIGMA-EVIDENCE-ENVELOPE-AND-PANEL",
+      "path": "runs/2026-10-23-CLAUDE-E-ASIGMA-EVIDENCE-ENVELOPE-AND-PANEL/RUN.json",
+      "lean_sha256": "a8040e2cab341c12116ab591fed9f761816f5f6b08554f6cc1680e86dfbba0a2",
+      "leanchecker_sha256": "53f1abd611a6f3733787794a4dcbc3a925963431d1a8479531f986a2e4f41903",
+      "oleans_at_end": {
+        "ASigmaChecker.olean": "92d4a937dc7f0867b26271f8cc0d0d61e4e365ad65dfb420408bdae32cce7858",
+        "ASigmaChecker2.olean": "20d0ad0f3a3e31a893884e63a287fba2c19c3553019f5462d80ec6271e04c7cc",
+        "ASigmaDescent.olean": "ddc4a7cd01ccea9c78e4355351e6dcac46b3e9d5be5befd6403a3760052f68d0",
+        "ASigmaDevClass.olean": "8965d1dd9d372177b5e052dc169520118cd62e2efe081649a505bb8c593e9a4c",
+        "ASigmaDevClass2.olean": "8ebdb2782b278b5706ea08cc225bd6666ba26269f2caf88fecee2fd1d3c3fd53",
+        "ASigmaGuards.olean": "666d4e1670f703658fc043df3407fcf20521635090dc7942ae14f7c7ee9f4bf1",
+        "ASigmaOneSided.olean": "1dd3c00591c256c2545cd0186a58d8686d1209bf7bfb0fd2f413828d4057786c",
+        "ASigmaRepair.olean": "7c1040f70e46ee86556f60d4ee78a6a0b99ad2c2101529acadce611e88958cff",
+        "ASigmaSemantics.olean": "406956a2983720909fd74ce68858f8d54dae01e0827c672bb2d3450ded4ba3df",
+        "ASigmaSlice.olean": "fee9e0e72a03c790fb9c345558af7fd6c39afaa2e8b27e0a09d9380dfc9a6d60",
+        "ASigmaSummary.olean": "fdac745033e5b9308d4c58242e147fabc59bbaca4b017028c649a9c787e12cea",
+        "AxiomAuditCmd.olean": "03ba3e2311d27ef9f61b6b592d92abe45e3e352227faab87c02e6f47c9f026aa",
+        "E3Controls.olean": "7dfac3bf9ff685536fa175445e96ca24ac51784c39c436f08bf37c36d8a989ee",
+        "E3_env_K_boundary.olean": "699aa6805241bf42c6ff3aee1bafef9f8868937fb36102090b8dbe21644de63e",
+        "E3_env_cost_checked_i64_broad_N.olean": "a392a575bea835fa1cba44f9c71b2b2ae594a96f674da72c4ef6e79e436ab3e5",
+        "E3_env_cost_checked_i64_broad_N_1.olean": "208bb78dc4af7ba2a2422641f3a3057ce630cfe7192755408564c8900865160b",
+        "E3_env_cost_checked_i64_broad_Nplus1.olean": "9eb75e614b116cbbdc829753cfac65316fb8ee9b27d4269141b100a2eed3f746",
+        "E3_env_cost_lower_only_broad_N.olean": "c292870878f681f955a4347a330c6ba2ab10118595603a0f5730c39af462f7ae",
+        "E3_env_cost_lower_only_broad_N_1.olean": "e3923c66d2e084bd5c4a105aed7c9314e306d01683b10170d420eef780c2a5d2",
+        "E3_env_cost_lower_only_broad_Nplus1.olean": "967cb945a7f6f9ed5d760b1aa90014ca6b22ae76c4484c9912b5c00718608b77",
+        "E3_env_cost_upper_only_broad_N.olean": "a20957f58337c448d1c232fa45854e7e49cccfcacc1ca766e547dd585a1e7a98",
+        "E3_env_cost_upper_only_broad_N_1.olean": "d208ee9696e5ae1c402e58132f4eb18feb1c47d0a35e818586dd7dc6d88ce48d",
+        "E3_env_cost_upper_only_broad_Nplus1.olean": "794ccd6eb0d0e6e70d6e10f4a3023be957206ed03f8799c726a2e113af001eb7",
+        "E3_env_cost_wrapping_i64_broad_N.olean": "dbd160980e59bc7d3b4ad7f69d97573db459e5a8f9141498ff4dc7f478032407",
+        "E3_env_cost_wrapping_i64_broad_N_1.olean": "fac65dcaadda8fa972dccdb8c8798ffe3c4053582d974f77c0e0c5e7164f01d2",
+        "E3_env_cost_wrapping_i64_broad_Nplus1.olean": "ac40e2914cc57b417a6ac77bb8d2126f9c5ef92b22af355fffcf8aabd3c28748",
+        "E3_env_domain_checked_i64.olean": "e80d8f44733c42f26c1a0e04b3570f85df412dd75626a122a91551dd3fba82d3",
+        "E3_env_domain_lower_only.olean": "be2a85b53d6462d019796b1102c6de0a95171da3c2d9dcb431f9c09d723fd666",
+        "E3_env_domain_upper_only.olean": "31289f677f74e907d714db70567841d4a989eb2e904ebfb920faaeb9b898de35",
+        "E3_env_domain_wrapping_i64.olean": "afba7a846b61a29f79d331e31c5e1d2c8010c61dbf78de84a5e7f5e2b13035de",
+        "E3_env_doubling_N.olean": "ecb3500d1c91100d1aa88cfdbc3789ebb1a3c299f2fe2bfb1ac1179fb746daf7",
+        "E3_env_doubling_N_1.olean": "4b0211fea2428c1a382ca4310c383f35c9b0678a7b2f8f2292e960a3b686ccd4",
+        "E3_env_increment_lower_N.olean": "751e0907464bc7899d6cc5ffd59946e15420d2e5126454e52852f153c3d23d98",
+        "E3_env_increment_lower_N_1_inside.olean": "0b4ef46c75ea5da946cffecfffac6f917075466554b380ff0df3cfba15204faf",
+        "E3_env_increment_upper_N.olean": "5427dfdefaa7b5c8c72e5b5beaa46caaa514ab0e6e6f4fb840329c9dd448e05a",
+        "E3_env_increment_upper_N_1.olean": "34367c322465d17a40204469a891836ccb75971151ab7cae96c842fc91fe646f",
+        "E3_env_intermediate_N.olean": "a619486b7a9794a24b7aa2f0713727431ddb0249719d039285aab8bfd21eac15",
+        "E3_env_intermediate_N_1.olean": "0f88c8152c47cb3c3047ecc6bcaca49b18f86d49e1487e64cc65449a2847ae3f",
+        "E3_env_repeat_N.olean": "a79a6712944d77af8bfea7bda8b825fd207032e41c3be4d6c148b2adba84d095",
+        "E3_env_repeat_N_1.olean": "4d96dddb470e208fd4d39b3b8a0cedea8b89a28a9f47dc92e6e28358aed555e5",
+        "E3_panel_G1_checked_i64.olean": "81ab40ecc1deddd9edde72b46c96abca28ee599b454c6df68040620ee478edfb",
+        "E3_panel_G1_lower_only.olean": "d25ea61bcfbda9fdf6664d35b83c6fc921892b659c7aec4f2b3faa719013c1c3",
+        "E3_panel_G1_upper_only.olean": "967057f6bcfe571c1dbd0c07cb74ad5d728f9575c6810c50d102c5d629d6b150",
+        "E3_panel_G1_wrapping_i64.olean": "290de7f665a5aad3444e330fd25d6bab92e06072cd8d708e72ee84bcf28d9763",
+        "E3_panel_G2_checked_i64.olean": "e6368ab0488ef949440e5f6e9cb2ec594ecb0f4514c4ec548f57c3367f4cd58f",
+        "E3_panel_G2_lower_only.olean": "fbc47881089d9852bb5c4f620547663d7cee316081ee83a545588500d79738ae",
+        "E3_panel_G2_upper_only.olean": "16be151c00776d76b1c7a46851303e3248944661cdd7b1e9adb11972ae618567",
+        "E3_panel_G2_wrapping_i64.olean": "7a0a99f6cd805777ce7e7a67b142d3c835fb7f57ac403ae996f9dd7d4265e1a7",
+        "E3_panel_G4_checked_i64.olean": "effd393230c33311b9a263fdabb61080797f410fb4d2a4ea21262f228812eaff",
+        "E3_panel_G4_lower_only.olean": "949eea725656c35fc8e3108f095406e82829d99e3732abc1ab80b98d3d79c19b",
+        "E3_panel_G4_upper_only.olean": "5bff011069184d52399110da3f783419eb5581bce6e0f5fef1cbbad8bf03b6bd",
+        "E3_panel_G4_wrapping_i64.olean": "0c1c3952955d8109de97c4a46559164d430b16a15acfb1f4b98c9a2b0a416f14",
+        "NegSorry.olean": "c407f6641cfb56205f4054b950287393acea886cd51cf5cd8dffefc6cbef40c4"
+      },
+      "sources": {
+        "ASigmaSemantics": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaSemantics.lean",
+          "sha256": "ee37ed5a5978327df903a1f9ec1f24fa2658e7686b0bf1e11d74104568b0c460"
+        },
+        "ASigmaSummary": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaSummary.lean",
+          "sha256": "c6161e07485beb6ed08349d75b36e057f5786627b06880aadb4e50253c4a5443"
+        },
+        "ASigmaDescent": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaDescent.lean",
+          "sha256": "219a5249170fc4a87d071621c06ca58486fcdc7840b8c93716be8defcd92e978"
+        },
+        "ASigmaGuards": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaGuards.lean",
+          "sha256": "f6e495c69625c4e716c93c07e4f9ff0ec79a0cd187c177b28774d6dd50ee7062"
+        },
+        "ASigmaOneSided": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaOneSided.lean",
+          "sha256": "e6024b9725d647076e1d5296d91dfffa9a74701213dede33ec6c815b168f7a69"
+        },
+        "ASigmaRepair": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaRepair.lean",
+          "sha256": "b60abf63b18cacd7ff07be1e51b97a0298f2ae634ce5f81eb0ead8489421cc65"
+        },
+        "ASigmaSlice": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaSlice.lean",
+          "sha256": "0412cbb4f65ba65fcf9ada169d98256c186fd8282a40f5c89fb21bdcf974452f"
+        },
+        "ASigmaChecker": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaChecker.lean",
+          "sha256": "c7dccdf88075d3fd88f8cacd99459ad0c138f3edc1b9c85ff4e9d5b6c9faccc6"
+        },
+        "ASigmaChecker2": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaChecker2.lean",
+          "sha256": "134b122c83652e5abedeb7b0eddcf8e647046ded5a97ce00aeadf9f8d6fd9d8a"
+        },
+        "ASigmaDevClass": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaDevClass.lean",
+          "sha256": "6f561f7accfc222186572d02277083cb25ac8dfa13d6ebbaa5f9f33ec2c04f12"
+        },
+        "ASigmaDevClass2": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\ASigmaDevClass2.lean",
+          "sha256": "72365243478b15116d2eb4581f78490d9eef7afed6983dc1e812bcb787334f21"
+        },
+        "E3_env_K_boundary": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_K_boundary.lean",
+          "sha256": "9de822c41ceb110038d8d95b4623498c8ae0482afb60fa17a26f212b4a35aeca"
+        },
+        "E3_env_domain_checked_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_domain_checked_i64.lean",
+          "sha256": "35b89ec45cb2eec045709ac29388de91138cbf2810ec8fcdb2b6aabf0c429d86"
+        },
+        "E3_env_domain_lower_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_domain_lower_only.lean",
+          "sha256": "40951de108f20f27cb8fd808a2394dc62f1c08a90125a47228b38602632189a6"
+        },
+        "E3_env_domain_upper_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_domain_upper_only.lean",
+          "sha256": "7531cab46b4e884364af2f7cfac009f949810657aaa774ba18e9b607de109bf5"
+        },
+        "E3_env_domain_wrapping_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_domain_wrapping_i64.lean",
+          "sha256": "efd43e6e5675bec30202032f2ad917fafd99b9e1682be19567a58f19c9878875"
+        },
+        "E3_env_increment_lower_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_increment_lower_N.lean",
+          "sha256": "e1dbbbe7eb243a61debc84b8f6d82ff3d5ecbc13bdb9e8da354c1dfae9fc0ced"
+        },
+        "E3_env_increment_lower_N_1_inside": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_increment_lower_N_1_inside.lean",
+          "sha256": "773dc7cfede6bb5cb24c2616672ba1535b847652b7d41f42f0655e8e82f13cbe"
+        },
+        "E3_env_increment_upper_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_increment_upper_N.lean",
+          "sha256": "262cba5243cf948c9939c1b62a4a6366fdcdf64a4230d2e7c5259d189ea40023"
+        },
+        "E3_env_increment_upper_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_increment_upper_N_1.lean",
+          "sha256": "9c87dd527815623a3e8730c231725ac4ddcd85bd8b0fd8128ca13d56b99dffca"
+        },
+        "E3_env_intermediate_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_intermediate_N.lean",
+          "sha256": "7437d01ba8b7c8444ff9177c6dd3c4c27dbd16b2f534228f3411d3b0e8380b6c"
+        },
+        "E3_env_intermediate_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_intermediate_N_1.lean",
+          "sha256": "b6c720f7ced591c7c1289423966c7b17092e2e1edf5ee2f0056c4842f5026df1"
+        },
+        "E3_panel_G1_checked_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G1_checked_i64.lean",
+          "sha256": "b25ba3f22980c035c6238fbab78c0a1ae296ccfcbb86be987a6c4dc244cc8cb0"
+        },
+        "E3_panel_G1_lower_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G1_lower_only.lean",
+          "sha256": "c7d73b4e5b8b4f489f2802ad13883ab27ee53b602058850d3d0d2ef1a4132ab8"
+        },
+        "E3_panel_G1_upper_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G1_upper_only.lean",
+          "sha256": "2d9f729c76dc07688f6bf5902156a732e712b41611811168e0a6870f7b4557fe"
+        },
+        "E3_panel_G1_wrapping_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G1_wrapping_i64.lean",
+          "sha256": "6bc2b44e34935ad898f1741f3ab223209afed391533817dda7862106bb6c873b"
+        },
+        "E3_panel_G2_checked_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G2_checked_i64.lean",
+          "sha256": "f97509b4b383eeb623263875c9529e656200b98250bd0dbc2c876e03d9ff163b"
+        },
+        "E3_panel_G2_lower_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G2_lower_only.lean",
+          "sha256": "f47fa01c41836b9a7eeb403da51206358d0baec5f2fa73934a4620fac00af9b5"
+        },
+        "E3_panel_G2_upper_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G2_upper_only.lean",
+          "sha256": "a190e55d9a1e04b3e0cf85796de4f6039dfe60c33c68962f1cd3ede31bf1b671"
+        },
+        "E3_panel_G2_wrapping_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G2_wrapping_i64.lean",
+          "sha256": "cc66f0f0b8f10d5af206172e8d142e07b10555b069e55e4c5c203c733c2f1b94"
+        },
+        "E3_env_cost_checked_i64_broad_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_checked_i64_broad_N_1.lean",
+          "sha256": "1151d379f303174c4b36cabfaa448cfcac00f81f1f482a36489ed6c48e236bf5"
+        },
+        "E3_env_cost_lower_only_broad_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_lower_only_broad_N_1.lean",
+          "sha256": "6d9b92a9139ae4571e74fff02a961a13559425b82beaafcb0a508bca7d1c8f03"
+        },
+        "E3_env_cost_upper_only_broad_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_upper_only_broad_N_1.lean",
+          "sha256": "e460a537a4fc23201d12771668d34978877c220976c3c28b2140ee9c9a1b69b8"
+        },
+        "E3_env_cost_checked_i64_broad_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_checked_i64_broad_N.lean",
+          "sha256": "54142804434c8712edd64db2182bedac62a41711c31508d2d254b76446100767"
+        },
+        "E3_env_cost_lower_only_broad_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_lower_only_broad_N.lean",
+          "sha256": "63cd2204f0d469e4edf90d4b6794537d934b0ac258dd16cb7fa240484ab79269"
+        },
+        "E3_env_cost_upper_only_broad_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_upper_only_broad_N.lean",
+          "sha256": "eec204f77f683336d8cde49531ec3f1b5ab59aaef759bc70646cbba7595c8031"
+        },
+        "E3_env_cost_checked_i64_broad_Nplus1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_checked_i64_broad_Nplus1.lean",
+          "sha256": "e0cacd444d2a43773e37372532e33f2c6fe03ce30ca0e1b24313f59f7cd22c68"
+        },
+        "E3_env_cost_lower_only_broad_Nplus1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_lower_only_broad_Nplus1.lean",
+          "sha256": "5f654acc752f0e0807874f5f2365fe61f7d2ad054d7939f5ff992036f75a5571"
+        },
+        "E3_env_cost_upper_only_broad_Nplus1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_upper_only_broad_Nplus1.lean",
+          "sha256": "e09d93a11461f6281df07a3c2a699a7a6993eca1b7888710fdebde600f957c80"
+        },
+        "E3_env_doubling_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_doubling_N_1.lean",
+          "sha256": "20cb9f002c203dbca94a666b62173518f6d8fe4eb43bb0d0232309b3df3374ff"
+        },
+        "E3_env_doubling_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_doubling_N.lean",
+          "sha256": "426c40ea6ffb6659f3993546ae9aaefaa6b245023e76e55796650c374bcb525e"
+        },
+        "E3_panel_G4_checked_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G4_checked_i64.lean",
+          "sha256": "716c08c43a8faeeacf63890cb7c2b959324a93b394f51a110d83fea2628ed711"
+        },
+        "E3_panel_G4_lower_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G4_lower_only.lean",
+          "sha256": "dd6259c54aa5f63b87d6713d7a9e44a5b5c52c1c0c9873705b9c8f4ec1f8d97b"
+        },
+        "E3_panel_G4_upper_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G4_upper_only.lean",
+          "sha256": "6bab4885d489cbcde7760392a6b0e5c7cc2aa2912a62eed2b1b44712a3f986e6"
+        },
+        "E3_panel_G4_wrapping_i64": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_panel_G4_wrapping_i64.lean",
+          "sha256": "b6d0e738a3e74f213520ca90ad8a43a5cd8afc4ff26363789c3b3b271c06d052"
+        },
+        "E3_env_repeat_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_repeat_N_1.lean",
+          "sha256": "b4fdbf5a40a6a855e25545241abb993a2cf747a8c69eaac2760c04ac6b181303"
+        },
+        "E3_env_cost_wrapping_i64_broad_N_1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_wrapping_i64_broad_N_1.lean",
+          "sha256": "ea396db36c501cd0fb063c0268996b4a45eea40d188316f994ff3d872fd10f82"
+        },
+        "E3_env_repeat_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_repeat_N.lean",
+          "sha256": "735e99ca3c271cae5ee20ecbdfd731012aeeff612a103f8acdf78d5311211b5c"
+        },
+        "E3_env_cost_wrapping_i64_broad_N": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_wrapping_i64_broad_N.lean",
+          "sha256": "2a564071c3653c8e04a01bb6478650cc2e6597a4cd5a6b4e617b40ba54e3ae35"
+        },
+        "E3_env_cost_wrapping_i64_broad_Nplus1": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3_env_cost_wrapping_i64_broad_Nplus1.lean",
+          "sha256": "ce98a86526f6ee433959d2e295e23bd2fa8f5be8b5803b76817b8196821c2726"
+        },
+        "E3Controls": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\E3Controls.lean",
+          "sha256": "e59e0a531a692148a56371ab84c8e19d260bd69f89ca75fab018e3ca37b09f39"
+        },
+        "NegE3Stale": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\NegE3Stale.lean",
+          "sha256": "a65875b9c8511e827b99fb9b8720a292d387f1b892bf53c421df35a6ab33d763"
+        },
+        "NegE3MissingNorm": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\NegE3MissingNorm.lean",
+          "sha256": "55eb818d67d93a1331387bafee26ba089759e0b1080c6c12511f4e70ccadf82f"
+        },
+        "AxiomAuditCmd": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\AxiomAuditCmd.lean",
+          "sha256": "50feb1c60f4891e7159273177d0a04360d65b2477b5b01a18675b04cba730d82"
+        },
+        "AxiomAuditE3": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\AxiomAuditE3.lean",
+          "sha256": "ad7b4ecbb312ae623b64f9b06b837c1a151be33a8dd2840af260633cd23686f6"
+        },
+        "NegSorry": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\NegSorry.lean",
+          "sha256": "d284783cb3eb26cea63586f42ed2ec03024f9b2d4a60f1b5b4bedc20c3056c74"
+        },
+        "NegAxiomAudit": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e92\\pkg\\lean\\NegAxiomAudit.lean",
+          "sha256": "5dc3acc08c112effc95ac1fd92f65d8958df6538c7d91ff4339f9e7c967c90a8"
+        }
+      }
+    },
+    "4f907aa27bb8b3505717acc89f9dff4e648f876e6a519a5a7b5d3590333d8195": {
+      "package": "2026-10-23-CLAUDE-E-ASIGMA-EVIDENCE-ENVELOPE-R2-SUPPLEMENT",
+      "path": "runs/2026-10-23-CLAUDE-E-ASIGMA-EVIDENCE-ENVELOPE-R2-SUPPLEMENT/RUN.json",
+      "lean_sha256": "a8040e2cab341c12116ab591fed9f761816f5f6b08554f6cc1680e86dfbba0a2",
+      "leanchecker_sha256": "53f1abd611a6f3733787794a4dcbc3a925963431d1a8479531f986a2e4f41903",
+      "oleans_at_end": {
+        "ASigmaChecker.olean": "92d4a937dc7f0867b26271f8cc0d0d61e4e365ad65dfb420408bdae32cce7858",
+        "ASigmaChecker2.olean": "20d0ad0f3a3e31a893884e63a287fba2c19c3553019f5462d80ec6271e04c7cc",
+        "ASigmaDescent.olean": "ddc4a7cd01ccea9c78e4355351e6dcac46b3e9d5be5befd6403a3760052f68d0",
+        "ASigmaDevClass.olean": "8965d1dd9d372177b5e052dc169520118cd62e2efe081649a505bb8c593e9a4c",
+        "ASigmaDevClass2.olean": "8ebdb2782b278b5706ea08cc225bd6666ba26269f2caf88fecee2fd1d3c3fd53",
+        "ASigmaGuards.olean": "666d4e1670f703658fc043df3407fcf20521635090dc7942ae14f7c7ee9f4bf1",
+        "ASigmaOneSided.olean": "1dd3c00591c256c2545cd0186a58d8686d1209bf7bfb0fd2f413828d4057786c",
+        "ASigmaRepair.olean": "7c1040f70e46ee86556f60d4ee78a6a0b99ad2c2101529acadce611e88958cff",
+        "ASigmaSemantics.olean": "406956a2983720909fd74ce68858f8d54dae01e0827c672bb2d3450ded4ba3df",
+        "ASigmaSlice.olean": "fee9e0e72a03c790fb9c345558af7fd6c39afaa2e8b27e0a09d9380dfc9a6d60",
+        "ASigmaSummary.olean": "fdac745033e5b9308d4c58242e147fabc59bbaca4b017028c649a9c787e12cea",
+        "AxiomAuditCmd.olean": "03ba3e2311d27ef9f61b6b592d92abe45e3e352227faab87c02e6f47c9f026aa",
+        "E3SControls.olean": "bc9d95a4707bc8e66e7012e8be91ee075e006720d2a78232e480e61db08fa037",
+        "E3S_mirror_positive_lower_only.olean": "d70d69827bd753239f7f8ffcb17a432f43e9fe7eacd4beddeb3677b3b9c51e0c",
+        "E3S_mirror_positive_upper_only.olean": "0f228ffc1cab409ff7a3c9444ec3cf0bb00fbbd360f801b1f29aee0aab6bf29d",
+        "E3_env_domain_lower_only.olean": "be2a85b53d6462d019796b1102c6de0a95171da3c2d9dcb431f9c09d723fd666",
+        "NegSorry.olean": "c407f6641cfb56205f4054b950287393acea886cd51cf5cd8dffefc6cbef40c4"
+      },
+      "sources": {
+        "ASigmaSemantics": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaSemantics.lean",
+          "sha256": "ee37ed5a5978327df903a1f9ec1f24fa2658e7686b0bf1e11d74104568b0c460"
+        },
+        "ASigmaSummary": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaSummary.lean",
+          "sha256": "c6161e07485beb6ed08349d75b36e057f5786627b06880aadb4e50253c4a5443"
+        },
+        "ASigmaDescent": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaDescent.lean",
+          "sha256": "219a5249170fc4a87d071621c06ca58486fcdc7840b8c93716be8defcd92e978"
+        },
+        "ASigmaGuards": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaGuards.lean",
+          "sha256": "f6e495c69625c4e716c93c07e4f9ff0ec79a0cd187c177b28774d6dd50ee7062"
+        },
+        "ASigmaOneSided": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaOneSided.lean",
+          "sha256": "e6024b9725d647076e1d5296d91dfffa9a74701213dede33ec6c815b168f7a69"
+        },
+        "ASigmaRepair": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaRepair.lean",
+          "sha256": "b60abf63b18cacd7ff07be1e51b97a0298f2ae634ce5f81eb0ead8489421cc65"
+        },
+        "ASigmaSlice": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaSlice.lean",
+          "sha256": "0412cbb4f65ba65fcf9ada169d98256c186fd8282a40f5c89fb21bdcf974452f"
+        },
+        "ASigmaChecker": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaChecker.lean",
+          "sha256": "c7dccdf88075d3fd88f8cacd99459ad0c138f3edc1b9c85ff4e9d5b6c9faccc6"
+        },
+        "ASigmaChecker2": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaChecker2.lean",
+          "sha256": "134b122c83652e5abedeb7b0eddcf8e647046ded5a97ce00aeadf9f8d6fd9d8a"
+        },
+        "ASigmaDevClass": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaDevClass.lean",
+          "sha256": "6f561f7accfc222186572d02277083cb25ac8dfa13d6ebbaa5f9f33ec2c04f12"
+        },
+        "ASigmaDevClass2": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\ASigmaDevClass2.lean",
+          "sha256": "72365243478b15116d2eb4581f78490d9eef7afed6983dc1e812bcb787334f21"
+        },
+        "E3_env_domain_lower_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\E3_env_domain_lower_only.lean",
+          "sha256": "40951de108f20f27cb8fd808a2394dc62f1c08a90125a47228b38602632189a6"
+        },
+        "E3S_mirror_positive_lower_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\E3S_mirror_positive_lower_only.lean",
+          "sha256": "d061bd9d9520ce536002d7024e2d7d2c198c6d3eee9966d01c720864458c1469"
+        },
+        "E3S_mirror_positive_upper_only": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\E3S_mirror_positive_upper_only.lean",
+          "sha256": "2643b5df00bbd496e21dfd9bce0059ae9ccbf475849f5f50997a44605d502157"
+        },
+        "E3SControls": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\E3SControls.lean",
+          "sha256": "9c58efe3b087f341038511c18dce6c4ab17b415f3e085cf65c8e6bbfa0058f2e"
+        },
+        "NegE3SStale": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\NegE3SStale.lean",
+          "sha256": "4e766f7a642742dda9888fcc04dbbed04f21f92eb867ba23f534641625a20c20"
+        },
+        "NegE3SMissingNorm": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\NegE3SMissingNorm.lean",
+          "sha256": "625194ee5d11a4b5c4672cad2a1573758437631a68341def4407e15da5a4eab0"
+        },
+        "AxiomAuditCmd": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\AxiomAuditCmd.lean",
+          "sha256": "50feb1c60f4891e7159273177d0a04360d65b2477b5b01a18675b04cba730d82"
+        },
+        "AxiomAuditE3S": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\AxiomAuditE3S.lean",
+          "sha256": "c36208106d186c10a35f227ca3217f03d58e930718ef7d923281e3a3a26e4719"
+        },
+        "NegSorry": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\NegSorry.lean",
+          "sha256": "d284783cb3eb26cea63586f42ed2ec03024f9b2d4a60f1b5b4bedc20c3056c74"
+        },
+        "NegAxiomAudit": {
+          "source": "C:\\Users\\grego\\.claude\\jobs\\f5a0ec23\\tmp\\e93\\pkg\\lean\\NegAxiomAudit.lean",
+          "sha256": "5dc3acc08c112effc95ac1fd92f65d8958df6538c7d91ff4339f9e7c967c90a8"
+        }
+      }
     }
   },
   "production_registration": false

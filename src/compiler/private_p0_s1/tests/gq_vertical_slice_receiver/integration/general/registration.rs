@@ -228,7 +228,7 @@ fn old_entries(old: &Frozen) -> BTreeMap<String, Value> {
 #[ignore = "requires sealed G1/E2 and preserved R5 inputs; author admission evidence only, both shared slots"]
 fn gq_r6_e2_registration_admission_only() {
     registry_gate(include_bytes!("registry.json")).unwrap();
-    assert_eq!(registry()["runs"].as_object().unwrap().len(), 4);
+    e3::preserve_registry(&registry()).unwrap();
     assert_eq!(registry()["runs"][RUN]["package"], PROVIDER);
     let fresh = Frozen::open("GQ_E2_INPUT_DIR", include_str!("registration_binding.json"));
     let old = Frozen::open("GQ_GENERAL_INPUT_DIR", include_str!("input_binding.json"));
@@ -387,3 +387,5 @@ fn gq_r6_e2_registration_admission_only() {
         "old_certificates_preserved":80,"negative_controls":8,"links":0,"interpreters":0,"fresh_query_execution":"NOT RUN"})
     );
 }
+
+mod e3;

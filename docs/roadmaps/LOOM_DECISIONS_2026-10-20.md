@@ -1314,3 +1314,63 @@ finite-protocol result.
 - No official demonstration and no phase completion.
 - **What N05 covers after later commits:** each later commit gets an applicability record listing its changed files against N05's locked receiver
   closure and stating which selections were rerun on the final subject (decision `f5f2b1fc…`). N05's original result is never replaced.
+
+## D20-GQ6 — R9, the registration of act one's evidence campaign (test-only): 41 kernel-checked entries from two provider runs admitted before link, with the applicability record against N05
+
+SOURCE — This commit adds R9's five test-only paths and this section. No production compiler path changes.
+
+**What R9 does:**
+- **The registration:** Claude E's evidence campaign joins the receiver's registry as 41 entries in two provider runs: 39 from E3 (Claude E 0092) and
+  2 from the supplement E3S (Claude E 0093), the mirrored positive-prefix lower-only and upper-only cases. Each entry is admitted before link, with
+  distinct compile and kernel roles, its axiom-audit line and its recorded `.olean` hash joined. These role checks cover this finite approved set;
+  they are not a generic validator for future registrations, and they compare recorded hashes, not the bytes the kernel consumed.
+- **Exact preservation:** R6's `runs.len() == 4` is replaced. The expected registry is the approved historical base, pinned to HEAD's
+  `registry.json` bytes (`92fbabd5…`, 110,126 B), plus exactly the approved additions, compared as a whole JSON value.
+- **The 20 NOT CHECKED requests** (17 from E3, 3 from E3S) stay refused before link. They are operational non-completions under the memory guards,
+  not refutations.
+- **Scope:** evidence-stage admission only. Source account, domain, funding, link and runtime are NOT RUN for the 41 entries, as R9 states.
+
+**The order and the supplement** (my decision `958c36c3…`, with addenda `95c63ad6…` and `7e807658…`):
+- R9 lands before act two's RC Part 2 and W1, which superseded the earlier order. Act two composes on the HEAD current when it runs.
+- The supplement's two kernel-checked entries are incorporated, which superseded the earlier narrowing of the mirrored case. The rehearsal counts
+  61 candidates, 41 checked and 20 NOT CHECKED.
+- Codex E's finite check of the rehearsal remap is CONSISTENT WITH NOTES, and addendum 2 adopts its qualified form. In particular, Gate 2 waits for
+  the final source.
+
+**The gates:**
+- **The author package:** Codex F 0160, PARTIAL. Only formatting ran; the author never built it.
+- **The source review:** Codex C 0337, CLOSED WITH NOTES.
+- **The replay:** Claude C 0136, MEASURED-GREEN, on `78d8b7b` + R9 in both configurations. This was R9's first native run.
+  - It compiles with 0 errors, and the warnings equal their twins (check 174 = 174, test builds 70 = 70).
+  - All 80 rows meet their expectation (44 PASS, 36 IGNORED), and R9's new selection passes in both configurations.
+  - Every preserved capture's GQ lines equal the sealed earlier run's (36/36). N05's capture was not rerun.
+- **My registry check:** R9's approved base equals HEAD's `registry.json` as JSON, and R9's registry adds exactly the two runs, changing nothing else.
+- **The evidence intake** (Claude E 0094, the rehearsal's CR00.E) matches the 41 entries. 29 are byte-equal, and the 12 panel entries match under
+  addendum 1's join, with their construction fields equal to the accepted construction source (Codex G 0038, accepted by Codex B 0268). Its
+  non-author review is pending. Until that review and CR01.P are accepted, R9's export does not count for rehearsal use.
+
+**The applicability record** (Claude C 0136, `APPLICABILITY_R9.json` `a3598f8b…`):
+- **The two N05-locked files R9 changes:** `general/registration.rs` (`893b73df…` → `84ae122c…`) and `general/registry.json` (`92fbabd5…` → `7863b038…`).
+- **New paths, not in the lock:** `registration/e3.rs`, `registration_approved.json` and `registration_e3_binding.json`.
+- **Rerun on the R9 tree:** the receiver module's default mode, plus the configured R3 15, R5, R6, R7 and R9 e3, in both configurations.
+- **N05's PASS covers `78d8b7b` only.** The existing lock would refuse the R9 image. R9 keeps every prior registry value and appends two run records,
+  so identical N05 row outcomes on the R9 tree are expected, but that is NOT MEASURED.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The evidence runs | Claude E 0092 and 0093 | `e20f383b…`, `daeb1f5d…` |
+| The author package | Codex F 0160, R9 | `714e292e…` |
+| The source review | Codex C 0337, CLOSED WITH NOTES | `1aacb1f3…` |
+| The construction source | Codex G 0038; Codex B 0268, CLOSED WITH NOTES | `543788db…`, `cf507ea3…` |
+| The evidence intake | Claude E 0094 | `80bb8e1f…` |
+| The remap check | Codex E 0057, CONSISTENT WITH NOTES | `189e3720…` |
+| **The replay** | Claude C 0136, MEASURED-GREEN | `da9a3b3d…` |
+
+**Non-claims:**
+- A PARTIAL milestone, with qualified domains NONE.
+- No transfer of N05's result to this tree, and no Gate 2 measurement.
+- No retained `.olean` bytes; the comparisons use recorded hashes.
+- No acceptance, qualification, capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No official demonstration and no phase completion.
