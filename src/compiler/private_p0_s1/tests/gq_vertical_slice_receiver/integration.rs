@@ -975,6 +975,8 @@ struct Control {
     bad_cleanup: bool,
     early_terminal: bool,
     returned: Option<[i64; 3]>,
+    // None preserves the old all-row override; Some selects a post-execute fault.
+    returned_row: Option<usize>,
 }
 #[derive(Debug)]
 struct Report {
@@ -1085,8 +1087,10 @@ fn execution(
                 .iter()
                 .map(|v| v.as_i64().map_err(|_| Refusal::InvalidResult))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            if let Some(injected) = control.returned {
-                scalar = injected.to_vec();
+            if control.returned_row.is_none() || control.returned_row == Some(row) {
+                if let Some(injected) = control.returned {
+                    scalar = injected.to_vec();
+                }
             }
             let diagnostic = decode_report(&scalar, context.original_k, a.model != Model::Wrapping)?;
             let receipt = interpreter.p0_s1_receipt().ok_or(Refusal::Cleanup)?;
@@ -1412,6 +1416,7 @@ fn gq_slice_funding_meter_cleanup_and_terminal_boundaries() {
                 bad_cleanup: true,
                 early_terminal: false,
                 returned: None,
+                returned_row: None,
             },
         ),
         (

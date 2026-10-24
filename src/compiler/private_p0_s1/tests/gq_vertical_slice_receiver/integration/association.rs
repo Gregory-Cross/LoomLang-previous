@@ -162,7 +162,7 @@ pub(super) struct InvocationContext {
 }
 impl InvocationContext {
     pub(super) fn new(s: &Submission, r: &Request, bytes: &[u8]) -> Result<Self> {
-        let (initial_x, original_k) = r.invocation(bytes)?; // Derived exactly once.
+        let (initial_x, original_k) = r.invocation(bytes)?;
         let root = PathBuf::from(std::env::var("GQ_INPUT_DIR")?);
         Ok(Self {
             initial_x,
@@ -195,8 +195,13 @@ impl InvocationContext {
         ])))
     }
     pub(super) fn validate(&self, source: &str, r: &Request) -> Result<()> {
+        // Re-derive both scalars from the retained bytes and bound request.
+        // These private bytes cannot be inspected correctly by a harness caller.
+        let (initial_x, original_k) = r.invocation(&self.bytes)?;
         require(
-            self.request_id == r.id
+            self.initial_x == initial_x
+                && self.original_k == original_k
+                && self.request_id == r.id
                 && self.source_id == source
                 && self.invocation_id == digest(&self.bytes)
                 && self.checker == canonical::identity()

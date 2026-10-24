@@ -1,6 +1,7 @@
 //! H's frozen selection, through the unchanged general receiver API.
 //! Grading/schema code is a separately pinned test-only Python adapter.
 use super::*;
+mod r5;
 use std::io::{Read, Seek, Write};
 
 struct Capture {
@@ -573,7 +574,7 @@ fn run_rows(cap: &mut Capture, kind: &str, base: &Submission, rows: &[Value], ha
         };
         if module.is_none() {
             cap.buffer(base);
-            match stage(&mut shared_trace, "link", linked(base, &checked, &mut shared)) {
+            match stage(&mut shared_trace, "link", r5::linked(base, &checked, &mut shared)) {
                 Ok(m) => module = Some(m),
                 Err(error) => {
                     trace.extend(shared_trace.clone());
@@ -696,6 +697,15 @@ fn capture_batch_regression(cap: &Capture, inputs: &Inputs) {
         ),
         ("middle", Control::default(), Some(1)),
         (
+            "middle-decode",
+            Control {
+                returned: Some([3, 0, 0]),
+                returned_row: Some(1),
+                ..Control::default()
+            },
+            None,
+        ),
+        (
             "close",
             Control {
                 bad_cleanup: true,
@@ -729,7 +739,12 @@ fn capture_batch_regression(cap: &Capture, inputs: &Inputs) {
         }
         let mut link_seen = Seen::default();
         let mut link_trace = Vec::new();
-        let module = stage(&mut link_trace, "link", linked(&base, &pending[0].1, &mut link_seen)).unwrap();
+        let module = stage(
+            &mut link_trace,
+            "link",
+            r5::linked(&base, &pending[0].1, &mut link_seen),
+        )
+        .unwrap();
         std::fs::write(
             synthetic.output.join("raw/link.json"),
             serde_json::to_vec_pretty(&json!({"shared_counters":counts(&link_seen),"shared_stages":link_trace}))
@@ -764,6 +779,29 @@ fn capture_batch_regression(cap: &Capture, inputs: &Inputs) {
                 assert_eq!(a[1]["reason"], "InvocationFunding");
                 assert_eq!(a[1]["executed"], false);
                 assert_eq!(a[2]["status"], "NOT_RUN");
+            }
+            "middle-decode" => {
+                assert_eq!(a[0]["status"], "BLOCKED_PUBLICATION");
+                assert_eq!(a[0]["executed"], true);
+                assert!(a[0]["reason"].is_null());
+                assert_eq!(a[1]["reason"], "InvalidResult");
+                assert_eq!(a[1]["boundary"], "decode");
+                assert_eq!(a[1]["executed"], true);
+                assert_eq!(a[1]["counters"]["invocations"], 1);
+                assert_eq!(a[2]["status"], "NOT_RUN");
+                assert_eq!(a[2]["executed"], false);
+                assert!(a[2]["shared_closing"].is_null());
+                let batch: Value = serde_json::from_slice(
+                    &std::fs::read(synthetic.output.join(a[0]["batch_ref"].as_str().unwrap())).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(batch["completed_rows"], 1);
+                assert_eq!(batch["receiver_counters"]["invocations"], 2);
+                assert_eq!(batch["receiver_counters"]["cleanup"], 1);
+                assert_eq!(batch["receiver_counters"]["terminal"], 1);
+                assert_eq!(batch["published_observations"], 0);
+                assert_eq!(batch["primary"], "InvalidResult");
+                assert_eq!(batch["secondary"], json!([]));
             }
             "close" => {
                 for row in &a {
@@ -956,7 +994,7 @@ fn run_rows_control(
         };
         if module.is_none() {
             cap.buffer(base);
-            match stage(&mut shared_trace, "link", linked(base, &checked, &mut shared)) {
+            match stage(&mut shared_trace, "link", r5::linked(base, &checked, &mut shared)) {
                 Ok(m) => module = Some(m),
                 Err(error) => {
                     trace.extend(shared_trace.clone());
@@ -1171,6 +1209,7 @@ fn gq_r8_frozen_n05_protocol_capture() {
         raw,
     };
     let inputs = Inputs::open();
+    r5::identities(&cap, &inputs);
     capture_lifecycle_regression(&cap, &inputs);
     capture_batch_regression(&cap, &inputs);
     assert!(

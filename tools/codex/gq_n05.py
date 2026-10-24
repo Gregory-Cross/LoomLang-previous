@@ -43,6 +43,9 @@ BINDING=read(IMAGE/(REL+'n05_binding.json'))
 MAPPING=read(IMAGE/(REL+'n05_mapping.json'))
 assert meta((IMAGE/(REL+'n05_mapping.json')).read_bytes())==BINDING['mapping']
 assert sha(Path(__file__).read_bytes())==BINDING['adapter_sha256']
+R5_SOURCES=read(IMAGE/(REL+'n05_r5_source_bindings.json'))
+assert meta((IMAGE/(REL+'n05_r5_source_bindings.json')).read_bytes())==BINDING['r5_source_bindings']
+assert R5_SOURCES['schema']=='gq-n05-r5-mapping-source-bridge-v1' and R5_SOURCES['mapping']==BINDING['mapping']
 SCHEMA=read(INPUT/'RESULTS_SCHEMA.json')['$defs']
 LAYOUT=read(INPUT/'RESULTS_LAYOUT.json')
 PASS=read(INPUT/'PASS_RULES.json')
@@ -220,13 +223,30 @@ def mutation_verdict(kind,required,baseline_pass,status,channel,gate):
     if gate:return required
     return 'EQUIVALENT_CONTROL_GATE_FAILURE' if kind=='EQUIVALENT_CONTROL' else 'SURVIVOR'
 
+def mapping_source_span(entry, raw):
+    # Frozen mapping bytes and classifications stay intact. Only these exact
+    # R5 postimages may relocate a byte-identical cited span; no fuzzy matching.
+    lines=entry['lines']
+    if meta(raw)!=entry['file']:
+        matches=[r for r in R5_SOURCES['entries'] if
+                 (r['source'],r['raw_code'],r['raw_stage'])==(entry['source'],entry['raw_code'],entry['raw_stage'])]
+        assert len(matches)==1, 'unbound changed mapping source'
+        binding=matches[0]
+        assert binding['preimage']==entry['file'] and binding['old_lines']==entry['lines']
+        assert binding['range_sha256']==entry['range_sha256'] and meta(raw)==binding['postimage']
+        lines=binding['new_lines']
+    a,b=lines
+    assert 1<=a<=b<=len(raw.splitlines()), 'invalid mapping source range'
+    span=b''.join(raw.splitlines(keepends=True)[a-1:b])
+    assert sha(span)==entry['range_sha256'], 'mapping source span changed'
+    return span
+
 def preflight():
     assert CONFIG in PASS['configurations']
     assert not OUT.exists(), 'fresh output context required; no run overwrite'
     for name,pin in BINDING['files'].items():assert meta((INPUT/name).read_bytes())==pin,name
     for entry in MAPPING['entries']:
-        p=IMAGE/entry['source'];raw=p.read_bytes();assert meta(raw)==entry['file']
-        lines=raw.splitlines(keepends=True);a,b=entry['lines'];assert sha(b''.join(lines[a-1:b]))==entry['range_sha256']
+        mapping_source_span(entry, (IMAGE/entry['source']).read_bytes())
     OUT.mkdir(parents=True);(OUT/'raw/buffers').mkdir(parents=True)
     prepare_capture_tables()
     sources=snapshot(IMAGE);inputs={}
@@ -366,6 +386,9 @@ def finish_row_regression():
     print('N05_R2_SYNTHETIC_REGRESSIONS PASS',flush=True)
 
 
+def native_x_identity(native, frozen_invocation):
+    assert decimal(native["x"]) == decimal(frozen_invocation[3]), "native x differs from frozen invocation"
+
 def verify_batches(root, events, *, allow_synthetic=False):
     """Bind actual row records to unchanged receiver stdout, without expectations."""
     groups={}
@@ -411,6 +434,7 @@ def verify_batches(root, events, *, allow_synthetic=False):
             assert not any(a['counters'][k] for k in ['links','interpreters','initializations','cleanup','terminal'])
             if i<len(native):
                 row=native[i];assert row['row']==i and a['receiver_row']==row
+                native_x_identity(row, loads(e['expected_key']['_invocation']))
                 assert (row['context'],row['invocation'],row['k'])==(a['context'],a['invocation_id'],a['original_K'])
                 assert row['delta']==row['after']-row['before']==a['actual_steps'] and row['delta']<=row['bound']
                 if i:assert row['before']==native[i-1]['after']
@@ -525,6 +549,16 @@ def finalize():
         status_actual=a.get('native',a) if kind=='decoder' else a
         if kind=='decoder' and a.get('injected') and a.get('actual_decoder_result')=='InvalidResult':
             status_actual={**a,'status':'REFUSED','reason':'InvalidResult','boundary':'decode'}
+        if 'receiver_row' in status_actual:
+            if kind=='decoder':
+                # This native witness reuses a frozen baseline; decoder records
+                # have no inline invocation. Join its exact invocation identity.
+                witnesses=[b for b in table('EXPECTED_BASELINES.jsonl')
+                           if b['base_case']==e['base_case'] and b['invocation_id']==status_actual['invocation_id']]
+                assert len(witnesses)==1,'native decoder witness has no unique frozen baseline'
+                frozen_invocation=witnesses[0]['invocation']
+            else:frozen_invocation=loads(event['expected_key']['_invocation'])
+            native_x_identity(status_actual['receiver_row'], frozen_invocation)
         raw_status=status_actual.get('status');c=status_actual.get('counters',{})
         success=raw_status=='RESULT';admitted=raw_status=='ADMITTED';unrun=not event or raw_status=='NOT_RUN'
         categories=mapped(status_actual,event,kind,e);first=None

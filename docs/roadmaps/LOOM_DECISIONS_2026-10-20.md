@@ -1374,3 +1374,63 @@ SOURCE — This commit adds R9's five test-only paths and this section. No produ
 - No retained `.olean` bytes; the comparisons use recorded hashes.
 - No acceptance, qualification, capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No official demonstration and no phase completion.
+
+## D20-GQ7 — R8 R5, the N05 harness hardening (test-only): owned handles kept until closure succeeds, the admitted source identity checked before link, retained x and K reparsed, and a middle-row decode-failure control
+
+SOURCE — This commit adds R8 R5's seven test-only paths (five modified, two added) and this section. No production compiler path changes. Codex F's
+external runner delta is not committed. Its parent `46f02cc` differs from the replayed base `769aed9` only in `AGENTS.md`.
+
+**What R5 does:**
+- **Handles:** the harness keeps every owned handle (thread, the stdio duplicates, root, job and any extra) until its close succeeds, and clears its
+  guard only when all are resolved. This closes B0261-R01 under the synchronous-close model. Asynchronous interruption after a successful OS close is
+  outside it.
+- **Identity:** every N05 link compares the admitted source identity with the actual source before the shared link counter.
+- **x and K:** the shared invocation validation (`association.rs`) reparses the retained bytes and checks both x and K, and the adapter joins native x
+  to the frozen invocation.
+- **The middle-row control:** `integration.rs`'s injection seam lets row 0 complete before row 1 receives invalid tag 3. Row 0 is BLOCKED_PUBLICATION,
+  row 1 fails at decode with its own InvalidResult, and row 2 is admitted and NOT_RUN, with one shared cleanup and zero publication.
+- **Unchanged:** the decoder, the link body, the execution and closing order, the funding calculations, the frozen expectations and mapping, and
+  PASS_RULES.
+
+**The order** (my decision `958c36c3…`, §1): R8 R5 commits after R9 and before act two's RC Part 2, because it changes shared receiver files that act
+two's F1 can reach. N05's original result is never replaced.
+
+**The gates:**
+- **The author package:** Codex F 0161, PARTIAL. Its v5 selection compiled and ran, then FAILED in finalization on a decoder-witness KeyError. v6
+  fixes the adapter and was native NOT RUN.
+- **The source review:** Codex C 0338, CLOSED WITH NOTES.
+- **The account review:** Codex B 0264, SOUND WITH NOTES. B0261-R01 is closed. No complete host peak, process-memory or capacity bound is supplied.
+- **The replay:** Claude C 0138, MEASURED-GREEN, on `769aed9` + R8 R5 in both configurations. This was v6's first native run.
+  - It compiles with 0 errors, and the warnings equal their twins (check 174 = 174, test builds 70 = 70).
+  - All 82 rows meet their expectation (46 PASS, 36 IGNORED).
+  - R8 R5's N05 capture, run as an unlocked author dry run (this is not N05), passes in both configurations. Every result row's outcome equals the
+    locked N05 run's, with 0 differing rows in each of the six tables, and R5's identity controls pass.
+  - Every preserved capture's GQ lines equal the sealed R9 replay's (38/38).
+
+**The applicability record** (Claude C 0138, `APPLICABILITY_R8R5.json` `f791157a…`):
+- **The five N05-locked files R8 R5 changes:** `integration.rs`, `association.rs`, `panel/n05.rs`, `panel/n05_binding.json` and the locked adapter
+  `tools/codex/gq_n05.py`.
+- **New paths, not in the lock:** `n05/r5.rs` and `n05_r5_source_bindings.json`.
+- **Rerun on the R8 R5 tree:** the default mode, and the configured R3 15, R5, R6, R7, R9 e3 and R8 R5's N05 capture, in both configurations.
+- **N05's PASS covers `78d8b7b` only.** The existing lock would refuse this image. The dry run's row-for-row equality is not a locked or decisive
+  run; a new N05 attempt would need a new lock, review and run card.
+
+**The act-two diagnostic** (Claude C 0138, not part of this commit): R8 R5 alters no F1 baseline row. A control image without R8 R5 is byte-equal in
+all 293 runtime files. F1's repair, profile and flow identities differ from the pre-R9 baseline, because F1 hashes R9's `registry.json` into its
+repair profile; the outcomes are unaffected.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The author package | Codex F 0161, R8 R5 | `5125a8c6…` |
+| The source review | Codex C 0338, CLOSED WITH NOTES | `ae127920…` |
+| The account review | Codex B 0264, SOUND WITH NOTES | `fb05d481…` |
+| **The replay** | Claude C 0138, MEASURED-GREEN | `e97d30c4…` |
+
+**Non-claims:**
+- A PARTIAL milestone, with qualified domains NONE.
+- No transfer of N05's result to this tree.
+- No asynchronous-interruption, host-peak, process-memory or capacity claim.
+- No acceptance, qualification, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No official demonstration and no phase completion.

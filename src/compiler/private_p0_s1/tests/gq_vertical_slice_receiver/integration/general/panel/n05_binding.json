@@ -1886,11 +1886,15 @@
     "bytes": 5466,
     "sha256": "4b1927203b2c2e4fedd5ac9ab2e905cf100e5d636cef8cf99651a40bda8f77c8"
   },
-  "adapter_sha256": "127e33db9eff82aa8afc094be9e17e4ea647548c0ecef235beb9aeb268f6a3eb",
+  "adapter_sha256": "e4068be28e50165d6e02fca7284dac44197119ad34d4f079be49ce91aee21243",
   "decoder_source_sha256": "289e96f638042a1c86fc9b59a2ce606646b09d559d689a1793392a660c0fa0a3",
   "decoder_wrapper": {
     "path": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration.rs",
     "bytes": 54947,
     "sha256": "2f64e6c6039aeb2bd8be4c8ac43a2765e8f0254bfbfe28a1d647744b4c20cedb"
+  },
+  "r5_source_bindings": {
+    "bytes": 1692,
+    "sha256": "0040602dec8b3b489e8f36fff1e4e49cef77f2b3ce37ca8b28d9c4d4e13c9d70"
   }
 }

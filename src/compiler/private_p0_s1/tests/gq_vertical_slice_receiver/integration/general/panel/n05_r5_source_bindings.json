@@ -1,0 +1,54 @@
+{
+  "claim": "SOURCE exact R5 postimages preserve the frozen mapping code spans; no mapping classification or predicate changes",
+  "schema": "gq-n05-r5-mapping-source-bridge-v1",
+  "mapping": {
+    "bytes": 5466,
+    "sha256": "4b1927203b2c2e4fedd5ac9ab2e905cf100e5d636cef8cf99651a40bda8f77c8"
+  },
+  "entries": [
+    {
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/association.rs",
+      "raw_code": "TargetAssociation",
+      "raw_stage": "target-association",
+      "preimage": {
+        "bytes": 7577,
+        "sha256": "649bddf912ba91b193d1008ee0127f04db8b25dd043585aeca25d94b5a804506"
+      },
+      "old_lines": [
+        75,
+        149
+      ],
+      "postimage": {
+        "bytes": 7873,
+        "sha256": "1a2ebcde72f14e18654e61b826028d2c080569295a0b76b444f5f764b1d61423"
+      },
+      "new_lines": [
+        75,
+        149
+      ],
+      "range_sha256": "a298a495f419842577bf7848699986960f3a8a716f6850dbbdfb18eb2e360dd4"
+    },
+    {
+      "source": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration.rs",
+      "raw_code": "InvalidResult",
+      "raw_stage": "decode",
+      "preimage": {
+        "bytes": 54947,
+        "sha256": "2f64e6c6039aeb2bd8be4c8ac43a2765e8f0254bfbfe28a1d647744b4c20cedb"
+      },
+      "old_lines": [
+        986,
+        991
+      ],
+      "postimage": {
+        "bytes": 55210,
+        "sha256": "0a8394f1fa2ecdfc6653d833d03c5fde2e09692b9ef401b9720e31c41a573801"
+      },
+      "new_lines": [
+        988,
+        993
+      ],
+      "range_sha256": "b51f09d5dc3d3638d87b1498d64bcde2ad85a84c2bf3b43129b171523e6e0c89"
+    }
+  ]
+}
