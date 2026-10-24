@@ -84,7 +84,7 @@ Don't delegate Git mutation, installation, network/MCP, global configuration or 
 Worker tests need exact parent-assigned commands. The primary verifies decisive evidence, preservation, gates and owner decisions
 A requested model or setting is not proof it was applied; check the session
 
-The primary schedules within host capacity, which alone limits team size, with **one active repository writer** across the team and **one native build at a time**
+The primary schedules within host capacity, with **one active repository writer** across the team and **one native build at a time**; don't add lanes, keep the existing ones busy
 **Claude B is the repository writer**: it applies, builds, tests and commits locally (no push), picks each piece and its independent peer reviewer, and records semantic decisions (what the compiler must do or allow) in the repository; operational choices need only a line in the coordination state
 Codex A and other authors write exact-preimage outside patches only (no repository write, Git mutation or native build); each patch gets an independent peer review before Claude B applies it, and authors never review their own work. Reviews the writer is waiting on come before outside writing
 Owner exception (2026-10-13): Claude C, or another assigned Claude agent on Opus xhigh, may also run no-commit measurements on isolated scratch copies outside the repository. Claude B remains the only repository writer and committer
