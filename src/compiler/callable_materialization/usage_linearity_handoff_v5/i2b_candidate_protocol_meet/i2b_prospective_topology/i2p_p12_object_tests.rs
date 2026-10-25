@@ -236,6 +236,91 @@ mod diagnostic {
     }
 
     #[test]
+    fn s4_p12_object_returned_arena_capacity_observation() {
+        fn observe(width: usize, seam: &str, value: &ProviderObject<'_, '_>) {
+            let arena = &value.arena;
+            let node_len = arena.nodes.len();
+            let node_capacity = arena.nodes.capacity();
+            let edge_len = arena.edges.len();
+            let edge_capacity = arena.edges.capacity();
+            // Diagnostic scratch in node order; it is not a returned-arena owner.
+            let box_path_lengths: Vec<usize> =
+                arena.nodes.iter().map(|node| node.path.len()).collect();
+            let path_words = box_path_lengths
+                .iter()
+                .try_fold(0usize, |total, &length| total.checked_add(length))
+                .expect("returned arena path-word total overflow");
+            assert!(node_capacity >= node_len);
+            assert!(edge_capacity >= edge_len);
+            assert_eq!(arena.initialized.nodes, node_len);
+            assert_eq!(arena.initialized.edges, edge_len);
+            assert_eq!(arena.initialized.path_words, path_words);
+            let role = match value.request {
+                Request::P1 { .. } => "P1",
+                Request::P2 { .. } => "P2",
+            };
+            // These observations do not price allocation, transient peaks or funding.
+            println!(
+                concat!(
+                    "P12_RETURNED_ARENA_CAPACITY cfg_test=1 cfg_link={} unlinked={} ",
+                    "fixture=product_chain width={} role={} seam={} request={:?} ",
+                    "nodes_type=Vec<Node> node_len={} node_capacity={} ",
+                    "edges_type=Vec<usize> edge_len={} edge_capacity={} ",
+                    "paths_type=Box<[usize]> box_path_lengths={:?} path_words={} ",
+                    "initialized_nodes={} initialized_edges={} initialized_path_words={}"
+                ),
+                u8::from(cfg!(loom_c4_m2_link)),
+                cfg!(loom_c4_m2_unlinked),
+                width,
+                role,
+                seam,
+                value.request,
+                node_len,
+                node_capacity,
+                edge_len,
+                edge_capacity,
+                box_path_lengths,
+                path_words,
+                arena.initialized.nodes,
+                arena.initialized.edges,
+                arena.initialized.path_words
+            );
+        }
+
+        for width in [4usize, 101usize] {
+            let (typed, owner, root) = fixture(width, false);
+            let source_mode = mode(owner);
+            let profile = SelectedProfile::default();
+            let layouts = DiagnosticLayoutsV1::new();
+            let permit = FundingPermit::diagnostic();
+            let observer = AuthorityObservationV1::disabled();
+            let meter = Meter {
+                permit: &permit,
+                observer: &observer,
+            };
+            let anchor = layouts
+                .context(&profile, EntryDerivationModeV1::Baseline, &observer)
+                .unwrap();
+            let source =
+                ProtectedSource::from_native(&typed, &source_mode, anchor, usize::MAX, &meter)
+                    .unwrap();
+            for request in [
+                Request::P1 { owner, root },
+                Request::P2 { owner, node: root },
+            ] {
+                let produced = produce(&source, request, &meter).unwrap();
+                assert!(std::ptr::eq(&source, produced.source));
+                assert_eq!(produced.request, request);
+                observe(width, "produce", &produced);
+                let consumed = consume(&source, request, produced, &meter).unwrap();
+                assert!(std::ptr::eq(&source, consumed.source));
+                assert_eq!(consumed.request, request);
+                observe(width, "consume", &consumed);
+            }
+        }
+    }
+
+    #[test]
     fn s4_p12_object_finite_saturated_missing_and_checked_arithmetic() {
         let (typed, owner, root) = fixture(101, false);
         let source_mode = mode(owner);
