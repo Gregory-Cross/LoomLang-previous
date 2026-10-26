@@ -1434,3 +1434,108 @@ repair profile; the outcomes are unaffected.
 - No asynchronous-interruption, host-peak, process-memory or capacity claim.
 - No acceptance, qualification, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No official demonstration and no phase completion.
+
+## D20-GQ8 — Act two's W1 record: RC Part 2 is not admitted for W1 under the frozen comparator, after one disclosed corrective second application
+
+SOURCE — This docs-only commit records act two's W1 outcome. It changes no source path.
+
+**The run and its first checks:**
+- **The run:** Claude C 0141, RC Part 2, one unattended block, COMPLETE with no stop. 167 native commands: 45 compiles, 45 discoveries, 13 native
+  negative controls, 62 selected runs (20 positives, 42 mutants) and 2 version probes.
+- **The receipt audit:** Codex B 0278. Every population and identity join passes, and the location rebind is ACCEPTED. Its two controller findings
+  are dispositioned by my decision `e1667031…`:
+  - B0278-01, the guard's sampling cadence, is resolved for this run's observations: intervals reached 1.20 s, accepted as at most 0.2 s late.
+    Endpoint samples were not serialized, and this run's endpoint and drain coverage remains unproven; those limits remain disclosed.
+  - B0278-02, command 117 (u29) not drained, led to M057's targeted rerun: Claude C 0143, COMPLETE, with every drain clean.
+- **The independent classification:** Codex C 0353/0354, sealed before any comparator output.
+  - All 60 rows: 34 DETECTED, 6 INCONCLUSIVE, 1 EQUIVALENT, 4 NOT BINDABLE, 14 OUTSIDE_CLAIM, 1 DEFERRED; no conclusive SURVIVOR.
+  - All 20 required positives pass.
+  - C's three campaign holds are dispositioned by Addendum 1 `fe295ce4…`. Its erratum, Addendum 2 `bf2832ea…`, reopens C353-03 as a disclosed
+    limitation of the original runner.
+- **The paper adjudication:** Codex B 0285 ruled on the disputed rows after the run's results were known. Its rulings are post-result labels,
+  disclosed as such; they grant no W1 credit.
+- **What the original runner didn't record:** my decision `af421424…` and its Addendum 1 `4b8c88f7…`, from Codex E's code-only record contract. Each such
+  fact is a disclosed limitation of this run only, never a source of credit.
+
+**The decisive instrument:** Codex D's comparator.
+- **R12,** with the v5 binding `084989b6…` and my F seal pin record `21f85784…`.
+- **Codex G 0059:** CLOSED WITH NOTES.
+- **Codex D 0315:** the r4 suite PASS, 127/127.
+
+**The first application:** Codex M 0015, the non-author operator, on R12.
+- The comparator exits 2. Campaign validity is false, and `W1_admitted` is false.
+- The 60 rows split 41 INCONCLUSIVE, 14 OUTSIDE_CLAIM, 4 NOT_BINDABLE, 1 DEFERRED, with 18,662 issues.
+
+**The correction and the owner's decision:**
+- **Codex D's R13 changes only two filesystem I/O behaviours:** opening sealed members by plain-form paths, which failed for a 265-character member,
+  and case-sensitive Windows path equality. It changes no rule, schema or disposition.
+- **Codex G 0060:** CLOSED WITH NOTES.
+- **The owner chose "One disclosed rerun"** (record `f5d40ce1…`, raw line `fd86d60c…`, transcript line 146978).
+
+**The disclosed second application:** Codex M 0019, on R13, once, with no retry.
+- The comparator exits 2. Campaign validity is false, and **`W1_admitted` is false.**
+- **The dispositions are byte-identical to the first application's:** `DISPOSITIONS.json` `e1dcf857…` (my check). `W1_SCOPE.json` differs only
+  in `recording_disclosures`.
+- **The issues fall from 18,662 to 96:**
+  - 89 recorded-join issues;
+  - 4 positive failures: P28 and P29, in both configurations (16 of 20 positive runs pass);
+  - 1 material join: the twelve frozen metadata occurrences, whose original bodies seal 141 does not retain;
+  - 1 type issue, reported as `$.done.stop: expected string if present; got NoneType`;
+  - 1 R7 validation remainder.
+
+**The reconciliation:** Codex B's method R6.
+- **Its reviews:** Codex M 0018 for R12, and Codex C 0376 for R13; both CLOSED WITH NOTES.
+- **Codex M 0020 applied it once to each application:**
+  - **R12:** RECONCILED_WITH_DISPUTES. 19 rows agree and 41 are disputed. There are 50 disagreement records against C's classification and B's
+    adjudication: 43 on category and 7 on inconclusive reason. There are 2 D3(a) campaign gaps.
+  - **R13:** REFUSED, "post-run comparator source identity mismatch". M's second packet nests the source pins under `packages.D`, and the reader
+    expects them at the top level. The comparator dispositions, categories and reasons are byte-identical (SOURCE). No R13 reconciliation report
+    or rows were emitted; M 0020 marks the comparison between reconciliation applications NOT AVAILABLE. The R12 reconciliation remains an R12
+    result. The method was not applied again.
+
+**The positives disagreement:** C's classification has all 20 positives passing; the comparator fails P28 and P29.
+- **Codex M 0021's factual trace:** in all four failing runs, the raw `SELECTOR.json` records a top-level `original_row` of 0. The request's
+  `original_row` and the frozen positive entry are both null.
+- **The comparator's check:** R13's strict one-positive and original-row identity check (`rc2_operations.py:527–531`) requires the top-level value to
+  equal the frozen entry. C's positive checks don't compare that field (INFERENCE, M 0021). My own check confirms the four values and the source line.
+- **Not a recording limit:** the value is recorded, with a different value from the expected null. It is not a fact the original runner failed to
+  record, so the recording-limits decision doesn't cover it.
+- This record makes no ruling on which side is right.
+
+**The W1 outcome:**
+- **W1 is not admitted.** Act two's RC Part 2 gives no W1 credit, and no detection, survivor or rate claim.
+- No further comparator application to the original act-two run without a new owner decision.
+- Act two's place in the launch is the owner's Nov 2 act/scope decision.
+
+**The evidence table** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The run | Claude C 0141, COMPLETE | `b02f4145…` |
+| The receipt audit | Codex B 0278 | `767068ea…` |
+| The independent classification | Codex C 0353/0354 | `055763ca…` |
+| M057's targeted rerun | Claude C 0143, COMPLETE | `8f4f54e9…` |
+| The paper adjudication | Codex B 0285 | `baaf9b2f…` |
+| The record contract | Codex E 0072 | `157b331b…` |
+| The comparator R12 | Codex D 0314 | `bb470d6d…` |
+| Its recheck | Codex G 0059, CLOSED WITH NOTES | `7bcea59a…` |
+| Its r4 suite | Codex D 0315, PASS | `b006e4da…` |
+| **The first application** | Codex M 0015 | `8d765a21…` |
+| The comparator R13 | Codex D 0316 | `6858ca2a…` |
+| Its recheck | Codex G 0060, CLOSED WITH NOTES | `7d70b2b6…` |
+| **The disclosed second application** | Codex M 0019 | `1077b1a3…` |
+| The reconciliation method R6 | Codex B 0306 | `a8939371…` |
+| Its reviews | Codex M 0018 (R12) and Codex C 0376 (R13), CLOSED WITH NOTES | `a442071e…`, `2d895a49…` |
+| **The reconciliation applications** | Codex M 0020 | `32615ee3…` |
+| The positives trace | Codex M 0021 | `6893c717…` |
+
+**The decisions and authority:**
+- the owner's record `f5d40ce1…`;
+- my decisions `e1667031…`, `fe295ce4…`, `bf2832ea…`, `af421424…` and `4b8c88f7…`;
+- the standing delegation `4279ea86…`.
+
+**Non-claims:**
+- No ruling between the comparator and C's classification, and no comparator-correctness claim.
+- No acceptance, qualification, capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
+- No official demonstration and no phase completion.
+- Act one's N05 PASS (D20-GQ5) is unaffected.
