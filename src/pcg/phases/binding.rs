@@ -181,6 +181,12 @@ impl BindingResolver {
             if head_name != "fn" || body.len() != 3 {
                 continue;
             }
+            if matches!(
+                surface_graph.get_node(body[0]),
+                Some(SurfaceNode::IntegerLiteral(_))
+            ) {
+                return Err(anyhow!("integer literal cannot name a function"));
+            }
             let Some(SurfaceNode::Atom(name)) = surface_graph.get_node(body[0]) else {
                 continue;
             };
@@ -373,6 +379,19 @@ impl BindingResolver {
         let anchor = surface.provenance[node_id].clone();
 
         match node {
+            SurfaceNode::IntegerLiteral(literal) => {
+                let value = literal.checked_value().map_err(|error| {
+                    anyhow!(
+                        "invalid {:?} integer literal {:?} at {:?}: {}",
+                        literal.radix,
+                        literal.digits,
+                        anchor,
+                        error
+                    )
+                })?;
+                Ok(poly.add_node(BoundNode::Literal(value.to_string()), anchor))
+            }
+
             SurfaceNode::Atom(name) => {
                 if name.is_empty() {
                     return Ok(poly.add_node(BoundNode::Literal("".to_string()), anchor));
@@ -418,6 +437,9 @@ impl BindingResolver {
                         let body_node_id = body[2];
 
                         let name_node = surface.get_node(name_node_id);
+                        if matches!(name_node, Some(SurfaceNode::IntegerLiteral(_))) {
+                            return Err(anyhow!("integer literal cannot name a let binding"));
+                        }
                         if let Some(SurfaceNode::Atom(var_name)) = name_node {
                             // 1. Evaluate value
                             let value_poly_id = Self::visit(
@@ -469,6 +491,9 @@ impl BindingResolver {
                         let body_node_id = body[2];
 
                         let name_node = surface.get_node(name_node_id);
+                        if matches!(name_node, Some(SurfaceNode::IntegerLiteral(_))) {
+                            return Err(anyhow!("integer literal cannot name a function"));
+                        }
                         if let Some(SurfaceNode::Atom(func_name)) = name_node {
                             let mut param_names = Vec::new();
                             let mut param_spans = Vec::new();
@@ -478,6 +503,14 @@ impl BindingResolver {
                             }) = surface.get_node(params_node_id)
                             {
                                 for &pid in param_body {
+                                    if matches!(
+                                        surface.get_node(pid),
+                                        Some(SurfaceNode::IntegerLiteral(_))
+                                    ) {
+                                        return Err(anyhow!(
+                                            "integer literal cannot name a parameter"
+                                        ));
+                                    }
                                     if let Some(SurfaceNode::Atom(pname)) = surface.get_node(pid) {
                                         param_names.push(pname.clone());
                                         param_spans.push(surface.provenance[pid].clone());

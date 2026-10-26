@@ -8,7 +8,7 @@ use super::lexer::{Span as LexerSpan, Token};
 use crate::pcg::Span as PCGSpan;
 use crate::pcg::arena::{SourceAnchor, SurfaceGraph};
 use crate::pcg::ids::SurfaceId;
-use crate::pcg::surface_node::SurfaceNode;
+use crate::pcg::surface_node::{IntegerLiteral, IntegerRadix, SurfaceNode};
 use crate::pcg::types::{DelimiterPair, EscapeAnalysis, Intrinsic, PatternKind};
 
 #[derive(Debug, Clone)]
@@ -387,7 +387,21 @@ impl Parser {
                 Ok(())
             }
 
-            Token::HexInt(value, span) | Token::Int(value, span) => {
+            Token::HexInt(value, span) => {
+                let atom_span = self.lexer_span_to_pcg_with_file(*span);
+                let node_id = pcg.add_node(
+                    SurfaceNode::IntegerLiteral(IntegerLiteral {
+                        digits: value.clone(),
+                        radix: IntegerRadix::Hexadecimal,
+                    }),
+                    SourceAnchor::Exact(atom_span),
+                );
+                self.advance();
+                result_stack.push(node_id);
+                Ok(())
+            }
+
+            Token::Int(value, span) => {
                 let atom_span = self.lexer_span_to_pcg_with_file(*span);
                 let node_id = pcg.add_node(
                     SurfaceNode::Atom(value.clone()),
@@ -420,16 +434,10 @@ impl Parser {
                 Ok(())
             }
 
-            Token::Char(ch, span) => {
-                let atom_span = self.lexer_span_to_pcg_with_file(*span);
-                let node_id = pcg.add_node(
-                    SurfaceNode::Atom(ch.to_string()),
-                    SourceAnchor::Exact(atom_span),
-                );
-                self.advance();
-                result_stack.push(node_id);
-                Ok(())
-            }
+            Token::Char(_, span) => Err(ParseError::new(
+                "Character literals are not supported",
+                self.lexer_span_to_pcg_with_file(*span),
+            )),
 
             Token::RBrace(span) => Err(ParseError::from_lexer_span(
                 "Unexpected closing brace '}' - no matching opening brace",
@@ -488,14 +496,12 @@ impl Parser {
                     start_span,
                 });
 
-                // Parse the type
-                work_stack.push(ParseFrame::ParseElement);
-
-                // After type is parsed, build the field
+                // LIFO: parse the type before building the field.
                 work_stack.push(ParseFrame::ParseFieldType {
                     field_name_id: last_result_id,
                     field_name_span: pcg.get_span(last_result_id).unwrap(),
                 });
+                work_stack.push(ParseFrame::ParseElement);
 
                 return Ok(());
             } else {
@@ -874,3 +880,7 @@ fn lexer_position_to_pcg(pos: super::lexer::Position) -> crate::pcg::types::Posi
         offset: pos.offset,
     }
 }
+
+#[cfg(test)]
+#[path = "parser_literal_field_tests.rs"]
+mod literal_field_tests;

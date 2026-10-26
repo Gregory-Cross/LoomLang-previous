@@ -37,6 +37,9 @@ pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
     for (function_id, function) in source.functions.iter() {
         validate_function(source, function_id, function)?;
     }
+    source
+        .validate_native_callable_authority()
+        .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
     Ok(())
 }
 
@@ -928,15 +931,6 @@ fn validate_instruction(
             )
             .map_err(|e| NativeJitError::UnsupportedValueShape(format!("{context}: {e}")))?;
         }
-        BackendInstruction::Retain { value }
-            if source.representations[function.values[*value].representation]
-                .kind
-                .is_p0_i64_sequence() =>
-        {
-            return Err(NativeJitError::UnsupportedValueShape(
-                "P0-S1 owner cannot be retained".into(),
-            ));
-        }
         BackendInstruction::BorrowProjection { value } => {
             let expected = value_types(source, function, *value)?;
             validate_single_result(source, function, instruction, &expected, &context)?;
@@ -1647,11 +1641,19 @@ fn validate_instruction(
             )?;
             validate_single_result(source, function, instruction, &[LirType::I8], &context)?;
         }
-        BackendInstruction::Retain { value } => {
+        BackendInstruction::Retain { value: input } => {
+            let input_value = value(function, *input, &context)?;
+            let input_representation =
+                representation(source, input_value.representation, &context)?;
+            if input_representation.kind.is_p0_i64_sequence() {
+                return Err(NativeJitError::UnsupportedValueShape(
+                    "P0-S1 owner cannot be retained".into(),
+                ));
+            }
             expect_value_types(
                 source,
                 function,
-                *value,
+                *input,
                 &[LirType::EnvironmentRef],
                 &context,
             )?;

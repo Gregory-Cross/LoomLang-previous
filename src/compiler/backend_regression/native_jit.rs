@@ -935,6 +935,20 @@ fn lower_borrowed_callable_joins() -> (
     Loom::lir::ids::LirFunctionId,
     Loom::lir::ids::LirFunctionId,
 ) {
+    lower_borrowed_callable_joins_with_protocol_controls(false)
+}
+
+fn lower_borrowed_callable_joins_with_protocol_controls(
+    include_contract_controls: bool,
+) -> (
+    Loom::lir::LirModule,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::LirFunctionId,
+) {
     let mut structures = StructureGraph::new();
     let i64_structure = structures
         .nodes
@@ -1386,6 +1400,130 @@ fn lower_borrowed_callable_joins() -> (
     });
     module.callable_signatures.by_definition[loop_definition] = Some(loop_signature);
     module.callable_signatures.outputs_by_definition[loop_definition] = Some(i64_object);
+
+    if include_contract_controls {
+        // Both selector branches carry the original adder protocol. Bind that
+        // source fact before adding a second i64 -> i64 protocol: scalar width
+        // alone cannot disambiguate the selectors' indirect calls.
+        for selected_value in [selected, same_selected] {
+            module.node_semantic_signatures[selected_value] =
+                Some(Loom::pcg::callable_signature::SemanticMorphismSignature {
+                    source: selector_domain,
+                    target: adder_object,
+                });
+        }
+        // These protocols differ in semantic ownership convention while scalar
+        // lowering gives them exactly the same logical and physical entry ABI.
+        let consumed_signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        assert_ne!(
+            module
+                .callable_signatures
+                .semantic(adder_signature)
+                .unwrap(),
+            module
+                .callable_signatures
+                .semantic(consumed_signature)
+                .unwrap(),
+        );
+        let consumed_helper = module.definitions.push(MonoCatDefinition {
+            name: "borrowed_join.consumed_adder".into(),
+            kind: DefinitionKind::Closure,
+            user_parameter_count: 1,
+            root: helper_root,
+            signature: Some(ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        module.callable_signatures.by_definition[consumed_helper] = Some(consumed_signature);
+        module.callable_signatures.outputs_by_definition[consumed_helper] = Some(i64_object);
+        let consumed_object = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Callable(consumed_signature));
+        let consumed_factory_root = module.graph.add_node(
+            MonoCatNode::CatCurry {
+                func: consumed_helper,
+                captures: smallvec::smallvec![BoundId::from_u32(0)],
+            },
+            SourceAnchor::default(),
+        );
+        let consumed_factory = module.definitions.push(MonoCatDefinition {
+            name: "borrowed_join.make_consumed_adder".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 1,
+            root: consumed_factory_root,
+            signature: Some(ConcreteMorphismSignature {
+                source: i64_structure,
+                target: closure_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let factory_signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain: i64_object,
+            codomain: consumed_object,
+            parameter_ownership: OwnershipConvention::Trivial,
+            result_ownership: OwnershipConvention::Produced,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[consumed_factory] = Some(factory_signature);
+        module.callable_signatures.outputs_by_definition[consumed_factory] = Some(consumed_object);
+
+        let callable = module
+            .graph
+            .add_node(MonoCatNode::CatFst, SourceAnchor::default());
+        let argument = module
+            .graph
+            .add_node(MonoCatNode::CatSnd, SourceAnchor::default());
+        let consumer_root = module.graph.add_node(
+            MonoCatNode::CatEval {
+                closure: callable,
+                arguments: smallvec::smallvec![argument],
+            },
+            SourceAnchor::default(),
+        );
+        let consumer = module.definitions.push(MonoCatDefinition {
+            name: "borrowed_join.consume_adder".into(),
+            kind: DefinitionKind::Function,
+            user_parameter_count: 2,
+            root: consumer_root,
+            signature: Some(ConcreteMorphismSignature {
+                source: closure_source,
+                target: i64_structure,
+            }),
+            provenance: SourceAnchor::default(),
+        });
+        let consumer_domain = module
+            .callable_signatures
+            .objects
+            .push(SemanticObject::Product(smallvec::smallvec![
+                adder_object,
+                i64_object
+            ]));
+        // The consumer's first user parameter is the original adder object.
+        // Supply its protocol directly instead of inferring it from i64 width.
+        module.node_semantic_signatures[callable] =
+            Some(Loom::pcg::callable_signature::SemanticMorphismSignature {
+                source: consumer_domain,
+                target: adder_object,
+            });
+        let consumer_signature = module.callable_signatures.declare(CallableEntrySignature {
+            domain: consumer_domain,
+            codomain: i64_object,
+            parameter_ownership: OwnershipConvention::Consumed,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module.callable_signatures.by_definition[consumer] = Some(consumer_signature);
+        module.callable_signatures.outputs_by_definition[consumer] = Some(i64_object);
+    }
 
     let mut lir = lower_fixture(module, structures);
     let find = |definition| {
@@ -4276,6 +4414,88 @@ fn multiple_callable_capture_units_remain_adjacent_after_layout_sorting() {
     assert_eq!(layout.payload_alignment, 8);
 }
 
+fn native_retain_preflight_fixture() -> (
+    Loom::lir::backend_legal::BackendLegalLirModule,
+    Loom::lir::ids::LirFunctionId,
+    Loom::lir::ids::BackendInstId,
+) {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    legal.validate_for_target(&target).unwrap();
+    assert!(
+        legal
+            .functions
+            .values()
+            .all(
+                |function| function.instructions.values().all(|instruction| !matches!(
+                    instruction.operation,
+                    BackendInstruction::P0S1 { .. } | BackendInstruction::P0S2 { .. }
+                ))
+            ),
+        "the Retain witness must use the ordinary no-S2 native preflight route"
+    );
+    let (function_id, instruction_id) = legal
+        .functions
+        .iter()
+        .find_map(|(function_id, function)| {
+            function.blocks.values().find_map(|block| {
+                block.instructions.iter().find_map(|&instruction_id| {
+                    matches!(
+                        function.instructions[instruction_id].operation,
+                        BackendInstruction::Retain { .. }
+                    )
+                    .then_some((function_id, instruction_id))
+                })
+            })
+        })
+        .expect("the ordinary fixture must contain a scheduled Retain");
+    (legal, function_id, instruction_id)
+}
+
+#[test]
+fn native_preflight_rejects_a_missing_retain_operand_without_unwinding() {
+    let (mut legal, function_id, instruction_id) = native_retain_preflight_fixture();
+    let missing = Loom::lir::ids::BackendValueId::from_u32(
+        u32::try_from(legal.functions[function_id].values.len()).unwrap(),
+    );
+    assert!(legal.functions[function_id].values.get(missing).is_none());
+    let BackendInstruction::Retain { value } =
+        &mut legal.functions[function_id].instructions[instruction_id].operation
+    else {
+        unreachable!()
+    };
+    *value = missing;
+
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| native_jit::compile(legal)));
+    let error = match result {
+        Ok(Err(error)) => error,
+        Ok(Ok(_)) => panic!("an absent Retain operand must not compile"),
+        Err(_) => panic!("an absent Retain operand must not unwind from native preflight"),
+    };
+    let expected = format!(
+        "function {} instruction {} references value {}",
+        function_id.as_u32(),
+        instruction_id.as_u32(),
+        missing.as_u32()
+    );
+    assert!(
+        matches!(error, native_jit::NativeJitError::MissingValue(ref detail) if detail == &expected),
+        "unexpected Retain operand diagnostic: {error}"
+    );
+}
+
+#[test]
+fn native_preflight_accepts_a_valid_ordinary_retain() {
+    let (legal, _, _) = native_retain_preflight_fixture();
+    native_jit::compile(legal).expect("the valid ordinary Retain fixture must compile");
+}
+
 #[test]
 fn native_preflight_accepts_a_table_resident_classifier_indirect_aggregate() {
     let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
@@ -4493,6 +4713,450 @@ fn ownership_phi_rejects_a_still_live_temporary_edge_owner() {
             .to_string()
             .contains("temporary edge-owned atom remains live")
     );
+}
+
+#[test]
+fn jit_host_callable_contract_rejects_selector_before_native_entry() {
+    let (module, factory, _, selector_factory, _, _, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let adder = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("adder factory trapped: {trap:?}"),
+    };
+    let selector = match artifact
+        .create_closure_with_arguments(selector_factory, &[NativeArgument::Closure(&adder)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("selector factory trapped: {trap:?}"),
+    };
+
+    // The factory expects I64 -> I64; selector instead has (I64, I64) -> I64.
+    // Only submit it to the factory. Never invoke a mismatched returned closure.
+    let before = artifact.runtime_state();
+    assert!(matches!(
+        artifact.create_closure_with_arguments(
+            selector_factory,
+            &[NativeArgument::Closure(&selector)],
+        ),
+        Err(native_jit::NativeJitError::InvalidInvocation(ref detail))
+            if detail.contains("callable contract mismatch")
+    ));
+    assert_eq!(artifact.runtime_state(), before);
+    assert_eq!(
+        selector
+            .invoke(&[NativeScalar::I64(0), NativeScalar::I64(3)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    assert_eq!(
+        adder.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(selector);
+    drop(adder);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+}
+
+#[test]
+fn jit_host_callable_contract_match_preserves_borrowed_root() {
+    let (module, factory, _, selector_factory, _, _, _) = lower_borrowed_callable_joins();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let adder = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("adder factory trapped: {trap:?}"),
+    };
+    let selector = match artifact
+        .create_closure_with_arguments(selector_factory, &[NativeArgument::Closure(&adder)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("matching factory trapped: {trap:?}"),
+    };
+    drop(selector);
+    assert_eq!(
+        adder.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(adder);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+}
+
+#[test]
+fn jit_host_callable_contract_rejects_cross_artifact_identity_collision() {
+    let compile_fixture = || {
+        let (module, factory, _, selector_factory, _, _, _) = lower_borrowed_callable_joins();
+        let target = module.selected_target.clone();
+        let legal = legalize_storage(
+            OwnershipValidatedLirModule::validate(module).unwrap(),
+            &target,
+        )
+        .unwrap();
+        (
+            native_jit::compile(legal).unwrap(),
+            factory,
+            selector_factory,
+        )
+    };
+    let (artifact, _, selector_factory) = compile_fixture();
+    let (other_artifact, factory, _) = compile_fixture();
+    let foreign_adder = match other_artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("foreign factory trapped: {trap:?}"),
+    };
+    let before = artifact.runtime_state();
+    let other_before = other_artifact.runtime_state();
+    assert!(matches!(
+        artifact.create_closure_with_arguments(
+            selector_factory,
+            &[NativeArgument::Closure(&foreign_adder)],
+        ),
+        Err(native_jit::NativeJitError::InvalidInvocation(ref detail))
+            if detail.contains("different JIT artifact")
+    ));
+    assert_eq!(artifact.runtime_state(), before);
+    assert_eq!(other_artifact.runtime_state(), other_before);
+    assert_eq!(
+        foreign_adder.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(foreign_adder);
+    assert_eq!(other_artifact.runtime_state().live_roots, 0);
+    assert_eq!(other_artifact.runtime_state().live_objects, 0);
+}
+
+#[test]
+fn jit_host_callable_contract_rejects_consumed_wrapper_result_protocol() {
+    let module = lower("wrap_consume");
+    let factory = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "make_adder")
+        .map(|(function, _)| function)
+        .unwrap();
+    let consumer = module
+        .functions
+        .iter()
+        .find(|(_, function)| function.name == "wrap_consume")
+        .map(|(function, _)| function)
+        .unwrap();
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let factory = match artifact.create_closure(factory, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("factory initializer trapped: {trap:?}"),
+    };
+    let consumer = match artifact.create_closure(consumer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("consumer initializer trapped: {trap:?}"),
+    };
+
+    // Both take one I64, but factory returns a callable and an adder returns I64.
+    // This is a consumed argument through a callable invocation wrapper.
+    let before = artifact.runtime_state();
+    assert!(matches!(
+        consumer.invoke_closure_with_arguments(&[NativeArgument::ConsumedClosure(&factory)]),
+        Err(native_jit::NativeJitError::InvalidInvocation(ref detail))
+            if detail.contains("callable contract mismatch")
+    ));
+    assert_eq!(artifact.runtime_state(), before);
+
+    let adder = match factory.invoke_closure(&[NativeScalar::I64(5)]).unwrap() {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("adder factory trapped: {trap:?}"),
+    };
+    let wrapped = match consumer
+        .invoke_closure_with_arguments(&[NativeArgument::ConsumedClosure(&adder)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("matching consumer trapped: {trap:?}"),
+    };
+    assert!(adder.invoke(&[NativeScalar::I64(3)]).is_err());
+    assert_eq!(
+        wrapped.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(wrapped);
+    drop(adder);
+    drop(consumer);
+    drop(factory);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+}
+
+#[test]
+fn jit_host_callable_contract_rejects_parameter_protocol_retag_before_emission() {
+    let module = lower("wrap_consume");
+    let factory = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name == "make_adder")
+        .unwrap()
+        .0;
+    let factory_protocol = module.representations.entries
+        [module.functions[factory].abi_signature.returns[0].representation]
+        .kind
+        .callable_signature()
+        .unwrap();
+    let (consumer, representation) = module
+        .functions
+        .iter()
+        .find_map(|(id, f)| {
+            if !matches!(f.origin, FunctionOrigin::ClosureHelper { .. }) {
+                return None;
+            }
+            f.abi_signature
+                .params
+                .iter()
+                .find(|p| {
+                    p.role == Loom::lir::types::AbiParameterRole::User
+                        && p.ownership == Loom::lir::types::ParameterOwnership::Consumed
+                        && module.representations.entries[p.representation]
+                            .kind
+                            .callable_signature()
+                            .is_some()
+                })
+                .map(|p| (id, p.representation))
+        })
+        .unwrap();
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert_ne!(
+        legal.representations[representation]
+            .kind
+            .callable_signature(),
+        Some(factory_protocol)
+    );
+    let original = legal.representations[representation].clone();
+    let abi = legal.functions[consumer].abi_signature.clone();
+    let physical = legal.functions[consumer].physical_abi.clone();
+    // Change only the semantic tag. Never instantiate or invoke a mismatched result.
+    legal.representations[representation].kind =
+        Loom::lir::module::RepresentationKind::callable(factory_protocol).unwrap();
+    assert_eq!(
+        legal.representations[representation].components,
+        original.components
+    );
+    assert_eq!(
+        legal.representations[representation].ownership,
+        original.ownership
+    );
+    assert_eq!(
+        legal.representations[representation].passing,
+        original.passing
+    );
+    assert_eq!(legal.functions[consumer].abi_signature, abi);
+    assert_eq!(legal.functions[consumer].physical_abi, physical);
+    assert!(matches!(native_jit::compile(legal),
+        Err(native_jit::NativeJitError::UnsupportedValueShape(ref detail))
+            if detail.contains("native callable representation differs from trusted storage result")
+    ));
+}
+
+#[test]
+fn jit_host_callable_contract_rejects_entry_origin_rebinding() {
+    let (module, _, _, _, _, _, _) = lower_borrowed_callable_joins();
+    let adder = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name == "borrowed_join.adder")
+        .unwrap()
+        .0;
+    let selector = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name == "borrowed_join.selector")
+        .unwrap()
+        .0;
+    let target = module.selected_target.clone();
+    let mut legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert_ne!(
+        legal.functions[adder].origin,
+        legal.functions[selector].origin
+    );
+    legal.functions[adder].origin = legal.functions[selector].origin;
+    assert!(native_jit::compile(legal).is_err());
+}
+
+#[test]
+fn jit_host_callable_contract_rejects_same_width_owned_consumed_protocol() {
+    let (module, factory, _, _, _, _, _) =
+        lower_borrowed_callable_joins_with_protocol_controls(true);
+    let find = |name: &str| {
+        module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name == name)
+            .unwrap()
+            .0
+    };
+    let good_entry = find("borrowed_join.adder");
+    let wrong_entry = find("borrowed_join.consumed_adder");
+    let wrong_factory = find("borrowed_join.make_consumed_adder");
+    let consumer = find("borrowed_join.consume_adder");
+    for entry in [good_entry, wrong_entry] {
+        assert!(matches!(
+            module.functions[entry].origin,
+            FunctionOrigin::ClosureHelper { .. }
+        ));
+    }
+    let good_protocol = module.callable_signatures.by_definition
+        [module.functions[good_entry].source_def_id().unwrap()]
+    .unwrap();
+    let wrong_protocol = module.callable_signatures.by_definition
+        [module.functions[wrong_entry].source_def_id().unwrap()]
+    .unwrap();
+    assert_ne!(
+        module.callable_signatures.semantic(good_protocol).unwrap(),
+        module.callable_signatures.semantic(wrong_protocol).unwrap()
+    );
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    assert_eq!(
+        legal.functions[good_entry].abi_signature,
+        legal.functions[wrong_entry].abi_signature
+    );
+    assert_eq!(
+        legal.functions[good_entry].physical_abi,
+        legal.functions[wrong_entry].physical_abi
+    );
+    let artifact = native_jit::compile(legal).unwrap();
+    let wrong = match artifact
+        .create_closure(wrong_factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("wrong-protocol factory trapped: {trap:?}"),
+    };
+    assert_eq!(wrong.disposition(), NativeRootDisposition::OwnedRcHeap);
+    let before = artifact.runtime_state();
+    assert!(matches!(artifact.invoke_with_arguments(consumer, &[
+        NativeArgument::ConsumedClosure(&wrong), NativeArgument::Scalar(NativeScalar::I64(3)),
+    ]), Err(native_jit::NativeJitError::InvalidInvocation(ref detail))
+        if detail.contains("callable contract mismatch")));
+    assert_eq!(artifact.runtime_state(), before);
+    assert_eq!(
+        wrong.invoke(&[NativeScalar::I64(3)]).unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(wrong);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+
+    // A generated helper with the declared protocol still transfers its owned root.
+    let good = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("matching factory trapped: {trap:?}"),
+    };
+    assert_eq!(good.disposition(), NativeRootDisposition::OwnedRcHeap);
+    assert_eq!(
+        artifact
+            .invoke_with_arguments(
+                consumer,
+                &[
+                    NativeArgument::ConsumedClosure(&good),
+                    NativeArgument::Scalar(NativeScalar::I64(3)),
+                ]
+            )
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    assert!(good.invoke(&[NativeScalar::I64(3)]).is_err());
+    drop(good);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
+}
+
+#[test]
+fn jit_host_callable_contract_generated_helper_remains_callable() {
+    let (module, factory, _, selector_factory, _, _, _) = lower_borrowed_callable_joins();
+    let entry = module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name == "borrowed_join.adder")
+        .unwrap()
+        .0;
+    assert!(matches!(
+        module.functions[entry].origin,
+        FunctionOrigin::ClosureHelper { .. }
+    ));
+    let definition = module.functions[entry].source_def_id().unwrap();
+    assert!(module.callable_signatures.by_definition[definition].is_some());
+    let target = module.selected_target.clone();
+    let legal = legalize_storage(
+        OwnershipValidatedLirModule::validate(module).unwrap(),
+        &target,
+    )
+    .unwrap();
+    let artifact = native_jit::compile(legal).unwrap();
+    let adder = match artifact
+        .create_closure(factory, &[NativeScalar::I64(5)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("generated helper factory trapped: {trap:?}"),
+    };
+    let selector = match artifact
+        .create_closure_with_arguments(selector_factory, &[NativeArgument::Closure(&adder)])
+        .unwrap()
+    {
+        NativeClosureOutcome::Returned(closure) => closure,
+        NativeClosureOutcome::Trapped(trap) => panic!("generated consumer trapped: {trap:?}"),
+    };
+    assert_eq!(
+        selector
+            .invoke(&[NativeScalar::I64(0), NativeScalar::I64(3)])
+            .unwrap(),
+        ExecutionOutcome::Returned(vec![NativeScalar::I64(8)])
+    );
+    drop(selector);
+    drop(adder);
+    assert_eq!(artifact.runtime_state().live_roots, 0);
+    assert_eq!(artifact.runtime_state().live_objects, 0);
 }
 
 #[test]

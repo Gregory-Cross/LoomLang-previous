@@ -95,10 +95,16 @@ fn population_diagnostic(source: &str, predecessor: bool, row: &mut Value) -> Re
         // suppression set is diagnostic only; it changes no actual source text.
         let mut mapping = MatchTransform::new(&graph);
         for node in graph.nodes.values() {
-            if let SurfaceNode::Atom(name) = node {
-                if name.parse::<i64>().is_ok() {
+            match node {
+                SurfaceNode::Atom(name) if name.parse::<i64>().is_ok() => {
                     mapping.binders.insert(name.clone());
                 }
+                SurfaceNode::IntegerLiteral(literal) => {
+                    if let Ok(value) = literal.checked_value() {
+                        mapping.binders.insert(value.to_string());
+                    }
+                }
+                _ => {}
             }
         }
         let mut out = SurfaceGraph::new();

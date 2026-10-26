@@ -2,6 +2,26 @@ use crate::pcg::ids::SurfaceId;
 use crate::pcg::types::{DelimiterPair, EscapeAnalysis, Intrinsic, PatternKind};
 use smallvec::SmallVec;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerRadix {
+    Hexadecimal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegerLiteral {
+    pub digits: String,
+    pub radix: IntegerRadix,
+}
+
+impl IntegerLiteral {
+    pub fn checked_value(&self) -> Result<i64, std::num::ParseIntError> {
+        let radix = match self.radix {
+            IntegerRadix::Hexadecimal => 16,
+        };
+        i64::from_str_radix(&self.digits, radix)
+    }
+}
+
 /// A node in the Surface AST Phase.
 /// It uses statically typed `SurfaceId`s for all edges.
 /// Span has been removed ("Naked AST") to optimize cache locality;
@@ -10,6 +30,10 @@ use smallvec::SmallVec;
 pub enum SurfaceNode {
     /// A leaf token (e.g., identifier, literal, operator)
     Atom(String),
+
+    /// Hexadecimal token identity survives rewrites and lexical binding.
+    /// Decimal tokens retain their legacy Atom spelling and lookup behavior.
+    IntegerLiteral(IntegerLiteral),
 
     /// A built-in compiler intrinsic or primitive
     HIR(Intrinsic),
@@ -97,7 +121,7 @@ impl SurfaceNode {
         mut remap: impl FnMut(SurfaceId) -> Result<SurfaceId, E>,
     ) -> Result<(), E> {
         match self {
-            SurfaceNode::Atom(_) => Ok(()),
+            SurfaceNode::Atom(_) | SurfaceNode::IntegerLiteral(_) => Ok(()),
             SurfaceNode::HIR(_) => Ok(()),
             SurfaceNode::Structure { head, body, .. } => {
                 *head = remap(*head)?;
@@ -346,6 +370,10 @@ mod tests {
 
         let mut leaves = [
             SurfaceNode::Atom("atom".into()),
+            SurfaceNode::IntegerLiteral(IntegerLiteral {
+                digits: "A".into(),
+                radix: IntegerRadix::Hexadecimal,
+            }),
             SurfaceNode::HIR(Intrinsic::Eq),
             SurfaceNode::Error,
             SurfaceNode::Import {
@@ -357,5 +385,38 @@ mod tests {
             remap(node);
         }
         assert_eq!(leaves, expected);
+    }
+
+    #[test]
+    fn hexadecimal_literal_conversion_is_checked_at_i64_boundaries() {
+        for (radix, digits, expected) in [
+            (IntegerRadix::Hexadecimal, "0", 0),
+            (IntegerRadix::Hexadecimal, "a", 10),
+            (IntegerRadix::Hexadecimal, "7fffffffffffffff", i64::MAX),
+        ] {
+            assert_eq!(
+                IntegerLiteral {
+                    digits: digits.into(),
+                    radix,
+                }
+                .checked_value()
+                .unwrap(),
+                expected
+            );
+        }
+        for (radix, digits) in [
+            (IntegerRadix::Hexadecimal, "8000000000000000"),
+            (IntegerRadix::Hexadecimal, "ffffffffffffffff"),
+            (IntegerRadix::Hexadecimal, "G"),
+        ] {
+            assert!(
+                IntegerLiteral {
+                    digits: digits.into(),
+                    radix,
+                }
+                .checked_value()
+                .is_err()
+            );
+        }
     }
 }

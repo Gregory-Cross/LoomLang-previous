@@ -435,6 +435,9 @@ pub(crate) struct NativeExport {
     pub address: usize,
     pub parameters: FlatMemoryPlan,
     pub parameter_ownership: Box<[ParameterOwnership]>,
+    /// Same-artifact semantic identities, including domain, codomain,
+    /// ownership and effects; pointer layout does not authorize compatibility.
+    pub parameter_callables: Box<[Option<CallableEntrySignatureId>]>,
     pub results: FlatMemoryPlan,
     pub result_ownership: Box<[ResultOwnership]>,
     /// Present only when the sole logical result was explicitly classified as
@@ -1738,6 +1741,27 @@ fn prepare_host_invocation<'a>(
     }
     validate_host_closure_aliases(&consumed, &borrowed)?;
 
+    // Preserve the existing alias diagnostics, then check the exact semantic
+    // identity before buffers, consumed-root transfer, or native entry.
+    for (argument_index, argument) in arguments.iter().copied().enumerate() {
+        let (NativeArgument::Closure(closure) | NativeArgument::ConsumedClosure(closure)) =
+            argument
+        else {
+            continue;
+        };
+        let expected = export
+            .parameter_callables
+            .get(argument_index)
+            .copied()
+            .flatten();
+        let actual = artifact.backend_authority.callable_entry(closure.entry);
+        if expected.is_none() || actual != expected {
+            return Err(NativeJitError::InvalidInvocation(format!(
+                "logical argument {argument_index} callable contract mismatch: expected {expected:?}, actual {actual:?}"
+            )));
+        }
+    }
+
     let mut input = AlignedBuffer::new(&export.parameters)?;
     let mut component_index = 0usize;
     if let Some(closure) = callable_prefix {
@@ -2455,6 +2479,7 @@ mod tests {
                 payload_alignment: 1,
             },
             parameter_ownership: Box::new([]),
+            parameter_callables: Box::new([]),
             results: layout.clone(),
             result_ownership,
             callable_result,
@@ -2600,6 +2625,7 @@ mod tests {
                 payload_alignment: 1,
             },
             parameter_ownership: Box::new([]),
+            parameter_callables: Box::new([]),
             results: FlatMemoryPlan {
                 target: SelectedTarget::bootstrap_host().compact_fingerprint(),
                 components: vec![

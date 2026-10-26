@@ -25,6 +25,12 @@ impl MatchTransform {
                     binders.insert(name.clone());
                 }
                 true
+            } else if let Some(SurfaceNode::IntegerLiteral(literal)) = graph.get_node(id) {
+                // Numeric name slots remain outside the guarded rewrite.
+                if let Ok(value) = literal.checked_value() {
+                    binders.insert(value.to_string());
+                }
+                false
             } else {
                 // A match in a name/parameter slot can itself lower to an
                 // Atom. Keep the predecessor for uncertain binding syntax.
@@ -89,7 +95,7 @@ fn scalar_guard(graph: &SurfaceGraph, root: SurfaceId) -> bool {
             return false;
         }
         match graph.get_node(id) {
-            Some(SurfaceNode::Atom(_)) => {}
+            Some(SurfaceNode::Atom(_) | SurfaceNode::IntegerLiteral(_)) => {}
             Some(SurfaceNode::Structure {
                 head,
                 body,
@@ -122,7 +128,11 @@ fn scalar_guard(graph: &SurfaceGraph, root: SurfaceId) -> bool {
 fn literal_case(graph: &SurfaceGraph, id: SurfaceId) -> bool {
     matches!(graph.get_node(id), Some(SurfaceNode::Structure { body, .. })
         if body.first().is_some_and(|pattern|
-            matches!(graph.get_node(*pattern), Some(SurfaceNode::Atom(name)) if is_literal(name))))
+    graph.get_node(*pattern).is_some_and(|node| match node {
+        SurfaceNode::IntegerLiteral(_) => true,
+        SurfaceNode::Atom(name) => is_literal(name),
+        _ => false,
+    })))
 }
 
 pub fn desugar_match(graph: &SurfaceGraph) -> Result<SurfaceGraph> {
@@ -323,26 +333,24 @@ fn generate_case_expression(
         let guard_new = transform_recursive(old, new, mapping, guard)?;
         let else_id = else_expr
             .ok_or_else(|| anyhow!("Guarded match must have a following fallback case"))?;
-        if let SurfaceNode::Atom(pattern) = &old.nodes[pattern_id] {
-            if is_literal(pattern)
-                && pattern.parse::<i64>().is_ok()
-                && following_literal
+        if let Some(pattern) = integer_pattern_key(&old.nodes[pattern_id]) {
+            if following_literal
                 && mapping.hygiene_known
-                && !mapping.binders.contains(pattern)
+                && !mapping.binders.contains(&pattern)
                 && scalar_guard(old, guard)
             {
                 // Decide first, then dispatch once. F remains unevaluated on
                 // success and g remains unevaluated on a pattern mismatch.
                 // Do not allocate the old, now-unreachable inner conditional.
-                let literal = add_atom(new, pattern, anchor.clone());
+                let literal = new.add_node(old.nodes[pattern_id].clone(), anchor.clone());
                 let test = generate_intrinsic_structure(
                     new,
                     Intrinsic::Eq,
                     vec![scrutinee, literal],
                     anchor.clone(),
                 );
-                let left = add_atom(new, pattern, anchor.clone());
-                let right = add_atom(new, pattern, anchor.clone());
+                let left = new.add_node(old.nodes[pattern_id].clone(), anchor.clone());
+                let right = new.add_node(old.nodes[pattern_id].clone(), anchor.clone());
                 let never = generate_intrinsic_structure(
                     new,
                     Intrinsic::Neq,
@@ -379,6 +387,24 @@ fn generate_case_expression(
                 ctor_name
             ))
         }
+        SurfaceNode::IntegerLiteral(literal) => {
+            let val_node =
+                new.add_node(SurfaceNode::IntegerLiteral(literal.clone()), anchor.clone());
+            let eq_check = generate_intrinsic_structure(
+                new,
+                Intrinsic::Eq,
+                vec![scrutinee, val_node],
+                anchor.clone(),
+            );
+            let else_node = else_expr
+                .ok_or_else(|| anyhow!("Non-exhaustive literal match requires a fallback case"))?;
+            Ok(generate_structure(
+                new,
+                "if",
+                vec![eq_check, current_body, else_node],
+                anchor,
+            ))
+        }
         SurfaceNode::Atom(name) => {
             if name == "_" {
                 Ok(current_body)
@@ -410,6 +436,18 @@ fn generate_case_expression(
             }
         }
         _ => Err(anyhow!("Unsupported pattern type in desugaring")),
+    }
+}
+
+fn integer_pattern_key(node: &SurfaceNode) -> Option<String> {
+    match node {
+        SurfaceNode::IntegerLiteral(literal) => {
+            literal.checked_value().ok().map(|value| value.to_string())
+        }
+        SurfaceNode::Atom(name) if is_literal(name) && name.parse::<i64>().is_ok() => {
+            Some(name.clone())
+        }
+        _ => None,
     }
 }
 

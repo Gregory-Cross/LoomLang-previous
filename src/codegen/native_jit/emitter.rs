@@ -893,8 +893,9 @@ fn compile_with_hooks(
                 .map(|parameter| parameter.ownership)
                 .collect(),
             results,
+            parameter_callables: source.callable_parameters(function_id).into(),
             result_ownership: flattened_result_ownership(&source.functions[function_id]),
-            callable_result: callable_result_signature(&source, &source.functions[function_id]),
+            callable_result: source.callable_result(function_id),
         });
     }
     let mut closure_invokers = SecondaryMap::new();
@@ -919,8 +920,9 @@ fn compile_with_hooks(
                 .map(|parameter| parameter.ownership)
                 .collect(),
             results,
+            parameter_callables: source.callable_parameters(function_id).into(),
             result_ownership: flattened_result_ownership(&source.functions[function_id]),
-            callable_result: callable_result_signature(&source, &source.functions[function_id]),
+            callable_result: source.callable_result(function_id),
         });
     }
     let mut functions_by_address = std::collections::HashMap::new();
@@ -991,18 +993,6 @@ fn flattened_result_ownership(function: &BackendLegalFunction) -> Box<[ResultOwn
         .iter()
         .flat_map(|result| std::iter::repeat(result.ownership).take(result.components.len()))
         .collect()
-}
-
-fn callable_result_signature(
-    source: &BackendLegalLirModule,
-    function: &BackendLegalFunction,
-) -> Option<crate::pcg::ids::CallableEntrySignatureId> {
-    let [result] = function.abi_signature.returns.as_slice() else {
-        return None;
-    };
-    source.representations[result.representation]
-        .kind
-        .callable_signature()
 }
 
 fn emit_function(

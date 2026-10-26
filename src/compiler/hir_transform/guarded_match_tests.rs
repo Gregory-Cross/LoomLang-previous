@@ -40,6 +40,9 @@ fn predecessor_shape(graph: &SurfaceGraph) -> SurfaceGraph {
         .binders
         .extend(graph.nodes.values().filter_map(|n| match n {
             SurfaceNode::Atom(s) if is_literal(s) => Some(s.clone()),
+            SurfaceNode::IntegerLiteral(literal) => {
+                literal.checked_value().ok().map(|value| value.to_string())
+            }
             _ => None,
         }));
     let mut output = SurfaceGraph::new();

@@ -218,6 +218,7 @@ fn legalize_storage_inner(
     legalize_backend_ownership_cfg(&mut output)?;
     let cleanup_report = validate_backend_cleanup_bindings(&source, &output, origin_map)?;
     output.publish_cleanup_validation_report(cleanup_report);
+    output.retain_native_callable_authority(&source, StorageLegalizationAccess { _private: () })?;
     if source.private_p0_s1.is_some() {
         output.retain_private_p0_s1_source(source, StorageLegalizationAccess { _private: () })?;
     }

@@ -27,6 +27,7 @@ use crate::lir::types::{
     AbiParameterRole, AbiSignature, LirType, ParameterOwnership, ResultOwnership,
 };
 use crate::pcg::arena::SourceAnchor;
+use crate::pcg::ids::CallableEntrySignatureId;
 use cranelift_entity::{PrimaryMap, SecondaryMap};
 use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
@@ -62,10 +63,201 @@ pub struct BackendLegalLirModule {
     pub managed_environment_representation: RepresentationId,
     pub borrowed_environment_representation: RepresentationId,
     pub entry_point: Option<LirFunctionId>,
+    native_callable_authority: Option<NativeCallableAuthority>,
     logical_ownership_report: OwnershipValidationReport,
     cleanup_validation_report: Option<BackendCleanupValidationReport>,
     private_p0_s1_source: Option<Box<crate::lir::module::LirModule>>,
     private_p0_s1_backend: Option<PrivateP0S1BackendBody>,
+}
+
+/// Native callable identity and its storage contract are published together.
+/// Only storage legalization can construct the publication capability. Public
+/// backend tables cannot rewrite this retained copy after legalization.
+struct NativeCallableAuthority {
+    functions: SecondaryMap<LirFunctionId, Option<NativeCallableContract>>,
+    function_count: usize,
+    representations: Vec<(RepresentationId, crate::lir::module::Representation)>,
+    abi_signatures: Vec<(AbiSignatureId, AbiSignature)>,
+    physical_abi_signatures: Vec<(AbiSignatureId, BackendAbiSignature)>,
+    target: TargetLayoutFingerprint,
+    builtin_representations: [RepresentationId; 3],
+}
+
+#[derive(Clone)]
+struct NativeCallableContract {
+    origin: FunctionOrigin,
+    calling_convention: LirCallingConvention,
+    abi_signature: AbiSignature,
+    physical_abi: BackendAbiSignature,
+    entry: Option<CallableEntrySignatureId>,
+    parameters: Box<[Option<CallableEntrySignatureId>]>,
+    result: Option<CallableEntrySignatureId>,
+}
+
+impl BackendLegalLirModule {
+    pub(crate) fn retain_native_callable_authority(
+        &mut self,
+        source: &crate::lir::module::LirModule,
+        _access: crate::compiler::storage_legalizer::StorageLegalizationAccess,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.native_callable_authority.is_none()
+                && self.functions.len() == source.functions.len(),
+            "native callable authority may be published only once for the complete storage result"
+        );
+        let mut functions = SecondaryMap::new();
+        for (id, original) in source.functions.iter() {
+            let emitted = self
+                .functions
+                .get(id)
+                .ok_or_else(|| anyhow::anyhow!("native callable source function is absent"))?;
+            anyhow::ensure!(
+                emitted.origin == original.origin
+                    && emitted.calling_convention == original.calling_convention
+                    && emitted.abi_signature == original.abi_signature,
+                "native callable function origin or ABI differs from source at publication"
+            );
+            let parameters = original
+                .abi_signature
+                .params
+                .iter()
+                .filter(|parameter| parameter.role == AbiParameterRole::User)
+                .map(|parameter| {
+                    source.representations.entries[parameter.representation]
+                        .kind
+                        .callable_signature()
+                })
+                .collect();
+            let result = match original.abi_signature.returns.as_slice() {
+                [result] => source.representations.entries[result.representation]
+                    .kind
+                    .callable_signature(),
+                _ => None,
+            };
+            functions[id] = Some(NativeCallableContract {
+                origin: original.origin,
+                calling_convention: original.calling_convention,
+                abi_signature: original.abi_signature.clone(),
+                physical_abi: emitted.physical_abi.clone(),
+                entry: original
+                    .source_def_id()
+                    .and_then(|definition| source.callable_signatures.by_definition[definition]),
+                parameters,
+                result,
+            });
+        }
+        self.native_callable_authority = Some(NativeCallableAuthority {
+            functions,
+            function_count: self.functions.len(),
+            representations: self
+                .representations
+                .iter()
+                .map(|(id, r)| (id, r.clone()))
+                .collect(),
+            abi_signatures: self
+                .abi_signatures
+                .iter()
+                .map(|(id, a)| (id, a.clone()))
+                .collect(),
+            physical_abi_signatures: self
+                .physical_abi_signatures
+                .iter()
+                .map(|(id, a)| (id, a.clone()))
+                .collect(),
+            target: self.target_fingerprint(),
+            builtin_representations: [
+                self.function_ref_representation,
+                self.managed_environment_representation,
+                self.borrowed_environment_representation,
+            ],
+        });
+        Ok(())
+    }
+
+    pub(crate) fn validate_native_callable_authority(&self) -> anyhow::Result<()> {
+        let retained = self
+            .native_callable_authority
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("native callable authority is absent"))?;
+        anyhow::ensure!(
+            retained.function_count == self.functions.len()
+                && retained.target == self.target_fingerprint()
+                && retained.builtin_representations
+                    == [
+                        self.function_ref_representation,
+                        self.managed_environment_representation,
+                        self.borrowed_environment_representation,
+                    ]
+                && retained.representations.len() == self.representations.len()
+                && retained.abi_signatures.len() == self.abi_signatures.len()
+                && retained.physical_abi_signatures.len() == self.physical_abi_signatures.len(),
+            "native callable storage contract table or target identity differs from trusted storage result"
+        );
+        for (id, retained) in retained.functions.iter() {
+            let Some(retained) = retained else { continue };
+            let current = self
+                .functions
+                .get(id)
+                .ok_or_else(|| anyhow::anyhow!("native callable retained function is absent"))?;
+            anyhow::ensure!(
+                retained.origin == current.origin
+                    && retained.calling_convention == current.calling_convention
+                    && retained.abi_signature == current.abi_signature
+                    && retained.physical_abi == current.physical_abi,
+                "native callable function origin or ABI differs from trusted storage result"
+            );
+        }
+        for (id, original) in &retained.representations {
+            let current = self.representations.get(*id).ok_or_else(|| {
+                anyhow::anyhow!("native callable retained representation is absent")
+            })?;
+            anyhow::ensure!(
+                current.kind == original.kind
+                    && current.components == original.components
+                    && current.aggregate == original.aggregate
+                    && current.size == original.size
+                    && current.alignment == original.alignment
+                    && current.passing == original.passing
+                    && current.ownership == original.ownership,
+                "native callable representation differs from trusted storage result"
+            );
+        }
+        for (id, original) in &retained.abi_signatures {
+            anyhow::ensure!(
+                self.abi_signatures.get(*id) == Some(original),
+                "native callable indirect ABI differs from trusted storage result"
+            );
+        }
+        for (id, original) in &retained.physical_abi_signatures {
+            anyhow::ensure!(
+                self.physical_abi_signatures.get(*id) == Some(original),
+                "native callable indirect physical ABI differs from trusted storage result"
+            );
+        }
+        Ok(())
+    }
+
+    fn native_callable_contract(&self, function: LirFunctionId) -> &NativeCallableContract {
+        self.native_callable_authority
+            .as_ref()
+            .and_then(|authority| authority.functions.get(function))
+            .and_then(Option::as_ref)
+            .expect("native preflight requires complete trusted callable contracts")
+    }
+
+    pub(crate) fn callable_parameters(
+        &self,
+        function: LirFunctionId,
+    ) -> &[Option<CallableEntrySignatureId>] {
+        &self.native_callable_contract(function).parameters
+    }
+
+    pub(crate) fn callable_result(
+        &self,
+        function: LirFunctionId,
+    ) -> Option<CallableEntrySignatureId> {
+        self.native_callable_contract(function).result
+    }
 }
 
 /// Exact trusted storage result, captured once with the retained logical source.
@@ -166,6 +358,7 @@ pub(crate) struct BackendLegalRetainedAuthority {
     logical_ownership_report: OwnershipValidationReport,
     cleanup_validation_report: BackendCleanupValidationReport,
     result_ownership: SecondaryMap<LirFunctionId, Option<Box<[ResultOwnership]>>>,
+    native_callable_authority: Option<NativeCallableAuthority>,
     private_p0_s1_source: Option<Box<crate::lir::module::LirModule>>,
     native_s2_plans: Vec<native_s2_plan::NativeS2SourcePlan>,
     native_l1_plans: Vec<native_l1_plan::NativeL1SourcePlan>,
@@ -230,6 +423,17 @@ impl BackendLegalRetainedAuthority {
         &self.cleanup_validation_report
     }
 
+    pub(crate) fn callable_entry(
+        &self,
+        function: LirFunctionId,
+    ) -> Option<CallableEntrySignatureId> {
+        self.native_callable_authority
+            .as_ref()
+            .and_then(|authority| authority.functions.get(function))
+            .and_then(Option::as_ref)
+            .and_then(|contract| contract.entry)
+    }
+
     pub(crate) fn result_ownership(&self, function: LirFunctionId) -> Option<&[ResultOwnership]> {
         self.result_ownership
             .get(function)
@@ -266,6 +470,7 @@ impl BackendLegalLirModule {
             managed_environment_representation,
             borrowed_environment_representation,
             entry_point: None,
+            native_callable_authority: None,
             logical_ownership_report,
             cleanup_validation_report: None,
             private_p0_s1_source: None,
@@ -481,6 +686,7 @@ impl BackendLegalLirModule {
     }
 
     pub(crate) fn into_retained_authority(self) -> anyhow::Result<BackendLegalRetainedAuthority> {
+        self.validate_native_callable_authority()?;
         let native_l1_plans = self.native_l1_plans()?;
         let native_s2_plans = self.native_s2_plans()?;
         if self.private_p0_s1_source.is_some() {
@@ -507,6 +713,7 @@ impl BackendLegalLirModule {
             logical_ownership_report: self.logical_ownership_report,
             cleanup_validation_report,
             result_ownership,
+            native_callable_authority: self.native_callable_authority,
             private_p0_s1_source: self.private_p0_s1_source,
             native_s2_plans,
             native_l1_plans,
