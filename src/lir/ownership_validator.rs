@@ -6492,7 +6492,20 @@ fn validate_canonical_cfg_ownership(
             }
         }
         for &instruction in &block.instructions {
-            if authority.emits_pre_execution_rows() {
+            // Ordinary indirect admission can refuse before the selected
+            // consumed-argument transfer. Freeze that exact input state too.
+            // Installed/private rows already use this same single push.
+            if authority.emits_pre_execution_rows()
+                || (module.private_p0_s1.is_none()
+                    && !module
+                        .selected_target
+                        .runtime_abi_identity()
+                        .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+                    && matches!(
+                        &function.instructions[instruction].operation,
+                        Instruction::CallIndirect { .. }
+                    ))
+            {
                 report
                     .pre_execution_sites
                     .push(ValidatedPreExecutionCleanupSite {

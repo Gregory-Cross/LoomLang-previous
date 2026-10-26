@@ -148,6 +148,48 @@ impl RuntimeValue {
     }
 }
 
+// Ordinary host ABI admission only. Poison remains a transportable inactive lane;
+// a semantic read still reports its existing poison error. Bool and sum tags
+// retain the interpreter's I64 encoding, without a new range/coercion policy.
+fn check_ordinary_abi_carriers(
+    expected: impl ExactSizeIterator<Item = crate::lir::types::LirType>,
+    values: &[RuntimeValue],
+    context: &str,
+) -> Result<(), String> {
+    use crate::lir::types::LirType;
+    if expected.len() != values.len() {
+        return Err(format!(
+            "ABI mismatch: expected {} {}, got {}",
+            expected.len(),
+            context,
+            values.len()
+        ));
+    }
+    for (index, (ty, value)) in expected.zip(values).enumerate() {
+        let matches = matches!(value, RuntimeValue::Poison(_))
+            || match ty {
+                LirType::I64 | LirType::I32 | LirType::I16 | LirType::I8 | LirType::Bool => {
+                    matches!(value, RuntimeValue::I64(_))
+                }
+                LirType::FunctionRef => matches!(value, RuntimeValue::Function(_)),
+                LirType::EnvironmentRef => matches!(
+                    value,
+                    RuntimeValue::Environment(_) | RuntimeValue::StaticDictionary(_)
+                ),
+                // No ordinary symbolic carrier exists for physical memory,
+                // floating point, or the generated cleanup-only capability.
+                LirType::F64 | LirType::Ptr | LirType::DroppingEnvironmentRef => false,
+            };
+        if !matches {
+            return Err(format!(
+                "InterpreterAbiCarrierMismatch: {}[{}] expected {:?}, got {:?}",
+                context, index, ty, value
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn primitive_result_as_runtime(
     evaluation: ConstantEvaluation,
     division_operation: bool,
@@ -773,6 +815,39 @@ impl<'a> Interpreter<'a> {
         {
             return Err("P0-S1 profile was not selected at private module entry".into());
         }
+        // Internal SSA calls and admitted private stores keep their existing
+        // transport and prepaid work paths. Both public ordinary entry methods
+        // reach this root-only check before interpreter state changes.
+        let ordinary_host_call = self.call_depth == 0 && !self.private_store_active();
+        if ordinary_host_call {
+            let function = self
+                .module
+                .functions
+                .get(func_id)
+                .ok_or_else(|| format!("Function {} not found", func_id))?;
+            // Preserve the cleanup-oracle refusal before host arity/carriers.
+            if matches!(
+                function.origin,
+                crate::lir::function::FunctionOrigin::DropGlue { .. }
+                    | crate::lir::function::FunctionOrigin::SumDropGlue { .. }
+                    | crate::lir::function::FunctionOrigin::DictionaryDropGlue { .. }
+                    | crate::lir::function::FunctionOrigin::RuntimeShim
+            ) {
+                return Err(format!(
+                    "InterpreterPhysicalRuntimeFunction: {} is governed by the runtime cleanup oracle",
+                    function.name
+                ));
+            }
+            check_ordinary_abi_carriers(
+                function
+                    .abi_signature
+                    .params
+                    .iter()
+                    .map(|parameter| parameter.ty),
+                args,
+                "args",
+            )?;
+        }
         if self.call_depth >= self.limits.max_call_depth {
             #[cfg(target_pointer_width = "64")]
             if self.p0_s2_prepared.is_some() {
@@ -795,6 +870,26 @@ impl<'a> Interpreter<'a> {
         }
         let result = self.call_frame(func_id, args);
         self.call_depth -= 1;
+        let result = if ordinary_host_call {
+            result.and_then(|values| {
+                let module = self.module;
+                let function = &module.functions[func_id];
+                if let Err(first_error) = check_ordinary_abi_carriers(
+                    function
+                        .abi_signature
+                        .returns
+                        .iter()
+                        .map(|result| result.ty),
+                    values.as_slice(),
+                    "results",
+                ) {
+                    return Err(self.reject_ordinary_results(function, &values, first_error));
+                }
+                Ok(values)
+            })
+        } else {
+            result
+        };
         if is_root_call
             && let Ok(values) = &result
             && let Some(function) = self.module.functions.get(func_id)
@@ -808,6 +903,35 @@ impl<'a> Interpreter<'a> {
             }
         }
         result
+    }
+
+    // The live return vector holds the actual callee's Produced obligations.
+    // Its validated ABI is disposition authority until the receiver accepts
+    // these slots. Neither refusal site publishes hidden host root tokens.
+    fn reject_ordinary_results(
+        &mut self,
+        function: &LirFunction,
+        values: &[RuntimeValue],
+        mut first_error: String,
+    ) -> String {
+        let mut first_cleanup_error = None;
+        for (value, abi_result) in values.iter().zip(&function.abi_signature.returns) {
+            // Each slot is an obligation. Equal handles can carry distinct
+            // retains; borrowed/trivial slots carry no release authority.
+            if abi_result.ownership == crate::lir::types::ResultOwnership::Produced
+                && let RuntimeValue::Environment(handle) = value
+                && let Err(error) = self.release_handle(*handle)
+            {
+                first_cleanup_error.get_or_insert(error);
+            }
+        }
+        // Continue past secondary failures and preserve the first diagnostic.
+        // The caller's existing root tokens are never consumed by this helper.
+        if let Some(error) = first_cleanup_error {
+            first_error.push_str("; produced-result cleanup failed: ");
+            first_error.push_str(&error);
+        }
+        first_error
     }
 
     fn consume_step(&mut self) -> Result<(), String> {
@@ -2979,6 +3103,89 @@ impl<'a> Interpreter<'a> {
         Ok(())
     }
 
+    // Runtime IDs do not prove the selected ownership contract. Check before
+    // staging arguments or entering a callee; hidden/user roles may differ.
+    fn check_ordinary_indirect_parameters(
+        &self,
+        function: &LirFunction,
+        instruction: InstId,
+        frame: &InterpreterFrame,
+    ) -> Result<(), String> {
+        if self.private_store_active() {
+            return Ok(());
+        }
+        #[cfg(target_pointer_width = "64")]
+        if self.p0_scan_frames.is_some() {
+            return Ok(());
+        }
+        let Instruction::CallIndirect {
+            callee, signature, ..
+        } = &function.instructions[instruction].operation
+        else {
+            return Ok(());
+        };
+        let value = frame.values[*callee]
+            .as_ref()
+            .ok_or_else(|| "Uninitialized callee".to_string())?;
+        let RuntimeValue::Function(function_id) = value else {
+            return Err(format!("Callee is not a function pointer: {value:?}"));
+        };
+        let actual = self
+            .module
+            .functions
+            .get(*function_id)
+            .ok_or_else(|| format!("Function {function_id} not found"))?;
+        let selected = &self.module.abi_signatures[*signature];
+        if actual
+            .abi_signature
+            .params
+            .iter()
+            .map(|parameter| (parameter.ty, parameter.ownership))
+            .ne(selected
+                .params
+                .iter()
+                .map(|parameter| (parameter.ty, parameter.ownership)))
+        {
+            return Err(format!(
+                "InterpreterAbiOwnershipMismatch: indirect parameters of {function_id}"
+            ));
+        }
+        Ok(())
+    }
+
+    // This refusal has not consumed call arguments. Use the exact input-state
+    // row, including still-owned consumed arguments and unrelated live locals.
+    // Returning directly from execute_block avoids AfterConsumedCallArguments.
+    fn reject_ordinary_indirect_before_handoff(
+        &mut self,
+        function: &LirFunction,
+        site: FailureSite,
+        frame: &mut InterpreterFrame,
+        mut first_error: String,
+    ) -> String {
+        let cleanup = (|| {
+            let report = self
+                .ownership_report
+                .function(frame.function)
+                .ok_or_else(|| {
+                    "ordinary pre-handoff cleanup has no ownership report".to_string()
+                })?;
+            let actions = report
+                .pre_execution_sites()
+                .iter()
+                .find(|row| row.site == site)
+                .ok_or_else(|| "ordinary indirect call has no pre-handoff cleanup".to_string())?
+                .actions
+                .clone();
+            self.execute_validated_cleanup_actions(function, actions, frame)
+        })();
+        if let Err(error) = cleanup {
+            first_error.push_str("; interpreter pre-handoff cleanup failed: ");
+            first_error.push_str(&error);
+        }
+        first_error
+    }
+
     fn cleanup_failed_instruction(
         &mut self,
         function: &LirFunction,
@@ -3619,6 +3826,21 @@ impl<'a> Interpreter<'a> {
                     *scan_cleanup_completed = true;
                     #[cfg(test)] self.p0_s2_source_phase_for_test(2);
                     return Err(String::new());
+                }
+                if let Err(error) =
+                    self.check_ordinary_indirect_parameters(function, inst_id, frame)
+                {
+                    // No argument handoff or callee execution occurred. This
+                    // distinct terminal must not run the post-consumption row.
+                    return Err(self.reject_ordinary_indirect_before_handoff(
+                        function,
+                        FailureSite::Instruction {
+                            block: current_block,
+                            instruction: inst_id,
+                        },
+                        frame,
+                        error,
+                    ));
                 }
                 if let Err(error) = self.execute_instruction(function, inst_id, frame) {
                     // Typed S2 failures are fixed by the instruction before unwinding.
@@ -4905,6 +5127,32 @@ impl<'a> Interpreter<'a> {
 
                 let rets = self.call(function_id, &resolved_args)?;
 
+                if !self.private_store_active() {
+                    let module = self.module;
+                    let actual = &module.functions[function_id];
+                    let selected = &module.abi_signatures[*signature];
+                    if actual
+                        .abi_signature
+                        .returns
+                        .iter()
+                        .map(|result| result.ownership)
+                        .ne(selected.returns.iter().map(|result| result.ownership))
+                    {
+                        // A dynamic ID cannot turn a borrowed return into an
+                        // owned SSA slot, or hide an actual Produced return in
+                        // a trivial/borrowed slot. Reject before slot transfer,
+                        // disposing with the actual callee's validated ABI.
+                        let error = if rets.len() != inst_data.results.len() {
+                            "Call return count mismatch".to_string()
+                        } else {
+                            format!(
+                                "InterpreterAbiOwnershipMismatch: indirect results of {function_id}"
+                            )
+                        };
+                        return Err(self.reject_ordinary_results(actual, &rets, error));
+                    }
+                }
+
                 if rets.len() != inst_data.results.len() {
                     return Err("Call return count mismatch".to_string());
                 }
@@ -5350,6 +5598,668 @@ mod tests {
         (module, main_id)
     }
 
+    // Same-arity dynamic dispatch supplies a carrier inconsistent with the
+    // selected protocol. All local SSA/ABI ownership metadata remains checked.
+    // The indirect call precedes owner production, so its failure site has no
+    // owned local obligation; the later static call produces the returned owners.
+    fn ordinary_result_rejection_module(
+        produced: bool,
+        repeated: bool,
+    ) -> (
+        LirModule,
+        LirFunctionId,
+        LirFunctionId,
+        LirFunctionId,
+        LirFunctionId,
+    ) {
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::function::{EnvironmentOrigin, OwnedOrigin, ValueOwnership};
+        use crate::lir::provenance::OwnershipAtomSource;
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiResult, BorrowSource, ParameterOwnership,
+            ResultOwnership,
+        };
+        use crate::pcg::callable_signature::{
+            CallableEntrySignature, OwnershipConvention, SemanticObject,
+        };
+
+        assert!(!repeated || produced);
+        let (mut module, producer) = nested_managed_environment_module();
+        let builtins = &module.representations.builtins;
+        let (code_repr, loan_repr, scalar_repr, managed_repr) = (
+            builtins.function_ref,
+            builtins.borrowed_environment,
+            builtins.machine_i64,
+            builtins.managed_environment,
+        );
+        let selected_abi = AbiSignature {
+            params: smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: loan_repr,
+                    role: AbiParameterRole::HiddenEnvironment,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: scalar_repr,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                }
+            ],
+            returns: smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: scalar_repr,
+                ownership: ResultOwnership::Trivial,
+            }],
+        };
+        let signature = module.abi_signatures.push(selected_abi.clone());
+        let domain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let codomain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain,
+            parameter_ownership: OwnershipConvention::Trivial,
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module
+            .callable_signatures
+            .resolve(protocol, signature)
+            .unwrap();
+
+        let semantic = ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        };
+        let mut targets = Vec::new();
+        for wrong in [false, true] {
+            let mut abi = selected_abi.clone();
+            // These are valid Source/LoomInternal functions with the same
+            // argument carriers and arity. Runtime indirect dispatch does not
+            // join the selected protocol to this host-supplied function ID.
+            abi.params[0].role = AbiParameterRole::User;
+            if wrong {
+                abi.returns[0].ty = LirType::FunctionRef;
+                abi.returns[0].representation = code_repr;
+            }
+            let mut target = LirFunction::new_declared(
+                DefId::from_u32(if wrong { 101 } else { 100 }),
+                format!("ordinary.result.target.{wrong}"),
+                semantic.clone(),
+                abi,
+                SourceAnchor::default(),
+            );
+            let mut builder = LirFunctionBuilder::new(&mut target);
+            let entry = builder.create_block();
+            builder.set_entry_block(entry).unwrap();
+            builder.append_block_parameter(
+                entry,
+                loan_repr,
+                LirType::EnvironmentRef,
+                SourceAnchor::default(),
+            );
+            let scalar = builder.append_block_parameter(
+                entry,
+                scalar_repr,
+                LirType::I64,
+                SourceAnchor::default(),
+            );
+            builder
+                .annotate_declared_borrowed_entry_parameter(entry, 0)
+                .unwrap();
+            let value = if wrong {
+                builder.append_instruction(
+                    entry,
+                    Instruction::FunctionRef {
+                        function: LirFunctionId::from_u32(0),
+                    },
+                    &[code_repr],
+                    &[LirType::FunctionRef],
+                    SourceAnchor::default(),
+                )[0]
+            } else {
+                scalar
+            };
+            builder
+                .terminate(
+                    entry,
+                    Terminator::Return {
+                        values: smallvec![value],
+                    },
+                    SourceAnchor::default(),
+                )
+                .unwrap();
+            builder.finish().unwrap();
+            targets.push(module.functions.push(target));
+        }
+
+        let loan_result = AbiResult {
+            ty: LirType::EnvironmentRef,
+            representation: loan_repr,
+            ownership: ResultOwnership::BorrowedFrom(BorrowSource::Parameter(1)),
+        };
+        let scalar_result = AbiResult {
+            ty: LirType::I64,
+            representation: scalar_repr,
+            ownership: ResultOwnership::Trivial,
+        };
+        let owner_result = AbiResult {
+            ty: LirType::EnvironmentRef,
+            representation: managed_repr,
+            ownership: ResultOwnership::Produced,
+        };
+        let mut returns = if produced {
+            smallvec![
+                owner_result.clone(),
+                loan_result,
+                scalar_result.clone(),
+                owner_result.clone(),
+                scalar_result.clone()
+            ]
+        } else {
+            smallvec![loan_result, scalar_result.clone(), scalar_result]
+        };
+        if repeated {
+            returns.push(owner_result);
+        }
+        let abi = AbiSignature {
+            params: smallvec![
+                AbiParameter {
+                    ty: LirType::FunctionRef,
+                    representation: code_repr,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                },
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: loan_repr,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Borrowed,
+                },
+                AbiParameter {
+                    ty: LirType::I64,
+                    representation: scalar_repr,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                }
+            ],
+            returns,
+        };
+        let mut root = LirFunction::new_declared(
+            DefId::from_u32(102),
+            "ordinary.result.root".into(),
+            semantic,
+            abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut root);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let callee = builder.append_block_parameter(
+            entry,
+            code_repr,
+            LirType::FunctionRef,
+            SourceAnchor::default(),
+        );
+        let loan = builder.append_block_parameter(
+            entry,
+            loan_repr,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        let scalar = builder.append_block_parameter(
+            entry,
+            scalar_repr,
+            LirType::I64,
+            SourceAnchor::default(),
+        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 1)
+            .unwrap();
+        let dynamic = builder.append_instruction(
+            entry,
+            Instruction::CallIndirect {
+                callee,
+                signature,
+                arguments: smallvec![loan, scalar],
+            },
+            &[scalar_repr],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        let mut values = if produced {
+            let owners = builder.append_instruction(
+                entry,
+                Instruction::CallStatic {
+                    function: producer,
+                    args: smallvec![],
+                },
+                &[managed_repr, managed_repr],
+                &[LirType::EnvironmentRef, LirType::EnvironmentRef],
+                SourceAnchor::default(),
+            );
+            for &value in &owners {
+                builder.set_value_ownership(
+                    value,
+                    ValueOwnership::Owned {
+                        origin: OwnedOrigin::CallResult,
+                    },
+                );
+                builder.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+                let atom = builder
+                    .function_mut()
+                    .ownership_provenance
+                    .create_owned_atom(managed_repr, OwnershipAtomSource::CallResult);
+                builder.function_mut().values[value].ownership_atom = Some(atom).into();
+                builder.function_mut().ownership_provenance.record_bundle(
+                    smallvec![value],
+                    managed_repr,
+                    Some(atom),
+                );
+            }
+            smallvec![owners[0], loan, dynamic, owners[1], scalar]
+        } else {
+            smallvec![loan, dynamic, scalar]
+        };
+        if repeated {
+            let alias = builder.append_instruction(
+                entry,
+                Instruction::Retain { value: values[0] },
+                &[managed_repr],
+                &[LirType::EnvironmentRef],
+                SourceAnchor::default(),
+            )[0];
+            let atom = builder
+                .function_mut()
+                .ownership_provenance
+                .create_owned_atom(managed_repr, OwnershipAtomSource::Retain);
+            builder.function_mut().values[alias].ownership_atom = Some(atom).into();
+            builder.function_mut().ownership_provenance.record_bundle(
+                smallvec![alias],
+                managed_repr,
+                Some(atom),
+            );
+            values.push(alias);
+        }
+        builder
+            .terminate(
+                entry,
+                Terminator::Return { values },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let root = module.functions.push(root);
+        (module, producer, root, targets[0], targets[1])
+    }
+
+    fn check_ordinary_result_rejection(produced: bool, repeated: bool) {
+        for execute in [false, true] {
+            let (module, producer, root, good, bad) =
+                ordinary_result_rejection_module(produced, repeated);
+            crate::lir::validator::LirValidator::validate(&module).unwrap();
+            let mut interpreter = Interpreter::validate(&module).unwrap();
+            let caller = interpreter.call(producer, &[]).unwrap();
+            let caller_tokens = interpreter.live_root_tokens.clone();
+            let caller_state = caller_tokens
+                .iter()
+                .map(|&handle| {
+                    let env = &interpreter.heap.environments[handle];
+                    (handle, env.strong_count, env.alive, env.captures.clone())
+                })
+                .collect::<Vec<_>>();
+            let before = interpreter.ownership_summary();
+            let event_start = interpreter.ownership_events.len();
+            let args = [
+                RuntimeValue::Function(bad),
+                caller[0].clone(),
+                RuntimeValue::I64(17),
+            ];
+            let saved_args = args.clone();
+            let error = if execute {
+                interpreter.execute(root, &args)
+            } else {
+                interpreter.call(root, &args)
+            }
+            .unwrap_err();
+            let mismatch = if produced { 2 } else { 1 };
+            assert_eq!(
+                error,
+                format!(
+                    "InterpreterAbiCarrierMismatch: results[{mismatch}] expected I64, got {:?}",
+                    RuntimeValue::Function(LirFunctionId::from_u32(0)),
+                )
+            );
+            assert_eq!(args, saved_args);
+            assert_eq!(interpreter.call_depth, 0);
+            assert_eq!(interpreter.live_root_tokens, caller_tokens);
+            let after = interpreter.ownership_summary();
+            let allocations = if produced { 2 } else { 0 };
+            assert_eq!(after.live_heap_objects, before.live_heap_objects);
+            assert_eq!(after.live_root_tokens, before.live_root_tokens);
+            assert_eq!(
+                after.total_allocations,
+                before.total_allocations + allocations
+            );
+            assert_eq!(
+                after.total_destructions,
+                before.total_destructions + allocations
+            );
+            let rejected = interpreter
+                .heap
+                .environments
+                .iter()
+                .filter(|(handle, _)| !caller_tokens.contains(handle))
+                .collect::<Vec<_>>();
+            assert_eq!(rejected.len(), allocations);
+            let events = &interpreter.ownership_events[event_start..];
+            let mut release_counts = Vec::new();
+            for (handle, env) in rejected {
+                assert!(!env.alive);
+                assert_eq!(env.strong_count, 0);
+                release_counts.push(events.iter().filter(
+                            |event| matches!(event, OwnershipEvent::Released { object } if *object == handle)
+                        ).count());
+                assert_eq!(events.iter().filter(
+                            |event| matches!(event, OwnershipEvent::EnvironmentDestroyed { object } if *object == handle)
+                        ).count(), 1);
+            }
+            release_counts.sort_unstable();
+            assert_eq!(
+                release_counts,
+                if produced {
+                    vec![1, if repeated { 3 } else { 2 }]
+                } else {
+                    vec![]
+                }
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| matches!(event, OwnershipEvent::Released { .. }))
+                    .count(),
+                if produced {
+                    if repeated { 4 } else { 3 }
+                } else {
+                    0
+                }
+            );
+            for (handle, strong, alive, captures) in &caller_state {
+                let env = &interpreter.heap.environments[*handle];
+                assert_eq!(
+                    (env.strong_count, env.alive, &env.captures),
+                    (*strong, *alive, captures)
+                );
+            }
+            assert!(
+                matches!(interpreter.finish(), Err(FinishError::LiveRootTokens(ref roots))
+                        if roots == &caller_tokens)
+            );
+
+            // The same entry still publishes valid Produced results. Borrowed
+            // return slots alias the caller without creating a host root token.
+            let good_args = [
+                RuntimeValue::Function(good),
+                caller[0].clone(),
+                RuntimeValue::I64(17),
+            ];
+            let returned = if execute {
+                interpreter.execute(root, &good_args)
+            } else {
+                interpreter.call(root, &good_args)
+            }
+            .unwrap();
+            assert_eq!(returned[mismatch], RuntimeValue::I64(17));
+            assert_eq!(returned[if produced { 1 } else { 0 }], caller[0]);
+            if produced {
+                assert_eq!(
+                    interpreter.live_root_tokens.len(),
+                    caller_tokens.len() + 2 + usize::from(repeated)
+                );
+                interpreter.release_root(&returned[0]).unwrap();
+                interpreter.release_root(&returned[3]).unwrap();
+                if repeated {
+                    assert_eq!(returned[0], returned[5]);
+                    interpreter.release_root(&returned[5]).unwrap();
+                }
+            }
+            assert_eq!(interpreter.live_root_tokens, caller_tokens);
+            for (handle, strong, alive, captures) in &caller_state {
+                let env = &interpreter.heap.environments[*handle];
+                assert_eq!(
+                    (env.strong_count, env.alive, &env.captures),
+                    (*strong, *alive, captures)
+                );
+            }
+            interpreter.release_root(&caller[1]).unwrap();
+            interpreter.release_root(&caller[0]).unwrap();
+            let finished = interpreter.finish().unwrap();
+            assert_eq!(finished.live_heap_objects, 0);
+            assert_eq!(finished.live_root_tokens, 0);
+            assert_eq!(finished.total_allocations, if produced { 6 } else { 2 });
+            assert_eq!(finished.total_destructions, finished.total_allocations);
+        }
+    }
+
+    #[test]
+    fn ordinary_host_return_only_rejection_preserves_caller() {
+        check_ordinary_result_rejection(false, false);
+    }
+
+    #[test]
+    fn ordinary_host_mixed_result_rejection_releases_produced() {
+        check_ordinary_result_rejection(true, false);
+    }
+
+    #[test]
+    fn ordinary_host_repeated_produced_handles_release_each_token() {
+        check_ordinary_result_rejection(true, true);
+    }
+
+    #[test]
+    fn ordinary_indirect_result_ownership_refusal_uses_actual_callee() {
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::function::{EnvironmentOrigin, OwnedOrigin, ValueOwnership};
+        use crate::lir::provenance::OwnershipAtomSource;
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiResult, BorrowSource, ParameterOwnership,
+            ResultOwnership,
+        };
+
+        for produced in [false, true] {
+            for execute in [false, true] {
+                let (mut module, producer, root, _, _) =
+                    ordinary_result_rejection_module(false, false);
+                let managed = module.representations.builtins.managed_environment;
+                let loan_repr = module.representations.builtins.borrowed_environment;
+                let scalar_repr = module.representations.builtins.machine_i64;
+                let result = if produced {
+                    module.functions[producer].abi_signature.returns[0].clone()
+                } else {
+                    AbiResult {
+                        ty: LirType::EnvironmentRef,
+                        representation: loan_repr,
+                        ownership: ResultOwnership::BorrowedFrom(BorrowSource::Parameter(0)),
+                    }
+                };
+                let abi = AbiSignature {
+                    params: smallvec![
+                        AbiParameter {
+                            ty: LirType::EnvironmentRef,
+                            representation: loan_repr,
+                            role: AbiParameterRole::User,
+                            ownership: ParameterOwnership::Borrowed,
+                        },
+                        AbiParameter {
+                            ty: LirType::I64,
+                            representation: scalar_repr,
+                            role: AbiParameterRole::User,
+                            ownership: ParameterOwnership::Trivial,
+                        }
+                    ],
+                    returns: smallvec![result],
+                };
+                let mut target = LirFunction::new_declared(
+                    DefId::from_u32(200),
+                    "ordinary.result.ownership.target".into(),
+                    ConcreteMorphismSignature {
+                        source: StructureId::from_u32(0),
+                        target: StructureId::from_u32(0),
+                    },
+                    abi,
+                    SourceAnchor::default(),
+                );
+                let mut builder = LirFunctionBuilder::new(&mut target);
+                let entry = builder.create_block();
+                builder.set_entry_block(entry).unwrap();
+                let loan = builder.append_block_parameter(
+                    entry,
+                    loan_repr,
+                    LirType::EnvironmentRef,
+                    SourceAnchor::default(),
+                );
+                builder.append_block_parameter(
+                    entry,
+                    scalar_repr,
+                    LirType::I64,
+                    SourceAnchor::default(),
+                );
+                builder
+                    .annotate_declared_borrowed_entry_parameter(entry, 0)
+                    .unwrap();
+                let returned = if produced {
+                    let owners = builder.append_instruction(
+                        entry,
+                        Instruction::CallStatic {
+                            function: producer,
+                            args: smallvec![],
+                        },
+                        &[managed, managed],
+                        &[LirType::EnvironmentRef, LirType::EnvironmentRef],
+                        SourceAnchor::default(),
+                    );
+                    for &value in &owners {
+                        builder.set_value_ownership(
+                            value,
+                            ValueOwnership::Owned {
+                                origin: OwnedOrigin::CallResult,
+                            },
+                        );
+                        builder.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+                        let atom = builder
+                            .function_mut()
+                            .ownership_provenance
+                            .create_owned_atom(managed, OwnershipAtomSource::CallResult);
+                        builder.function_mut().values[value].ownership_atom = Some(atom).into();
+                        builder.function_mut().ownership_provenance.record_bundle(
+                            smallvec![value],
+                            managed,
+                            Some(atom),
+                        );
+                    }
+                    builder.append_instruction(
+                        entry,
+                        Instruction::Release { value: owners[1] },
+                        &[],
+                        &[],
+                        SourceAnchor::default(),
+                    );
+                    owners[0]
+                } else {
+                    loan
+                };
+                builder
+                    .terminate(
+                        entry,
+                        Terminator::Return {
+                            values: smallvec![returned],
+                        },
+                        SourceAnchor::default(),
+                    )
+                    .unwrap();
+                builder.finish().unwrap();
+                let target = module.functions.push(target);
+                crate::lir::validator::LirValidator::validate(&module).unwrap();
+                let mut interpreter = Interpreter::validate(&module).unwrap();
+                let caller = interpreter.call(producer, &[]).unwrap();
+                let tokens = interpreter.live_root_tokens.clone();
+                let caller_state = tokens
+                    .iter()
+                    .map(|&handle| {
+                        let env = &interpreter.heap.environments[handle];
+                        (handle, env.strong_count, env.alive, env.captures.clone())
+                    })
+                    .collect::<Vec<_>>();
+                let before = interpreter.ownership_summary();
+                let event_start = interpreter.ownership_events.len();
+                let args = [
+                    RuntimeValue::Function(target),
+                    caller[0].clone(),
+                    RuntimeValue::I64(17),
+                ];
+                let error = if execute {
+                    interpreter.execute(root, &args)
+                } else {
+                    interpreter.call(root, &args)
+                }
+                .unwrap_err();
+                assert_eq!(
+                    error,
+                    format!("InterpreterAbiOwnershipMismatch: indirect results of {target}",)
+                );
+                assert_eq!(interpreter.live_root_tokens, tokens);
+                assert_eq!(interpreter.call_depth, 0);
+                let after = interpreter.ownership_summary();
+                assert_eq!(after.live_heap_objects, before.live_heap_objects);
+                assert_eq!(after.live_root_tokens, before.live_root_tokens);
+                assert_eq!(
+                    after.total_allocations - before.total_allocations,
+                    if produced { 2 } else { 0 },
+                );
+                assert_eq!(
+                    after.total_destructions - before.total_destructions,
+                    if produced { 2 } else { 0 },
+                );
+                let events = &interpreter.ownership_events[event_start..];
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| matches!(event, OwnershipEvent::Released { .. }))
+                        .count(),
+                    if produced { 3 } else { 0 }
+                );
+                for (handle, strong, alive, captures) in &caller_state {
+                    let env = &interpreter.heap.environments[*handle];
+                    assert_eq!(
+                        (env.strong_count, env.alive, &env.captures),
+                        (*strong, *alive, captures),
+                    );
+                }
+                for (handle, env) in interpreter.heap.environments.iter() {
+                    if !tokens.contains(&handle) {
+                        assert!(!env.alive);
+                        assert_eq!(env.strong_count, 0);
+                        assert_eq!(events.iter().filter(
+                                |event| matches!(event, OwnershipEvent::EnvironmentDestroyed { object } if *object == handle)
+                            ).count(), 1);
+                    }
+                }
+                assert!(
+                    matches!(interpreter.finish(), Err(FinishError::LiveRootTokens(ref roots))
+                        if roots == &tokens)
+                );
+                interpreter.release_root(&caller[1]).unwrap();
+                interpreter.release_root(&caller[0]).unwrap();
+                let finished = interpreter.finish().unwrap();
+                assert_eq!(finished.live_heap_objects, 0);
+                assert_eq!(finished.live_root_tokens, 0);
+                assert_eq!(finished.total_allocations, if produced { 4 } else { 2 });
+                assert_eq!(finished.total_allocations, finished.total_destructions);
+            }
+        }
+    }
+
     #[test]
     fn nested_managed_capture_is_destroyed_exactly_once() {
         let (module, main) = nested_managed_environment_module();
@@ -5434,6 +6344,138 @@ mod tests {
                 OwnershipEvent::EnvironmentDestroyed { object: inner },
             ]
         );
+    }
+
+    fn ordinary_scalar_identity(ty: LirType) -> (LirModule, LirFunctionId) {
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiResult, ParameterOwnership, ResultOwnership,
+        };
+        let mut module = LirModule::new();
+        let representation = module.representations.for_lir_type(ty);
+        let mut function = LirFunction::new_declared(
+            DefId::from_u32(0),
+            "ordinary.host_identity".into(),
+            ConcreteMorphismSignature {
+                source: StructureId::from_u32(0),
+                target: StructureId::from_u32(0),
+            },
+            AbiSignature {
+                params: smallvec![AbiParameter {
+                    ty,
+                    representation,
+                    role: AbiParameterRole::User,
+                    ownership: ParameterOwnership::Trivial,
+                }],
+                returns: smallvec![AbiResult {
+                    ty,
+                    representation,
+                    ownership: ResultOwnership::Trivial,
+                }],
+            },
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut function);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let parameter =
+            builder.append_block_parameter(entry, representation, ty, SourceAnchor::default());
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec![parameter],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let function = module.functions.push(function);
+        (module, function)
+    }
+
+    #[test]
+    fn ordinary_host_i64_identity_rejects_wrong_carriers_before_entry() {
+        let (module, function) = ordinary_scalar_identity(LirType::I64);
+        for direct_call in [false, true] {
+            for argument in [RuntimeValue::Unit, RuntimeValue::Function(function)] {
+                let mut interpreter = Interpreter::validate(&module).unwrap();
+                let before = interpreter.p0_s1_entry_state_for_test();
+                let error = if direct_call {
+                    interpreter.call(function, &[argument])
+                } else {
+                    interpreter.execute(function, &[argument])
+                }
+                .unwrap_err();
+                assert!(error.starts_with("InterpreterAbiCarrierMismatch: args[0]"));
+                assert_eq!(interpreter.p0_s1_entry_state_for_test(), before);
+                assert_eq!(
+                    interpreter
+                        .call(function, &[RuntimeValue::I64(17)])
+                        .unwrap()
+                        .as_slice(),
+                    &[RuntimeValue::I64(17)]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_host_scalar_identity_preserves_bool_tags_and_poison() {
+        for ty in [LirType::I64, LirType::Bool, LirType::I8] {
+            let (module, function) = ordinary_scalar_identity(ty);
+            for direct_call in [false, true] {
+                let mut interpreter = Interpreter::validate(&module).unwrap();
+                for value in [
+                    RuntimeValue::I64(-1),
+                    RuntimeValue::I64(0),
+                    RuntimeValue::I64(1),
+                    RuntimeValue::I64(17),
+                    RuntimeValue::Poison(PoisonReason::InactiveSumPayload {
+                        variant: 1,
+                        slot: 0,
+                    }),
+                ] {
+                    let returned = if direct_call {
+                        interpreter.call(function, std::slice::from_ref(&value))
+                    } else {
+                        interpreter.execute(function, std::slice::from_ref(&value))
+                    }
+                    .unwrap();
+                    assert_eq!(returned.as_slice(), std::slice::from_ref(&value));
+                    if matches!(value, RuntimeValue::Poison(_)) {
+                        assert!(
+                            returned[0]
+                                .as_i64()
+                                .unwrap_err()
+                                .starts_with("PoisonedRead:")
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_host_identity_wrong_arity_preserves_entry_state() {
+        let (module, function) = ordinary_scalar_identity(LirType::I64);
+        for direct_call in [false, true] {
+            for arguments in [vec![], vec![RuntimeValue::I64(1), RuntimeValue::I64(2)]] {
+                let mut interpreter = Interpreter::validate(&module).unwrap();
+                let before = interpreter.p0_s1_entry_state_for_test();
+                let error = if direct_call {
+                    interpreter.call(function, &arguments)
+                } else {
+                    interpreter.execute(function, &arguments)
+                }
+                .unwrap_err();
+                assert_eq!(
+                    error,
+                    format!("ABI mismatch: expected 1 args, got {}", arguments.len())
+                );
+                assert_eq!(interpreter.p0_s1_entry_state_for_test(), before);
+            }
+        }
     }
 
     #[test]
@@ -5838,5 +6880,491 @@ mod tests {
             .unwrap_err(),
             "Invalid shift count"
         );
+    }
+    fn ordinary_r2_owned(
+        builder: &mut crate::lir::builder::LirFunctionBuilder<'_>,
+        value: ValueId,
+        representation: crate::compiler::lowering_plan::RepresentationId,
+        parameter: Option<u16>,
+        retained: bool,
+    ) {
+        use crate::lir::function::{EnvironmentOrigin, OwnedOrigin, ValueOwnership};
+        use crate::lir::provenance::OwnershipAtomSource;
+        let (origin, source) = match parameter {
+            Some(index) => (
+                OwnedOrigin::Parameter(index),
+                OwnershipAtomSource::Parameter(index),
+            ),
+            None if retained => (OwnedOrigin::Retain, OwnershipAtomSource::Retain),
+            None => (OwnedOrigin::CallResult, OwnershipAtomSource::CallResult),
+        };
+        builder.set_value_ownership(value, ValueOwnership::Owned { origin });
+        builder.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+        let atom = builder
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(representation, source);
+        builder.function_mut().values[value].ownership_atom = Some(atom).into();
+        builder.function_mut().ownership_provenance.record_bundle(
+            smallvec![value],
+            representation,
+            Some(atom),
+        );
+    }
+
+    fn ordinary_r2_parameter_module(
+        selected_consumed: bool,
+        actual_consumed: bool,
+        produced: bool,
+        repeated: bool,
+        entry_owned: bool,
+    ) -> (LirModule, LirFunctionId, LirFunctionId, LirFunctionId) {
+        use crate::lir::builder::LirFunctionBuilder;
+        use crate::lir::types::{
+            AbiParameter, AbiParameterRole, AbiResult, ParameterOwnership, ResultOwnership,
+        };
+        use crate::pcg::callable_signature::{
+            CallableEntrySignature, OwnershipConvention, SemanticObject,
+        };
+        assert!(!produced || actual_consumed);
+        assert!(!repeated || produced);
+        assert!(!entry_owned || selected_consumed);
+        let (mut module, producer) = nested_managed_environment_module();
+        let b = &module.representations.builtins;
+        let (code, loan, managed, scalar) = (
+            b.function_ref,
+            b.borrowed_environment,
+            b.managed_environment,
+            b.machine_i64,
+        );
+        let selected = AbiSignature {
+            params: smallvec![
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: loan,
+                    role: AbiParameterRole::HiddenEnvironment,
+                    ownership: ParameterOwnership::Borrowed
+                },
+                AbiParameter {
+                    ty: LirType::EnvironmentRef,
+                    representation: if selected_consumed { managed } else { loan },
+                    role: AbiParameterRole::User,
+                    ownership: if selected_consumed {
+                        ParameterOwnership::Consumed
+                    } else {
+                        ParameterOwnership::Borrowed
+                    }
+                }
+            ],
+            returns: smallvec![AbiResult {
+                ty: LirType::I64,
+                representation: scalar,
+                ownership: ResultOwnership::Trivial
+            }],
+        };
+        let signature = module.abi_signatures.push(selected.clone());
+        let domain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let codomain = module.callable_signatures.objects.push(SemanticObject::I64);
+        let protocol = module.callable_signatures.declare(CallableEntrySignature {
+            domain,
+            codomain,
+            parameter_ownership: if selected_consumed {
+                OwnershipConvention::Consumed
+            } else {
+                OwnershipConvention::Borrowed
+            },
+            result_ownership: OwnershipConvention::Trivial,
+            effects: module.callable_signatures.pure_effects,
+        });
+        module
+            .callable_signatures
+            .resolve(protocol, signature)
+            .unwrap();
+        let semantic = ConcreteMorphismSignature {
+            source: StructureId::from_u32(0),
+            target: StructureId::from_u32(0),
+        };
+        let mut target_abi = selected.clone();
+        target_abi.params[0].role = AbiParameterRole::User;
+        target_abi.params[1].ownership = if actual_consumed {
+            ParameterOwnership::Consumed
+        } else {
+            ParameterOwnership::Borrowed
+        };
+        target_abi.params[1].representation = if actual_consumed { managed } else { loan };
+        if produced {
+            target_abi.returns = smallvec![AbiResult {
+                ty: LirType::EnvironmentRef,
+                representation: managed,
+                ownership: ResultOwnership::Produced,
+            }];
+            if repeated {
+                target_abi.returns.push(target_abi.returns[0].clone());
+            }
+        }
+        let mut target = LirFunction::new_declared(
+            DefId::from_u32(301),
+            "ordinary.r2.actual".into(),
+            semantic.clone(),
+            target_abi,
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut target);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        builder.append_block_parameter(
+            entry,
+            loan,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 0)
+            .unwrap();
+        let input = builder.append_block_parameter(
+            entry,
+            if actual_consumed { managed } else { loan },
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        if actual_consumed {
+            ordinary_r2_owned(&mut builder, input, managed, Some(1), false);
+        } else {
+            builder
+                .annotate_declared_borrowed_entry_parameter(entry, 1)
+                .unwrap();
+        }
+        let values = if produced {
+            let mut values = smallvec![input];
+            if repeated {
+                let alias = builder.append_instruction(
+                    entry,
+                    Instruction::Retain { value: input },
+                    &[managed],
+                    &[LirType::EnvironmentRef],
+                    SourceAnchor::default(),
+                )[0];
+                ordinary_r2_owned(&mut builder, alias, managed, None, true);
+                values.push(alias);
+            }
+            values
+        } else {
+            if actual_consumed {
+                builder.append_instruction(
+                    entry,
+                    Instruction::Release { value: input },
+                    &[],
+                    &[],
+                    SourceAnchor::default(),
+                );
+            }
+            let value = builder.append_instruction(
+                entry,
+                Instruction::IConst { value: 17 },
+                &[scalar],
+                &[LirType::I64],
+                SourceAnchor::default(),
+            )[0];
+            smallvec![value]
+        };
+        builder
+            .terminate(
+                entry,
+                Terminator::Return { values },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let target = module.functions.push(target);
+        let mut root_params = smallvec![
+            AbiParameter {
+                ty: LirType::FunctionRef,
+                representation: code,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial
+            },
+            AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: loan,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed
+            }
+        ];
+        if entry_owned {
+            root_params.push(AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: managed,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Consumed,
+            });
+        }
+        let mut root = LirFunction::new_declared(
+            DefId::from_u32(302),
+            "ordinary.r2.root".into(),
+            semantic,
+            AbiSignature {
+                params: root_params,
+                returns: selected.returns.clone(),
+            },
+            SourceAnchor::default(),
+        );
+        let mut builder = LirFunctionBuilder::new(&mut root);
+        let entry = builder.create_block();
+        builder.set_entry_block(entry).unwrap();
+        let callee = builder.append_block_parameter(
+            entry,
+            code,
+            LirType::FunctionRef,
+            SourceAnchor::default(),
+        );
+        let caller_loan = builder.append_block_parameter(
+            entry,
+            loan,
+            LirType::EnvironmentRef,
+            SourceAnchor::default(),
+        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 1)
+            .unwrap();
+        let owners = if entry_owned {
+            let input = builder.append_block_parameter(
+                entry,
+                managed,
+                LirType::EnvironmentRef,
+                SourceAnchor::default(),
+            );
+            ordinary_r2_owned(&mut builder, input, managed, Some(2), false);
+            smallvec![input]
+        } else {
+            let owners = builder.append_instruction(
+                entry,
+                Instruction::CallStatic {
+                    function: producer,
+                    args: smallvec![],
+                },
+                &[managed, managed],
+                &[LirType::EnvironmentRef, LirType::EnvironmentRef],
+                SourceAnchor::default(),
+            );
+            for &value in &owners {
+                ordinary_r2_owned(&mut builder, value, managed, None, false);
+            }
+            owners
+        };
+        let argument = if selected_consumed {
+            owners[0]
+        } else {
+            caller_loan
+        };
+        let result = builder.append_instruction(
+            entry,
+            Instruction::CallIndirect {
+                callee,
+                signature,
+                arguments: smallvec![caller_loan, argument],
+            },
+            &[scalar],
+            &[LirType::I64],
+            SourceAnchor::default(),
+        )[0];
+        for (index, &value) in owners.iter().enumerate() {
+            if !selected_consumed || index != 0 {
+                builder.append_instruction(
+                    entry,
+                    Instruction::Release { value },
+                    &[],
+                    &[],
+                    SourceAnchor::default(),
+                );
+            }
+        }
+        builder
+            .terminate(
+                entry,
+                Terminator::Return {
+                    values: smallvec![result],
+                },
+                SourceAnchor::default(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+        let root = module.functions.push(root);
+        (module, producer, root, target)
+    }
+
+    fn check_ordinary_r2_parameters(
+        selected_consumed: bool,
+        actual_consumed: bool,
+        produced: bool,
+        repeated: bool,
+    ) {
+        for execute in [false, true] {
+            let (module, producer, root, target) = ordinary_r2_parameter_module(
+                selected_consumed,
+                actual_consumed,
+                produced,
+                repeated,
+                false,
+            );
+            crate::lir::validator::LirValidator::validate(&module).unwrap();
+            let mut interpreter = Interpreter::validate(&module).unwrap();
+            let caller = interpreter.call(producer, &[]).unwrap();
+            let tokens = interpreter.live_root_tokens.clone();
+            let saved = tokens
+                .iter()
+                .map(|&h| {
+                    let e = &interpreter.heap.environments[h];
+                    (h, e.strong_count, e.alive, e.captures.clone())
+                })
+                .collect::<Vec<_>>();
+            let before = interpreter.ownership_summary();
+            let frames = interpreter.next_frame;
+            let event_start = interpreter.ownership_events.len();
+            let caller_loan = caller
+                .iter()
+                .find_map(|value| match value {
+                    RuntimeValue::Environment(handle)
+                        if interpreter.heap.environments[*handle].strong_count == 1 =>
+                    {
+                        Some(value.clone())
+                    }
+                    _ => None,
+                })
+                .expect("fixture has a caller root with exactly one token");
+            let args = [RuntimeValue::Function(target), caller_loan];
+            let outcome = if execute {
+                interpreter.execute(root, &args)
+            } else {
+                interpreter.call(root, &args)
+            };
+            if selected_consumed != actual_consumed {
+                assert_eq!(
+                    outcome.unwrap_err(),
+                    format!("InterpreterAbiOwnershipMismatch: indirect parameters of {target}")
+                );
+                assert_eq!(interpreter.next_frame - frames, 2); // root + producer; target never entered
+            } else if produced {
+                assert_eq!(
+                    outcome.unwrap_err(),
+                    if repeated {
+                        "Call return count mismatch".to_string()
+                    } else {
+                        format!("InterpreterAbiOwnershipMismatch: indirect results of {target}")
+                    }
+                );
+                assert_eq!(interpreter.next_frame - frames, 3);
+            } else {
+                assert_eq!(outcome.unwrap().as_slice(), &[RuntimeValue::I64(17)]);
+                assert_eq!(interpreter.next_frame - frames, 3);
+            }
+            assert_eq!(interpreter.call_depth, 0);
+            assert_eq!(interpreter.live_root_tokens, tokens);
+            let after = interpreter.ownership_summary();
+            assert_eq!(after.live_heap_objects, before.live_heap_objects);
+            assert_eq!(after.live_root_tokens, before.live_root_tokens);
+            assert_eq!(after.total_allocations - before.total_allocations, 2);
+            assert_eq!(after.total_destructions - before.total_destructions, 2);
+            let events = &interpreter.ownership_events[event_start..];
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, OwnershipEvent::Released { .. }))
+                    .count(),
+                if repeated { 4 } else { 3 }
+            );
+            for (h, strong, alive, captures) in &saved {
+                let e = &interpreter.heap.environments[*h];
+                assert_eq!(
+                    (e.strong_count, e.alive, &e.captures),
+                    (*strong, *alive, captures)
+                );
+                assert!(
+                    !events
+                        .iter()
+                        .any(|e| matches!(e, OwnershipEvent::Released { object } if object == h))
+                );
+            }
+            for (h, e) in interpreter.heap.environments.iter() {
+                if !tokens.contains(&h) {
+                    assert!(!e.alive);
+                    assert_eq!(e.strong_count, 0);
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|event| matches!(event,
+                        OwnershipEvent::EnvironmentDestroyed { object } if *object == h))
+                            .count(),
+                        1
+                    );
+                }
+            }
+            assert!(
+                matches!(interpreter.finish(), Err(FinishError::LiveRootTokens(ref roots)) if roots == &tokens)
+            );
+            interpreter.release_root(&caller[1]).unwrap();
+            interpreter.release_root(&caller[0]).unwrap();
+            let report = interpreter.finish().unwrap();
+            assert_eq!(report.live_heap_objects, 0);
+            assert_eq!(report.live_root_tokens, 0);
+            assert_eq!(report.total_allocations, report.total_destructions);
+        }
+    }
+
+    #[test]
+    fn ordinary_indirect_borrowed_consumed_refuses_before_handoff() {
+        check_ordinary_r2_parameters(false, true, true, false);
+    }
+    #[test]
+    fn ordinary_indirect_consumed_borrowed_refusal_cleans_input_state() {
+        check_ordinary_r2_parameters(true, false, false, false);
+    }
+    #[test]
+    fn ordinary_indirect_matching_consumed_handoff_runs() {
+        check_ordinary_r2_parameters(true, true, false, false);
+    }
+    #[test]
+    fn ordinary_indirect_matching_consumed_results_keep_slot_disposal() {
+        check_ordinary_r2_parameters(true, true, true, false);
+        check_ordinary_r2_parameters(true, true, true, true);
+    }
+    #[test]
+    fn ordinary_indirect_pre_handoff_error_precedes_cleanup_error() {
+        // Deliberately invalid handle is a secondary-diagnostic fault control,
+        // not the valid-handle F01 witness or an invalid-heap qualification.
+        for execute in [false, true] {
+            let (module, producer, root, target) =
+                ordinary_r2_parameter_module(true, false, false, false, true);
+            crate::lir::validator::LirValidator::validate(&module).unwrap();
+            let mut interpreter = Interpreter::validate(&module).unwrap();
+            let caller = interpreter.call(producer, &[]).unwrap();
+            let tokens = interpreter.live_root_tokens.clone();
+            let before = interpreter.ownership_summary();
+            let frames = interpreter.next_frame;
+            let args = [
+                RuntimeValue::Function(target),
+                caller[1].clone(),
+                RuntimeValue::Environment(EnvironmentHandle::from_u32(1_000_000)),
+            ];
+            let error = if execute {
+                interpreter.execute(root, &args)
+            } else {
+                interpreter.call(root, &args)
+            }
+            .unwrap_err();
+            assert!(error.starts_with(&format!(
+                "InterpreterAbiOwnershipMismatch: indirect parameters of {target}; interpreter pre-handoff cleanup failed: ")));
+            assert!(error.contains("Invalid EnvironmentHandle"));
+            assert_eq!(interpreter.next_frame - frames, 1);
+            assert_eq!(interpreter.call_depth, 0);
+            assert_eq!(interpreter.live_root_tokens, tokens);
+            let after = interpreter.ownership_summary();
+            assert_eq!(after.live_heap_objects, before.live_heap_objects);
+            assert_eq!(after.live_root_tokens, before.live_root_tokens);
+            assert_eq!(after.total_allocations, before.total_allocations);
+            assert_eq!(after.total_destructions, before.total_destructions);
+            interpreter.release_root(&caller[1]).unwrap();
+            interpreter.release_root(&caller[0]).unwrap();
+            assert_eq!(interpreter.finish().unwrap().live_heap_objects, 0);
+        }
     }
 }

@@ -802,6 +802,13 @@ pub fn prepare_managed_consumed_map(
         .version
         .checked_add(1)
         .ok_or(ManagedConsumedMapError::ManagedAuthorityVersionExhausted)?;
+    // A valid allocation proof also fixes the complete child census. A short
+    // public ledger must not define a smaller destination or abort domain.
+    let source_length = u64::try_from(source.children.len())
+        .map_err(|_| ManagedConsumedMapError::ManagedSourceChildLedgerMismatch)?;
+    if source_length != source.allocation.length() {
+        return Err(ManagedConsumedMapError::ManagedSourceChildLedgerMismatch);
+    }
     let mut atoms = BTreeSet::new();
     if source.children.iter().any(|child| {
         !child.cleanup_active
@@ -825,7 +832,7 @@ pub fn prepare_managed_consumed_map(
         ManagedMapDestinationPlan::TrivialI64 { element } => element.clone(),
     };
     let destination_allocation = checked_destination_map_allocation(
-        source.children.len() as u64,
+        source_length,
         &destination_element,
         target.layout(),
         allocator_limit,
@@ -834,7 +841,7 @@ pub fn prepare_managed_consumed_map(
     .map_err(|_| ManagedConsumedMapError::ManagedDestinationAllocationRejected)?;
     let destination_allocation_proof = PublishedVectorAllocationProof::new(
         destination_base,
-        source.children.len() as u64,
+        source_length,
         destination_element.element_size,
         destination_element.element_stride,
         destination_element.element_alignment,
@@ -1314,9 +1321,14 @@ fn prepare_complete_managed_map_abort_domain(
     destination_allocation: &PublishedVectorAllocationProof,
     target: &SelectedTarget,
 ) -> Result<PreparedManagedMapAbortDomain, ManagedConsumedMapError> {
-    validate_managed_map_abort_plan(plan, abort)?;
     let length = u32::try_from(source.children.len())
         .map_err(|_| ManagedConsumedMapError::ManagedMapAbortPreflightFailed)?;
+    // The public abort-preparation entry also reaches this helper directly.
+    // Check its census before allocating or filling the release domain.
+    if u64::from(length) != source.allocation.length() {
+        return Err(ManagedConsumedMapError::ManagedSourceChildLedgerMismatch);
+    }
+    validate_managed_map_abort_plan(plan, abort)?;
     let destination_count = if matches!(abort, ManagedMapAbortPlan::MoveThrough { .. }) {
         length
     } else {
@@ -2343,6 +2355,130 @@ mod tests {
             ),
             Err(ManagedConsumedMapError::VectorMapUnsupportedManagedDestinationProfile)
         );
+    }
+
+    #[test]
+    fn abort_preparation_rejects_short_child_ledger_before_domain_allocation() {
+        let fixture = fixture(0);
+        for plan in [
+            consume_plan(&fixture),
+            move_plan(&fixture, ManagedSourceMapper::CallableIdentity),
+        ] {
+            for ledger_length in [0_usize, 1] {
+                let mut source = source(&fixture, &plan, &[0xCAFE, 0xBEEF]);
+                let prepared =
+                    prepare_managed_consumed_map(&source, &plan, &fixture.target, 0x8000, u64::MAX)
+                        .unwrap();
+                let abort = derive_managed_map_abort_plan(&plan).unwrap();
+                source.state = ManagedMapSourceState::Mapping;
+                source.children = source.children[..ledger_length].to_vec().into_boxed_slice();
+                assert_eq!(source.allocation.length(), 2);
+                source
+                    .allocation
+                    .validate_integrity(&fixture.target)
+                    .unwrap();
+                let before = source.clone();
+                assert!(matches!(
+                    prepare_managed_map_abort_cleanup(
+                        &plan,
+                        &abort,
+                        &source,
+                        &[],
+                        0,
+                        &prepared.destination_allocation_proof,
+                        &fixture.target,
+                    ),
+                    Err(ManagedConsumedMapError::ManagedSourceChildLedgerMismatch)
+                ));
+                assert_eq!(source, before);
+            }
+        }
+    }
+
+    #[test]
+    fn preflight_rejects_child_count_mismatch_before_preparation() {
+        let fixture = fixture(0);
+        for plan in [
+            consume_plan(&fixture),
+            move_plan(&fixture, ManagedSourceMapper::CallableIdentity),
+        ] {
+            for ledger_length in [0_usize, 1, 3] {
+                let mut source = source(&fixture, &plan, &[0xCAFE, 0xBEEF]);
+                if ledger_length < 2 {
+                    source.children = source.children[..ledger_length].to_vec().into_boxed_slice();
+                } else {
+                    let mut children = source.children.to_vec();
+                    let mut extra = children[0].clone();
+                    extra.atom = ManagedMapLogicalAtomId(3);
+                    children.push(extra);
+                    source.children = children.into_boxed_slice();
+                }
+                assert_eq!(source.allocation.length(), 2);
+                source
+                    .allocation
+                    .validate_integrity(&fixture.target)
+                    .unwrap();
+                let before = source.clone();
+                // The ample case isolates the census defect. The second case
+                // proves census refusal precedes destination/abort preparation.
+                for (destination_base, allocator_limit) in [(0x8000, u64::MAX), (u64::MAX, 0)] {
+                    assert!(matches!(
+                        prepare_managed_consumed_map(
+                            &source,
+                            &plan,
+                            &fixture.target,
+                            destination_base,
+                            allocator_limit,
+                        ),
+                        Err(ManagedConsumedMapError::ManagedSourceChildLedgerMismatch)
+                    ));
+                    assert_eq!(source, before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preflight_count_guard_preserves_geometry_rejections() {
+        let fixture = fixture(0);
+        for plan in [
+            consume_plan(&fixture),
+            move_plan(&fixture, ManagedSourceMapper::CallableIdentity),
+        ] {
+            let source = source(&fixture, &plan, &[0xCAFE, 0xBEEF]);
+            let before = source.clone();
+            for (destination_base, allocator_limit, expected) in [
+                (
+                    0x8001,
+                    u64::MAX,
+                    ManagedConsumedMapError::ManagedDestinationAllocationRejected,
+                ),
+                (
+                    0x8000,
+                    0,
+                    ManagedConsumedMapError::ManagedDestinationAllocationRejected,
+                ),
+                (
+                    0x1000,
+                    u64::MAX,
+                    ManagedConsumedMapError::ManagedMapAllocationOverlap,
+                ),
+            ] {
+                assert_eq!(source.allocation.length(), 2);
+                assert_eq!(source.children.len(), 2);
+                let error = prepare_managed_consumed_map(
+                    &source,
+                    &plan,
+                    &fixture.target,
+                    destination_base,
+                    allocator_limit,
+                )
+                .err()
+                .expect("invalid destination must be refused");
+                assert_eq!(error, expected);
+                assert_eq!(source, before);
+            }
+        }
     }
 
     #[test]
