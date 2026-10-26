@@ -1539,3 +1539,120 @@ SOURCE — This docs-only commit records act two's W1 outcome. It changes no sou
 - No acceptance, qualification, capacity, protection or memory-safety claim. Prepared-S2 and native stay HELD.
 - No official demonstration and no phase completion.
 - Act one's N05 PASS (D20-GQ5) is unaffected.
+
+## D20-GQ8 erratum E1 — what my decisions required the W1 record to state, and D20-GQ8 omitted
+
+SOURCE — This docs-only erratum adds disclosures to D20-GQ8, which stays as committed. It changes no outcome: W1 stays not admitted. It changes no
+source path.
+
+**The summary wording** (my round-4 decision `6dda41b4…`, R4-D4): RC Part 2 "completed all 167 planned commands, with disclosed controller
+nonconformances". This replaces D20-GQ8's "COMPLETE with no stop" as the summary of the run.
+
+**What was registered before the results, and what came after** (R4-D3 keeps them apart):
+- **Before:** my W1 acceptance rule D3 (round-3 decision `b4c23a0e…`, written 10-24 22:05 CT, before the runner's `run/SEAL.json` timestamp of
+  10-24 23:17:05 CT). It requires:
+  - (a) a valid campaign, in which every required positive passes; a failure there blocks W1;
+  - (b) independently checked dispositions of all 60 rows;
+  - (c) an explicit claim scope, by row ID;
+  - (d) the usual writer gates.
+- **After, each disclosed as post-result:**
+  - the controller dispositions;
+  - the recording-limits decision and its Addendum 1;
+  - Codex B 0285's adjudication;
+  - the comparator's I/O correction (R13);
+  - the owner's one-rerun decision.
+- **D3 applied:** leg (a) fails, because the comparator fails positives P28 and P29 (D20-GQ8). So W1 is blocked under D3 itself, and there is no
+  claim scope under (c).
+- **The comparator's 60 rows by ID,** for the record: `DISPOSITIONS.json` `e1dcf857…`, identical in both applications.
+  - **INCONCLUSIVE (41), with the reported reason for each ID:**
+    - H56-M001, H56-M002, H56-M003, H56-M004, H56-M005, H56-M006, H56-M007, H56-M008, H56-M009, H56-M010, H56-M011, H56-M012, H56-M013, H56-M014,
+      H56-M015, H56-M017, H56-M018, H56-M019, H56-M020, H56-M025, H56-M026, H56-M027, H56-M029, H56-M030, H56-M031, H56-M032, H56-M033, H56-M034,
+      H56-M035, H56-M036, H56-M037, H56-M039, H56-M057: `required common or same-adapter positive failed/missing; no dependent credit`.
+    - H56-M021, H56-M022, H56-M023, H56-M024, H56-M056, H56-M059: `Own predicate consumes excepted evidence: R5-G09-02 current invocation joins`.
+    - H56-M040: `Own predicate consumes excepted evidence: R5-G07-03 kn_request.request exact sealed reference; R5-G09-03 Repair patch
+      fresh_request_id/fresh_invocation_id/E2_entry_sha256`.
+    - H56-M060: `Own predicate consumes excepted evidence: R5-G09-01 exact runtime array contents; R5-G09-02 current invocation joins; R5-G09-03
+      Repair patch fresh_request_id/fresh_invocation_id/E2_entry_sha256; R5-G09-04 exact canonical result-flow digest`.
+  - **OUTSIDE_CLAIM (14):** H56-M041, H56-M042, H56-M043, H56-M044, H56-M045, H56-M046, H56-M047, H56-M048, H56-M049, H56-M050, H56-M051, H56-M052,
+    H56-M054, H56-M055.
+  - **NOT_BINDABLE (4):** H56-M016, H56-M028, H56-M038, H56-M058.
+  - **DEFERRED (1):** H56-M053.
+  - These are the comparator's reported statuses and reasons; none grants W1 credit.
+
+**The exposure** (R4-D3):
+- Codex C's per-row classification was sealed before any comparator output.
+- Codex D authored comparator R0 with no classification or result in its cards (D 0295 and D 0296).
+- **D's R1 card (D 0298) pinned my controller-findings Addendum 1 `fe295ce4…`.**
+  - It carried C's aggregate classification, C's six INCONCLUSIVE row IDs and the rows C flagged, but no raw campaign results.
+  - D disclosed this exposure and excluded those outcomes from its predicate derivation (D 0298).
+- **Codex B's source review of R1 (B 0283)** found no observable aggregate count-fitting mechanism, while preserving D's disclosure. It does not
+  establish perfect blindness.
+- The comparator is therefore independently implemented, not classification-blind. Its source was independently reviewed (B 0283; Codex G 0059 and
+  0060).
+- **The six R1 design disagreements required by R4-D3:** H56-M013, H56-M014, H56-M015, H56-M029, H56-M030 and H56-M031. C's ledger labelled them
+  DETECTED; R1 held them INCONCLUSIVE for its boundary/reach/closure limits. These were source/predicate disagreements, not results of an R1
+  campaign application.
+- The later R12 reconciliation reports 41 disputed rows against the unchanged references (D20-GQ8). Those disputes are not resolved.
+
+**What the original runner didn't record** (my recording-limits decision `af421424…`, rule 4):
+- **The excepted items,** from Codex E's code-only record contract:
+  - a complete campaign and attempt envelope;
+  - the full actual child environment;
+  - exact nanosecond clocks and serialized endpoint samples;
+  - OS process-image receipts;
+  - a timestamped proof that each lease didn't exist before its run;
+  - complete canonical run and control envelopes;
+  - full owned-closure proofs;
+  - exact runtime array contents, with their native encoder proof.
+- **Codex B's receipt audit (B 0278) independently establishes only parts of these:**
+  - the population and identity joins;
+  - the slot release;
+  - the samples and minima;
+  - the builder markers and their environment digest;
+  - the executables' identity;
+  - the lease namespaces and installation joins;
+  - the controls;
+  - the controller's ordering.
+- **Each excepted item with its partial B 0278 evidence** (INFERENCE from the cited audit; none substitutes for the missing fact):
+
+  | Excepted item | B 0278's partial independent evidence | Still not established |
+  | --- | --- | --- |
+  | Complete campaign/attempt envelope | Population and identity joins, controls and controller ordering | A complete canonical campaign/attempt envelope |
+  | Full actual child environment | Builder markers and their recorded environment digest | The full actual child environment |
+  | Exact nanosecond clocks and serialized endpoints | Logged samples and minima | Exact clocks and endpoint/drain coverage |
+  | OS process-image receipts | Executable identities and build/launch joins | OS process-image receipts |
+  | Timestamped lease nonexistence before each run | Lease namespaces and installation joins | A timestamped precreation nonexistence proof |
+  | Complete canonical run/control envelopes | Process/run population joins, controls and controller ordering | Complete canonical envelopes |
+  | Full owned-closure proofs | Slot release and recorded controller ordering | Complete job/handle/owned closure; the original u29 drain remains unproved |
+  | Exact runtime arrays and native encoder proof | No such proof is established by the cited partial-evidence list | Exact runtime arrays and their native encoder proof |
+- **The comparator R13's report** records 30 campaign-level `NOT_RECORDED_BY_ORIGINAL_RUNNER` entries, covering 26 distinct fields. None is
+  eligible for credit.
+- **Rule 4's wording doesn't apply.** Rule 4 expected the record to state campaign validity as "valid with disclosed recording limitations". But the
+  comparator computes campaign validity false on other issues (the P28 and P29 positives, the material join and the type issue), not on these
+  exceptions.
+
+**C353-03, the original runner's binding check** (Addendum 2 `bf2832ea…`; Codex E 0069):
+- **What `runner141.py`'s `bind` refuses:** wrong bytes, a wrong rebound subject and a wrong configuration, including its nested working directory.
+- **What it accepts:** four of C's seven literal mismatch cases:
+  - the legacy top-level `subject_id`, `plan_id` and `working_directory`, which it doesn't read;
+  - a coherent substitution of a baseline executable for `G2-SHARED-PLAIN`.
+- It doesn't compare the receipt's executable path with a separately expected executable.
+- **The M057 rerun's `bind` (`m057ctl143.py`)** refused that substitution. It doesn't read the legacy fields either.
+- This is a disclosed limitation of the original runner.
+
+**M056 and M059** (R4-D2): Codex B 0285's DETECTED rulings are qualified by an invalid-scalar diagnostic: the failing probe did not use an owned root.
+Actual owned release and terminal both passed. These are not owned-release failures. This qualification and ruling are post-result, grant no W1
+credit and change no historical ledger. The comparator has both rows INCONCLUSIVE.
+
+**The evidence added** (OUTPUT_BINDINGS SHA-256):
+
+| Gate | Delivery | OUTPUT |
+| --- | --- | --- |
+| The comparator R0 | Codex D 0295 and 0296 | `2ed42798…` |
+| The comparator R1, with its exposure disclosure | Codex D 0298 | `c50cf1ac…` |
+| The source review of R1 | Codex B 0283 | `009c8f5f…` |
+| The structure extract and bind controls | Codex E 0069 | `ac1bd940…` |
+
+**The decisions:** round 3 `b4c23a0e…` and round 4 `6dda41b4…`, beside those D20-GQ8 lists.
+
+**Non-claims:** as in D20-GQ8. This erratum changes no disposition, verdict or claim.
