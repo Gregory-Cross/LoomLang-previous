@@ -48,9 +48,22 @@ pub struct NativeVectorI64Kernel {
 }
 
 impl NativeVectorI64Kernel {
-    pub fn run(&self, payload: *mut i64, length: usize) {
-        // The caller validates the published Vector<I64> descriptor and holds
-        // its unique traversal capability for this call.
+    /// Applies the compiled transform to a contiguous I64 payload.
+    ///
+    /// # Safety
+    /// For nonzero `length`, `payload` must be aligned for I64 and point to
+    /// `length` initialized I64 values in one live allocation. Its byte extent
+    /// must fit in `isize::MAX`. The caller must have exclusive access to those
+    /// values for the whole call; no alias may read or write them concurrently.
+    /// For zero length no memory is accessed. The kernel must remain alive.
+    ///
+    /// ```compile_fail,E0133
+    /// use Loom::codegen::native_jit::NativeVectorI64Kernel;
+    /// fn unchecked(kernel: &NativeVectorI64Kernel, payload: *mut i64) {
+    ///     kernel.run(payload, 1);
+    /// }
+    /// ```
+    pub unsafe fn run(&self, payload: *mut i64, length: usize) {
         unsafe { (self.entry)(payload, length) };
     }
 
@@ -97,6 +110,9 @@ pub fn compile_vector_i64_kernel(
     let stride = i64::from(element_layout.stride);
     let component_offset = i64::from(component.offset);
     let isa = target::host_isa(target_layout)?.into_isa();
+    element_layout
+        .validate_i64_storage(target_layout, false)
+        .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
     let jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     let mut module = JITModule::new(jit_builder);
     let pointer = module.target_config().pointer_type();

@@ -337,11 +337,14 @@ impl PairVectorArtifact {
             )?;
             bundle.validate_against_layout(&self.inner.representation.element_layout)?;
             let (first, second) = bundle.into_rust_pair()?;
-            if !self
-                .inner
-                .kernel
-                .store(payload, values.len(), index, first, second)
-            {
+            // SAFETY: the constructor compiled only the validated 16/8/16
+            // layout. Checked allocation reserves the full aligned payload;
+            // storage is uniquely owned here and this index is in bounds.
+            if !unsafe {
+                self.inner
+                    .kernel
+                    .store(payload, values.len(), index, first, second)
+            } {
                 return Err(VectorStatus::RepresentationMismatch);
             }
             construction
@@ -430,13 +433,19 @@ impl NativePairVectorHandle {
         };
         let mut first = 0;
         let mut second = 0;
-        if !self.artifact.kernel.get(
-            payload,
-            object.length as usize,
-            index as usize,
-            &mut first,
-            &mut second,
-        ) {
+        // SAFETY: the immutable artifact compiled the validated pair layout;
+        // construction initialized this in-bounds element in the checked,
+        // aligned storage. The shared object borrow prevents mutation, and
+        // the two local output references are disjoint from the payload.
+        if !unsafe {
+            self.artifact.kernel.get(
+                payload,
+                object.length as usize,
+                index as usize,
+                &mut first,
+                &mut second,
+            )
+        } {
             return Err(VectorStatus::IndexOutOfBounds);
         }
         let layout = &self.artifact.representation.element_layout;

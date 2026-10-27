@@ -169,6 +169,17 @@ impl VectorArtifact {
         if self.inner.target.compact_fingerprint() != self.inner.representation.target {
             return Err(VectorStatus::TargetLayoutMismatch);
         }
+        self.inner
+            .representation
+            .element_layout
+            .validate_i64_storage(&self.inner.target, false)
+            .map_err(|_| VectorStatus::RepresentationMismatch)?;
+        if self.inner.representation.element_stride != VECTOR_I64_STRIDE
+            || self.inner.representation.element_alignment != VECTOR_I64_ALIGNMENT
+            || self.inner.representation.header_payload_layout_version != VECTOR_LAYOUT_VERSION
+        {
+            return Err(VectorStatus::RepresentationMismatch);
+        }
         let capacity = u32::try_from(values.len()).map_err(|_| VectorStatus::OutOfMemory)?;
         checked_vector_allocation(
             u64::from(capacity),
@@ -865,7 +876,11 @@ pub fn execute_consumed_vector_i64_map_native(
     .map_err(|error| VectorMapError::Native(error.to_string()))?;
     {
         let mut object = consumed.object.borrow_mut();
-        kernel.run(object.values.as_mut_ptr(), object.values.len());
+        // SAFETY: construction checked the immutable artifact layout against
+        // the contiguous I64 ABI before publication. This Vec owns initialized
+        // elements; the mutable RefCell borrow and checked unique traversal
+        // exclude all other access for the call. The kernel remains live.
+        unsafe { kernel.run(object.values.as_mut_ptr(), object.values.len()) };
     }
     let audit = kernel.audit().clone();
     let handle = consumed.republish();

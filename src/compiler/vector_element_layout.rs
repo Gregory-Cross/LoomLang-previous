@@ -435,6 +435,82 @@ impl VectorElementLayout {
         Ok(())
     }
 
+    /// Checks the two fixed I64 storage specializations without trusting a
+    /// caller's cached identity or snapshot-local structure/representation IDs.
+    /// The classifier and selected target independently reconstruct the ABI
+    /// and canonical identity. Component-list order may vary; semantic paths
+    /// still determine the exact, disjoint physical offsets.
+    pub(crate) fn validate_i64_storage(
+        &self,
+        target: &SelectedTarget,
+        pair: bool,
+    ) -> Result<(), VectorElementLayoutError> {
+        let size = if pair { 16 } else { 8 };
+        if (self.size, self.alignment, self.stride) != (size, 8, size) {
+            return Err(VectorElementLayoutError::InvalidComponentPlan);
+        }
+        target
+            .validate_integrity()
+            .map_err(|_| VectorElementLayoutError::InvalidComponentPlan)?;
+        let mut structures = StructureGraph::new();
+        let scalar = structures
+            .nodes
+            .push(crate::structure_graph::ConcreteStructure::Scalar(
+                crate::structure_graph::ScalarStructure::I64,
+            ));
+        let element = if pair {
+            structures
+                .nodes
+                .push(crate::structure_graph::ConcreteStructure::Product {
+                    fields: smallvec::smallvec![scalar, scalar],
+                })
+        } else {
+            scalar
+        };
+        let mut representations = RepresentationTable::bootstrap(target.layout())
+            .map_err(|_| VectorElementLayoutError::InvalidComponentPlan)?;
+        let representation = crate::compiler::representation_classifier::RepresentationClassifier::classify_vector_element(
+            element, &structures, &mut representations, target.layout(),
+        ).map_err(|_| VectorElementLayoutError::InvalidComponentPlan)?;
+        let expected = derive_vector_element_layout(
+            element,
+            representation,
+            &structures,
+            &representations,
+            target,
+            VectorElementEvidence::Static,
+        )?;
+        if self.size != expected.size
+            || self.alignment != expected.alignment
+            || self.stride != expected.stride
+            || self.ownership != expected.ownership
+            || self.drop_glue != expected.drop_glue
+            || self.components.len() != expected.components.len()
+        {
+            return Err(VectorElementLayoutError::InvalidComponentPlan);
+        }
+        let mut components = self.components.iter().collect::<Vec<_>>();
+        components.sort_by(|left, right| left.path.cmp(&right.path));
+        if components
+            .iter()
+            .zip(expected.components.iter())
+            .any(|(actual, expected)| {
+                actual.path != expected.path
+                    || actual.ty != expected.ty
+                    || actual.offset != expected.offset
+                    || actual.alignment != expected.alignment
+            })
+        {
+            return Err(VectorElementLayoutError::InvalidComponentPlan);
+        }
+        if self.stable_fingerprint != expected.stable_fingerprint
+            || self.canonical_encoding != expected.canonical_encoding
+        {
+            return Err(VectorElementLayoutError::CorruptStableIdentity);
+        }
+        Ok(())
+    }
+
     pub fn validate_integrity(
         &self,
         structures: &StructureGraph,

@@ -31,7 +31,22 @@ pub struct NativeVectorPairI64Kernel {
 }
 
 impl NativeVectorPairI64Kernel {
-    pub fn store(
+    /// Stores a pair at `index`, returning false when `index >= length`.
+    ///
+    /// # Safety
+    /// When `index < length`, `payload` must be 8-byte aligned and provide a
+    /// live, writable allocation of at least `length * 16` bytes, with that
+    /// extent fitting in `isize::MAX`. The caller must have exclusive access
+    /// to the selected 16-byte element for this call. The kernel must remain
+    /// alive. An out-of-bounds index accesses no payload memory.
+    ///
+    /// ```compile_fail,E0133
+    /// use Loom::codegen::native_jit::NativeVectorPairI64Kernel;
+    /// fn unchecked(kernel: &NativeVectorPairI64Kernel, payload: *mut u8) {
+    ///     kernel.store(payload, 1, 0, 4, 9);
+    /// }
+    /// ```
+    pub unsafe fn store(
         &self,
         payload: *mut u8,
         length: usize,
@@ -42,7 +57,25 @@ impl NativeVectorPairI64Kernel {
         unsafe { (self.store)(payload, length, index, first, second) == 0 }
     }
 
-    pub fn get(
+    /// Gets a pair at `index`, returning false without changing the outputs
+    /// when `index >= length`.
+    ///
+    /// # Safety
+    /// When `index < length`, `payload` must be 8-byte aligned and point into
+    /// one live allocation of at least `length * 16` bytes, with that extent
+    /// fitting in `isize::MAX`. The selected element must contain two
+    /// initialized I64 values at offsets 0 and 8. It must not be mutated during
+    /// this call or overlap either output reference. The kernel must remain
+    /// alive. An out-of-bounds index accesses neither payload nor outputs.
+    ///
+    /// ```compile_fail,E0133
+    /// use Loom::codegen::native_jit::NativeVectorPairI64Kernel;
+    /// fn unchecked(kernel: &NativeVectorPairI64Kernel, payload: *const u8,
+    ///              first: &mut i64, second: &mut i64) {
+    ///     kernel.get(payload, 1, 0, first, second);
+    /// }
+    /// ```
+    pub unsafe fn get(
         &self,
         payload: *const u8,
         length: usize,
@@ -89,6 +122,9 @@ pub fn compile_vector_pair_i64_kernel(
     }
 
     let isa = target::host_isa(target_layout)?.into_isa();
+    element_layout
+        .validate_i64_storage(target_layout, true)
+        .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
     let jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     let mut module = JITModule::new(jit_builder);
     let pointer = module.target_config().pointer_type();
