@@ -1813,3 +1813,388 @@ fn i3c_ea4c_indexed_scheduler_moves_only_b_c_and_whole_readiness_work() {
         new_custody.check(&recover(new.into_behavior().into_finalization()));
     });
 }
+// T31: characterize the existing private Fixture/Baseline/V2 owner chain.
+// These assertions neither mint an owner nor change a quota or an entry rule.
+#[test]
+fn i3c_t31_owning_success_recovery_and_drop_512k() {
+    stack512(|| {
+        for recover_owner in [true, false] {
+            let candidate = selected_traversal(true, false);
+            let custody = Custody::take(&candidate);
+            let a = ready(candidate);
+            let a_live = a.predecessor.accounting().live;
+            let a_identity = a.identity.bytes.to_vec();
+            let b = a.complete_behavior().unwrap();
+            let scope = scope_of(&b);
+            let b_live = scope.snapshot().live;
+            let finalized = b.finalize().unwrap();
+            assert_eq!(
+                finalized.predecessor.predecessor.identity.bytes.as_ref(),
+                a_identity
+            );
+            let work = finalized.readiness.work;
+            assert_eq!(work[3], work[0] + work[1] + work[2]);
+            let spent = scope.snapshot().combined;
+            if recover_owner {
+                let b = finalized.into_behavior();
+                assert_eq!(scope.snapshot().live, b_live);
+                assert_eq!(scope.snapshot().combined, spent);
+                let a = b.into_finalization();
+                assert_eq!(scope.snapshot().live, a_live);
+                assert_eq!(scope.snapshot().combined, spent);
+                let candidate = recover(a);
+                custody.check(&candidate);
+                assert_eq!(scope.snapshot().live, METER_PAYLOAD);
+                assert_eq!(scope.snapshot().combined, spent);
+                drop(candidate);
+            } else {
+                drop(finalized);
+                assert_eq!(scope.snapshot().live, METER_PAYLOAD);
+                assert_eq!(scope.snapshot().combined, spent);
+            }
+            eprintln!(
+                "SOURCE T31 L0 recover={recover_owner} work={work:?} spent={spent} live_after={}",
+                scope.snapshot().live
+            );
+        }
+    });
+}
+
+#[test]
+fn i3c_t31_finite_immediate_b_and_c_retries_retain_accounts_512k() {
+    stack512(|| {
+        let candidate = selected_traversal(true, false);
+        let custody = Custody::take(&candidate);
+        let a = ready(candidate);
+        let a_identity = a.identity.bytes.to_vec();
+        let a_counts = a.predecessor.finalization_budget.as_ref().unwrap().counts;
+        let a_work = a.predecessor.finalization_budget.as_ref().unwrap().work;
+        let before_b = a.predecessor.accounting();
+        let mut b_failed_checkpoints = Vec::new();
+        let failure = a
+            .complete_behavior_checked(
+                super::super::Budgets::default(),
+                |at| {
+                    b_failed_checkpoints.push(at);
+                    assert_eq!(at, 0, "B suffix is NOT REACHED");
+                    Err(Error::Malformed("T31 B entry"))
+                },
+                |_, _| panic!("B inspection is NOT REACHED"),
+            )
+            .unwrap_err();
+        assert_eq!(failure.error, Error::Malformed("T31 B entry"));
+        assert_eq!(b_failed_checkpoints, [0]);
+        let a = failure.predecessor;
+        assert_eq!(a.identity.bytes.as_ref(), a_identity);
+        assert_eq!(
+            a.predecessor.finalization_budget.as_ref().unwrap().counts,
+            a_counts
+        );
+        assert_eq!(
+            a.predecessor.finalization_budget.as_ref().unwrap().work,
+            a_work
+        );
+        assert_eq!(a.predecessor.accounting().live, before_b.live);
+        let prefix = a.behavior_budget.as_ref().unwrap();
+        assert_eq!(prefix.counts, [[0; 17]; 2]);
+        assert_eq!(prefix.work, [prefix.entry_work, 0]);
+        assert!(prefix.entry_work > 0);
+        let b_prefix = prefix.work[0];
+        assert_eq!(
+            a.predecessor.accounting().combined - before_b.combined,
+            b_prefix
+        );
+        let mut b_checkpoints = Vec::new();
+        let b = a
+            .complete_behavior_checked(
+                super::super::Budgets::default(),
+                |at| {
+                    b_checkpoints.push(at);
+                    Ok(())
+                },
+                |_, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(b_checkpoints.first(), Some(&0));
+        assert_eq!(b_checkpoints.last(), Some(&4));
+        assert!(b.publication_budget.is_none());
+        let b_work = b.predecessor.behavior_budget.as_ref().unwrap().work;
+        let b_counts = b.predecessor.behavior_budget.as_ref().unwrap().counts;
+        assert!(b_work[0] > b_prefix);
+        assert_eq!(
+            b.predecessor
+                .predecessor
+                .finalization_budget
+                .as_ref()
+                .unwrap()
+                .counts,
+            a_counts
+        );
+        assert_eq!(
+            b.predecessor
+                .predecessor
+                .finalization_budget
+                .as_ref()
+                .unwrap()
+                .work,
+            a_work
+        );
+        let scope = scope_of(&b);
+        assert_eq!(scope.snapshot().combined - before_b.combined, b_work[0]);
+        let before_c = scope.snapshot();
+        let mut c_failed_checkpoints = Vec::new();
+        let failure = b
+            .finalize_checked(
+                CBudgets::default(),
+                |at| {
+                    c_failed_checkpoints.push(at);
+                    assert_eq!(at, 0, "C suffix is NOT REACHED");
+                    Err(Error::Malformed("T31 C entry"))
+                },
+                |_| panic!("C inspection is NOT REACHED"),
+            )
+            .unwrap_err();
+        assert_eq!(failure.error, Error::Malformed("T31 C entry"));
+        assert_eq!(c_failed_checkpoints, [0]);
+        let b = failure.predecessor;
+        assert_eq!(scope.snapshot().live, before_c.live);
+        assert_eq!(
+            b.predecessor.behavior_budget.as_ref().unwrap().counts,
+            b_counts
+        );
+        assert_eq!(b.predecessor.behavior_budget.as_ref().unwrap().work, b_work);
+        let c_prefix = b.publication_budget.as_ref().unwrap();
+        assert_eq!(c_prefix.counts, [[0; 11]; 2]);
+        assert_eq!(c_prefix.work, [c_prefix.entry_work[0], 0]);
+        assert_eq!(c_prefix.entry_work[1], 0);
+        assert!(c_prefix.work[0] > 0);
+        let c_prefix_work = c_prefix.work[0];
+        assert_eq!(scope.snapshot().combined - before_c.combined, c_prefix_work);
+        let mut c_checkpoints = Vec::new();
+        let finalized = b
+            .finalize_checked(
+                CBudgets::default(),
+                |at| {
+                    c_checkpoints.push(at);
+                    Ok(())
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(c_checkpoints, (0..=9).collect::<Vec<_>>());
+        let [aw, bw, cw, whole] = finalized.readiness.work;
+        assert_eq!(aw, a_work[0]);
+        assert_eq!(bw, b_work[0]);
+        assert!(cw > c_prefix_work);
+        assert_eq!(whole, aw + bw + cw);
+        assert_eq!(scope.snapshot().combined - before_c.combined, cw);
+        assert_eq!(
+            finalized
+                .predecessor
+                .predecessor
+                .behavior_budget
+                .as_ref()
+                .unwrap()
+                .counts,
+            b_counts
+        );
+        eprintln!(
+            "SOURCE T31 L1/L2 b_failed={b_failed_checkpoints:?} b_retry={b_checkpoints:?} c_failed={c_failed_checkpoints:?} c_retry={c_checkpoints:?} a_work={a_work:?} b_work={b_work:?} c_work={cw} whole={whole}"
+        );
+        let candidate = recover(finalized.into_behavior().into_finalization());
+        custody.check(&candidate);
+        assert_eq!(scope.snapshot().live, METER_PAYLOAD);
+    });
+}
+
+#[test]
+fn i3c_t31_b_failure_backward_endpoint_attempt_keeps_a_guard_512k() {
+    stack512(|| {
+        let candidate = selected_traversal(true, false);
+        let custody = Custody::take(&candidate);
+        let a = ready(candidate);
+        let endpoint_identity = a.predecessor.identity.bytes.to_vec();
+        let a_counts = a.predecessor.finalization_budget.as_ref().unwrap().counts;
+        let a_work = a.predecessor.finalization_budget.as_ref().unwrap().work;
+        let mut checkpoints = Vec::new();
+        let failure = a
+            .complete_behavior_checked(
+                super::super::Budgets::default(),
+                |at| {
+                    checkpoints.push(at);
+                    if at == 4 {
+                        Err(Error::Malformed("T31 late B"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_, _| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(failure.error, Error::Malformed("T31 late B"));
+        assert_eq!(checkpoints.last(), Some(&4));
+        let a = failure.predecessor;
+        let b_spent = a.behavior_budget.as_ref().unwrap().work;
+        assert!(b_spent[0] > 0 && b_spent[1] > 0);
+        assert_eq!(
+            a.predecessor.finalization_budget.as_ref().unwrap().counts,
+            a_counts
+        );
+        assert_eq!(
+            a.predecessor.finalization_budget.as_ref().unwrap().work,
+            a_work
+        );
+        let before_back = a.predecessor.accounting();
+        let endpoint = a.into_endpoint();
+        let after_back = endpoint.accounting();
+        assert!(after_back.live < before_back.live);
+        assert_eq!(after_back.combined, before_back.combined);
+        assert_eq!(endpoint.identity.bytes.as_ref(), endpoint_identity);
+        assert_eq!(
+            endpoint.finalization_budget.as_ref().unwrap().counts,
+            a_counts
+        );
+        assert_eq!(endpoint.finalization_budget.as_ref().unwrap().work, a_work);
+        // The registry census is the independent OriginClass table, not a
+        // successful second A sampled to choose a cap. Keep the actual cap.
+        let demand = OriginClass::ALL.len();
+        let limit = Ea4aBudgets::default().limit(Resource::OriginPolicyRecords);
+        assert_eq!(demand, 5);
+        for lane in a_counts {
+            assert_eq!(lane[Resource::OriginPolicyRecords.index()], demand);
+            assert!(lane[Resource::OriginPolicyRecords.index()] + demand > limit);
+        }
+        let mut retry_checkpoints = Vec::new();
+        let failure = endpoint
+            .begin_finalization_checked(
+                Ea4aBudgets::default(),
+                |at| {
+                    retry_checkpoints.push(at);
+                    Ok(())
+                },
+                |_| panic!("new A core inspection is NOT REACHED"),
+            )
+            .unwrap_err();
+        assert_eq!(
+            failure.error,
+            Error::FinalizationLimit {
+                resource: Resource::OriginPolicyRecords,
+                limit
+            }
+        );
+        assert_eq!(retry_checkpoints, [0]);
+        let endpoint = failure.predecessor;
+        let budget = endpoint.finalization_budget.as_ref().unwrap();
+        assert_eq!(budget.counts, a_counts);
+        assert!(budget.work[0] > a_work[0]);
+        assert_eq!(endpoint.accounting().live, after_back.live);
+        assert!(endpoint.accounting().combined > after_back.combined);
+        eprintln!(
+            "SOURCE T31 L3 B={checkpoints:?} A_retry={retry_checkpoints:?} first_refusal={:?} origin_prefix=5 origin_demand={demand} cap={limit} discarded_b_work={b_spent:?} B_after_new_A=NOT_REACHED",
+            failure.error
+        );
+        let candidate = endpoint
+            .into_resolved()
+            .into_ea2()
+            .into_preparation()
+            .into_inputs()
+            .into_predecessor()
+            .candidate;
+        custody.check(&candidate);
+    });
+}
+
+#[test]
+fn i3c_t31_c_failure_backward_a_attempt_keeps_b_guard_512k() {
+    stack512(|| {
+        let candidate = selected_traversal(true, false);
+        let custody = Custody::take(&candidate);
+        let a = ready(candidate);
+        let a_live = a.predecessor.accounting().live;
+        let b = a.complete_behavior().unwrap();
+        let scope = scope_of(&b);
+        let a_counts = b
+            .predecessor
+            .predecessor
+            .finalization_budget
+            .as_ref()
+            .unwrap()
+            .counts;
+        let a_work = b
+            .predecessor
+            .predecessor
+            .finalization_budget
+            .as_ref()
+            .unwrap()
+            .work;
+        let b_counts = b.predecessor.behavior_budget.as_ref().unwrap().counts;
+        let b_work = b.predecessor.behavior_budget.as_ref().unwrap().work;
+        let b_entry = b.predecessor.behavior_budget.as_ref().unwrap().entry_work;
+        let mut checkpoints = Vec::new();
+        let failure = b
+            .finalize_checked(
+                CBudgets::default(),
+                |at| {
+                    checkpoints.push(at);
+                    if at == 8 {
+                        Err(Error::Malformed("T31 late C"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_| Ok(()),
+            )
+            .unwrap_err();
+        assert_eq!(failure.error, Error::Malformed("T31 late C"));
+        assert_eq!(checkpoints, (0..=8).collect::<Vec<_>>());
+        let b = failure.predecessor;
+        let old_c = b.publication_budget.as_ref().unwrap().work;
+        assert!(old_c[0] > 0 && old_c[1] > 0);
+        let spent = scope.snapshot().combined;
+        let a = b.into_finalization();
+        assert_eq!(scope.snapshot().live, a_live);
+        assert_eq!(scope.snapshot().combined, spent);
+        assert_eq!(
+            a.predecessor.finalization_budget.as_ref().unwrap().counts,
+            a_counts
+        );
+        assert_eq!(
+            a.predecessor.finalization_budget.as_ref().unwrap().work,
+            a_work
+        );
+        let retained_b = a.behavior_budget.as_ref().unwrap();
+        assert_eq!(retained_b.counts, b_counts);
+        assert_eq!(retained_b.work, b_work);
+        assert_eq!(retained_b.entry_work, b_entry);
+        let mut rebuilt_checkpoints = Vec::new();
+        let b = a
+            .complete_behavior_checked(
+                super::super::Budgets::default(),
+                |at| {
+                    rebuilt_checkpoints.push(at);
+                    Ok(())
+                },
+                |_, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(rebuilt_checkpoints.last(), Some(&4));
+        assert!(b.publication_budget.is_none());
+        let rebuilt_b = b.predecessor.behavior_budget.as_ref().unwrap();
+        assert!(rebuilt_b.work[0] > b_work[0]);
+        for (old_lane, new_lane) in b_counts.iter().zip(rebuilt_b.counts.iter()) {
+            assert!(old_lane.iter().zip(new_lane).all(|(old, new)| new >= old));
+        }
+        let rebuilt_b_work = rebuilt_b.work;
+        let finalized = b.finalize().unwrap();
+        assert_eq!(finalized.readiness.work[0], a_work[0]);
+        assert_eq!(finalized.readiness.work[1], rebuilt_b_work[0]);
+        assert!(scope.snapshot().combined > spent);
+        eprintln!(
+            "SOURCE T31 L4 C_failed={checkpoints:?} C_checkpoint9=NOT_REACHED old_c_discarded={old_c:?} B_rebuilt={rebuilt_checkpoints:?} b_before={b_work:?} b_after={rebuilt_b_work:?} new_C=SUCCESS scope_spent={}",
+            scope.snapshot().combined
+        );
+        let candidate = recover(finalized.into_behavior().into_finalization());
+        custody.check(&candidate);
+        assert_eq!(scope.snapshot().live, METER_PAYLOAD);
+    });
+}
