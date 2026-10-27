@@ -980,3 +980,293 @@ fn corpus() -> Vec<PairedInput> {
     cases.push(request);
     cases
 }
+
+// SOURCE: T32 R1 literals are fixed from the written grammar/primitive contract,
+// independently of either finalized adapter and their shared EA-1 producer.
+use crate::compiler::effect_resolution::operational_comparison::{self as t32c, full as t32f};
+
+fn i3d_t32_stack512(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(body)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn i3d_t32_empty_encoding() -> Vec<u8> {
+    let mut expected = 34u64.to_le_bytes().to_vec();
+    expected.extend_from_slice(b"LOOM_I3D_OPERATIONAL_PROJECTION_V1");
+    for tag in 0u8..15 {
+        expected.push(tag);
+        expected.extend_from_slice(&0u64.to_le_bytes());
+    }
+    assert_eq!(expected.len(), 177);
+    expected
+}
+
+fn i3d_t32_request(case: &'static str) -> PairedInput {
+    match case {
+        "empty" => PairedInput::new(case, MonoCatModule::new(MonoCatGraph::new()), vec![]),
+        "checked_division" => {
+            let (module, ordinals) = division_source();
+            PairedInput::new(case, module, ordinals)
+        }
+        _ => panic!("unexpected T32 request"),
+    }
+}
+
+fn i3d_t32_assert_projection(case: &str, projection: &t32f::Projection) {
+    assert!(projection.gaps.is_empty(), "{case}: {:?}", projection.gaps);
+    if case == "empty" {
+        assert!(projection.records.is_empty());
+        return;
+    }
+    assert_eq!(case, "checked_division");
+    let literals: [(t32f::Channel, &[u8]); 5] = [
+        (t32f::Channel::Effects, &[0]),
+        (
+            t32f::Channel::OrderedFailures,
+            &[2, 2, 0, 0, 0, 0, 0, 0, 0, 2, 1],
+        ),
+        (t32f::Channel::Resources, &[0]),
+        (t32f::Channel::Totality, &[2]),
+        (t32f::Channel::Membership, &[3, 0]),
+    ];
+    for (channel, expected) in literals {
+        let mut records = projection.records.iter().filter(|r| r.channel == channel);
+        let record = records.next().expect("one scalar semantic record");
+        assert_eq!(record.value.as_slice(), expected, "{channel:?}");
+        assert!(records.next().is_none(), "duplicate scalar semantic record");
+    }
+    for (channel, expected) in [
+        (t32f::Channel::Definitions, 1),
+        (t32f::Channel::Calls, 0),
+        (t32f::Channel::ControlEquations, 0),
+        (t32f::Channel::Applicability, 0),
+        (t32f::Channel::FinalDisposition, 0),
+    ] {
+        assert_eq!(
+            projection
+                .records
+                .iter()
+                .filter(|r| r.channel == channel)
+                .count(),
+            expected,
+            "{channel:?} recipe census"
+        );
+    }
+}
+
+fn i3d_t32_compare(
+    case: &str,
+    v4: &EffectAuditedMonoCatProgram,
+    v5: &Finalized,
+    bridge: &ComparisonBridge,
+    reverse: bool,
+    empty_literal: &[u8],
+) {
+    let view = V5View::new(v5, bridge);
+    let mut meter = t32c::Meter::new(t32c::Limits::default());
+    let relation = t32f::Correspondence::from_v5(&view, &mut meter).unwrap();
+    let mut left = v4.full_projection(&relation, &mut meter).unwrap();
+    let mut right = view.full_projection(&relation, &mut meter).unwrap();
+    for projection in [&left, &right] {
+        i3d_t32_assert_projection(case, projection);
+        if case == "empty" {
+            assert_eq!(
+                projection.canonical(&mut meter).unwrap().as_slice(),
+                empty_literal
+            );
+        }
+    }
+    let report = if reverse {
+        t32f::compare(&mut right, &mut left, &mut meter).unwrap()
+    } else {
+        t32f::compare(&mut left, &mut right, &mut meter).unwrap()
+    };
+    assert_eq!(report.counts[0], report.counts[1]);
+    if case == "empty" {
+        assert_eq!(report.counts, [[0; 15]; 2]);
+    }
+    assert_eq!(report.differences, [0; 15]);
+    assert!(report.first.is_none());
+    assert_eq!(report.gaps, [0, 0]);
+    assert!(report.canonical_equal);
+    assert!(report.equivalent);
+    println!(
+        "T32_COMPARE case={case} reverse={reverse} counts={:?} differences={:?} gaps={:?} canonical_equal={} equivalent={}",
+        report.counts, report.differences, report.gaps, report.canonical_equal, report.equivalent
+    );
+}
+
+fn i3d_t32_assert_observation(
+    observation: &CaseObservation,
+    case: &str,
+    consumer_error: Option<&str>,
+) {
+    assert_eq!(observation.case, case);
+    assert!(observation.paired);
+    assert!(observation.v4_error.is_none());
+    assert!(observation.v5_error.is_none());
+    assert!(observation.binding_error.is_none());
+    assert_eq!(observation.consumer_error.as_deref(), consumer_error);
+    let left = observation.v4_preparation.as_ref().unwrap();
+    let right = observation.v5_preparation.as_ref().unwrap();
+    assert_eq!(left, right);
+    assert!(left.claims_sealed);
+    assert!(left.installed_claims.is_empty());
+}
+
+#[test]
+fn i3d_t32_empty_pair_has_independent_complete_encoding_512k() {
+    i3d_t32_stack512(|| {
+        let empty_literal = i3d_t32_empty_encoding();
+        let mut callbacks = 0;
+        let observations = visit_requests([i3d_t32_request("empty")], |r, v4, v5, bridge, _| {
+            callbacks += 1;
+            for reverse in [false, true] {
+                i3d_t32_compare(r.case, v4, v5, bridge, reverse, &empty_literal);
+            }
+            Ok(())
+        });
+        assert_eq!(callbacks, 1);
+        assert_eq!(observations.len(), 1);
+        i3d_t32_assert_observation(&observations[0], "empty", None);
+    });
+}
+
+#[test]
+fn i3d_t32_checked_division_literal_oracles_compare_both_directions_512k() {
+    i3d_t32_stack512(|| {
+        let empty_literal = i3d_t32_empty_encoding();
+        let mut callbacks = 0;
+        let observations = visit_requests(
+            [i3d_t32_request("checked_division")],
+            |r, v4, v5, bridge, _| {
+                callbacks += 1;
+                for reverse in [false, true] {
+                    i3d_t32_compare(r.case, v4, v5, bridge, reverse, &empty_literal);
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(callbacks, 1);
+        assert_eq!(observations.len(), 1);
+        i3d_t32_assert_observation(&observations[0], "checked_division", None);
+    });
+}
+
+#[test]
+fn i3d_t32_borrowed_denial_and_consumer_error_release_owners_512k() {
+    i3d_t32_stack512(|| {
+        // SOURCE: bind before either observed drop, never from a post-drop sample.
+        let retained_ledger_baseline = METER_PAYLOAD;
+        let empty_literal = i3d_t32_empty_encoding();
+        let mut callbacks = Vec::new();
+        let mut observers = Vec::new();
+        let mut denials = 0;
+        let observations = visit_requests(
+            [
+                i3d_t32_request("empty"),
+                i3d_t32_request("checked_division"),
+            ],
+            |r, v4, v5, bridge, _| {
+                callbacks.push(r.case);
+                let scope = v5
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .resolution_scope
+                    .as_ref()
+                    .unwrap()
+                    .clone();
+                let before = scope.snapshot();
+                let v4_program = v4.program_identity_bytes().to_vec();
+                let v4_manifest = v4.evidence_manifest_bytes().to_vec();
+                let v4_work = v4.aggregate_work();
+                let v5_program = v5.program_identity().to_vec();
+                let v5_manifest = v5.evidence_manifest().to_vec();
+                let v5_work = v5.readiness.work;
+                let unchanged = || {
+                    assert_eq!(v4.program_identity_bytes(), v4_program);
+                    assert_eq!(v4.evidence_manifest_bytes(), v4_manifest);
+                    assert_eq!(v4.aggregate_work(), v4_work);
+                    assert_eq!(v5.program_identity(), v5_program);
+                    assert_eq!(v5.evidence_manifest(), v5_manifest);
+                    assert_eq!(v5.readiness.work, v5_work);
+                    assert_eq!(scope.snapshot(), before);
+                };
+                let view = V5View::new(v5, bridge);
+                let mut preparation_meter = t32c::Meter::new(t32c::Limits::default());
+                let relation =
+                    t32f::Correspondence::from_v5(&view, &mut preparation_meter).unwrap();
+                for side in [0, 1] {
+                    for aggregate in [false, true] {
+                        let mut limits = t32c::Limits::default();
+                        let expected = if aggregate {
+                            limits.aggregate = 0;
+                            t32c::Error::AggregateInterrupted
+                        } else {
+                            limits.channels[0] = 0;
+                            t32c::Error::Interrupted(t32c::Resource::SourceBytes)
+                        };
+                        let mut refused = t32c::Meter::new(limits);
+                        let result = if side == 0 {
+                            v4.full_projection(&relation, &mut refused)
+                        } else {
+                            view.full_projection(&relation, &mut refused)
+                        };
+                        match result {
+                            Err(error) => assert_eq!(error, expected),
+                            Ok(_) => panic!("T32 first-read denial was not reached"),
+                        }
+                        assert_eq!(refused.used, [0; 4]);
+                        assert_eq!(refused.aggregate, 0);
+                        denials += 1;
+                        unchanged();
+                        for reverse in [false, true] {
+                            i3d_t32_compare(r.case, v4, v5, bridge, reverse, &empty_literal);
+                        }
+                        unchanged();
+                        println!(
+                            "T32_DENIAL case={} side={side} aggregate={aggregate} expected={expected:?} used={:?} total={}",
+                            r.case, refused.used, refused.aggregate
+                        );
+                    }
+                }
+                observers.push((r.case, scope.clone(), before.work, before.combined));
+                unchanged();
+                if r.case == "checked_division" {
+                    Err("T32_INTENTIONAL_CONSUMER_INTERRUPT".into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(callbacks, ["empty", "checked_division"]);
+        assert_eq!(denials, 8);
+        assert_eq!(observations.len(), 2);
+        i3d_t32_assert_observation(&observations[0], "empty", None);
+        i3d_t32_assert_observation(
+            &observations[1],
+            "checked_division",
+            Some("T32_INTENTIONAL_CONSUMER_INTERRUPT"),
+        );
+        assert_eq!(observers.len(), 2);
+        for (case, observer, work, combined) in observers {
+            let after = observer.snapshot();
+            assert_eq!(after.live, retained_ledger_baseline);
+            assert_eq!(after.work, work);
+            assert_eq!(after.combined, combined);
+            println!(
+                "T32_DROP case={case} raw_live={} retained_ledger_baseline={retained_ledger_baseline} sticky_combined={combined}",
+                after.live
+            );
+            // SOURCE: the observer is still alive here; final meter retirement
+            // follows the last strong Scope drop, without a readable zero sample.
+        }
+    });
+}
