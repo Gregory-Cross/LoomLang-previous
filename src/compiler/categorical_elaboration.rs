@@ -798,10 +798,11 @@ impl<'a> ElabCtx<'a> {
                 )?;
 
                 if tail_context.is_some() {
-                    let inr = self.add_cat(CatNode::Inr, anchor.clone());
+                    // A constructed callable terminates the enclosing Iterate.
+                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
                     Ok(self.add_cat(
                         CatNode::Compose {
-                            outer: inr,
+                            outer: inl,
                             inner: result,
                         },
                         anchor,
@@ -2126,3 +2127,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod returned_callable_tests;

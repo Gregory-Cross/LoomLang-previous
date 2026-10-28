@@ -1,0 +1,2 @@
+fn{fallback,{x},99}
+fn{main,{},let{run,fn{loop,{k},if{eq{k{0},0},let{result,fn{_,{x},42},result},if{eq{k{0},42},fallback,loop{fn{_,{x},0}}}}},let{answer,run{fn{_,{x},0}},answer{0}}}}

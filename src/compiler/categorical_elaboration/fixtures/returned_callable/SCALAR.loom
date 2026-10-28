@@ -1,0 +1,1 @@
+fn{main,{},let{run,fn{loop,{n},if{eq{n,0},42,loop{sub{n,1}}}},run{2}}}

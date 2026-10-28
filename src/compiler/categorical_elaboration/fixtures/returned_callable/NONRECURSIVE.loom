@@ -1,0 +1,1 @@
+fn{main,{},let{run,fn{plain,{k},fn{_,{x},42}},let{answer,run{fn{_,{x},0}},answer{0}}}}
