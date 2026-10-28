@@ -18,7 +18,9 @@ use std::collections::HashSet;
 /// This pass verifies every structural, ownership, storage, and physical-ABI
 /// assumption made by the Cranelift emitter before executable memory exists.
 pub(crate) fn validate(source: &BackendLegalLirModule) -> NativeJitResult<()> {
-    source.native_s2_plans().map_err(|e| NativeJitError::UnsupportedValueShape(format!("native S2 plan: {e:#}")))?;
+    source
+        .native_s2_plans()
+        .map_err(|e| NativeJitError::UnsupportedValueShape(format!("native S2 plan: {e:#}")))?;
     validate_module_scope(source)?;
     validate_representations(source)?;
     validate_abi_component(
@@ -923,7 +925,9 @@ fn validate_instruction(
         instruction_id.as_u32()
     );
     match &instruction.operation {
-        BackendInstruction::P0S1 { .. } | BackendInstruction::P0S2 { .. } | BackendInstruction::P0Project { .. } => {
+        BackendInstruction::P0S1 { .. }
+        | BackendInstruction::P0S2 { .. }
+        | BackendInstruction::P0Project { .. } => {
             crate::lir::backend_legal::validate_p0_backend_instruction(
                 source,
                 function,
@@ -1878,16 +1882,29 @@ fn validate_terminator(
             default_args,
         } => {
             let ty = value_types(source, function, *discriminant)?;
-            if ty.as_slice() != [LirType::I8]
-                && ty.as_slice() != [LirType::I32]
-                && ty.as_slice() != [LirType::I64]
-            {
-                return Err(NativeJitError::InvalidControlFlow(format!(
-                    "{context} has a non-integer discriminant"
-                )));
-            }
+            let maximum_tag = match ty.as_slice() {
+                [LirType::I8] => u64::from(u8::MAX),
+                [LirType::I32] => u64::from(u32::MAX),
+                [LirType::I64] => i64::MAX as u64,
+                _ => {
+                    return Err(NativeJitError::InvalidControlFlow(format!(
+                        "{context} has a non-integer discriminant"
+                    )));
+                }
+            };
             let mut values = std::collections::HashSet::new();
             for arm in arms {
+                if arm.value > i64::MAX as u64 {
+                    return Err(NativeJitError::InvalidControlFlow(
+                        "switch tag exceeds i64".into(),
+                    ));
+                }
+                if arm.value > maximum_tag {
+                    return Err(NativeJitError::InvalidControlFlow(format!(
+                        "{context} switch tag {} is outside the unsigned {:?} domain 0..={maximum_tag}",
+                        arm.value, ty[0]
+                    )));
+                }
                 if !values.insert(arm.value) {
                     return Err(NativeJitError::InvalidControlFlow(format!(
                         "{context} has duplicate switch tag {}",
@@ -2178,3 +2195,7 @@ mod ei80_borrowed_storage_carrier_tests {
         assert!(!permits(&table, &input, &result));
     }
 }
+
+#[cfg(test)]
+#[path = "s0001_f02_tests.rs"]
+mod s0001_f02_tests;
