@@ -1550,3 +1550,152 @@ fn i3d_t32_owning_empty_full_comparison_records_exact_and_one_short_512k() {
         );
     });
 }
+
+#[test]
+fn i3d_t32_owning_empty_full_comparison_aggregate_exact_and_one_short_512k() {
+    i3d_t32_stack512(|| {
+        // SOURCE: reviewed empty-grammar expectations under pinned GNU 1.96.1.
+        // SourceBytes 384 + Records 3500 + Lookups 0 + ComparedBytes 354 = 4238.
+        // Aggregate 4237 refuses final equality, after 168 debits spend 3884.
+        let empty_literal = i3d_t32_empty_encoding();
+        let retained_ledger_baseline = METER_PAYLOAD;
+        let mut callbacks = 0;
+        let mut exact_passes = 0;
+        let mut denials = 0;
+        let mut reuse_passes = 0;
+        let mut observer = None;
+        let observations = visit_requests([i3d_t32_request("empty")], |r, v4, v5, bridge, _| {
+            callbacks += 1;
+            let scope = v5
+                .predecessor
+                .predecessor
+                .predecessor
+                .predecessor
+                .predecessor
+                .resolution_scope
+                .as_ref()
+                .unwrap()
+                .clone();
+            let before = scope.snapshot();
+            let v4_program = v4.program_identity_bytes().to_vec();
+            let v4_manifest = v4.evidence_manifest_bytes().to_vec();
+            let v4_work = v4.aggregate_work();
+            let v5_program = v5.program_identity().to_vec();
+            let v5_manifest = v5.evidence_manifest().to_vec();
+            let v5_work = v5.readiness.work;
+            let v5_counts = v5.readiness.counts;
+            let unchanged = || {
+                assert_eq!(v4.program_identity_bytes(), v4_program);
+                assert_eq!(v4.evidence_manifest_bytes(), v4_manifest);
+                assert_eq!(v4.aggregate_work(), v4_work);
+                assert_eq!(v5.program_identity(), v5_program);
+                assert_eq!(v5.evidence_manifest(), v5_manifest);
+                assert_eq!(v5.readiness.work, v5_work);
+                assert_eq!(v5.readiness.counts, v5_counts);
+                assert_eq!(scope.snapshot(), before);
+            };
+            for reverse in [false, true] {
+                for allowance in [4238, 4237] {
+                    // SOURCE: setup and independent literal validation are
+                    // separate from the fresh compare-only controlled meter.
+                    let view = V5View::new(v5, bridge);
+                    let mut setup = t32c::Meter::new(t32c::Limits::default());
+                    let relation = t32f::Correspondence::from_v5(&view, &mut setup).unwrap();
+                    let mut left = v4.full_projection(&relation, &mut setup).unwrap();
+                    let mut right = view.full_projection(&relation, &mut setup).unwrap();
+                    for projection in [&left, &right] {
+                        i3d_t32_assert_projection(r.case, projection);
+                        assert_eq!(
+                            projection.canonical(&mut setup).unwrap().as_slice(),
+                            empty_literal
+                        );
+                    }
+                    unchanged();
+                    let mut limits = t32c::Limits::default();
+                    limits.aggregate = allowance;
+                    assert_eq!(limits.channels, t32c::Limits::default().channels);
+                    let mut controlled = t32c::Meter::new(limits);
+                    assert_eq!(controlled.used, [0; 4]);
+                    assert_eq!(controlled.aggregate, 0);
+                    let result = if reverse {
+                        t32f::compare(&mut right, &mut left, &mut controlled)
+                    } else {
+                        t32f::compare(&mut left, &mut right, &mut controlled)
+                    };
+                    if allowance == 4238 {
+                        let report = result.expect("exact aggregate comparison allowance");
+                        assert_eq!(report.counts, [[0; 15]; 2]);
+                        assert_eq!(report.differences, [0; 15]);
+                        assert!(report.first.is_none());
+                        assert_eq!(report.gaps, [0, 0]);
+                        assert!(report.canonical_equal);
+                        assert!(report.equivalent);
+                        assert_eq!(controlled.used, [384, 3500, 0, 354]);
+                        assert_eq!(controlled.aggregate, 4238);
+                        println!(
+                            "T32_AGGREGATE_COMPARE reverse={reverse} counts={:?} differences={:?} gaps={:?} canonical_equal={} equivalent={}",
+                            report.counts,
+                            report.differences,
+                            report.gaps,
+                            report.canonical_equal,
+                            report.equivalent
+                        );
+                        exact_passes += 1;
+                    } else {
+                        match result {
+                            Err(error) => assert_eq!(error, t32c::Error::AggregateInterrupted),
+                            Ok(_) => panic!("late aggregate refusal was not reached"),
+                        }
+                        // SOURCE: debit 169 proposes the full 354-byte equality
+                        // charge after both canonical buffers and a local report
+                        // exist. Prior 3884 stays spent; no successful report
+                        // returns, and the denied debit is not partially spent.
+                        assert_eq!(controlled.used, [384, 3500, 0, 0]);
+                        assert_eq!(controlled.aggregate, 3884);
+                        denials += 1;
+                        unchanged();
+                        let refused_used = controlled.used;
+                        let refused_aggregate = controlled.aggregate;
+                        // SOURCE: fresh lawful projections on the same owners
+                        // yield two reuse reports; the refused meter is retained.
+                        for reuse_reverse in [false, true] {
+                            i3d_t32_compare(r.case, v4, v5, bridge, reuse_reverse, &empty_literal);
+                            reuse_passes += 1;
+                        }
+                        assert_eq!(controlled.used, refused_used);
+                        assert_eq!(controlled.aggregate, refused_aggregate);
+                    }
+                    unchanged();
+                    println!(
+                        "T32_AGGREGATE reverse={reverse} allowance={allowance} used={:?} aggregate={}",
+                        controlled.used, controlled.aggregate
+                    );
+                }
+            }
+            observer = Some((scope.clone(), before.work, before.combined));
+            unchanged();
+            Ok(())
+        });
+        assert_eq!(callbacks, 1);
+        assert_eq!(exact_passes, 2);
+        assert_eq!(denials, 2);
+        assert_eq!(reuse_passes, 4);
+        assert_eq!(observations.len(), 1);
+        i3d_t32_assert_observation(&observations[0], "empty", None);
+        println!(
+            "T32_AGGREGATE_COUNTS callbacks={callbacks} observations={} exact_passes={exact_passes} denials={denials} reuse_passes={reuse_passes}",
+            observations.len()
+        );
+        let (observer, work, combined) = observer.unwrap();
+        let after = observer.snapshot();
+        assert_eq!(after.live, retained_ledger_baseline);
+        assert_eq!(after.work, work);
+        assert_eq!(after.combined, combined);
+        // SOURCE: observer-held Scope payload and sticky work are distinct from
+        // compare-only accounting, final retirement and V4 physical cleanup.
+        println!(
+            "T32_AGGREGATE_DROP raw_live={} retained_ledger_baseline={retained_ledger_baseline} sticky_combined={combined}",
+            after.live
+        );
+    });
+}
