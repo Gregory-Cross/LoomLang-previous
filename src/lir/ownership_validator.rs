@@ -6278,6 +6278,75 @@ fn transfer_semantic_ownership_edge(
     Ok(output)
 }
 
+// Ordinary execution meters physical promotion blocks before phi renaming.
+// Keep the semantic transfer/report families authoritative and snapshot only
+// their checked intermediate physical input states for ordinary fuel cleanup.
+fn append_ordinary_trampoline_input_rows(
+    module: &LirModule,
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    input: &CfgOwnershipFrame,
+    outgoing: &CfgOwnershipFrame,
+    authority: PlanAuthority<'_>,
+    report: &mut FunctionOwnershipValidationReport,
+) -> Result<()> {
+    let Some(block_id) = edge.trampoline else {
+        return Ok(());
+    };
+    let block = &function.blocks[block_id];
+    let mut frame = input.clone();
+    for &instruction in &block.instructions {
+        report
+            .pre_execution_sites
+            .push(ValidatedPreExecutionCleanupSite {
+                site: FailureSite::Instruction {
+                    block: block_id,
+                    instruction,
+                },
+                actions: frame.cleanup_actions(),
+            });
+        frame = apply_instruction_ownership_under(
+            module,
+            function,
+            block_id,
+            instruction,
+            &frame,
+            authority,
+        )?;
+    }
+    report
+        .pre_execution_sites
+        .push(ValidatedPreExecutionCleanupSite {
+            site: FailureSite::Terminator { block: block_id },
+            actions: frame.cleanup_actions(),
+        });
+    // Only the forwarding edge renames temporary Retain atoms into phis.
+    // Check the complete canonical frame, including order and stack owners.
+    if let Some(plan) = function
+        .ownership_provenance
+        .edge_plans
+        .iter()
+        .find(|plan| plan.edge == edge.id)
+    {
+        for action in &plan.actions {
+            if let EdgeOwnershipAction::MoveOwnedIntoPhi {
+                source_atom,
+                result_phi,
+                ..
+            } = *action
+            {
+                frame.rename(edge.id, source_atom, result_phi)?;
+            }
+        }
+    }
+    if frame != *outgoing {
+        return Err(anyhow!(
+            "physical trampoline ownership disagrees with canonical edge transfer"
+        ));
+    }
+    Ok(())
+}
+
 fn merge_canonical_entry(
     entry_block: BlockId,
     block: BlockId,
@@ -6452,6 +6521,14 @@ fn validate_canonical_cfg_ownership(
     let mut worklist = VecDeque::from([entry]);
     let mut processed = HashSet::new();
     let mut report = FunctionOwnershipValidationReport::new(function_id);
+    // Ordinary fuel stops precede every instruction and terminator. Freeze
+    // their exact input ownership, just as installed/private execution does.
+    let emits_pre_execution_rows = authority.emits_pre_execution_rows()
+        || (module.private_p0_s1.is_none()
+            && !module
+                .selected_target
+                .runtime_abi_identity()
+                .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION));
 
     while let Some(block_id) = worklist.pop_front() {
         if !processed.insert(block_id) {
@@ -6492,20 +6569,7 @@ fn validate_canonical_cfg_ownership(
             }
         }
         for &instruction in &block.instructions {
-            // Ordinary indirect admission can refuse before the selected
-            // consumed-argument transfer. Freeze that exact input state too.
-            // Installed/private rows already use this same single push.
-            if authority.emits_pre_execution_rows()
-                || (module.private_p0_s1.is_none()
-                    && !module
-                        .selected_target
-                        .runtime_abi_identity()
-                        .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
-                    && matches!(
-                        &function.instructions[instruction].operation,
-                        Instruction::CallIndirect { .. }
-                    ))
-            {
+            if emits_pre_execution_rows {
                 report
                     .pre_execution_sites
                     .push(ValidatedPreExecutionCleanupSite {
@@ -6527,7 +6591,7 @@ fn validate_canonical_cfg_ownership(
             .terminator
             .as_ref()
             .ok_or_else(|| anyhow!("ownership block has no terminator"))?;
-        if authority.emits_pre_execution_rows() {
+        if emits_pre_execution_rows {
             report
                 .pre_execution_sites
                 .push(ValidatedPreExecutionCleanupSite {
@@ -6575,6 +6639,22 @@ fn validate_canonical_cfg_ownership(
         }
         for edge in edges_by_source.get(&block_id).into_iter().flatten() {
             let outgoing = transfer_semantic_ownership_edge(module, function, edge, &frame)?;
+            if module.private_p0_s1.is_none()
+                && !module
+                    .selected_target
+                    .runtime_abi_identity()
+                    .supports_private_p0_s1(crate::lir::types::P0S1Profile::PROTOCOL_VERSION)
+            {
+                append_ordinary_trampoline_input_rows(
+                    module,
+                    function,
+                    edge,
+                    &frame,
+                    &outgoing,
+                    authority,
+                    &mut report,
+                )?;
+            }
             merge_canonical_entry(
                 entry,
                 edge.destination,

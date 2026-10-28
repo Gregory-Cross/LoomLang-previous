@@ -3,6 +3,8 @@
 
 pub(crate) mod cap_attrib;
 mod characterization;
+#[cfg(test)]
+mod codex_f_0192_fuel_cleanup;
 mod demo_runner;
 mod g2_byte_identity_probe;
 mod guarded_match_tests;

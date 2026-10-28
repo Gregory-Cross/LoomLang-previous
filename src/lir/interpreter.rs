@@ -3186,6 +3186,35 @@ impl<'a> Interpreter<'a> {
         first_error
     }
 
+    // Fuel refusal occurs before this boundary executes or transfers owners.
+    // Cleanup uses the validated input row and never consumes ordinary fuel.
+    fn reject_ordinary_fuel_before_execution(
+        &mut self,
+        function: &LirFunction,
+        site: FailureSite,
+        frame: &mut InterpreterFrame,
+        mut first_error: String,
+    ) -> String {
+        let cleanup = (|| {
+            let actions = self
+                .ownership_report
+                .function(frame.function)
+                .ok_or_else(|| "ordinary fuel cleanup has no ownership report".to_string())?
+                .pre_execution_sites()
+                .iter()
+                .find(|row| row.site == site)
+                .ok_or_else(|| "ordinary fuel boundary has no exact cleanup row".to_string())?
+                .actions
+                .clone();
+            self.execute_validated_cleanup_actions(function, actions, frame)
+        })();
+        if let Err(error) = cleanup {
+            first_error.push_str("; interpreter fuel cleanup failed: ");
+            first_error.push_str(&error);
+        }
+        first_error
+    }
+
     fn cleanup_failed_instruction(
         &mut self,
         function: &LirFunction,
@@ -3749,6 +3778,16 @@ impl<'a> Interpreter<'a> {
                             frame,
                         )?;
                         *scan_cleanup_completed = true;
+                    } else if !self.private_store_active() {
+                        return Err(self.reject_ordinary_fuel_before_execution(
+                            function,
+                            FailureSite::Instruction {
+                                block: current_block,
+                                instruction: inst_id,
+                            },
+                            frame,
+                            error,
+                        ));
                     }
                     #[cfg(all(test, target_pointer_width = "64"))]
                     if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(2);}
@@ -3921,6 +3960,15 @@ impl<'a> Interpreter<'a> {
                         frame,
                     )?;
                     *scan_cleanup_completed = true;
+                } else if !self.private_store_active() {
+                    return Err(self.reject_ordinary_fuel_before_execution(
+                        function,
+                        FailureSite::Terminator {
+                            block: current_block,
+                        },
+                        frame,
+                        error,
+                    ));
                 }
                 #[cfg(all(test, target_pointer_width = "64"))]
                 if self.p0_s2_prepared.is_some() {self.p0_s2_source_phase_for_test(2);}
