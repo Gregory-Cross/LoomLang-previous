@@ -514,8 +514,14 @@ impl BindingResolver {
                                     if let Some(SurfaceNode::Atom(pname)) = surface.get_node(pid) {
                                         param_names.push(pname.clone());
                                         param_spans.push(surface.provenance[pid].clone());
+                                    } else {
+                                        return Err(anyhow!(
+                                            "unsupported formal parameter: expected an atom"
+                                        ));
                                     }
                                 }
+                            } else {
+                                return Err(anyhow!("function parameters must be a structure"));
                             }
 
                             // We need an ID for the Lambda node itself for recursive bindings
@@ -756,3 +762,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod formal_syntax_tests;
