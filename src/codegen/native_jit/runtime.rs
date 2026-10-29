@@ -988,14 +988,19 @@ pub(crate) unsafe extern "C" fn destroy_unpublished(
     let prepared_capture = prepared_capture || unsafe {&*invocation}.l1_capture_active(environment);
     #[cfg(target_pointer_width="64")]
     if prepared_capture {
-        unsafe {&mut *invocation}.forget_prepared_s2_capture(environment);
-        #[cfg(all(test, target_pointer_width="64"))]
-        unsafe {&mut *invocation}.l1_capture_deallocated(environment);
-        unsafe {&mut *runtime.freed_environments.get()}.insert(environment as usize);
-        let state=unsafe {&mut *runtime.state.get()};
-        state.live_objects=state.live_objects.checked_sub(1).unwrap_or_else(||invariant_failure());
-        state.events.push(NormalizedOwnershipEvent::Free {object:record.object});
+        unsafe { &mut *invocation }.forget_prepared_s2_capture(environment);
+        #[cfg(all(test, target_pointer_width = "64"))]
+        unsafe { &mut *invocation }.l1_capture_deallocated(environment);
     }
+    unsafe { &mut *runtime.freed_environments.get() }.insert(environment as usize);
+    let state = unsafe { &mut *runtime.state.get() };
+    state.live_objects = state
+        .live_objects
+        .checked_sub(1)
+        .unwrap_or_else(|| invariant_failure());
+    state.events.push(NormalizedOwnershipEvent::Free {
+        object: record.object,
+    });
 }
 
 pub(crate) unsafe extern "C" fn publish(
@@ -1047,6 +1052,17 @@ pub(crate) unsafe extern "C" fn retain(
         .push(NormalizedOwnershipEvent::Retain {
             object: record.object,
         });
+}
+
+// A dictionary field owns nothing until an owned store has filled its zeroed
+// word. Keep release(null) invalid for every other RC caller.
+pub(crate) unsafe extern "C" fn release_dictionary_field(
+    invocation: *mut NativeInvocationContext,
+    environment: *mut u8,
+) {
+    if !environment.is_null() {
+        unsafe { release(invocation, environment) };
+    }
 }
 
 pub(crate) unsafe extern "C" fn release(

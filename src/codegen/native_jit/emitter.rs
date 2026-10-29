@@ -39,7 +39,7 @@ use cranelift_codegen::ir::{
 use cranelift_entity::{EntityRef, SecondaryMap};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{Module, default_libcall_names};
+use cranelift_module::{Linkage, Module, default_libcall_names};
 use smallvec::SmallVec;
 use std::collections::HashMap;
 
@@ -113,6 +113,7 @@ enum NativeCleanupActionPlan {
     },
     DestroyRawDictionary {
         parameter: usize,
+        cleanup: crate::lir::ids::DictionaryCleanupPlanId,
     },
     DestroyStackDictionary {
         slot: StackDictionarySlot,
@@ -358,7 +359,7 @@ impl CleanupLandingPads {
                         );
                         NativeRuntimeCleanupCall::DestroyRawEnvironment
                     }
-                    NativeCleanupActionPlan::DestroyRawDictionary { parameter } => {
+                    NativeCleanupActionPlan::DestroyRawDictionary { parameter, cleanup } => {
                         emit_observer_event_const(
                             builder,
                             module,
@@ -371,6 +372,16 @@ impl CleanupLandingPads {
                             index as u32,
                             3,
                         );
+                        emit_dictionary_contents_cleanup(
+                            source,
+                            builder,
+                            module,
+                            release,
+                            runtime_context,
+                            parameters[*parameter + 1],
+                            *cleanup,
+                            audit,
+                        )?;
                         builder.ins().call(
                             destroy_unpublished,
                             &[runtime_context, parameters[*parameter + 1]],
@@ -412,6 +423,7 @@ impl CleanupLandingPads {
                         emit_dictionary_contents_cleanup(
                             source,
                             builder,
+                            module,
                             release,
                             runtime_context,
                             dictionary,
@@ -520,6 +532,7 @@ fn resolve_cleanup_actions(
             }
             BackendCleanupDisposition::EmittedRawDictionaryDestruction {
                 backend_allocation,
+                cleanup,
                 ..
             } => {
                 let raw = function
@@ -534,7 +547,10 @@ fn resolve_cleanup_actions(
                     })?;
                 let parameter = arguments.len();
                 arguments.push(scalar(values, raw)?);
-                NativeCleanupActionPlan::DestroyRawDictionary { parameter }
+                NativeCleanupActionPlan::DestroyRawDictionary {
+                    parameter,
+                    cleanup: *cleanup,
+                }
             }
             BackendCleanupDisposition::EmittedStackDictionaryDestruction { slot, cleanup } => {
                 NativeCleanupActionPlan::DestroyStackDictionary {
@@ -557,6 +573,7 @@ fn resolve_cleanup_actions(
 fn emit_dictionary_contents_cleanup(
     source: &BackendLegalLirModule,
     builder: &mut FunctionBuilder<'_>,
+    module: &mut JITModule,
     release: FuncRef,
     runtime_context: Value,
     dictionary: Value,
@@ -569,6 +586,14 @@ fn emit_dictionary_contents_cleanup(
         .get(cleanup)
         .ok_or_else(|| NativeJitError::MissingDeclaration("dictionary cleanup plan".into()))?;
     let pointer = builder.func.dfg.value_type(dictionary);
+    let signature =
+        builder.func.dfg.signatures[builder.func.dfg.ext_funcs[release].signature].clone();
+    let release_field = module.declare_function(
+        "loom_rc_release_dictionary_field",
+        Linkage::Import,
+        &signature,
+    )?;
+    let release_field = module.declare_func_in_func(release_field, builder.func);
     for action in plan.actions.iter() {
         let offset = match action {
             crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment {
@@ -583,7 +608,7 @@ fn emit_dictionary_contents_cleanup(
         let child = builder
             .ins()
             .load(pointer, MemFlagsData::trusted(), dictionary, offset as i32);
-        builder.ins().call(release, &[runtime_context, child]);
+        builder.ins().call(release_field, &[runtime_context, child]);
         audit.dictionary_field_releases += 1;
     }
     Ok(())
@@ -754,6 +779,10 @@ fn compile_with_hooks(
     jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
     jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
     jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
+    jit_builder.symbol(
+        "loom_rc_release_dictionary_field",
+        runtime::release_dictionary_field as *const u8,
+    );
     if source
         .selected_target
         .runtime_abi_identity()
@@ -1152,7 +1181,13 @@ fn emit_function(
         let mut emission_order = Vec::with_capacity(function.blocks.len());
         emission_order.push(entry);
         emission_order.extend(function.blocks.keys().filter(|block| *block != entry));
+        let dictionary_entries = dictionary_block_entries(function, entry)?;
         for old_block in emission_order {
+            let incoming = dictionary_entries[old_block].as_ref().ok_or_else(|| {
+                NativeJitError::InvalidControlFlow("missing dictionary block state".into())
+            })?;
+            frame.active_stack_dictionaries = incoming.active.clone();
+            frame.destroyed_stack_dictionaries = incoming.destroyed.clone();
             let block = &function.blocks[old_block];
             let native_block = if old_block == entry {
                 entry_body
@@ -1980,6 +2015,111 @@ fn declare_native_frame(
     })
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct DictionaryBlockState {
+    active: SmallVec<[StackDictionarySlot; 4]>,
+    destroyed: SmallVec<[StackDictionarySlot; 4]>,
+}
+
+// Stack-slot membership is a CFG fact. Emission order must never stand in for
+// the predecessor state; every incoming edge, including backedges, must agree.
+fn dictionary_block_entries(
+    function: &BackendLegalFunction,
+    entry: BackendBlockId,
+) -> NativeJitResult<SecondaryMap<BackendBlockId, Option<DictionaryBlockState>>> {
+    let mut entries: SecondaryMap<BackendBlockId, Option<DictionaryBlockState>> =
+        SecondaryMap::new();
+    let mut seeds = vec![entry];
+    seeds.extend(function.blocks.keys().filter(|block| *block != entry));
+    for seed in seeds {
+        if entries[seed].is_some() {
+            continue;
+        }
+        entries[seed] = Some(DictionaryBlockState::default());
+        let mut pending = vec![seed];
+        while let Some(block) = pending.pop() {
+            let mut state = entries[block].as_ref().unwrap().clone();
+            for instruction in &function.blocks[block].instructions {
+                match &function.instructions[*instruction].operation {
+                    BackendInstruction::BeginStackDictionary { slot, .. } => {
+                        if state.active.contains(slot) {
+                            return Err(NativeJitError::InvalidControlFlow(
+                                "stack dictionary begins while active on a CFG path".into(),
+                            ));
+                        }
+                        state.active.push(*slot);
+                        state.destroyed.retain(|ended| ended != slot);
+                    }
+                    BackendInstruction::DestroyStackDictionary { dictionary, .. } => {
+                        let BackendValueKind::PublishedDictionary {
+                            slot: Some(slot), ..
+                        } = function.values[*dictionary].kind
+                        else {
+                            return Err(NativeJitError::InvalidControlFlow(
+                                "stack dictionary destruction has no slot".into(),
+                            ));
+                        };
+                        if !state.active.contains(&slot) || state.destroyed.contains(&slot) {
+                            return Err(NativeJitError::InvalidControlFlow(
+                                "stack dictionary is inactive or already destroyed on a CFG path"
+                                    .into(),
+                            ));
+                        }
+                        state.destroyed.push(slot);
+                    }
+                    BackendInstruction::EndStackDictionaryLifetime { slot } => {
+                        if !state.active.contains(slot) || !state.destroyed.contains(slot) {
+                            return Err(NativeJitError::InvalidControlFlow(
+                                "stack dictionary lifetime ends before destruction on a CFG path"
+                                    .into(),
+                            ));
+                        }
+                        state.active.retain(|active| active != slot);
+                        state.destroyed.retain(|destroyed| destroyed != slot);
+                    }
+                    _ => {}
+                }
+            }
+            state.active.sort_by_key(|slot| slot.as_u32());
+            state.destroyed.sort_by_key(|slot| slot.as_u32());
+            let successors: SmallVec<[BackendBlockId; 2]> = match &function.blocks[block].terminator
+            {
+                Some(BackendTerminator::Jump { target, .. }) => smallvec::smallvec![*target],
+                Some(BackendTerminator::Branch {
+                    then_target,
+                    else_target,
+                    ..
+                }) => smallvec::smallvec![*then_target, *else_target],
+                Some(BackendTerminator::Switch {
+                    arms,
+                    default_target,
+                    ..
+                }) => arms
+                    .iter()
+                    .map(|arm| arm.target)
+                    .chain(std::iter::once(*default_target))
+                    .collect(),
+                _ => SmallVec::new(),
+            };
+            for successor in successors {
+                match &entries[successor] {
+                    Some(incoming) if incoming != &state => {
+                        return Err(NativeJitError::InvalidControlFlow(
+                            "stack dictionary states disagree at a CFG merge".into(),
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        entries[successor] = Some(state.clone());
+                        pending.push(successor);
+                    }
+                }
+            }
+        }
+    }
+    Ok(entries)
+}
+
 fn declare_blocks(
     source: &BackendLegalLirModule,
     function_id: LirFunctionId,
@@ -2757,11 +2897,14 @@ fn emit_instruction(
                 .destroyed_stack_dictionaries
                 .retain(|ended| ended != slot);
             audit.stack_dictionary_begins += 1;
-            smallvec::smallvec![builder.ins().stack_addr(
-                module.target_config().pointer_type(),
-                stack_slot,
-                0,
-            )]
+            let pointer = module.target_config().pointer_type();
+            let address = builder.ins().stack_addr(pointer, stack_slot, 0);
+            // Every lifetime starts empty, including reuse after an earlier destruction.
+            let slot_size = builder.func.sized_stack_slots[stack_slot].size;
+            let size = builder.ins().iconst(pointer, i64::from(slot_size));
+            let zero = builder.ins().iconst(types::I8, 0);
+            builder.call_memset(module.target_config(), address, zero, size);
+            smallvec::smallvec![address]
         }
         BackendInstruction::AllocateHeapDictionary { descriptor, .. } => {
             let failure = instruction_failure_authority(cleanup_authority, instruction_id)?;
@@ -2880,28 +3023,18 @@ fn emit_instruction(
                     "stack dictionary is inactive or already destroyed".into(),
                 ));
             }
-            let plan = source
-                .dictionary_cleanup_plans
-                .entries
-                .get(*cleanup_id)
-                .ok_or_else(|| {
-                    NativeJitError::MissingDeclaration("stack dictionary cleanup plan".into())
-                })?;
             let address = scalar(values, *dictionary)?;
             let release = module.declare_func_in_func(declarations.rc_release, builder.func);
-            let pointer = module.target_config().pointer_type();
-            for action in plan.actions.iter() {
-                let offset = match action {
-                    crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { offset, .. }
-                    | crate::compiler::dictionary::DictionaryCleanupAction::ReleaseOwnedValueField { offset, .. } => *offset,
-                };
-                let child =
-                    builder
-                        .ins()
-                        .load(pointer, MemFlagsData::trusted(), address, offset as i32);
-                builder.ins().call(release, &[runtime_context, child]);
-                audit.dictionary_field_releases += 1;
-            }
+            emit_dictionary_contents_cleanup(
+                source,
+                builder,
+                module,
+                release,
+                runtime_context,
+                address,
+                *cleanup_id,
+                audit,
+            )?;
             frame.destroyed_stack_dictionaries.push(slot);
             audit.stack_dictionary_destructions += 1;
             SmallVec::new()
@@ -5790,3 +5923,7 @@ fn emit_l1_return_values(layout: &NativeL1EmissionLayout<'_>,
     }
     Ok(loaded)
 }
+
+#[cfg(test)]
+#[path = "codex_i_cp001_tests.rs"]
+mod codex_i_cp001_tests;
