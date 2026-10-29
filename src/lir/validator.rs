@@ -1281,6 +1281,13 @@ impl LirValidator {
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_dictionary_representations(module)?;
+        validate_dictionary_payload_geometry(
+            &module.dictionary_layouts,
+            module.static_dictionaries.entries.values(),
+            module.dictionary_cleanup_plans.entries.values(),
+            &module.representations.entries,
+            module.target_data_layout().pointer_size,
+        )?;
         for (_func_id, func) in module.functions.iter() {
             Self::validate_function_value_domains(module, func).map_err(|source| {
                 FunctionValidationError {
@@ -2874,6 +2881,96 @@ impl LirValidator {
         }
         Ok(())
     }
+}
+
+/// Every byte a dictionary method slot, value field or cleanup release
+/// addresses lies inside its payload, as closure fields must lie inside
+/// theirs. The LIR validator and native preflight both apply this rule to the
+/// layout tables they are given.
+pub(crate) fn validate_dictionary_payload_geometry<'a>(
+    layouts: &cranelift_entity::PrimaryMap<
+        crate::pcg::ids::DictionarySchemaId,
+        crate::compiler::dictionary::DictionaryLayout,
+    >,
+    static_dictionaries: impl IntoIterator<
+        Item = &'a crate::compiler::dictionary::MaterializedStaticDictionary,
+    >,
+    cleanup_plans: impl IntoIterator<Item = &'a crate::compiler::dictionary::StackDictionaryCleanupPlan>,
+    representations: &cranelift_entity::PrimaryMap<
+        RepresentationId,
+        crate::lir::module::Representation,
+    >,
+    pointer_size: u32,
+) -> Result<()> {
+    use crate::compiler::dictionary::DictionaryCleanupAction;
+    let within = |offset: u32, width: u32, size: u32| {
+        offset.checked_add(width).is_some_and(|end| end <= size)
+    };
+    for (schema, layout) in layouts.iter() {
+        for method in layout.methods.iter() {
+            if !within(method.function_offset, pointer_size, layout.size)
+                || !within(method.environment_offset, pointer_size, layout.size)
+            {
+                return Err(anyhow!(
+                    "dictionary layout {schema:?} method {} slot exceeds its payload",
+                    method.logical_ordinal
+                ));
+            }
+        }
+        for value in layout.values.iter() {
+            let width = representations
+                .get(value.representation)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "dictionary layout {schema:?} value {} has no representation",
+                        value.logical_ordinal
+                    )
+                })?
+                .size;
+            if !within(value.unit_offset, width, layout.size) {
+                return Err(anyhow!(
+                    "dictionary layout {schema:?} value {} exceeds its payload",
+                    value.logical_ordinal
+                ));
+            }
+        }
+    }
+    for dictionary in static_dictionaries {
+        let method_slots = dictionary
+            .methods
+            .iter()
+            .flat_map(|method| [method.function_offset, method.environment_offset]);
+        let value_width = std::mem::size_of::<i64>() as u32;
+        if method_slots
+            .into_iter()
+            .any(|offset| !within(offset, pointer_size, dictionary.size))
+            || dictionary
+                .values_i64
+                .iter()
+                .any(|(offset, _)| !within(*offset, value_width, dictionary.size))
+        {
+            return Err(anyhow!(
+                "static dictionary of layout {:?} has a slot that exceeds its payload",
+                dictionary.layout
+            ));
+        }
+    }
+    for plan in cleanup_plans {
+        let Some(layout) = layouts.get(plan.schema) else {
+            continue;
+        };
+        for action in plan.actions.iter() {
+            let (DictionaryCleanupAction::ReleaseOwnedMethodEnvironment { offset, .. }
+            | DictionaryCleanupAction::ReleaseOwnedValueField { offset, .. }) = action;
+            if !within(*offset, pointer_size, layout.size) {
+                return Err(anyhow!(
+                    "dictionary cleanup plan of layout {:?} releases a slot that exceeds its payload",
+                    plan.schema
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -5832,3 +5929,7 @@ mod w1_nested_number_projection_tests {
         crate::codegen::native_jit::compile(legal).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "cp002_f01_validator_tests.rs"]
+pub(crate) mod cp002_f01_validator_tests;

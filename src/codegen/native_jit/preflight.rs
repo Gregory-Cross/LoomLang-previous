@@ -87,6 +87,14 @@ fn validate_module_scope(source: &BackendLegalLirModule) -> NativeJitResult<()> 
             )));
         }
     }
+    crate::lir::validator::validate_dictionary_payload_geometry(
+        &source.dictionary_layouts,
+        source.static_dictionaries.values(),
+        source.dictionary_cleanup_plans.entries.values(),
+        &source.representations,
+        source.selected_target.layout().pointer_size,
+    )
+    .map_err(|error| NativeJitError::UnsupportedValueShape(error.to_string()))?;
     if source
         .static_environments
         .iter()
@@ -2199,3 +2207,7 @@ mod ei80_borrowed_storage_carrier_tests {
 #[cfg(test)]
 #[path = "s0001_f02_tests.rs"]
 mod s0001_f02_tests;
+
+#[cfg(test)]
+#[path = "cp002_f01_preflight_tests.rs"]
+mod cp002_f01_preflight_tests;
