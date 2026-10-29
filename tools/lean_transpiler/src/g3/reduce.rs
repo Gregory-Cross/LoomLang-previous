@@ -1139,6 +1139,12 @@ impl<'s, 'a> Machine<'s, 'a> {
         substitution: u32,
     ) -> Result<u32, G3Error> {
         match self.source.exprs()[expr as usize] {
+            ExprRec::MData { .. } => {
+                return Err(G3Error::Input {
+                    line: 0,
+                    fault: super::InputFault::UnsupportedExpression,
+                });
+            }
             ExprRec::BVar(index) => self.lookup(account, env, index),
             ExprRec::Sort(level) => {
                 let level = self.eval_level(account, level, substitution)?;

@@ -2080,3 +2080,185 @@ fn b107_3_cold_pool_late_failure_releases_only_receiver_borrow() {
     assert_eq!(receiver.live(), 27);
     assert_eq!(f.a.live(), creator_live);
 }
+
+// PROPOSED: PA-1a author preservation control; actual event resolver and metered envelope decoder.
+#[test]
+fn pa_registry_preserves_previous_generations() {
+    use meter::{
+        B1B_EVENT_REGISTRY_ID, B1B_EVENT_REGISTRY_PREFIX, EVENT_REGISTRY_ID, EVENT_REGISTRY_PREFIX,
+        ExternalBound, G3_EXTRACT_EVENT_REGISTRY_ID, G3_EXTRACT_EVENT_REGISTRY_PREFIX,
+        G3_INPUT_EVENT_REGISTRY_ID, G3_INPUT_EVENT_REGISTRY_PREFIX, G3_REPLAY_EVENT_REGISTRY_ID,
+        G3_REPLAY_EVENT_REGISTRY_PREFIX,
+    };
+    let registries = [
+        (
+            B1B_EVENT_REGISTRY_ID,
+            B1B_EVENT_REGISTRY_PREFIX,
+            120,
+            3411,
+            "64de799705650a1c0be923286c44c54c598618b06ffc1fe48928d5bc983bcf59",
+        ),
+        (
+            G3_INPUT_EVENT_REGISTRY_ID,
+            G3_INPUT_EVENT_REGISTRY_PREFIX,
+            137,
+            3877,
+            "d817b671fe5659e1e06196b01acf3997833367f19fe2727eebd6d0e97c988b11",
+        ),
+        (
+            G3_EXTRACT_EVENT_REGISTRY_ID,
+            G3_EXTRACT_EVENT_REGISTRY_PREFIX,
+            156,
+            4427,
+            "3ec541604d6767e993378a9f7c7287c5c406c12e50537821fec861d10291179a",
+        ),
+        (
+            G3_REPLAY_EVENT_REGISTRY_ID,
+            G3_REPLAY_EVENT_REGISTRY_PREFIX,
+            174,
+            4901,
+            "2e7dc8c3ea8287938c5ef40ca2b742417eef2c463171cd23e9e2dbaa4ddb568d",
+        ),
+        (
+            EVENT_REGISTRY_ID,
+            EVENT_REGISTRY_PREFIX,
+            190,
+            5320,
+            "3b92bf4ca9a64dba1b05512158ea8b257e6a078564d309b0014d313f8c87ee99",
+        ),
+    ];
+    let old_bounds = [
+        ExternalBound::InputBytes,
+        ExternalBound::LineBytes,
+        ExternalBound::JsonNesting,
+        ExternalBound::TableEntries,
+        ExternalBound::Declarations,
+        ExternalBound::GroupEdges,
+        ExternalBound::ExpressionDepth,
+        ExternalBound::DeltaDepth,
+        ExternalBound::TelescopeFields,
+        ExternalBound::SubstitutionEntries,
+        ExternalBound::ReceiverPath,
+        ExternalBound::GeneratedNodes,
+        ExternalBound::GeneratedDepth,
+        ExternalBound::ReductionSteps,
+        ExternalBound::MemoEntries,
+        ExternalBound::MemoKeyBytes,
+        ExternalBound::MemoResultBytes,
+        ExternalBound::DependencyEdges,
+        ExternalBound::ReceiptRows,
+        ExternalBound::ReceiptBytes,
+    ];
+    for (i, bound) in old_bounds.into_iter().enumerate() {
+        assert_eq!(bound.code(), 0x80 + i as u8);
+    }
+    assert_eq!(ExternalBound::ALL.len(), 33);
+    for (i, bound) in ExternalBound::ALL.into_iter().enumerate() {
+        assert_eq!(bound.code(), 0x80 + i as u8);
+    }
+    let envelope = |counter: u8, code: u16| {
+        let mut bytes = [0_u8; meter::REFUSAL_BYTES];
+        bytes[0] = counter;
+        bytes[9..17].copy_from_slice(&1_u64.to_le_bytes());
+        bytes[25..27].copy_from_slice(&code.to_le_bytes());
+        bytes
+    };
+    for (generation, (registry, prefix, count, length, pinned)) in
+        registries.into_iter().enumerate()
+    {
+        let mut canonical = prefix.to_vec();
+        let mut listed = 0;
+        for event in Event::ALL {
+            let allowed = usize::from(event.stage().generation()) <= generation;
+            let resolved = Event::resolve(event.code(), &registry);
+            let mut a = Account::open(budget()).unwrap();
+            let decoded = b1b::decode_refusal(&envelope(0, event.code()), &registry, &mut a);
+            if allowed {
+                assert_eq!(resolved, Ok(event));
+                assert_eq!(decoded.unwrap().event_code(), event.code());
+                listed += 1;
+                canonical.extend_from_slice(&event.code().to_le_bytes());
+                canonical.extend_from_slice(&event.stage().code().to_le_bytes());
+                canonical.extend_from_slice(&(event.name().len() as u64).to_le_bytes());
+                canonical.extend_from_slice(event.name().as_bytes());
+            } else {
+                let error = CompositionError::UnknownEventCode { code: event.code() };
+                assert_eq!(resolved, Err(error.clone()));
+                assert_eq!(decoded, Err(error));
+            }
+            assert_eq!(a.live(), meter::REFUSAL_BYTES as u64);
+        }
+        assert_eq!((listed, canonical.len()), (count, length));
+        let mut hash = wire::Sha256::new();
+        hash.update(&canonical);
+        assert_eq!(hash.finish(), registry);
+        let text: String = registry.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(text, pinned);
+        for counter in 0..=u8::MAX {
+            let allowed = counter <= 13
+                || (generation > 0 && (0x80..=0x93).contains(&counter))
+                || (generation == 4 && (0x94..=0xa0).contains(&counter));
+            assert_eq!(
+                ExternalBound::is_valid_counter(counter, generation as u8),
+                allowed
+            );
+            let mut a = Account::open(budget()).unwrap();
+            let result = b1b::decode_refusal(
+                &envelope(counter, Event::OpenRecord.code()),
+                &registry,
+                &mut a,
+            );
+            if allowed {
+                assert_eq!(result.unwrap().counter(), counter);
+            } else {
+                assert_eq!(
+                    result,
+                    Err(CompositionError::DiagnosticCounter { code: counter })
+                );
+            }
+            assert_eq!(a.live(), meter::REFUSAL_BYTES as u64);
+            assert!(!ExternalBound::is_valid_counter(counter, 255));
+        }
+        let unknown = envelope(0, u16::MAX);
+        let mut a = Account::open(budget()).unwrap();
+        assert_eq!(
+            Event::resolve(u16::MAX, &registry),
+            Err(CompositionError::UnknownEventCode { code: u16::MAX })
+        );
+        assert_eq!(
+            b1b::decode_refusal(&unknown, &registry, &mut a),
+            Err(CompositionError::UnknownEventCode { code: u16::MAX })
+        );
+    }
+    let mut a = Account::open(budget()).unwrap();
+    assert_eq!(
+        Event::resolve(Event::OpenRecord.code(), &[7; 32]),
+        Err(CompositionError::EventRegistryMismatch)
+    );
+    assert_eq!(
+        b1b::decode_refusal(&envelope(0, Event::OpenRecord.code()), &[7; 32], &mut a),
+        Err(CompositionError::EventRegistryMismatch)
+    );
+    for (ceiling, event, accepted, denied) in [
+        (319, Event::DiagnosticRegistryCompare, 256, 64),
+        (320, Event::DiagnosticCodeProbe, 320, 4),
+    ] {
+        let mut limits = budget();
+        limits.compare = ceiling;
+        let mut a = Account::open(limits).unwrap();
+        let Err(CompositionError::Resource(r)) = b1b::decode_refusal(
+            &envelope(0, Event::OpenRecord.code()),
+            &B1B_EVENT_REGISTRY_ID,
+            &mut a,
+        ) else {
+            panic!("one short")
+        };
+        assert_eq!(
+            (r.counter(), r.accepted(), r.denied(), r.ceiling()),
+            (CounterId::Compare.code(), accepted, denied, ceiling)
+        );
+        assert_eq!(r.event(&EVENT_REGISTRY_ID), Ok(event));
+        assert_eq!(a.charge(Event::PaManifestRead, Debit::work(1)), Err(r));
+        assert_eq!(a.live(), meter::REFUSAL_BYTES as u64);
+    }
+}

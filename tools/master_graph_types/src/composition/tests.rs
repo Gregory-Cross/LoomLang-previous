@@ -2171,7 +2171,7 @@ fn r12_event_registry_is_closed_and_pinned() {
     let mut hasher = Sha256::new();
     hasher.update(&canonical);
     assert_eq!(hasher.finish(), EVENT_REGISTRY_ID);
-    assert_eq!((Event::ALL.len(), canonical.len()), (174, 4_901));
+    assert_eq!((Event::ALL.len(), canonical.len()), (190, 5_320));
 }
 
 #[test]
@@ -3216,13 +3216,13 @@ fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
         decode_refusal(&outside, &EVENT_REGISTRY_ID, &mut a),
         Err(CompositionError::DiagnosticCounter { code: 0x7F })
     );
-    // The B1b route compares the current, the extraction, the entrance and the B1b identities
-    // (C 32 + 32 each, before each); its fourth comparison refuses one short after C 192, and
+    // The B1b route compares current, replay, extraction, entrance and B1b identities
+    // (C 32 + 32 each, before each); its fifth comparison refuses one short after C 256, and
     // exactly enough reaches the first code probe (C 4).
     let short = decode_refusal(
         &legacy,
         &B1B_EVENT_REGISTRY_ID,
-        &mut open(with(ample(), |limits| limits.compare = 255)),
+        &mut open(with(ample(), |limits| limits.compare = 319)),
     )
     .expect_err("one short");
     let CompositionError::Resource(short) = short else {
@@ -3238,16 +3238,16 @@ fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
         ),
         (
             CounterId::Compare.code(),
-            192,
+            256,
             64,
-            255,
+            319,
             Ok(Event::DiagnosticRegistryCompare)
         )
     );
     let exact = decode_refusal(
         &legacy,
         &B1B_EVENT_REGISTRY_ID,
-        &mut open(with(ample(), |limits| limits.compare = 256)),
+        &mut open(with(ample(), |limits| limits.compare = 320)),
     )
     .expect_err("the first code probe is next");
     let CompositionError::Resource(exact) = exact else {
@@ -3259,7 +3259,7 @@ fn g3_diagnostic_decoder_reads_current_external_and_legacy_envelopes() {
             exact.denied(),
             exact.event(&EVENT_REGISTRY_ID)
         ),
-        (256, 4, Ok(Event::DiagnosticCodeProbe))
+        (320, 4, Ok(Event::DiagnosticCodeProbe))
     );
     // A G3 entrance diagnostic decodes under the preserved entrance registry; a reducer code under
     // it is unknown.

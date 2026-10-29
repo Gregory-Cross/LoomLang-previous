@@ -6,6 +6,7 @@
 //! - [`structure_gen`]: the earlier placeholder generated-structure types, unchanged.
 
 pub mod g3;
+pub mod json;
 pub mod m1;
 pub mod m2;
 pub mod m2b;
@@ -13,9 +14,9 @@ pub mod m2c;
 pub mod m3;
 pub mod m4;
 pub mod m5;
-pub mod json;
 pub mod ndjson;
 pub mod normalized;
+pub mod pa;
 
 pub mod structure_gen {
     pub struct LoomField {

@@ -54,7 +54,7 @@ impl CounterId {
 }
 
 /// Shape bounds whose ceilings belong to an external limit component bound with an import profile
-/// (the Lean G3 profile's `G3Limits`), not to MG-COMP-1 `Limits`. Their diagnostic `counter_id`s are
+/// (`G3Limits` or `PaLimits`), not to MG-COMP-1 `Limits`. Their diagnostic `counter_id`s are
 /// a disjoint range, `0x80` upward in this order. The account checks them after its own counters and
 /// shape bounds, with the ceilings the caller passes for the same event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -79,10 +79,23 @@ pub enum ExternalBound {
     DependencyEdges,
     ReceiptRows,
     ReceiptBytes,
+    PaManifestBytes,
+    PaPackageBytes,
+    PaMembers,
+    PaRawBytes,
+    PaRecords,
+    PaIndexEntries,
+    PaCensusRows,
+    PaNameBytes,
+    PaNameSegments,
+    PaQueryNodes,
+    PaDependencyEdges,
+    PaQueryOutputBytes,
+    PaCacheBytes,
 }
 
 impl ExternalBound {
-    pub const ALL: [ExternalBound; 20] = [
+    pub const ALL: [ExternalBound; 33] = [
         ExternalBound::InputBytes,
         ExternalBound::LineBytes,
         ExternalBound::JsonNesting,
@@ -103,7 +116,35 @@ impl ExternalBound {
         ExternalBound::DependencyEdges,
         ExternalBound::ReceiptRows,
         ExternalBound::ReceiptBytes,
+        ExternalBound::PaManifestBytes,
+        ExternalBound::PaPackageBytes,
+        ExternalBound::PaMembers,
+        ExternalBound::PaRawBytes,
+        ExternalBound::PaRecords,
+        ExternalBound::PaIndexEntries,
+        ExternalBound::PaCensusRows,
+        ExternalBound::PaNameBytes,
+        ExternalBound::PaNameSegments,
+        ExternalBound::PaQueryNodes,
+        ExternalBound::PaDependencyEdges,
+        ExternalBound::PaQueryOutputBytes,
+        ExternalBound::PaCacheBytes,
     ];
+
+    /// Interpret counter codes in the named generation, never a growing global range.
+    pub(crate) const fn is_valid_counter(code: u8, generation: u8) -> bool {
+        if generation > 4 {
+            return false;
+        }
+        if code <= 13 {
+            return true;
+        }
+        match generation {
+            1..=3 => code >= 0x80 && code <= 0x93,
+            4 => code >= 0x80 && code <= 0xa0,
+            _ => false,
+        }
+    }
 
     /// The diagnostic `counter_id`: `0x80` plus the position in `ALL`.
     pub const fn code(self) -> u8 {
@@ -149,6 +190,7 @@ pub enum Stage {
     G3Translate,
     G3Replay,
     G3Receipt,
+    PaPackage,
 }
 
 impl Stage {
@@ -176,22 +218,24 @@ impl Stage {
             Stage::G3Translate => 0x44,
             Stage::G3Replay => 0x45,
             Stage::G3Receipt => 0x46,
+            Stage::PaPackage => 0x47,
         }
     }
 
-    /// A stage added for G3; the preserved B1b registry does not list its events.
+    /// A post-B1b stage (G3 or P-A); the preserved B1b registry excludes its events.
     pub const fn is_g3(self) -> bool {
         self.generation() > 0
     }
 
     /// The registry generation that introduced this stage: 0 for B1b, 1 for the G3 entrance and
     /// census, 2 for the G3 reducer and translation, 3 for the memo, the source replay and the
-    /// extraction receipt.
+    /// extraction receipt; 4 for the bounded P-A package contract.
     pub const fn generation(self) -> u8 {
         match self {
             Stage::G3Input | Stage::G3Census => 1,
             Stage::G3Reduce | Stage::G3Translate => 2,
             Stage::G3Memo | Stage::G3Replay | Stage::G3Receipt => 3,
+            Stage::PaPackage => 4,
             _ => 0,
         }
     }
@@ -374,10 +418,26 @@ pub enum Event {
     G3ReceiptHash,
     G3ReceiptObserve,
     G3ReceiptHandoff,
+    PaManifestRead,
+    PaManifestValidate,
+    PaManifestWrite,
+    PaRawRetain,
+    PaRecordIndexReserve,
+    PaRecordIndexRead,
+    PaRecordIndexWrite,
+    PaCensusRead,
+    PaCensusWrite,
+    PaPackageRead,
+    PaPackageWrite,
+    PaPackageCompare,
+    PaQueryRead,
+    PaQueryWrite,
+    PaSessionBorrow,
+    PaNameRead,
 }
 
 impl Event {
-    pub const ALL: [Event; 174] = [
+    pub const ALL: [Event; 190] = [
         Event::OpenRecord,
         Event::HeaderRead,
         Event::MagicProbe,
@@ -552,6 +612,22 @@ impl Event {
         Event::G3ReceiptHash,
         Event::G3ReceiptObserve,
         Event::G3ReceiptHandoff,
+        Event::PaManifestRead,
+        Event::PaManifestValidate,
+        Event::PaManifestWrite,
+        Event::PaRawRetain,
+        Event::PaRecordIndexReserve,
+        Event::PaRecordIndexRead,
+        Event::PaRecordIndexWrite,
+        Event::PaCensusRead,
+        Event::PaCensusWrite,
+        Event::PaPackageRead,
+        Event::PaPackageWrite,
+        Event::PaPackageCompare,
+        Event::PaQueryRead,
+        Event::PaQueryWrite,
+        Event::PaSessionBorrow,
+        Event::PaNameRead,
     ];
 
     pub const fn code(self) -> u16 {
@@ -730,6 +806,22 @@ impl Event {
             Event::G3ReceiptHash => 0x4605,
             Event::G3ReceiptObserve => 0x4606,
             Event::G3ReceiptHandoff => 0x4607,
+            Event::PaManifestRead => 0x4701,
+            Event::PaManifestValidate => 0x4702,
+            Event::PaManifestWrite => 0x4703,
+            Event::PaRawRetain => 0x4704,
+            Event::PaRecordIndexReserve => 0x4705,
+            Event::PaRecordIndexRead => 0x4706,
+            Event::PaRecordIndexWrite => 0x4707,
+            Event::PaCensusRead => 0x4708,
+            Event::PaCensusWrite => 0x4709,
+            Event::PaPackageRead => 0x470a,
+            Event::PaPackageWrite => 0x470b,
+            Event::PaPackageCompare => 0x470c,
+            Event::PaQueryRead => 0x470d,
+            Event::PaQueryWrite => 0x470e,
+            Event::PaSessionBorrow => 0x470f,
+            Event::PaNameRead => 0x4710,
         }
     }
 
@@ -909,6 +1001,22 @@ impl Event {
             Event::G3ReceiptHash => Stage::G3Receipt,
             Event::G3ReceiptObserve => Stage::G3Receipt,
             Event::G3ReceiptHandoff => Stage::G3Receipt,
+            Event::PaManifestRead => Stage::PaPackage,
+            Event::PaManifestValidate => Stage::PaPackage,
+            Event::PaManifestWrite => Stage::PaPackage,
+            Event::PaRawRetain => Stage::PaPackage,
+            Event::PaRecordIndexReserve => Stage::PaPackage,
+            Event::PaRecordIndexRead => Stage::PaPackage,
+            Event::PaRecordIndexWrite => Stage::PaPackage,
+            Event::PaCensusRead => Stage::PaPackage,
+            Event::PaCensusWrite => Stage::PaPackage,
+            Event::PaPackageRead => Stage::PaPackage,
+            Event::PaPackageWrite => Stage::PaPackage,
+            Event::PaPackageCompare => Stage::PaPackage,
+            Event::PaQueryRead => Stage::PaPackage,
+            Event::PaQueryWrite => Stage::PaPackage,
+            Event::PaSessionBorrow => Stage::PaPackage,
+            Event::PaNameRead => Stage::PaPackage,
         }
     }
 
@@ -1088,19 +1196,43 @@ impl Event {
             Event::G3ReceiptHash => "G3ReceiptHash",
             Event::G3ReceiptObserve => "G3ReceiptObserve",
             Event::G3ReceiptHandoff => "G3ReceiptHandoff",
+            Event::PaManifestRead => "PaManifestRead",
+            Event::PaManifestValidate => "PaManifestValidate",
+            Event::PaManifestWrite => "PaManifestWrite",
+            Event::PaRawRetain => "PaRawRetain",
+            Event::PaRecordIndexReserve => "PaRecordIndexReserve",
+            Event::PaRecordIndexRead => "PaRecordIndexRead",
+            Event::PaRecordIndexWrite => "PaRecordIndexWrite",
+            Event::PaCensusRead => "PaCensusRead",
+            Event::PaCensusWrite => "PaCensusWrite",
+            Event::PaPackageRead => "PaPackageRead",
+            Event::PaPackageWrite => "PaPackageWrite",
+            Event::PaPackageCompare => "PaPackageCompare",
+            Event::PaQueryRead => "PaQueryRead",
+            Event::PaQueryWrite => "PaQueryWrite",
+            Event::PaSessionBorrow => "PaSessionBorrow",
+            Event::PaNameRead => "PaNameRead",
         }
     }
 }
 
 /// SHA-256 of the canonical registry bytes (see `registry_bytes_len` and the R12 registry test).
 pub const EVENT_REGISTRY_ID: [u8; 32] = [
-    0x2e, 0x7d, 0xc8, 0xc3, 0xea, 0x82, 0x87, 0x93, 0x8c, 0x5e, 0xf4, 0x0c, 0xa2, 0xb7, 0x42, 0x41,
-    0x7e, 0xef, 0x2c, 0x46, 0x31, 0x71, 0xcd, 0x23, 0xe9, 0xe2, 0xdb, 0xaa, 0x4d, 0xdb, 0x56, 0x8d,
+    0x3b, 0x92, 0xbf, 0x4c, 0xa9, 0xa6, 0x4d, 0xba, 0x1b, 0x05, 0x51, 0x21, 0x58, 0xea, 0x8b, 0x25,
+    0x7e, 0x6a, 0x07, 0x85, 0x64, 0xd3, 0x09, 0xb0, 0x01, 0x4d, 0x31, 0x3f, 0x8c, 0x87, 0xee, 0x99,
 ];
 
 /// The canonical registry bytes whose SHA-256 is `EVENT_REGISTRY_ID`: a fixed prefix, then for each
 /// event in code order `U16 code || U16 stage || U64 name length || name`.
-pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/3\n";
+pub const EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/PA-package-event-registry/4\n";
+
+/// Preserved generation 3: exact historical G3 replay/receipt event bytes.
+pub const G3_REPLAY_EVENT_REGISTRY_ID: [u8; 32] = [
+    0x2e, 0x7d, 0xc8, 0xc3, 0xea, 0x82, 0x87, 0x93, 0x8c, 0x5e, 0xf4, 0x0c, 0xa2, 0xb7, 0x42, 0x41,
+    0x7e, 0xef, 0x2c, 0x46, 0x31, 0x71, 0xcd, 0x23, 0xe9, 0xe2, 0xdb, 0xaa, 0x4d, 0xdb, 0x56, 0x8d,
+];
+
+pub const G3_REPLAY_EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/G3-E-content-event-registry/3\n";
 
 /// The preserved generation-2 registry (the G3 reducer and translation): SHA-256 of
 /// `G3_EXTRACT_EVENT_REGISTRY_PREFIX` and the same rows for exactly the events of generations 0 to 2.
@@ -1132,11 +1264,13 @@ pub const B1B_EVENT_REGISTRY_PREFIX: &[u8] = b"MG-COMP-1/B1b-event-registry/1\n"
 impl Event {
     /// Resolves a recorded code through a named registry. This build's registry resolves every
     /// listed code. A preserved registry (B1b, generation 0; the G3 entrance, generation 1; the G3
-    /// reducer and translation, generation 2) resolves only the codes of its own generations, so an
+    /// reducer/translation, generation 2; replay/receipt, generation 3) resolves only its generations, so an
     /// old diagnostic keeps its meaning and a later code under it is unknown. Every other registry
     /// identity, or a code the named registry does not list, is not an attributed refusal.
     pub fn resolve(code: u16, registry: &[u8; 32]) -> Result<Event, CompositionError> {
         let generation = if *registry == EVENT_REGISTRY_ID {
+            4
+        } else if *registry == G3_REPLAY_EVENT_REGISTRY_ID {
             3
         } else if *registry == G3_EXTRACT_EVENT_REGISTRY_ID {
             2

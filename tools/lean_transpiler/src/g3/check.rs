@@ -1069,6 +1069,12 @@ fn expressions(
             },
         )?;
         match source.exprs()[at as usize] {
+            ExprRec::MData { .. } => {
+                return Err(G3Error::Input {
+                    line: 0,
+                    fault: super::InputFault::UnsupportedExpression,
+                });
+            }
             ExprRec::Const { name, .. } => mark(source, limits, account, space, name, false)?,
             ExprRec::Proj {
                 type_name,

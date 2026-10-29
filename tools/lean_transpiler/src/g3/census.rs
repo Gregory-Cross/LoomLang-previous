@@ -994,6 +994,12 @@ fn walk(
             },
         )?;
         match source.exprs()[at as usize] {
+            ExprRec::MData { .. } => {
+                return Err(G3Error::Input {
+                    line: 0,
+                    fault: super::InputFault::UnsupportedExpression,
+                });
+            }
             ExprRec::BVar(_) | ExprRec::Sort(_) | ExprRec::NatVal(_) | ExprRec::StrVal(_) => {}
             ExprRec::Const { name, .. } => reach(source, limits, account, work, name, false)?,
             ExprRec::App { function, argument } => {

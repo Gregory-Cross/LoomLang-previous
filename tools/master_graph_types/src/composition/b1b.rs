@@ -73,15 +73,14 @@ pub(crate) fn read(a: &mut Account, event: Event, n: usize) -> Result<(), Compos
     Ok(())
 }
 
-/// Reads an outside envelope only through a named registry: this build's registry (generation 3),
-/// the preserved G3 extraction registry (generation 2), the preserved G3 entrance registry
-/// (generation 1) or the preserved B1b registry (generation 0).
+/// Reads an outside envelope only through a named registry: this build's PA registry (generation 4),
+/// then the preserved G3 receipt (3), extraction (2), entrance (1), or B1b (0) registry.
 /// It does not install the input as this account's first refusal or infer an event from a
 /// phase/counter.
 ///
 /// The registry is identified first, by one `DiagnosticRegistryCompare` per identity tried in that
-/// order. The counter is an account counter or shape bound (0 to 13), or, from generation 1, a G3
-/// external component bound (`0x80` to `0x93`); the event is a code of the registry's generations.
+/// order. Counters are account/shape (0 to 13), G3 external (`0x80` to `0x93`) in generations 1-4,
+/// or PA external (`0x94` to `0xa0`) in generation 4; the event belongs to the selected registry.
 /// Every listed code is probed (`DiagnosticCodeProbe`) under any registry.
 pub fn decode_refusal(
     bytes: &[u8],
@@ -96,7 +95,8 @@ pub fn decode_refusal(
     read(a, Event::DiagnosticRead, REFUSAL_BYTES)?;
     let mut generation = None;
     for (identity, candidate) in [
-        (3_u8, &super::meter::EVENT_REGISTRY_ID),
+        (4_u8, &super::meter::EVENT_REGISTRY_ID),
+        (3, &super::meter::G3_REPLAY_EVENT_REGISTRY_ID),
         (2, &super::meter::G3_EXTRACT_EVENT_REGISTRY_ID),
         (1, &super::meter::G3_INPUT_EVENT_REGISTRY_ID),
         (0, &super::meter::B1B_EVENT_REGISTRY_ID),
@@ -110,8 +110,7 @@ pub fn decode_refusal(
         return Err(CompositionError::EventRegistryMismatch);
     };
     let counter = bytes[0];
-    let external = (0x80..0x80 + super::meter::ExternalBound::ALL.len() as u8).contains(&counter);
-    if counter > 13 && (generation == 0 || !external) {
+    if !super::meter::ExternalBound::is_valid_counter(counter, generation) {
         return Err(CompositionError::DiagnosticCounter { code: counter });
     }
     let code = u16::from_le_bytes([bytes[25], bytes[26]]);

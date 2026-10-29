@@ -29,6 +29,9 @@
 pub mod census;
 pub mod check;
 pub mod memo;
+mod metadata;
+pub mod retained;
+pub use source::admit_retained;
 pub mod profile;
 pub mod receipt;
 pub mod reduce;
@@ -90,6 +93,20 @@ impl G3Limits {
             ExternalBound::DependencyEdges => self.dependency_edges,
             ExternalBound::ReceiptRows => self.receipt_rows,
             ExternalBound::ReceiptBytes => self.receipt_bytes,
+            // SOURCE: P-A has its own PaLimits; this G3 profile grants none of those operations.
+            ExternalBound::PaManifestBytes
+            | ExternalBound::PaPackageBytes
+            | ExternalBound::PaMembers
+            | ExternalBound::PaRawBytes
+            | ExternalBound::PaRecords
+            | ExternalBound::PaIndexEntries
+            | ExternalBound::PaCensusRows
+            | ExternalBound::PaNameBytes
+            | ExternalBound::PaNameSegments
+            | ExternalBound::PaQueryNodes
+            | ExternalBound::PaDependencyEdges
+            | ExternalBound::PaQueryOutputBytes
+            | ExternalBound::PaCacheBytes => 0,
         }
     }
 }
@@ -358,6 +375,10 @@ impl<T> Exact<T> {
     ) -> Result<(Exact<T>, u64), G3Error> {
         let (items, bytes) = priced_vec(account, event, count)?;
         Ok((Exact { items, cap: count }, bytes))
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
     }
 
     pub(crate) fn len(&self) -> usize {

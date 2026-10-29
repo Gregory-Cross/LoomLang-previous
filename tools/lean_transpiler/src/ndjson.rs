@@ -1689,3 +1689,5 @@ impl ExportFile {
             .collect()
     }
 }
+
+include!("ndjson_refs.rs");

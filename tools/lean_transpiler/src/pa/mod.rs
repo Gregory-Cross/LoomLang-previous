@@ -1,0 +1,217 @@
+//! Proposed P-A contract and owned raw retention; persistence and checked import remain later work.
+pub mod format;
+pub mod retention;
+
+use master_graph_types::composition::meter::{ExternalBound, Refusal};
+
+/// Caller-selected bounds, persisted exactly; they are not capacity qualifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaLimits {
+    pub manifest_bytes: u64,
+    pub package_bytes: u64,
+    pub members: u64,
+    pub raw_bytes: u64,
+    pub records: u64,
+    pub index_entries: u64,
+    pub census_rows: u64,
+    pub name_bytes: u64,
+    pub name_segments: u64,
+    pub query_nodes: u64,
+    pub dependency_edges: u64,
+    pub query_output_bytes: u64,
+    pub cache_bytes: u64,
+}
+
+impl PaLimits {
+    pub fn bounds(self) -> [(ExternalBound, u64); 13] {
+        use ExternalBound::*;
+        [
+            (PaManifestBytes, self.manifest_bytes),
+            (PaPackageBytes, self.package_bytes),
+            (PaMembers, self.members),
+            (PaRawBytes, self.raw_bytes),
+            (PaRecords, self.records),
+            (PaIndexEntries, self.index_entries),
+            (PaCensusRows, self.census_rows),
+            (PaNameBytes, self.name_bytes),
+            (PaNameSegments, self.name_segments),
+            (PaQueryNodes, self.query_nodes),
+            (PaDependencyEdges, self.dependency_edges),
+            (PaQueryOutputBytes, self.query_output_bytes),
+            (PaCacheBytes, self.cache_bytes),
+        ]
+    }
+
+    fn from_values(v: [u64; 13]) -> Self {
+        Self {
+            manifest_bytes: v[0],
+            package_bytes: v[1],
+            members: v[2],
+            raw_bytes: v[3],
+            records: v[4],
+            index_entries: v[5],
+            census_rows: v[6],
+            name_bytes: v[7],
+            name_segments: v[8],
+            query_nodes: v[9],
+            dependency_edges: v[10],
+            query_output_bytes: v[11],
+            cache_bytes: v[12],
+        }
+    }
+}
+
+/// Exact captured population, not evidence that the named source was re-admitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorpusLocator {
+    pub sha256: [u8; 32],
+    pub bytes: u64,
+    pub declarations: u64,
+}
+
+impl CorpusLocator {
+    pub const PA: Self = Self {
+        sha256: [
+            0xa1, 0xdc, 0x82, 0x9d, 0x04, 0x10, 0xac, 0xbd, 0x99, 0xe6, 0xbb, 0xf0, 0xfc, 0x9e,
+            0x07, 0xf7, 0x97, 0x67, 0x4e, 0xeb, 0xdb, 0xc8, 0xe0, 0xff, 0xec, 0xf4, 0x54, 0x4a,
+            0xc2, 0xf3, 0xce, 0xec,
+        ],
+        bytes: 658_119,
+        declarations: 444,
+    };
+}
+
+/// Recorded disposition only. None of these values is a proof or admission token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RetentionState {
+    RetainedUnadmitted = 0,
+    RetainedUnsupported = 1,
+    ReplayRequired = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PaQueryKind {
+    Declaration = 0,
+    Dependencies = 1,
+    Constituents = 2,
+    UnsupportedFields = 3,
+}
+
+/// SOURCE: Byte offsets include the record's final LF; no pointer into a movable raw owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WireLine {
+    pub start: u32,
+    pub len: u32,
+}
+
+/// SOURCE: Wire declaration kinds; these tags confer no native admission or model evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum RetainedDeclarationKind {
+    Axiom,
+    Definition,
+    Theorem,
+    Opaque,
+    Quotient,
+    Inductive,
+    Constructor,
+    Recursor,
+}
+
+/// SOURCE: Name identity is the original structured-name table index, never rendered text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetainedDeclaration {
+    pub name: u32,
+    pub wire_line: u32,
+    pub block: u32,
+    pub member: u32,
+    pub kind: RetainedDeclarationKind,
+}
+
+/// SOURCE: Immutable owned foreign data. Only retention::retain_pa constructs this value.
+/// Storage views do not perform semantic queries; callers fund their own traversal/read operations.
+#[must_use = "release the retained corpus to its owning aggregate account"]
+#[derive(Debug)]
+pub struct RetainedPaCorpus {
+    raw: Vec<u8>,
+    lines: Vec<WireLine>,
+    declarations: Vec<RetainedDeclaration>,
+    limits: PaLimits,
+    g3_limits: crate::g3::G3Limits,
+    // SOURCE: Individually granted descriptor/raw/line/declaration regions, without summed rollback.
+    grants: [u64; 4],
+}
+
+impl RetainedPaCorpus {
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.raw
+    }
+    pub fn wire_lines(&self) -> &[WireLine] {
+        &self.lines
+    }
+    pub fn declarations(&self) -> &[RetainedDeclaration] {
+        &self.declarations
+    }
+    pub fn limits(&self) -> &PaLimits {
+        &self.limits
+    }
+    pub fn g3_limits(&self) -> &crate::g3::G3Limits {
+        &self.g3_limits
+    }
+    pub fn locator(&self) -> CorpusLocator {
+        CorpusLocator::PA
+    }
+    pub fn state(&self) -> RetentionState {
+        RetentionState::RetainedUnadmitted
+    }
+    /// SOURCE: Every element was granted within the same finite Account live counter.
+    pub fn footprint(&self) -> u64 {
+        self.grants.iter().sum()
+    }
+}
+
+/// Bounded errors: no allocated path, diagnostic string or hidden formatting on failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaError {
+    Refused(Refusal),
+    Schema,
+    Registry,
+    Context,
+    Corpus,
+    Inventory,
+    DuplicateMember,
+    MemberName,
+    Overflow,
+    Truncated,
+    Trailing,
+    Utf8,
+    Tag,
+    OutputLength,
+    AllocationFailed {
+        bytes: u64,
+    },
+    SourceInput {
+        line: u64,
+        fault: crate::g3::InputFault,
+    },
+    RetentionInvariant,
+}
+
+impl From<Refusal> for PaError {
+    fn from(value: Refusal) -> Self {
+        Self::Refused(value)
+    }
+}
+
+impl From<crate::g3::G3Error> for PaError {
+    fn from(value: crate::g3::G3Error) -> Self {
+        match value {
+            crate::g3::G3Error::Resource(r) => Self::Refused(r),
+            crate::g3::G3Error::AllocationFailed { bytes } => Self::AllocationFailed { bytes },
+            crate::g3::G3Error::Input { line, fault } => Self::SourceInput { line, fault },
+            _ => Self::RetentionInvariant,
+        }
+    }
+}

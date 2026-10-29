@@ -45,6 +45,29 @@ use super::{Exact, G3Error, G3Limits, InputFault, Table};
 /// The only format version this entrance admits.
 pub const FORMAT_VERSION: &[u8] = b"3.1.0";
 
+/// An exact range in the original immutable capture, not a children/text span.
+/// Only the retained-source decoder constructs one; raw bytes are borrowed
+/// through the owning RetainedSource, never through a foreign span argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RawJsonSpan {
+    start: u32,
+    len: u32,
+}
+impl RawJsonSpan {
+    pub(super) fn new(start: u32, len: u32) -> Self {
+        Self { start, len }
+    }
+    pub fn start(self) -> u32 {
+        self.start
+    }
+    pub fn len(self) -> u32 {
+        self.len
+    }
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+}
+
 /// A range of a children or text arena.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
@@ -112,6 +135,10 @@ pub enum ExprRec {
         type_name: u32,
         field: u64,
         structure: u32,
+    },
+    MData {
+        expr: u32,
+        data: RawJsonSpan,
     },
     NatVal(Span),
     StrVal(Span),
@@ -514,6 +541,26 @@ pub fn admit<'a>(
     limits: &G3Limits,
     account: &mut Account,
 ) -> Result<CheckedSource<'a>, G3Error> {
+    admit_mode(bytes, limits, account, false)
+}
+
+/// Lossless source retention only. This type cannot enter the CORE-1 semantic
+/// census, reducer, memo, receipt or independent extraction checker.
+pub fn admit_retained<'a>(
+    bytes: &'a [u8],
+    limits: &G3Limits,
+    account: &mut Account,
+) -> Result<super::retained::RetainedSource<'a>, G3Error> {
+    admit_mode(bytes, limits, account, true)
+        .map(|source| super::retained::RetainedSource::new(source, *limits))
+}
+
+fn admit_mode<'a>(
+    bytes: &'a [u8],
+    limits: &G3Limits,
+    account: &mut Account,
+    retain: bool,
+) -> Result<CheckedSource<'a>, G3Error> {
     let size = bytes.len() as u64;
     account.charge_external(
         Event::G3InputShape,
@@ -524,7 +571,7 @@ pub fn admit<'a>(
         return Err(input(0, InputFault::InputTooLarge));
     }
     account.reserve(Event::G3InputCustody, size)?;
-    match admit_held(bytes, limits, account) {
+    match admit_held(bytes, limits, account, retain) {
         Ok(mut source) => {
             source.footprint += size;
             Ok(source)
@@ -653,6 +700,7 @@ fn admit_held<'a>(
     bytes: &'a [u8],
     limits: &G3Limits,
     account: &mut Account,
+    retain: bool,
 ) -> Result<CheckedSource<'a>, G3Error> {
     let anchor =
         SourceAnchor::of(AnchorKind::ForeignExport, bytes, account).map_err(composition)?;
@@ -662,72 +710,86 @@ fn admit_held<'a>(
         Debit::work(1),
         &[(ExternalBound::LineBytes, longest, limits.line_bytes)],
     )?;
-    let mut counter = Decoder::new(bytes, limits, None);
-    counter.run(account)?;
-    let counts = counter.counts;
-    account.charge_external(
-        Event::G3InputShape,
-        Debit::work(1),
-        &[
-            (
-                ExternalBound::TableEntries,
-                counts.names.max(counts.levels).max(counts.exprs),
-                limits.table_entries,
-            ),
-            (
-                ExternalBound::Declarations,
-                counts.decls,
-                limits.declarations,
-            ),
-        ],
-    )?;
-    let mut arenas = Arenas::reserve(&counts, account)?;
-    let mut filler = Decoder::new(bytes, limits, Some(&mut arenas));
-    let filled = filler.run(account);
-    let meta = filler.meta;
-    drop(filler);
-    let footprint = arenas.footprint;
-    if let Err(error) = filled {
-        drop(arenas);
-        account.release(footprint);
-        return Err(error);
+    let mut workspace = if retain {
+        Some(super::metadata::Workspace::reserve(
+            longest, limits, account,
+        )?)
+    } else {
+        None
+    };
+    let result = (|| {
+        let mut counter = Decoder::new(bytes, limits, None, workspace.as_mut());
+        counter.run(account)?;
+        let counts = counter.counts;
+        drop(counter);
+        account.charge_external(
+            Event::G3InputShape,
+            Debit::work(1),
+            &[
+                (
+                    ExternalBound::TableEntries,
+                    counts.names.max(counts.levels).max(counts.exprs),
+                    limits.table_entries,
+                ),
+                (
+                    ExternalBound::Declarations,
+                    counts.decls,
+                    limits.declarations,
+                ),
+            ],
+        )?;
+        let mut arenas = Arenas::reserve(&counts, account)?;
+        let mut filler = Decoder::new(bytes, limits, Some(&mut arenas), workspace.as_mut());
+        let filled = filler.run(account);
+        let meta = filler.meta;
+        drop(filler);
+        let footprint = arenas.footprint;
+        if let Err(error) = filled {
+            drop(arenas);
+            account.release(footprint);
+            return Err(error);
+        }
+        let complete = arenas.names.len() as u64 == counts.names
+            && arenas.levels.len() as u64 == counts.levels
+            && arenas.exprs.len() as u64 == counts.exprs
+            && arenas.decls.len() as u64 == counts.decls
+            && arenas.types.len() as u64 == counts.types
+            && arenas.ctors.len() as u64 == counts.ctors
+            && arenas.recs.len() as u64 == counts.recs
+            && arenas.rules.len() as u64 == counts.rules
+            && arenas.children.len() as u64 == counts.children
+            && arenas.text.len() as u64 == counts.text
+            && arenas.declared.len() as u64 == counts.declared;
+        if !complete {
+            drop(arenas);
+            account.release(footprint);
+            return Err(G3Error::EntranceInvariant);
+        }
+        Ok(CheckedSource {
+            bytes,
+            anchor,
+            lines,
+            meta,
+            names: arenas.names.into_vec(),
+            levels: arenas.levels.into_vec(),
+            exprs: arenas.exprs.into_vec(),
+            decls: arenas.decls.into_vec(),
+            decl_lines: arenas.decl_lines.into_vec(),
+            types: arenas.types.into_vec(),
+            ctors: arenas.ctors.into_vec(),
+            recs: arenas.recs.into_vec(),
+            rules: arenas.rules.into_vec(),
+            children: arenas.children.into_vec(),
+            text: arenas.text.into_vec(),
+            name_index: arenas.name_index.into_vec(),
+            declared: arenas.declared.into_vec(),
+            footprint,
+        })
+    })();
+    if let Some(workspace) = workspace {
+        workspace.release(account);
     }
-    let complete = arenas.names.len() as u64 == counts.names
-        && arenas.levels.len() as u64 == counts.levels
-        && arenas.exprs.len() as u64 == counts.exprs
-        && arenas.decls.len() as u64 == counts.decls
-        && arenas.types.len() as u64 == counts.types
-        && arenas.ctors.len() as u64 == counts.ctors
-        && arenas.recs.len() as u64 == counts.recs
-        && arenas.rules.len() as u64 == counts.rules
-        && arenas.children.len() as u64 == counts.children
-        && arenas.text.len() as u64 == counts.text
-        && arenas.declared.len() as u64 == counts.declared;
-    if !complete {
-        drop(arenas);
-        account.release(footprint);
-        return Err(G3Error::EntranceInvariant);
-    }
-    Ok(CheckedSource {
-        bytes,
-        anchor,
-        lines,
-        meta,
-        names: arenas.names.into_vec(),
-        levels: arenas.levels.into_vec(),
-        exprs: arenas.exprs.into_vec(),
-        decls: arenas.decls.into_vec(),
-        decl_lines: arenas.decl_lines.into_vec(),
-        types: arenas.types.into_vec(),
-        ctors: arenas.ctors.into_vec(),
-        recs: arenas.recs.into_vec(),
-        rules: arenas.rules.into_vec(),
-        children: arenas.children.into_vec(),
-        text: arenas.text.into_vec(),
-        name_index: arenas.name_index.into_vec(),
-        declared: arenas.declared.into_vec(),
-        footprint,
-    })
+    result
 }
 
 /// The exact-capacity arenas of the filling pass. The anonymous name and level zero are counted
@@ -912,6 +974,7 @@ struct Decoder<'a, 'b> {
     line_start: usize,
     limits: &'b G3Limits,
     arenas: Option<&'b mut Arenas>,
+    metadata: Option<&'b mut super::metadata::Workspace>,
     counts: Counts,
     meta: Meta,
 }
@@ -921,6 +984,7 @@ impl<'a, 'b> Decoder<'a, 'b> {
         bytes: &'a [u8],
         limits: &'b G3Limits,
         arenas: Option<&'b mut Arenas>,
+        metadata: Option<&'b mut super::metadata::Workspace>,
     ) -> Decoder<'a, 'b> {
         Decoder {
             bytes,
@@ -930,6 +994,7 @@ impl<'a, 'b> Decoder<'a, 'b> {
             line_start: 0,
             limits,
             arenas,
+            metadata,
             counts: Counts {
                 names: 1,
                 levels: 1,
@@ -1835,8 +1900,32 @@ impl<'a, 'b> Decoder<'a, 'b> {
                 Ok(ExprRec::NatVal(text.span))
             }
             10 => Ok(ExprRec::StrVal(self.string(account, true)?.span)),
+            11 => {
+                if self.metadata.is_none() {
+                    return Err(self.fault(InputFault::UnsupportedExpression));
+                }
+                let (mut expr, mut data) = (0, RawJsonSpan::new(0, 0));
+                self.fields(account, 2, &[b"data", b"expr"], |this, account, key| {
+                    if key == 0 {
+                        data = this.metadata_object(account)?;
+                    } else {
+                        expr = this.expr_ref()?;
+                    }
+                    Ok(())
+                })?;
+                Ok(ExprRec::MData { expr, data })
+            }
             _ => Err(self.fault(InputFault::UnsupportedExpression)),
         }
+    }
+
+    fn metadata_object(&mut self, account: &mut Account) -> Result<RawJsonSpan, G3Error> {
+        let workspace = self.metadata.take().ok_or(G3Error::EntranceInvariant)?;
+        let limits = *self.limits;
+        let result =
+            super::metadata::validate(&mut MetadataCursor(self), workspace, &limits, account);
+        self.metadata = Some(workspace);
+        result
     }
 
     /// A declaration record of kind `kind` (axiom, def, thm, opaque, quot, inductive).
@@ -2300,4 +2389,79 @@ fn hex4_at(bytes: &[u8], at: usize) -> Option<u32> {
         value = value * 16 + digit;
     }
     Some(value)
+}
+
+/// Private adapter: the metadata validator shares the driver's once-loaded
+/// cursor. Only decoded-key copies perform a separately precharged reread.
+struct MetadataCursor<'d, 'a, 'b>(&'d mut Decoder<'a, 'b>);
+impl super::metadata::Cursor for MetadataCursor<'_, '_, '_> {
+    fn peek(&self) -> Option<u8> {
+        self.0.cur
+    }
+    fn position(&self) -> usize {
+        self.0.pos
+    }
+    fn bump(&mut self) {
+        self.0.bump();
+    }
+    fn ws(&mut self) {
+        self.0.ws();
+    }
+    fn json(&self) -> G3Error {
+        self.0.json()
+    }
+    fn fault(&self, fault: InputFault) -> G3Error {
+        self.0.fault(fault)
+    }
+    fn string(&mut self, account: &mut Account) -> Result<(), G3Error> {
+        self.0.string(account, false).map(|_| ())
+    }
+    fn uint(&mut self) -> Result<(), G3Error> {
+        self.0.uint().map(|_| ())
+    }
+    fn literal(&mut self, value: &[u8]) -> Result<(), G3Error> {
+        self.0.literal(value)
+    }
+    fn key(&mut self, account: &mut Account, text: &mut Exact<u8>) -> Result<Span, G3Error> {
+        let key = self.0.string(account, false)?;
+        if !text.has_room(key.decoded as usize) {
+            return Err(G3Error::EntranceInvariant);
+        }
+        #[cfg(test)]
+        super::metadata::observe(
+            super::metadata::Effect::Copy,
+            true,
+            account,
+            (key.raw.end - key.raw.start) as u64,
+        );
+        account.charge(
+            Event::G3InputTextCopy,
+            Debit {
+                work: 1,
+                read: (key.raw.end - key.raw.start) as u64,
+                output: key.decoded,
+                ..Debit::NONE
+            },
+        )?;
+        let start = text.len() as u32;
+        let mut at = key.raw.start;
+        while at < key.raw.end {
+            let byte = self.0.bytes[at];
+            if byte == b'\\' {
+                let (bytes, len, next) =
+                    decode_escape(self.0.bytes, at).ok_or(G3Error::EntranceInvariant)?;
+                text.extend(&bytes[..len])?;
+                at = next;
+            } else {
+                text.extend(&[byte])?;
+                at += 1;
+            }
+        }
+        #[cfg(test)]
+        super::metadata::observe(super::metadata::Effect::Copy, false, account, 0);
+        Ok(Span {
+            start,
+            len: key.decoded as u32,
+        })
+    }
 }

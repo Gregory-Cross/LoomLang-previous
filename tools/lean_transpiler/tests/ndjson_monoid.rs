@@ -1,16 +1,11 @@
 //! G2 owning tests for the lean4export NDJSON 3.1.0 decoder.
 //!
-//! Fixture: `fixtures/monoid_a_prefix679.ndjson` is the first 679 lines (38,348 bytes) of the
-//! first authentic capture, `monoid-A.ndjson`. That capture was produced by lean4export v4.34.0
-//! over Mathlib v4.34.0 on Lean 4.34.0, SHA-256 `a1dc829d…`. Every line of an export refers only
-//! to earlier lines, so the prefix is itself a complete export. It ends with
-//! `MulOneClass.mul_one` and holds `Semigroup`, `Semigroup.mul_assoc`, `Semigroup.toMul` and
-//! `MulOneClass` with its laws. The content is Lean core and Mathlib declarations (Apache-2.0); it
-//! contains no local paths or personal data.
-//!
-//! The full capture is not committed. `full_capture_when_available` checks it only when
-//! `LOOM_LEAN_MONOID_A` names a file with the pinned SHA-256; otherwise it prints SKIPPED and
-//! returns.
+//! SOURCE: The committed full P-A fixture is `fixtures/monoid_a.ndjson`: 658,119 bytes,
+//! 11,756 records and 444 expanded declarations, with FULL_SHA256 pinned below.
+//! `fixtures/monoid_a_prefix679.ndjson` remains the separate 679-line prefix control.
+//! SOURCE: Captured Lean/export metadata is data, not a measured installed producer or Mathlib checkout.
+//! PROPOSED: `full_capture_is_pinned_and_mandatory` always includes the full fixture and never skips.
+//! The legacy environment-selected `full_capture_when_available` remains an optional extra control.
 
 use lean_transpiler::json::JsonErrorKind;
 use lean_transpiler::ndjson::{self, DecodeErrorKind, ExportFile, Table};
@@ -332,12 +327,24 @@ fn full_capture_when_available() {
         return;
     };
     let bytes = std::fs::read(&path).expect("read the capture named by LOOM_LEAN_MONOID_A");
+    check_full_capture(&bytes);
+}
+
+// PROPOSED: B05 owns the committed full fixture with no optional path/environment fallback.
+#[test]
+fn full_capture_is_pinned_and_mandatory() {
+    let bytes = include_bytes!("fixtures/monoid_a.ndjson");
+    assert_eq!(bytes.len(), 658_119);
+    check_full_capture(bytes);
+}
+
+fn check_full_capture(bytes: &[u8]) {
     assert_eq!(
-        sha256_hex(&bytes),
+        sha256_hex(bytes),
         FULL_SHA256,
         "LOOM_LEAN_MONOID_A names a different file"
     );
-    let export = round_trip(&bytes);
+    let export = round_trip(bytes);
     let census = export.census();
     assert_eq!(census.lines, 11_756);
     assert_eq!(census.name_records, 1_919);
@@ -972,3 +979,5 @@ fn strval_tab_round_trips_in_lean_form() {
         "the short spelling is re-encoded in Lean's form"
     );
 }
+
+include!("support/pb9_ndjson.rs");
