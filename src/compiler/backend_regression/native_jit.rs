@@ -764,7 +764,16 @@ fn canonical_native_compilation_accepts_representative_source_fixtures() {
             .map(NativeScalar::I64)
             .collect::<Vec<_>>();
         assert_eq!(
-            native.jit_artifact().invoke(entry, &arguments).unwrap(),
+            if case == "iterate_countdown" {
+                cp001_actual_environment(
+                    native.jit_artifact(),
+                    cp001_source_initializer(&discovery),
+                )
+                .invoke(&arguments)
+                .unwrap()
+            } else {
+                native.jit_artifact().invoke(entry, &arguments).unwrap()
+            },
             ExecutionOutcome::Returned(vec![NativeScalar::I64(expected)]),
             "fixture {case}"
         );
@@ -2262,12 +2271,35 @@ fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunct
     (lir, caller)
 }
 
+fn cp001_actual_environment(
+    artifact: &native_jit::JitArtifact,
+    initializer: Loom::lir::ids::LirFunctionId,
+) -> native_jit::NativeClosureHandle {
+    match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(handle) => handle,
+        NativeClosureOutcome::Trapped(trap) => panic!("fixture initializer trapped: {trap:?}"),
+    }
+}
+
+fn cp001_source_initializer(module: &LirModule) -> Loom::lir::ids::LirFunctionId {
+    module
+        .functions
+        .iter()
+        .find_map(|(id, function)| {
+            (matches!(function.origin, FunctionOrigin::Source(_))
+                && function.abi_signature.params.is_empty())
+            .then_some(id)
+        })
+        .expect("fixture initializer")
+}
+
 fn differential(
     case: &str,
     cases: &[Vec<i64>],
     expected: &[i64],
 ) -> (native_jit::JitArtifact, Loom::lir::ids::LirFunctionId) {
     let module = lower(case);
+    let initializer = cp001_source_initializer(&module);
     let (entry, interpreted) = scalar_entry(&module, cases);
     assert_eq!(
         interpreted, expected,
@@ -2281,6 +2313,8 @@ fn differential(
     .unwrap();
     let artifact = native_jit::compile(legal).unwrap();
     assert_eq!(artifact.target(), &target);
+    let actual_environment = matches!(case, "iterate_countdown" | "recursive_factorial")
+        .then(|| cp001_actual_environment(&artifact, initializer));
     for (arguments, expected) in cases.iter().zip(interpreted) {
         let arguments = arguments
             .iter()
@@ -2288,7 +2322,10 @@ fn differential(
             .map(NativeScalar::I64)
             .collect::<Vec<_>>();
         assert_eq!(
-            artifact.invoke(entry, &arguments).unwrap(),
+            match actual_environment.as_ref() {
+                Some(handle) => handle.invoke(&arguments).unwrap(),
+                None => artifact.invoke(entry, &arguments).unwrap(),
+            },
             ExecutionOutcome::Returned(vec![NativeScalar::I64(expected)]),
             "interpreter/JIT mismatch for {case}"
         );
@@ -2902,6 +2939,7 @@ fn jit_entry_guard_cleans_an_explicitly_consumed_callable_parameter() {
 #[test]
 fn jit_recursive_failure_preserves_status_and_host_result() {
     let module = lower("recursive_failure");
+    let initializer = cp001_source_initializer(&module);
     let (entry, _) = scalar_entry(&module, &[]);
     let target = module.selected_target.clone();
     let legal = legalize_storage(
@@ -2912,13 +2950,21 @@ fn jit_recursive_failure_preserves_status_and_host_result() {
     let artifact = native_jit::compile(legal).unwrap();
     let sentinel = NativeScalar::I64(0x3c3c_1234_4321_3c3c);
     let mut output = [sentinel];
-    assert_eq!(
-        artifact
-            .invoke_into(entry, &[NativeScalar::I64(12)], &mut output)
-            .unwrap(),
-        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    let before = artifact.runtime_state();
+    let error = artifact
+        .invoke_into(entry, &[NativeScalar::I64(12)], &mut output)
+        .unwrap_err();
+    assert!(
+        matches!(error, native_jit::NativeJitError::InvalidInvocation(ref message)
+        if message.contains("no host export wrapper"))
     );
     assert_eq!(output, [sentinel]);
+    assert_eq!(artifact.runtime_state(), before);
+    let handle = cp001_actual_environment(&artifact, initializer);
+    assert_eq!(
+        handle.invoke(&[NativeScalar::I64(12)]).unwrap(),
+        ExecutionOutcome::Trapped(NativeTrapCode::IntegerDivisionByZero)
+    );
     assert_eq!(
         artifact.runtime_state().maximum_observed_recursion_depth,
         13

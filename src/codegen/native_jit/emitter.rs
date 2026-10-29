@@ -879,16 +879,17 @@ fn compile_with_hooks(
     let mut export_layouts = SecondaryMap::new();
     let mut closure_invocation_layouts = SecondaryMap::new();
     for (function_id, function) in source.functions.iter() {
-        if declarations.exports[function_id].is_none() {
-            continue;
+        if declarations.exports[function_id].is_some() {
+            export_layouts[function_id] = Some(emit_export_wrapper(
+                &source,
+                function_id,
+                function,
+                &declarations,
+                pending.get_mut(),
+            )?);
         }
-        export_layouts[function_id] = Some(emit_export_wrapper(
-            &source,
-            function_id,
-            function,
-            &declarations,
-            pending.get_mut(),
-        )?);
+        // Helper invokers receive the real environment, independently of the
+        // flat host-export policy that supplies the immortal empty context.
         if declarations.closure_invokers[function_id].is_some() {
             closure_invocation_layouts[function_id] = Some(emit_closure_invocation_wrapper(
                 function_id,

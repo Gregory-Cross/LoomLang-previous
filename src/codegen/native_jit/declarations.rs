@@ -203,7 +203,9 @@ impl NativeDeclarations {
                     .kind
                     .is_p0_i64_sequence()
             });
-            if (exportable(function.origin) || source.private_p0_s1_scalar_export(function_id))
+            if (exportable(function.origin)
+                || source.closure_helper_host_export(function_id)
+                || source.private_p0_s1_scalar_export(function_id))
                 && !p0_internal_boundary
             {
                 let export_name = format!(
@@ -402,14 +404,17 @@ impl NativeDeclarations {
 }
 
 fn exportable(origin: FunctionOrigin) -> bool {
-    matches!(
-        origin,
-        FunctionOrigin::Source(_) | FunctionOrigin::ClosureHelper { .. }
-    )
+    // Helper exports additionally require retained empty-schema authority and
+    // no use of the hidden environment; physical ABI shape is not that proof.
+    matches!(origin, FunctionOrigin::Source(_))
 }
 
 fn compilable(origin: FunctionOrigin) -> bool {
-    exportable(origin) || matches!(origin, FunctionOrigin::RuntimeShim)
+    exportable(origin)
+        || matches!(
+            origin,
+            FunctionOrigin::ClosureHelper { .. } | FunctionOrigin::RuntimeShim
+        )
 }
 
 fn sanitize(name: &str) -> String {
@@ -423,3 +428,7 @@ fn sanitize(name: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "codex_i_cp001_f01_tests.rs"]
+mod codex_i_cp001_f01_tests;

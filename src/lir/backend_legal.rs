@@ -85,6 +85,7 @@ struct NativeCallableAuthority {
 
 #[derive(Clone)]
 struct NativeCallableContract {
+    empty_unused_environment: bool,
     origin: FunctionOrigin,
     calling_convention: LirCallingConvention,
     abi_signature: AbiSignature,
@@ -135,6 +136,16 @@ impl BackendLegalLirModule {
                 _ => None,
             };
             functions[id] = Some(NativeCallableContract {
+                empty_unused_environment: match original.origin {
+                    FunctionOrigin::ClosureHelper { helper } => {
+                        source
+                            .closure_planning
+                            .helper_schema(helper)
+                            .is_some_and(|schema| schema.fields.is_empty())
+                            && hidden_environment_unused(emitted)
+                    }
+                    _ => false,
+                },
                 origin: original.origin,
                 calling_convention: original.calling_convention,
                 abi_signature: original.abi_signature.clone(),
@@ -207,6 +218,15 @@ impl BackendLegalLirModule {
                 "native callable function origin or ABI differs from trusted storage result"
             );
         }
+        for (id, contract) in retained.functions.iter() {
+            if let Some(contract) = contract {
+                anyhow::ensure!(
+                    !contract.empty_unused_environment
+                        || hidden_environment_unused(&self.functions[id]),
+                    "native callable helper environment differs from trusted storage result"
+                );
+            }
+        }
         for (id, original) in &retained.representations {
             let current = self.representations.get(*id).ok_or_else(|| {
                 anyhow::anyhow!("native callable retained representation is absent")
@@ -245,6 +265,18 @@ impl BackendLegalLirModule {
             .expect("native preflight requires complete trusted callable contracts")
     }
 
+    /// The schema fact is retained only by storage publication. Recheck the
+    /// public backend body so later edits cannot turn a safe helper into an
+    /// environment consumer while keeping its flat host export.
+    pub(crate) fn closure_helper_host_export(&self, function: LirFunctionId) -> bool {
+        self.native_callable_contract(function)
+            .empty_unused_environment
+            && self
+                .functions
+                .get(function)
+                .is_some_and(hidden_environment_unused)
+    }
+
     pub(crate) fn callable_parameters(
         &self,
         function: LirFunctionId,
@@ -258,6 +290,43 @@ impl BackendLegalLirModule {
     ) -> Option<CallableEntrySignatureId> {
         self.native_callable_contract(function).result
     }
+}
+
+/// No use of the hidden parameter also excludes aliases, CFG forwarding,
+/// captures, calls and returns: each would first have to consume that value.
+/// These exhaustive operand visitors are shared with backend validation.
+fn hidden_environment_unused(function: &BackendLegalFunction) -> bool {
+    if !matches!(function.origin, FunctionOrigin::ClosureHelper { .. }) {
+        return false;
+    }
+    let hidden = function
+        .abi_signature
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, parameter)| parameter.role == AbiParameterRole::HiddenEnvironment)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let [index] = hidden.as_slice() else {
+        return false;
+    };
+    let Some(environment) = function
+        .entry_block
+        .and_then(|entry| function.blocks.get(entry))
+        .and_then(|block| block.params.get(*index))
+        .copied()
+    else {
+        return false;
+    };
+    function
+        .instructions
+        .values()
+        .all(|instruction| !backend_operands(&instruction.operation).contains(&environment))
+        && function.blocks.values().all(|block| {
+            block.terminator.as_ref().is_none_or(|terminator| {
+                !backend_terminator_operands(terminator).contains(&environment)
+            })
+        })
 }
 
 /// Exact trusted storage result, captured once with the retained logical source.
