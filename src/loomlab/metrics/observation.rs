@@ -80,6 +80,12 @@ pub enum MetricBundleError {
         metric: MetricKey,
         availability: MetricAvailability,
     },
+    #[error("metric {metric:?} declares {observed:?}, but its definition requires {expected:?}")]
+    AvailabilityMismatch {
+        metric: MetricKey,
+        expected: MetricAvailability,
+        observed: MetricAvailability,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,13 +117,70 @@ impl MetricBundle {
     /// Implements `impl:LAB-METRIC-AVAILABILITY-VALIDATOR`.
     pub fn validate_deployable(&self) -> Result<(), MetricBundleError> {
         for observation in &self.observations {
-            if !observation.availability.deployable() {
+            let availability = observation.metric.availability();
+            if !availability.deployable() {
                 return Err(MetricBundleError::NonDeployable {
                     metric: observation.metric,
-                    availability: observation.availability,
+                    availability,
+                });
+            }
+            if observation.availability != availability {
+                return Err(MetricBundleError::AvailabilityMismatch {
+                    metric: observation.metric,
+                    expected: availability,
+                    observed: observation.availability,
                 });
             }
         }
         Ok(())
+    }
+}
+#[cfg(test)]
+mod codex_l_0033 {
+    use super::*;
+    use crate::loomlab::fingerprint::semantic_identity;
+
+    #[test]
+    fn deployable_bundle_rejects_retagged_oracle_key() {
+        let representation =
+            StableRepresentationHash(semantic_identity("test.representation", "l0033-f05"));
+        let make = |metric, availability| {
+            MetricBundle::new(vec![MetricObservation {
+                metric,
+                availability,
+                representation,
+                value: ExactMetricValue::Integer(3),
+                deterministic_work: 1,
+            }])
+        };
+        assert!(
+            make(
+                MetricKey::OptimalTourCost,
+                MetricAvailability::OnlineDecisionTime
+            )
+            .validate_deployable()
+            .is_err()
+        );
+        let keys = MetricKey::DEPLOYABLE.into_iter().chain([
+            MetricKey::OptimalTourCost,
+            MetricKey::HeuristicRegret,
+            MetricKey::MstToOptRatio,
+            MetricKey::DecisionRank,
+        ]);
+        for key in keys {
+            for tag in [
+                MetricAvailability::OnlineDecisionTime,
+                MetricAvailability::OfflinePrecomputation,
+                MetricAvailability::TrainingOnly,
+                MetricAvailability::OracleOnly,
+            ] {
+                assert_eq!(
+                    make(key, tag).validate_deployable().is_ok(),
+                    tag == key.availability() && tag.deployable(),
+                    "{key:?} / {tag:?}"
+                );
+            }
+        }
+        assert!(MetricBundle::new(vec![]).validate_deployable().is_ok());
     }
 }

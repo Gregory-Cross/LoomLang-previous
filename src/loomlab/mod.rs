@@ -11,6 +11,7 @@ pub mod fingerprint;
 pub mod ids;
 pub mod metrics;
 pub mod representation;
+pub mod sre_model;
 pub mod tsp;
 
 #[cfg(feature = "loomlab-atomic-metric-pilot")]

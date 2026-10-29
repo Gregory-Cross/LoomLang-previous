@@ -601,6 +601,18 @@ pub fn matrix_from_graph(
     }
     let mut edges = graph.edges.to_vec();
     edges.sort_unstable_by_key(|edge| (edge.left, edge.right));
+    let canonical_pairs = (0..graph.city_count)
+        .flat_map(|left| ((left + 1)..graph.city_count).map(move |right| (left, right)));
+    if !edges
+        .iter()
+        .map(|edge| (edge.left, edge.right))
+        .eq(canonical_pairs)
+    {
+        return Err(RepresentationError::AdapterValidation {
+            adapter: CuratedTspAdapter::WeightedGraphToMatrix.stable_fingerprint(),
+            reason: "graph edges are not unique canonical pairs".into(),
+        });
+    }
     let upper = edges.iter().map(|edge| edge.weight).collect::<Vec<_>>();
     let content_hash = hash_matrix(graph.city_count, &upper);
     Ok(SymmetricDistanceMatrix {
@@ -649,10 +661,26 @@ pub fn minimum_spanning_tree(
             reason: "empty graph".into(),
         });
     }
-    let mut matrix = vec![vec![u64::MAX; n]; n];
+    if graph.edges.iter().any(|edge| {
+        edge.left >= graph.city_count || edge.right >= graph.city_count || edge.left == edge.right
+    }) {
+        return Err(RepresentationError::AdapterValidation {
+            adapter: CuratedTspAdapter::WeightedGraphToMst.stable_fingerprint(),
+            reason: "graph edge endpoints must be distinct and in range".into(),
+        });
+    }
+    let mut matrix = vec![vec![None; n]; n];
     for edge in &graph.edges {
-        matrix[usize::from(edge.left)][usize::from(edge.right)] = edge.weight;
-        matrix[usize::from(edge.right)][usize::from(edge.left)] = edge.weight;
+        let left = usize::from(edge.left);
+        let right = usize::from(edge.right);
+        if matrix[left][right].is_some() {
+            return Err(RepresentationError::AdapterValidation {
+                adapter: CuratedTspAdapter::WeightedGraphToMst.stable_fingerprint(),
+                reason: "graph repeats an undirected edge".into(),
+            });
+        }
+        matrix[left][right] = Some(edge.weight);
+        matrix[right][left] = Some(edge.weight);
     }
     let mut selected = vec![false; n];
     selected[0] = true;
@@ -668,13 +696,16 @@ pub fn minimum_spanning_tree(
                 if selected[right] {
                     continue;
                 }
-                let candidate = (matrix[left][right], left, right);
+                let Some(weight) = matrix[left][right] else {
+                    continue;
+                };
+                let candidate = (weight, left, right);
                 if best.is_none_or(|current| candidate < current) {
                     best = Some(candidate);
                 }
             }
         }
-        let Some((weight, left, right)) = best.filter(|(weight, _, _)| *weight != u64::MAX) else {
+        let Some((weight, left, right)) = best else {
             return Err(RepresentationError::AdapterValidation {
                 adapter: CuratedTspAdapter::WeightedGraphToMst.stable_fingerprint(),
                 reason: "graph is disconnected".into(),
@@ -742,4 +773,292 @@ fn hash_tour_space(city_count: u16, start: u16) -> StableArtifactHash {
     writer.write_u64(u64::from(city_count));
     writer.write_u64(u64::from(start));
     StableArtifactHash(writer.finish())
+}
+#[cfg(test)]
+mod codex_l_0033 {
+    use super::*;
+
+    fn graph(n: u16, edges: &[(u16, u16, u64)]) -> WeightedCompleteGraph {
+        WeightedCompleteGraph {
+            city_count: n,
+            edges: edges
+                .iter()
+                .map(|&(left, right, weight)| WeightedEdge {
+                    left,
+                    right,
+                    weight,
+                })
+                .collect(),
+            content_hash: StableArtifactHash(semantic_identity("test.graph", "l0033")),
+        }
+    }
+
+    #[test]
+    fn graph_matrix_rejects_reverse_duplicate_missing_pair() {
+        for edges in [
+            [(0, 1, 2), (1, 0, 3), (1, 2, 4)],
+            [(0, 1, 2), (0, 1, 3), (1, 2, 4)],
+            [(0, 0, 2), (0, 2, 3), (1, 2, 4)],
+            [(0, 1, 2), (0, 3, 3), (1, 2, 4)],
+        ] {
+            assert!(
+                matrix_from_graph(&graph(3, &edges)).is_err(),
+                "malformed edges: {edges:?}"
+            );
+        }
+        let shuffled = graph(3, &[(1, 2, 4), (0, 1, 2), (0, 2, 3)]);
+        let matrix = matrix_from_graph(&shuffled).unwrap();
+        assert_eq!(&*matrix.upper_triangle, &[2, 3, 4]);
+        let recovered = graph_from_matrix(&matrix);
+        assert_eq!(
+            recovered
+                .edges
+                .iter()
+                .map(|e| (e.left, e.right, e.weight))
+                .collect::<Vec<_>>(),
+            [(0, 1, 2), (0, 2, 3), (1, 2, 4)]
+        );
+        assert!(matrix_from_graph(&graph(3, &[(0, 1, 2)])).is_err());
+    }
+
+    #[test]
+    fn mst_accepts_single_maximum_finite_edge() {
+        let tree = minimum_spanning_tree(&graph(2, &[(0, 1, u64::MAX)])).unwrap();
+        assert_eq!(tree.total_weight, u64::MAX);
+        assert_eq!(tree.edges.len(), 1);
+        assert_eq!(
+            (
+                tree.edges[0].left,
+                tree.edges[0].right,
+                tree.edges[0].weight
+            ),
+            (0, 1, u64::MAX)
+        );
+        assert_eq!(
+            minimum_spanning_tree(&graph(3, &[(0, 1, 1), (0, 2, 2), (1, 2, 1)]))
+                .unwrap()
+                .total_weight,
+            2
+        );
+        assert!(minimum_spanning_tree(&graph(3, &[(0, 1, 1)])).is_err());
+        let overflow = minimum_spanning_tree(&graph(
+            3,
+            &[(0, 1, u64::MAX), (0, 2, u64::MAX), (1, 2, u64::MAX)],
+        ));
+        assert!(
+            matches!(overflow, Err(RepresentationError::AdapterValidation { reason, .. }) if reason == "MST weight overflow")
+        );
+    }
+}
+
+#[cfg(test)]
+mod codex_l_0036 {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn graph(n: u16, edges: &[(u16, u16, u64)]) -> WeightedCompleteGraph {
+        let edges: Box<[_]> = edges
+            .iter()
+            .map(|&(left, right, weight)| WeightedEdge {
+                left,
+                right,
+                weight,
+            })
+            .collect();
+        WeightedCompleteGraph {
+            city_count: n,
+            content_hash: hash_graph(n, &edges),
+            edges,
+        }
+    }
+
+    fn refuses_without_publication(label: &str, input: WeightedCompleteGraph) -> bool {
+        let expected_adapter = CuratedTspAdapter::WeightedGraphToMst.stable_fingerprint();
+        let direct = catch_unwind(|| minimum_spanning_tree(&input));
+        let direct_refused = matches!(
+            &direct,
+            Ok(Err(RepresentationError::AdapterValidation { adapter, .. }))
+                if adapter == &expected_adapter
+        );
+        println!("SOURCE {label} direct={direct:?}");
+
+        let catalog = CuratedTspKnowledgeSource::new(false);
+        let mut store = TspArtifactStore::default();
+        let sentinel = minimum_spanning_tree(&graph(2, &[(0, 1, 11)])).unwrap();
+        store.minimum_spanning_trees.push(sentinel.clone());
+        let id = store.weighted_graphs.push(input.clone());
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            execute_curated_adapter(
+                CuratedTspAdapter::WeightedGraphToMst,
+                catalog.schema(catalog.schemas.graph).unwrap(),
+                RepresentationArtifactRef::WeightedGraph(id),
+                &mut store,
+                &catalog,
+            )
+        }));
+        let adapter_refused = matches!(
+            &result,
+            Ok(Err(RepresentationError::AdapterValidation { adapter, .. }))
+                if adapter == &expected_adapter
+        );
+        let preserved = store.minimum_spanning_trees.values().eq([&sentinel])
+            && store.weighted_graphs.values().eq([&input])
+            && store.problems.is_empty()
+            && store.distance_matrices.is_empty()
+            && store.rectilinear_points.is_empty()
+            && store.tour_spaces.is_empty();
+        println!(
+            "SOURCE {label} adapter={result:?}; direct_refused={direct_refused}; adapter_refused={adapter_refused}; store_preserved={preserved}"
+        );
+        direct_refused && adapter_refused && preserved
+    }
+
+    #[test]
+    fn mst_rejects_out_of_range_graph_endpoint_without_panic() {
+        let mut all_refused = true;
+        for (label, edges) in [
+            ("C399-01-right", [(0, 1, 2), (0, 3, 3), (1, 2, 4)]),
+            ("C399-01-left", [(0, 1, 2), (3, 0, 3), (1, 2, 4)]),
+            (
+                "C399-01-max-endpoint",
+                [(0, 1, 2), (0, u16::MAX, 3), (1, 2, 4)],
+            ),
+        ] {
+            all_refused &= refuses_without_publication(label, graph(3, &edges));
+        }
+        assert!(
+            all_refused,
+            "C399-01: invalid endpoints must return AdapterValidation without panic or publication"
+        );
+    }
+
+    #[test]
+    fn mst_rejects_duplicate_undirected_pairs_in_every_order() {
+        let source = [(0, 1, 2), (1, 0, 3), (1, 2, 4)];
+        let mut all_refused = true;
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let edges = order.map(|i| source[i]);
+            all_refused &= refuses_without_publication(
+                &format!("C399-01-reverse-{order:?}"),
+                graph(3, &edges),
+            );
+        }
+        for (label, edges) in [
+            (
+                "C399-01-same-orientation",
+                [(0, 1, 2), (0, 1, 3), (1, 2, 4)],
+            ),
+            ("C399-01-equal-weight", [(0, 1, 2), (0, 1, 2), (1, 2, 4)]),
+            (
+                "C399-01-MAX-duplicate",
+                [(0, 1, u64::MAX), (1, 0, u64::MAX), (1, 2, 0)],
+            ),
+            ("C399-01-loop", [(0, 0, 1), (0, 1, 2), (1, 2, 4)]),
+        ] {
+            all_refused &= refuses_without_publication(label, graph(3, &edges));
+        }
+        assert!(
+            all_refused,
+            "C399-01: repeated undirected pairs and loops must refuse deterministically before publication"
+        );
+    }
+
+    #[test]
+    fn mst_preserves_sparse_ties_maximum_and_checked_failures() {
+        let sparse = [(2, 3, 4), (1, 0, 2), (2, 1, 3)];
+        let tree = minimum_spanning_tree(&graph(4, &sparse)).unwrap();
+        assert_eq!(tree.total_weight, 9);
+        assert_eq!(
+            &*tree.edges,
+            &[
+                WeightedEdge {
+                    left: 0,
+                    right: 1,
+                    weight: 2
+                },
+                WeightedEdge {
+                    left: 1,
+                    right: 2,
+                    weight: 3
+                },
+                WeightedEdge {
+                    left: 2,
+                    right: 3,
+                    weight: 4
+                },
+            ]
+        );
+        let reordered = [(1, 2, 3), (3, 2, 4), (0, 1, 2)];
+        assert_eq!(minimum_spanning_tree(&graph(4, &reordered)).unwrap(), tree);
+        let ties = [(1, 2, 5), (2, 0, 5), (0, 1, 5)];
+        let tied = minimum_spanning_tree(&graph(3, &ties)).unwrap();
+        assert_eq!(tied.total_weight, 10);
+        assert_eq!(
+            &*tied.edges,
+            &[
+                WeightedEdge {
+                    left: 0,
+                    right: 1,
+                    weight: 5
+                },
+                WeightedEdge {
+                    left: 0,
+                    right: 2,
+                    weight: 5
+                },
+            ]
+        );
+        assert_eq!(
+            minimum_spanning_tree(&graph(2, &[(1, 0, u64::MAX)]))
+                .unwrap()
+                .total_weight,
+            u64::MAX
+        );
+        assert_eq!(
+            minimum_spanning_tree(&graph(3, &[(0, 1, u64::MAX), (1, 2, 0)]))
+                .unwrap()
+                .total_weight,
+            u64::MAX
+        );
+        assert_eq!(
+            minimum_spanning_tree(&graph(1, &[])).unwrap().total_weight,
+            0
+        );
+        assert!(minimum_spanning_tree(&graph(0, &[])).is_err());
+        assert!(
+            matches!(minimum_spanning_tree(&graph(3, &[(0, 1, 2)])), Err(RepresentationError::AdapterValidation { reason, .. }) if reason == "graph is disconnected")
+        );
+        assert!(
+            matches!(minimum_spanning_tree(&graph(3, &[(0, 1, u64::MAX), (1, 2, 1)])), Err(RepresentationError::AdapterValidation { reason, .. }) if reason == "MST weight overflow")
+        );
+
+        let catalog = CuratedTspKnowledgeSource::new(false);
+        let mut store = TspArtifactStore::default();
+        let id = store.weighted_graphs.push(graph(4, &sparse));
+        let output = execute_curated_adapter(
+            CuratedTspAdapter::WeightedGraphToMst,
+            catalog.schema(catalog.schemas.graph).unwrap(),
+            RepresentationArtifactRef::WeightedGraph(id),
+            &mut store,
+            &catalog,
+        )
+        .unwrap()
+        .unwrap();
+        let RepresentationArtifactRef::MinimumSpanningTree(tree_id) = output.artifact else {
+            panic!("expected MST publication");
+        };
+        assert_eq!(store.minimum_spanning_trees.len(), 1);
+        assert_eq!(store.minimum_spanning_trees[tree_id], tree);
+        assert_eq!(output.artifact_hash, tree.content_hash);
+        println!(
+            "SOURCE preservation: sparse/reversed/shuffled inputs, deterministic ties, MAX and MAX+zero, singleton, empty/disconnected/overflow refusal, valid adapter publication PASS"
+        );
+    }
 }

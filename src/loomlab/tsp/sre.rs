@@ -58,6 +58,20 @@ impl TspInstanceFamily {
     ];
 }
 
+// SOURCE: All constructor parameters are u16. With at most20 vertices, L1
+// coordinates stay below2^33 and positive shortest paths below20*u16::MAX
+// (the weighted-tree branch explicitly caps each edge at10000).
+pub const MAX_DETERMINISTIC_TSP_CITIES: usize = 20;
+
+fn validate_generated_city_count(city_count: usize) {
+    assert!((6..=MAX_DETERMINISTIC_TSP_CITIES).contains(&city_count));
+    let entries = city_count
+        .checked_mul(city_count)
+        .expect("bounded table count");
+    std::alloc::Layout::array::<u64>(entries).expect("bounded table allocation");
+    u16::try_from(city_count).expect("bounded city identity");
+}
+
 impl DeterministicTspInstance {
     pub fn for_parameters(
         seed: u64,
@@ -163,7 +177,7 @@ impl DeterministicTspInstance {
         collinear_period: u16,
         hull_bias: u16,
     ) -> Self {
-        assert!((6..=10).contains(&city_count));
+        validate_generated_city_count(city_count);
         let mut state = seed;
         let mut points = Vec::new();
         let mut occupied = BTreeSet::new();
@@ -202,7 +216,7 @@ impl DeterministicTspInstance {
         inter_cluster_separation: u16,
         cluster_size_imbalance: u16,
     ) -> Self {
-        assert!((6..=10).contains(&city_count));
+        validate_generated_city_count(city_count);
         let mut state = seed;
         let mut points = Vec::with_capacity(city_count);
         let mut occupied = BTreeSet::new();
@@ -236,7 +250,7 @@ impl DeterministicTspInstance {
         edge_weight_dispersion: u16,
         star_bias: u16,
     ) -> Self {
-        assert!((6..=10).contains(&city_count));
+        validate_generated_city_count(city_count);
         let mut state = seed;
         let mut edges = Vec::with_capacity(city_count - 1);
         for city in 1..city_count {
@@ -277,9 +291,13 @@ impl DeterministicTspInstance {
         shortcut_weight_bound: u16,
         preserve_hub: bool,
     ) -> Self {
-        assert!((6..=10).contains(&city_count));
+        validate_generated_city_count(city_count);
         let mut state = seed;
-        let mut edges = Vec::with_capacity(city_count + usize::from(added_non_tree_edges));
+        let mut edges = Vec::with_capacity(
+            city_count
+                .checked_add(usize::from(added_non_tree_edges))
+                .expect("bounded edge count"),
+        );
         for city in 1..city_count {
             let parent = if preserve_hub && city <= usize::from(maximum_degree) {
                 0
@@ -322,7 +340,7 @@ impl DeterministicTspInstance {
         degeneracy_modulus: u16,
         symmetric: bool,
     ) -> Self {
-        assert!((6..=10).contains(&city_count));
+        validate_generated_city_count(city_count);
         assert!(symmetric, "the initial TSP substrate is symmetric");
         let mut state = seed;
         let mut edges = Vec::new();
@@ -387,7 +405,12 @@ impl DeterministicTspInstance {
                 }
             }
         }
-        let mut upper_triangle = Vec::with_capacity(city_count * (city_count - 1) / 2);
+        let mut upper_triangle = Vec::with_capacity(
+            city_count
+                .checked_mul(city_count - 1)
+                .expect("bounded upper-triangle count")
+                / 2,
+        );
         for (left, row) in distances.iter().enumerate() {
             for &distance in row.iter().skip(left + 1) {
                 assert!(

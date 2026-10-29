@@ -14,9 +14,12 @@ use serde::Serialize;
 #[serde(rename_all = "snake_case")]
 pub enum TspDecisionOperator {
     NearestNeighbor,
+    /// Historical v1 ID-first insertion; preserved only for recorded-corpus reproduction.
+    /// Use GlobalCheapestInsertionV2 for minimum increase at every insertion.
     CheapestInsertion,
     FarthestInsertion,
     NearestNeighborThenTwoOpt,
+    /// Historical v1 insertion followed by strict2-opt; stable identity is frozen.
     CheapestInsertionThenTwoOpt,
     FarthestInsertionThenTwoOpt,
     MultiStartNearestNeighbor,
@@ -25,6 +28,9 @@ pub enum TspDecisionOperator {
     MultiStartNearestNeighborThenTwoOpt,
     MstPreorderDoubleTreeThenTwoOpt,
     MultiFragmentShortestLinkThenTwoOpt,
+    /// Corrected all-candidate insertion with a distinct versioned identity.
+    GlobalCheapestInsertionV2,
+    GlobalCheapestInsertionV2ThenTwoOpt,
 }
 
 impl TspDecisionOperator {
@@ -37,7 +43,8 @@ impl TspDecisionOperator {
         Self::FarthestInsertionThenTwoOpt,
     ];
 
-    pub const ALL: [Self; 12] = [
+    /// Frozen historical vocabulary. Adding V2 must not change v1 reports.
+    pub const V1: [Self; 12] = [
         Self::NearestNeighbor,
         Self::CheapestInsertion,
         Self::FarthestInsertion,
@@ -52,8 +59,35 @@ impl TspDecisionOperator {
         Self::MultiFragmentShortestLinkThenTwoOpt,
     ];
 
+    /// Backward-compatible alias of the frozen historical vocabulary.
+    pub const ALL: [Self; 12] = Self::V1;
+
+    /// Explicit opt-in vocabulary; the historical12 identities retain their order.
+    pub const ALL_V2: [Self; 14] = [
+        Self::NearestNeighbor,
+        Self::CheapestInsertion,
+        Self::FarthestInsertion,
+        Self::NearestNeighborThenTwoOpt,
+        Self::CheapestInsertionThenTwoOpt,
+        Self::FarthestInsertionThenTwoOpt,
+        Self::MultiStartNearestNeighbor,
+        Self::MstPreorderDoubleTree,
+        Self::MultiFragmentShortestLink,
+        Self::MultiStartNearestNeighborThenTwoOpt,
+        Self::MstPreorderDoubleTreeThenTwoOpt,
+        Self::MultiFragmentShortestLinkThenTwoOpt,
+        Self::GlobalCheapestInsertionV2,
+        Self::GlobalCheapestInsertionV2ThenTwoOpt,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
+            Self::GlobalCheapestInsertionV2 => {
+                "global_cheapest_insertion_v2_start_zero_nearest_seed"
+            }
+            Self::GlobalCheapestInsertionV2ThenTwoOpt => {
+                "global_cheapest_insertion_v2_start_zero_nearest_seed_then_two_opt"
+            }
             Self::NearestNeighbor => "nearest_neighbor_start_zero",
             Self::CheapestInsertion => "cheapest_insertion_start_zero_nearest_seed",
             Self::FarthestInsertion => "farthest_insertion_start_zero_nearest_seed",
@@ -86,6 +120,7 @@ impl TspDecisionOperator {
                 | Self::MultiStartNearestNeighborThenTwoOpt
                 | Self::MstPreorderDoubleTreeThenTwoOpt
                 | Self::MultiFragmentShortestLinkThenTwoOpt
+                | Self::GlobalCheapestInsertionV2ThenTwoOpt
         )
     }
 
@@ -142,8 +177,23 @@ pub struct DecisionOperatorDescriptor {
 pub fn decision_operator_descriptors(
     knowledge: &CuratedTspKnowledgeSource,
 ) -> Box<[DecisionOperatorDescriptor]> {
-    TspDecisionOperator::ALL
-        .into_iter()
+    descriptors_for_operators(knowledge, &TspDecisionOperator::V1)
+}
+
+/// Opt in to the corrected versioned methods without changing historical v1 identity.
+pub fn decision_operator_descriptors_v2(
+    knowledge: &CuratedTspKnowledgeSource,
+) -> Box<[DecisionOperatorDescriptor]> {
+    descriptors_for_operators(knowledge, &TspDecisionOperator::ALL_V2)
+}
+
+fn descriptors_for_operators(
+    knowledge: &CuratedTspKnowledgeSource,
+    operators: &[TspDecisionOperator],
+) -> Box<[DecisionOperatorDescriptor]> {
+    operators
+        .iter()
+        .copied()
         .map(|operator| {
             let mut required = vec![knowledge.schema_fingerprint(knowledge.schemas.matrix)];
             if operator.requires_mst() {
@@ -213,7 +263,11 @@ pub struct HeuristicTour {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionConstructionTrace {
     NearestNeighborStartZero,
-    InsertionStartZero { farthest: bool },
+    /// Historical v1 construction; not a minimum-increase-at-every-step claim.
+    InsertionStartZero {
+        farthest: bool,
+    },
+    GlobalCheapestInsertionV2StartZero,
     MultiStartNearestNeighbor(MultiStartNearestNeighborTrace),
     MstPreorderDoubleTree(MstPreorderTrace),
     MultiFragmentShortestLink(MultiFragmentTrace),
@@ -301,9 +355,19 @@ pub fn run_grounded_heuristic(
                 DecisionConstructionTrace::NearestNeighborStartZero,
             ))
         }
+        TspDecisionOperator::GlobalCheapestInsertionV2
+        | TspDecisionOperator::GlobalCheapestInsertionV2ThenTwoOpt => {
+            let (tour, work) = insertion(matrix, false)?;
+            Ok((
+                tour,
+                work,
+                0,
+                DecisionConstructionTrace::GlobalCheapestInsertionV2StartZero,
+            ))
+        }
         TspDecisionOperator::CheapestInsertion
         | TspDecisionOperator::CheapestInsertionThenTwoOpt => {
-            let (tour, work) = insertion(matrix, false)?;
+            let (tour, work) = insertion_v1_compat(matrix, false)?;
             Ok((
                 tour,
                 work,
@@ -313,7 +377,7 @@ pub fn run_grounded_heuristic(
         }
         TspDecisionOperator::FarthestInsertion
         | TspDecisionOperator::FarthestInsertionThenTwoOpt => {
-            let (tour, work) = insertion(matrix, true)?;
+            let (tour, work) = insertion_v1_compat(matrix, true)?;
             Ok((
                 tour,
                 work,
@@ -464,7 +528,11 @@ fn multi_start_nearest_neighbor(
     ))
 }
 
-fn insertion(
+// SOURCE: Exact v1 body from491cc54, including late sort key evaluations and
+// saturating ranking. This compatibility path reproduces recorded v1 evidence;
+// it is not the corrected global-minimum-increase algorithm. Do not silently
+// modernize its sort or work counter: that would change its frozen identity.
+fn insertion_v1_compat(
     matrix: &SymmetricDistanceMatrix,
     farthest: bool,
 ) -> Result<(Vec<u16>, u64), ExactTspError> {
@@ -534,6 +602,83 @@ fn insertion(
                 (best_increase, *candidate)
             });
         }
+    }
+    Ok((cycle, work))
+}
+
+fn insertion(
+    matrix: &SymmetricDistanceMatrix,
+    farthest: bool,
+) -> Result<(Vec<u16>, u64), ExactTspError> {
+    let n = usize::from(matrix.city_count);
+    if n < 2 {
+        return Err(ExactTspError::UnsupportedSize(n));
+    }
+    let first = (1..n)
+        .map(|city| (matrix_distance(matrix, 0, city), city))
+        .min()
+        .unwrap()
+        .1;
+    let mut cycle = vec![0_u16, first as u16];
+    let mut remaining = (1..n).filter(|city| *city != first).collect::<Vec<_>>();
+    let mut work = (n - 1) as u64;
+    while !remaining.is_empty() {
+        let city = if farthest {
+            remaining
+                .iter()
+                .copied()
+                .map(|candidate| {
+                    let nearest = cycle
+                        .iter()
+                        .map(|member| {
+                            work += 1;
+                            matrix_distance(matrix, candidate, usize::from(*member))
+                        })
+                        .min()
+                        .unwrap();
+                    (nearest, std::cmp::Reverse(candidate))
+                })
+                .max()
+                .unwrap()
+                .1
+                .0
+        } else {
+            // Rank every remaining city before each insertion, including
+            // the first. Keep city-ID ties deterministic and overflow explicit.
+            let mut cheapest = None;
+            for &candidate in &remaining {
+                for position in 0..cycle.len() {
+                    work += 1;
+                    let left = usize::from(cycle[position]);
+                    let right = usize::from(cycle[(position + 1) % cycle.len()]);
+                    let increase = matrix_distance(matrix, left, candidate)
+                        .checked_add(matrix_distance(matrix, candidate, right))
+                        .and_then(|sum| sum.checked_sub(matrix_distance(matrix, left, right)))
+                        .ok_or(ExactTspError::CostOverflow)?;
+                    let ranked = (increase, candidate);
+                    if cheapest.is_none_or(|best| ranked < best) {
+                        cheapest = Some(ranked);
+                    }
+                }
+            }
+            cheapest.unwrap().1
+        };
+        let mut best_position = None;
+        for position in 0..cycle.len() {
+            work += 1;
+            let left = usize::from(cycle[position]);
+            let right = usize::from(cycle[(position + 1) % cycle.len()]);
+            let increase = matrix_distance(matrix, left, city)
+                .checked_add(matrix_distance(matrix, city, right))
+                .and_then(|sum| sum.checked_sub(matrix_distance(matrix, left, right)))
+                .ok_or(ExactTspError::CostOverflow)?;
+            let candidate = (increase, position + 1);
+            if best_position.is_none_or(|best| candidate < best) {
+                best_position = Some(candidate);
+            }
+        }
+        cycle.insert(best_position.unwrap().1, city as u16);
+        remaining.retain(|candidate| *candidate != city);
     }
     Ok((cycle, work))
 }
@@ -1012,3 +1157,38 @@ mod tests {
         );
     }
 }
+#[cfg(test)]
+mod codex_l_0033 {
+    use super::*;
+    use crate::loomlab::fingerprint::{StableArtifactHash, semantic_identity};
+
+    fn matrix(n: u16, upper: Vec<u64>) -> SymmetricDistanceMatrix {
+        SymmetricDistanceMatrix {
+            city_count: n,
+            upper_triangle: upper.into_boxed_slice(),
+            content_hash: StableArtifactHash(semantic_identity("test.matrix", "l0033-f02")),
+        }
+    }
+
+    #[test]
+    fn cheapest_insertion_ranks_first_remaining_city() {
+        let input = matrix(5, vec![5, 6, 5, 5, 10, 9, 8, 6, 8, 5]);
+        assert!(crate::loomlab::tsp::is_finite_metric(&input));
+        let (tour, work) = insertion(&input, false).unwrap();
+        assert_eq!(tour, [0, 2, 3, 4, 1]);
+        assert_eq!(crate::loomlab::tsp::tour_cost(&input, &tour).unwrap(), 30);
+        assert_eq!(insertion(&input, false).unwrap(), (tour, work));
+        assert_eq!(insertion(&matrix(2, vec![7]), false).unwrap().0, [0, 1]);
+        assert_eq!(
+            insertion(&matrix(4, vec![1; 6]), false).unwrap().0,
+            [0, 3, 2, 1]
+        );
+        assert_eq!(
+            insertion(&matrix(3, vec![u64::MAX; 3]), false),
+            Err(ExactTspError::CostOverflow)
+        );
+    }
+}
+
+#[cfg(test)]
+mod versioned_tests;

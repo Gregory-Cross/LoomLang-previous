@@ -2,6 +2,9 @@ use crate::loomlab::atomic_metric::CanonicalEdgeId;
 use crate::loomlab::fingerprint::StableProblemHash;
 use crate::loomlab::metrics::WorkUnits;
 use crate::loomlab::representation::SymmetricDistanceMatrix;
+use crate::loomlab::tsp::exact::{
+    DirectedDistanceMatrix, optimal_arc_counts, validate_symmetric_matrix,
+};
 use crate::loomlab::tsp::{
     CorpusAccessError, CorpusPartition, ExactTspError, TspCorpusConfig, load_for_induction,
     matrix_distance,
@@ -27,7 +30,7 @@ pub struct CanonicalEdgeLabelTable {
     pub problem: StableProblemHash,
     pub optimum_cost: u64,
     /// Counts rooted directed presentations; each undirected tour contributes
-    /// its two orientations for symmetric instances.
+    /// its two orientations for symmetric n>=3; n=2 has one rooted tour.
     pub optimal_directed_tour_count: u128,
     pub labels: Box<[CanonicalEdgeLabel]>,
 }
@@ -58,23 +61,6 @@ pub struct EdgeSupportAudit {
     pub exact_oracle_work: WorkUnits,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct OptimalPathCell {
-    cost: u64,
-    any_edges: u64,
-    all_edges: u64,
-    path_count: u128,
-}
-
-impl OptimalPathCell {
-    const UNREACHABLE: Self = Self {
-        cost: u64::MAX,
-        any_edges: 0,
-        all_edges: 0,
-        path_count: 0,
-    };
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EdgeSupportAuditError {
     #[error(transparent)]
@@ -86,128 +72,120 @@ pub enum EdgeSupportAuditError {
 }
 
 /// Exact evaluator calculation over all optimal tours without publishing a
-/// deployable proof object.
+/// deployable proof object. Counts paths, not edge bitsets: no 64-edge limit.
 pub fn exact_optimal_edge_support(
     problem: StableProblemHash,
     matrix: &SymmetricDistanceMatrix,
 ) -> Result<(CanonicalEdgeLabelTable, WorkUnits), EdgeSupportAuditError> {
+    validate_symmetric_matrix(matrix)?;
     let n = usize::from(matrix.city_count);
-    if !(2..=10).contains(&n) {
-        return Err(ExactTspError::UnsupportedSize(n).into());
-    }
-    let state_count = 1_usize << (n - 1);
-    let mut cells = vec![vec![OptimalPathCell::UNREACHABLE; n]; state_count];
-    let mut work = 0_u64;
-    for city in 1..n {
-        let mask = 1 << (city - 1);
-        let edge = edge_bit(n, 0, city)?;
-        cells[mask][city] = OptimalPathCell {
-            cost: matrix_distance(matrix, 0, city),
-            any_edges: edge,
-            all_edges: edge,
-            path_count: 1,
-        };
-    }
-    for mask in 1..state_count {
-        for last in 1..n {
-            let last_bit = 1 << (last - 1);
-            if mask & last_bit == 0 || mask == last_bit {
-                continue;
-            }
-            let previous_mask = mask ^ last_bit;
-            let mut best = OptimalPathCell::UNREACHABLE;
-            for previous in 1..n {
-                let previous_cell = cells[previous_mask][previous];
-                if previous_mask & (1 << (previous - 1)) == 0 || previous_cell.cost == u64::MAX {
-                    continue;
-                }
-                work = work.saturating_add(1);
-                let candidate_cost = previous_cell
-                    .cost
-                    .checked_add(matrix_distance(matrix, previous, last))
-                    .ok_or(ExactTspError::CostOverflow)?;
-                let added = edge_bit(n, previous, last)?;
-                let candidate_any = previous_cell.any_edges | added;
-                let candidate_all = previous_cell.all_edges | added;
-                if candidate_cost < best.cost {
-                    best = OptimalPathCell {
-                        cost: candidate_cost,
-                        any_edges: candidate_any,
-                        all_edges: candidate_all,
-                        path_count: previous_cell.path_count,
-                    };
-                } else if candidate_cost == best.cost {
-                    best.any_edges |= candidate_any;
-                    best.all_edges &= candidate_all;
-                    best.path_count = best
-                        .path_count
-                        .checked_add(previous_cell.path_count)
-                        .ok_or(EdgeSupportAuditError::InvalidSupportAggregation)?;
-                }
-            }
-            cells[mask][last] = best;
-        }
-    }
-    let full = state_count - 1;
-    let mut optimum = OptimalPathCell::UNREACHABLE;
-    for last in 1..n {
-        work = work.saturating_add(1);
-        let path = cells[full][last];
-        let candidate_cost = path
-            .cost
-            .checked_add(matrix_distance(matrix, last, 0))
-            .ok_or(ExactTspError::CostOverflow)?;
-        let closing = edge_bit(n, last, 0)?;
-        let candidate_any = path.any_edges | closing;
-        let candidate_all = path.all_edges | closing;
-        if candidate_cost < optimum.cost {
-            optimum = OptimalPathCell {
-                cost: candidate_cost,
-                any_edges: candidate_any,
-                all_edges: candidate_all,
-                path_count: path.path_count,
-            };
-        } else if candidate_cost == optimum.cost {
-            optimum.any_edges |= candidate_any;
-            optimum.all_edges &= candidate_all;
-            optimum.path_count = optimum
-                .path_count
-                .checked_add(path.path_count)
-                .ok_or(EdgeSupportAuditError::InvalidSupportAggregation)?;
-        }
-    }
-    if optimum.cost == u64::MAX || optimum.path_count == 0 {
-        return Err(EdgeSupportAuditError::InvalidSupportAggregation);
-    }
+    let result = optimal_arc_counts(n, |a, b| matrix_distance(matrix, a, b))?;
     let mut labels = Vec::with_capacity(n * (n - 1) / 2);
     for left in 0..n {
         for right in (left + 1)..n {
-            let bit = edge_bit(n, left, right)?;
-            let label = if optimum.all_edges & bit != 0 {
-                OracleEdgeSupportLabel::RequiredInEveryOptimum
-            } else if optimum.any_edges & bit != 0 {
-                OracleEdgeSupportLabel::PresentInSomeOptimum
+            // n=2 uses both orientations of its sole undirected edge in
+            // one tour. For n>=3 they are disjoint occurrences in a tour.
+            let count = if n == 2 {
+                result.tours
             } else {
-                OracleEdgeSupportLabel::AbsentFromEveryOptimum
+                result.arcs[left * n + right]
+                    .checked_add(result.arcs[right * n + left])
+                    .ok_or(ExactTspError::CountOverflow)?
             };
             labels.push(CanonicalEdgeLabel {
                 edge: CanonicalEdgeId {
                     left: left as u16,
                     right: right as u16,
                 },
-                label,
+                label: support_label(count, result.tours)?,
             });
         }
     }
     Ok((
         CanonicalEdgeLabelTable {
             problem,
-            optimum_cost: optimum.cost,
-            optimal_directed_tour_count: optimum.path_count,
+            optimum_cost: result.cost,
+            optimal_directed_tour_count: u128::from(result.tours),
             labels: labels.into_boxed_slice(),
         },
-        WorkUnits(work),
+        WorkUnits(result.work),
     ))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct DirectedArcId {
+    pub from: u16,
+    pub to: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct DirectedArcLabel {
+    pub arc: DirectedArcId,
+    pub label: OracleEdgeSupportLabel,
+}
+
+/// Rooted directed tours are counted individually, without reversal quotient.
+/// Evaluator-only labels: no deployable exclusion or domination certificate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DirectedArcLabelTable {
+    pub problem: StableProblemHash,
+    pub optimum_cost: u64,
+    pub optimal_directed_tour_count: u128,
+    pub labels: Box<[DirectedArcLabel]>,
+}
+
+impl DirectedArcLabelTable {
+    pub fn label(&self, arc: DirectedArcId) -> Option<OracleEdgeSupportLabel> {
+        self.labels
+            .binary_search_by_key(&arc, |entry| entry.arc)
+            .ok()
+            .map(|i| self.labels[i].label)
+    }
+}
+
+pub fn exact_optimal_directed_arc_support(
+    problem: StableProblemHash,
+    matrix: &DirectedDistanceMatrix,
+) -> Result<(DirectedArcLabelTable, WorkUnits), EdgeSupportAuditError> {
+    let n = usize::from(matrix.city_count());
+    let result = optimal_arc_counts(n, |a, b| matrix.distance(a, b))?;
+    let mut labels = Vec::with_capacity(n * (n - 1));
+    for from in 0..n {
+        for to in 0..n {
+            if from == to {
+                continue;
+            }
+            labels.push(DirectedArcLabel {
+                arc: DirectedArcId {
+                    from: from as u16,
+                    to: to as u16,
+                },
+                label: support_label(result.arcs[from * n + to], result.tours)?,
+            });
+        }
+    }
+    Ok((
+        DirectedArcLabelTable {
+            problem,
+            optimum_cost: result.cost,
+            optimal_directed_tour_count: u128::from(result.tours),
+            labels: labels.into_boxed_slice(),
+        },
+        WorkUnits(result.work),
+    ))
+}
+
+fn support_label(count: u64, total: u64) -> Result<OracleEdgeSupportLabel, EdgeSupportAuditError> {
+    if total == 0 || count > total {
+        return Err(EdgeSupportAuditError::InvalidSupportAggregation);
+    }
+    Ok(if count == total {
+        OracleEdgeSupportLabel::RequiredInEveryOptimum
+    } else if count > 0 {
+        OracleEdgeSupportLabel::PresentInSomeOptimum
+    } else {
+        OracleEdgeSupportLabel::AbsentFromEveryOptimum
+    })
 }
 
 /// Audits only the discovery partition obtained through the existing induction
@@ -258,22 +236,6 @@ pub fn audit_discovery_edge_support(
     }
     audit.support_labels_by_edge = tables.into_boxed_slice();
     Ok(audit)
-}
-
-fn edge_bit(n: usize, left: usize, right: usize) -> Result<u64, EdgeSupportAuditError> {
-    let (left, right) = if left < right {
-        (left, right)
-    } else {
-        (right, left)
-    };
-    if left == right || right >= n {
-        return Err(EdgeSupportAuditError::InvalidSupportAggregation);
-    }
-    let before = left * (2 * n - left - 1) / 2;
-    let index = before + (right - left - 1);
-    (index < 64)
-        .then(|| 1_u64 << index)
-        .ok_or(EdgeSupportAuditError::InvalidSupportAggregation)
 }
 
 #[cfg(test)]
@@ -366,5 +328,356 @@ mod tests {
         );
         assert!(first.total_edges > 0);
         assert!(first.exact_oracle_work.0 > 0);
+    }
+}
+
+#[cfg(test)]
+mod teacher_tests {
+    use super::*;
+    use crate::loomlab::fingerprint::{StableArtifactHash, semantic_identity};
+    use crate::loomlab::tsp::{EXACT_TEACHER_MAX_CITIES, held_karp, held_karp_directed, tour_cost};
+
+    fn problem() -> StableProblemHash {
+        StableProblemHash(semantic_identity("test.teacher", "counts"))
+    }
+    fn symmetric(n: usize, upper: Vec<u64>) -> SymmetricDistanceMatrix {
+        SymmetricDistanceMatrix {
+            city_count: n as u16,
+            upper_triangle: upper.into_boxed_slice(),
+            content_hash: StableArtifactHash(semantic_identity("test.teacher.matrix", "counts")),
+        }
+    }
+
+    // Independent factorial oracle: builds full paths without subset DP,
+    // collects each tour's arc set, and intersects/unions sets across optima.
+    fn enumerate(c: &[u64], n: usize) -> (u64, u128, Vec<u64>) {
+        fn visit(
+            c: &[u64],
+            n: usize,
+            path: &mut Vec<usize>,
+            used: &mut [bool],
+            best: &mut u64,
+            total: &mut u128,
+            counts: &mut Vec<u64>,
+        ) {
+            if path.len() == n {
+                let sum = path.windows(2).map(|w| c[w[0] * n + w[1]]).sum::<u64>()
+                    + c[*path.last().unwrap() * n];
+                if *total == 0 || sum < *best {
+                    *best = sum;
+                    *total = 0;
+                    counts.fill(0);
+                }
+                if sum == *best {
+                    *total += 1;
+                    for i in 0..n {
+                        counts[path[i] * n + path[(i + 1) % n]] += 1;
+                    }
+                }
+                return;
+            }
+            for city in 1..n {
+                if !used[city] {
+                    used[city] = true;
+                    path.push(city);
+                    visit(c, n, path, used, best, total, counts);
+                    path.pop();
+                    used[city] = false;
+                }
+            }
+        }
+        let mut best = 0;
+        let mut total = 0;
+        let mut counts = vec![0; n * n];
+        visit(
+            c,
+            n,
+            &mut vec![0],
+            &mut vec![false; n],
+            &mut best,
+            &mut total,
+            &mut counts,
+        );
+        (best, total, counts)
+    }
+
+    #[test]
+    fn teacher_small_directed_and_symmetric_support_match_independent_exhaustion() {
+        for n in 2..=7 {
+            for seed in 0..6 {
+                let c = (0..n * n)
+                    .map(|k| {
+                        if k / n == k % n {
+                            0
+                        } else {
+                            ((k * 17 + seed * 11 + k / n * seed) % 7) as u64
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let directed = DirectedDistanceMatrix::try_new(n as u16, c.clone()).unwrap();
+                let (best, total, counts) = enumerate(&c, n);
+                let (table, _) = exact_optimal_directed_arc_support(problem(), &directed).unwrap();
+                assert_eq!(
+                    (table.optimum_cost, table.optimal_directed_tour_count),
+                    (best, total)
+                );
+                assert_eq!(held_karp_directed(&directed).unwrap().cost, best);
+                for entry in &table.labels {
+                    let count = counts[usize::from(entry.arc.from) * n + usize::from(entry.arc.to)];
+                    let expected = if u128::from(count) == total {
+                        OracleEdgeSupportLabel::RequiredInEveryOptimum
+                    } else if count > 0 {
+                        OracleEdgeSupportLabel::PresentInSomeOptimum
+                    } else {
+                        OracleEdgeSupportLabel::AbsentFromEveryOptimum
+                    };
+                    assert_eq!(entry.label, expected);
+                }
+                let mut upper = Vec::new();
+                for a in 0..n {
+                    for b in (a + 1)..n {
+                        upper.push(c[a * n + b]);
+                    }
+                }
+                let matrix = symmetric(n, upper);
+                let full = (0..n * n)
+                    .map(|k| matrix_distance(&matrix, k / n, k % n))
+                    .collect::<Vec<_>>();
+                let (best, total, counts) = enumerate(&full, n);
+                let (table, _) = exact_optimal_edge_support(problem(), &matrix).unwrap();
+                assert_eq!(
+                    (table.optimum_cost, table.optimal_directed_tour_count),
+                    (best, total)
+                );
+                assert_eq!(held_karp(&matrix).unwrap().cost, best);
+                for entry in &table.labels {
+                    let a = usize::from(entry.edge.left);
+                    let b = usize::from(entry.edge.right);
+                    let count = if n == 2 {
+                        total
+                    } else {
+                        u128::from(counts[a * n + b] + counts[b * n + a])
+                    };
+                    let expected = if count == total {
+                        OracleEdgeSupportLabel::RequiredInEveryOptimum
+                    } else if count > 0 {
+                        OracleEdgeSupportLabel::PresentInSomeOptimum
+                    } else {
+                        OracleEdgeSupportLabel::AbsentFromEveryOptimum
+                    };
+                    assert_eq!(entry.label, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn teacher_directed_orientation_ties_and_two_city_edge_are_exact() {
+        let unique = DirectedDistanceMatrix::try_new(
+            4,
+            vec![0, 1, 9, 9, 9, 0, 1, 9, 9, 9, 0, 1, 1, 9, 9, 0],
+        )
+        .unwrap();
+        let (table, _) = exact_optimal_directed_arc_support(problem(), &unique).unwrap();
+        assert_eq!(table.optimal_directed_tour_count, 1);
+        assert_eq!(
+            table.label(DirectedArcId { from: 0, to: 1 }),
+            Some(OracleEdgeSupportLabel::RequiredInEveryOptimum)
+        );
+        assert_eq!(
+            table.label(DirectedArcId { from: 1, to: 0 }),
+            Some(OracleEdgeSupportLabel::AbsentFromEveryOptimum)
+        );
+        let tied = DirectedDistanceMatrix::try_new(4, vec![0; 16]).unwrap();
+        let (table, _) = exact_optimal_directed_arc_support(problem(), &tied).unwrap();
+        assert_eq!(table.optimal_directed_tour_count, 6);
+        assert!(
+            table
+                .labels
+                .iter()
+                .all(|x| x.label == OracleEdgeSupportLabel::PresentInSomeOptimum)
+        );
+        // C398-01: one mixed tied table exercises all three support labels.
+        let mixed = DirectedDistanceMatrix::try_new(
+            4,
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0],
+        )
+        .unwrap();
+        let (mixed_table, _) = exact_optimal_directed_arc_support(problem(), &mixed).unwrap();
+        assert_eq!(
+            (
+                mixed_table.optimum_cost,
+                mixed_table.optimal_directed_tour_count
+            ),
+            (0, 2)
+        );
+        assert_eq!(
+            mixed_table.label(DirectedArcId { from: 3, to: 0 }),
+            Some(OracleEdgeSupportLabel::RequiredInEveryOptimum)
+        );
+        assert_eq!(
+            mixed_table.label(DirectedArcId { from: 0, to: 1 }),
+            Some(OracleEdgeSupportLabel::PresentInSomeOptimum)
+        );
+        assert_eq!(
+            mixed_table.label(DirectedArcId { from: 0, to: 3 }),
+            Some(OracleEdgeSupportLabel::AbsentFromEveryOptimum)
+        );
+        let two = symmetric(2, vec![0]);
+        let (table, _) = exact_optimal_edge_support(problem(), &two).unwrap();
+        assert_eq!(table.optimal_directed_tour_count, 1);
+        assert_eq!(
+            table.labels[0].label,
+            OracleEdgeSupportLabel::RequiredInEveryOptimum
+        );
+    }
+
+    #[test]
+    fn teacher_beyond_bitmap_limit_and_largest_admitted_count_are_exact() {
+        // 12 cities exceeds both old caps and the old 64-bit undirected bitmap.
+        let n = 12;
+        let matrix = symmetric(n, vec![1; n * (n - 1) / 2]);
+        let (table, _) = exact_optimal_edge_support(problem(), &matrix).unwrap();
+        assert_eq!(table.labels.len(), 66);
+        assert_eq!(table.optimal_directed_tour_count, 39_916_800);
+        assert!(
+            table
+                .labels
+                .iter()
+                .all(|x| x.label == OracleEdgeSupportLabel::PresentInSomeOptimum)
+        );
+        let n = EXACT_TEACHER_MAX_CITIES;
+        let c = (0..n * n)
+            .map(|k| u64::from(k / n != k % n))
+            .collect::<Vec<_>>();
+        let matrix = DirectedDistanceMatrix::try_new(n as u16, c).unwrap();
+        let (table, _) = exact_optimal_directed_arc_support(problem(), &matrix).unwrap();
+        assert_eq!(table.optimum_cost, n as u64);
+        assert_eq!(table.optimal_directed_tour_count, 2_432_902_008_176_640_000);
+        assert_eq!(table.labels.len(), n * (n - 1));
+        assert!(
+            table
+                .labels
+                .iter()
+                .all(|x| x.label == OracleEdgeSupportLabel::PresentInSomeOptimum)
+        );
+    }
+
+    #[test]
+    fn teacher_support_refuses_limit_bad_shape_and_overflow_without_labels() {
+        let too_large = symmetric(22, vec![1; 231]);
+        assert!(matches!(
+            exact_optimal_edge_support(problem(), &too_large),
+            Err(EdgeSupportAuditError::Exact(
+                ExactTspError::UnsupportedSize(22)
+            ))
+        ));
+        let malformed = symmetric(12, vec![1; 3]);
+        assert!(matches!(
+            exact_optimal_edge_support(problem(), &malformed),
+            Err(EdgeSupportAuditError::Exact(ExactTspError::InvalidMatrix))
+        ));
+        let singleton = symmetric(1, vec![]);
+        assert_eq!(tour_cost(&singleton, &[0]), Ok(0));
+        assert!(matches!(
+            exact_optimal_edge_support(problem(), &singleton),
+            Err(EdgeSupportAuditError::Exact(
+                ExactTspError::UnsupportedSize(1)
+            ))
+        ));
+        let overflow = symmetric(2, vec![u64::MAX]);
+        assert!(matches!(
+            exact_optimal_edge_support(problem(), &overflow),
+            Err(EdgeSupportAuditError::Exact(ExactTspError::CostOverflow))
+        ));
+        let directed = DirectedDistanceMatrix::try_new(2, vec![0, u64::MAX, 1, 0]).unwrap();
+        assert!(matches!(
+            exact_optimal_directed_arc_support(problem(), &directed),
+            Err(EdgeSupportAuditError::Exact(ExactTspError::CostOverflow))
+        ));
+        let transition_overflow =
+            DirectedDistanceMatrix::try_new(3, vec![0, u64::MAX, 1, 1, 0, 1, 1, 1, 0]).unwrap();
+        assert!(matches!(
+            exact_optimal_directed_arc_support(problem(), &transition_overflow),
+            Err(EdgeSupportAuditError::Exact(ExactTspError::CostOverflow))
+        ));
+        // Exact J F03 strict-metric witness, with no zero off-diagonal costs.
+        let strict_maximum = symmetric(3, vec![6_148_914_691_236_517_205; 3]);
+        let (strict_table, _) = exact_optimal_edge_support(problem(), &strict_maximum).unwrap();
+        assert_eq!(
+            (
+                strict_table.optimum_cost,
+                strict_table.optimal_directed_tour_count
+            ),
+            (u64::MAX, 2)
+        );
+        assert!(
+            strict_table
+                .labels
+                .iter()
+                .all(|x| x.label == OracleEdgeSupportLabel::RequiredInEveryOptimum)
+        );
+        let symmetric_maximum = symmetric(3, vec![u64::MAX, 0, 0]);
+        let (table, _) = exact_optimal_edge_support(problem(), &symmetric_maximum).unwrap();
+        assert_eq!(table.optimum_cost, u64::MAX);
+        assert_eq!(table.optimal_directed_tour_count, 2);
+        assert!(
+            table
+                .labels
+                .iter()
+                .all(|x| x.label == OracleEdgeSupportLabel::RequiredInEveryOptimum)
+        );
+        let maximum = DirectedDistanceMatrix::try_new(2, vec![0, u64::MAX, 0, 0]).unwrap();
+        let (table, _) = exact_optimal_directed_arc_support(problem(), &maximum).unwrap();
+        assert_eq!(table.optimum_cost, u64::MAX);
+        assert!(
+            table
+                .labels
+                .iter()
+                .all(|x| x.label == OracleEdgeSupportLabel::RequiredInEveryOptimum)
+        );
+    }
+}
+#[cfg(test)]
+mod codex_l_0033 {
+    use super::*;
+    use crate::loomlab::fingerprint::{StableArtifactHash, semantic_identity};
+
+    #[test]
+    fn support_accepts_representable_u64_max_optimum() {
+        let problem = StableProblemHash(semantic_identity("test.problem", "l0033-f03"));
+        for weight in [u64::MAX / 3, 7] {
+            let matrix = SymmetricDistanceMatrix {
+                city_count: 3,
+                upper_triangle: Box::new([weight; 3]),
+                content_hash: StableArtifactHash(semantic_identity("test.matrix", "l0033-f03")),
+            };
+            let (table, _) = exact_optimal_edge_support(problem, &matrix).unwrap();
+            assert_eq!(table.optimum_cost, weight * 3);
+            assert_eq!(table.optimal_directed_tour_count, 2);
+            assert_eq!(table.labels.len(), 3);
+            for edge in [
+                CanonicalEdgeId { left: 0, right: 1 },
+                CanonicalEdgeId { left: 0, right: 2 },
+                CanonicalEdgeId { left: 1, right: 2 },
+            ] {
+                assert_eq!(
+                    table.label(edge),
+                    Some(OracleEdgeSupportLabel::RequiredInEveryOptimum)
+                );
+            }
+        }
+        let overflow = SymmetricDistanceMatrix {
+            city_count: 3,
+            upper_triangle: Box::new([u64::MAX / 3 + 1; 3]),
+            content_hash: StableArtifactHash(semantic_identity(
+                "test.matrix",
+                "l0033-f03-overflow",
+            )),
+        };
+        assert!(matches!(
+            exact_optimal_edge_support(problem, &overflow),
+            Err(EdgeSupportAuditError::Exact(ExactTspError::CostOverflow))
+        ));
     }
 }

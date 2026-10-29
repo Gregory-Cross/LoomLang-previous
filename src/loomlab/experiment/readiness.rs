@@ -1175,19 +1175,16 @@ fn affine_equivalences(
             }) else {
                 continue;
             };
+            // Compare reduced slopes instead of multiplying three i128
+            // factors. Each difference of two u64 observations fits i128;
+            // no failed multiplication can become evidence of equality.
             let valid = paired.iter().all(|(left_value, right_value)| {
-                left_value
-                    .checked_mul(scale.denominator as i128)
-                    .and_then(|value| value.checked_mul(offset.denominator as i128))
-                    == scale
-                        .numerator
-                        .checked_mul(*right_value)
-                        .and_then(|value| value.checked_mul(offset.denominator as i128))
-                        .and_then(|value| {
-                            value.checked_add(
-                                offset.numerator.checked_mul(scale.denominator as i128)?,
-                            )
-                        })
+                if *right_value == first.1 {
+                    *left_value == first.0
+                } else {
+                    ExactSignedRational::new(*left_value - first.0, *right_value - first.1).as_ref()
+                        == Some(&scale)
+                }
             });
             if !valid || scale.numerator == 0 {
                 continue;
@@ -2276,5 +2273,56 @@ mod tests {
                     .into_boxed_slice(),
             }
         );
+    }
+}
+#[cfg(test)]
+mod codex_l_0033 {
+    use super::*;
+
+    #[test]
+    fn affine_equivalence_rejects_double_checked_overflow() {
+        let t = 10_000_000_000_000_u64;
+        let corpus = StableCorpusHash(semantic_identity("test.corpus", "l0033-f01"));
+        let mut columns = BTreeMap::from([
+            (
+                MetricKey::MinimumEdgeWeight,
+                vec![Some(1), Some(t), Some(t)],
+            ),
+            (
+                MetricKey::MaximumEdgeWeight,
+                vec![Some(1), Some(t + 1), Some(t)],
+            ),
+        ]);
+        // The first two rows fix a slope (t-1)/t. Equal right values must
+        // have equal left values; the third row breaks that affine relation.
+        assert!(affine_equivalences(&columns, corpus, &[]).is_empty());
+
+        columns.get_mut(&MetricKey::MaximumEdgeWeight).unwrap()[2] = Some(t + 1);
+        let equivalent = affine_equivalences(&columns, corpus, &[]);
+        assert_eq!(equivalent.len(), 1);
+        assert_eq!(
+            equivalent[0].scale,
+            ExactSignedRational::new(i128::from(t - 1), i128::from(t)).unwrap()
+        );
+        assert_eq!(
+            equivalent[0].offset,
+            ExactSignedRational::new(1, i128::from(t)).unwrap()
+        );
+        assert_eq!(equivalent[0].corpus, corpus);
+
+        columns.insert(
+            MetricKey::MinimumEdgeWeight,
+            vec![Some(9), Some(5), Some(1)],
+        );
+        columns.insert(
+            MetricKey::MaximumEdgeWeight,
+            vec![Some(1), Some(2), Some(3)],
+        );
+        assert_eq!(
+            affine_equivalences(&columns, corpus, &[])[0].scale,
+            ExactSignedRational::new(-4, 1).unwrap()
+        );
+        columns.get_mut(&MetricKey::MaximumEdgeWeight).unwrap()[1] = None;
+        assert!(affine_equivalences(&columns, corpus, &[]).is_empty());
     }
 }

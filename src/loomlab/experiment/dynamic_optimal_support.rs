@@ -555,16 +555,42 @@ pub fn audit_metric_trajectory(
     } else {
         DivergenceObservation::NotObservedBeforeTermination
     };
-    let final_regret = match trajectory.termination {
-        TrajectoryTermination::Completed => trajectory
-            .final_tour_cost
-            .and_then(|cost| ExactRegret::new(cost, optimum)),
-        _ => None,
+    // Replay establishes the state; completion and cost must follow from it,
+    // rather than from the caller's termination tag or reported cost.
+    let complete = state.selected_edges.0.len() == instance.city_count()
+        && state.degrees.0.iter().all(|degree| *degree == 2)
+        && state.components.0.first().is_some_and(|first| {
+            state
+                .components
+                .0
+                .iter()
+                .all(|component| component == first)
+        });
+    let final_regret = match (&trajectory.termination, trajectory.final_tour_cost) {
+        (TrajectoryTermination::Completed, Some(reported_cost)) if complete => {
+            let actual_cost = state
+                .selected_edges
+                .0
+                .iter()
+                .try_fold(0_u64, |cost, edge| {
+                    let weight = instance
+                        .edge_cost(*edge)
+                        .ok_or(OracleEvaluationError::TraceMismatch)?;
+                    cost.checked_add(weight)
+                        .ok_or(OracleEvaluationError::Overflow)
+                })?;
+            if reported_cost != actual_cost || state.accumulated_cost != actual_cost {
+                return Err(OracleEvaluationError::TraceMismatch);
+            }
+            Some(
+                ExactRegret::new(actual_cost, optimum)
+                    .ok_or(OracleEvaluationError::TraceMismatch)?,
+            )
+        }
+        (TrajectoryTermination::Completed, _) => return Err(OracleEvaluationError::TraceMismatch),
+        (_, None) if !complete => None,
+        _ => return Err(OracleEvaluationError::TraceMismatch),
     };
-    if matches!(trajectory.termination, TrajectoryTermination::Completed) && final_regret.is_none()
-    {
-        return Err(OracleEvaluationError::TraceMismatch);
-    }
     let optimum_alive_at_termination = survivor_counts.last().copied().unwrap_or(0) > 0;
     let survival = OptimalSurvivalAudit {
         optimal_completion_possible_initially: initial_survivors > 0,
@@ -740,5 +766,98 @@ mod tests {
         );
         assert!(audit.survival.final_regret.is_none());
         assert!(audit.survival.optimum_alive_at_termination);
+    }
+}
+#[cfg(test)]
+mod codex_l_0033 {
+    use super::*;
+    use crate::loomlab::atomic_metric::ExecutorBudget;
+    use crate::loomlab::experiment::{MetricIntervention, run_metric_intervention};
+    use crate::loomlab::fingerprint::{StableArtifactHash, StableProblemHash, semantic_identity};
+    use crate::loomlab::representation::SymmetricDistanceMatrix;
+    use crate::loomlab::tsp::TspInstanceFamily;
+
+    #[test]
+    fn trajectory_audit_rejects_empty_completed_trace() {
+        let instance = TspExecutorInstance::new(SymmetricDistanceMatrix {
+            city_count: 3,
+            upper_triangle: Box::new([1; 3]),
+            content_hash: StableArtifactHash(semantic_identity("test.matrix", "l0033-f07")),
+        })
+        .unwrap();
+        let evaluator = EnumeratedOptimalCompletionEvaluator::build(&instance).unwrap();
+        let budget = ExecutorBudget {
+            max_states_expanded: 20,
+            max_admissible_actions_measured: 1_000_000,
+            max_metric_work: WorkUnits(100_000_000),
+            max_frontier_states: 1,
+            wall_clock_timeout: None,
+        };
+        let run = |budget| {
+            run_metric_intervention(
+                StableProblemHash(semantic_identity("test.problem", "l0033-f07")),
+                TspInstanceFamily::GeneralFiniteMetric,
+                0,
+                &instance,
+                MetricIntervention::all_tied(),
+                true,
+                budget,
+            )
+            .unwrap()
+        };
+        let completed = run(budget.clone());
+        assert!(matches!(
+            completed.termination,
+            TrajectoryTermination::Completed
+        ));
+        assert_eq!(completed.final_tour_cost, Some(3));
+        let mut forged = completed.clone();
+        forged.trace.entries = Box::new([]);
+        forged.trace.final_semantic_state = forged.trace.initial_semantic_state;
+        assert_eq!(
+            audit_metric_trajectory(&instance, forged, &evaluator),
+            Err(OracleEvaluationError::TraceMismatch)
+        );
+
+        let accepted = audit_metric_trajectory(&instance, completed.clone(), &evaluator).unwrap();
+        assert_eq!(accepted.survival.final_regret.unwrap().excess_cost, 0);
+        for cost in [None, Some(4)] {
+            let mut wrong_cost = completed.clone();
+            wrong_cost.final_tour_cost = cost;
+            assert_eq!(
+                audit_metric_trajectory(&instance, wrong_cost, &evaluator),
+                Err(OracleEvaluationError::TraceMismatch)
+            );
+        }
+        for cost in [None, Some(3)] {
+            let mut wrong_tag = completed.clone();
+            wrong_tag.termination = TrajectoryTermination::DeadEnd;
+            wrong_tag.final_tour_cost = cost;
+            assert_eq!(
+                audit_metric_trajectory(&instance, wrong_tag, &evaluator),
+                Err(OracleEvaluationError::TraceMismatch)
+            );
+        }
+        let censored = run(ExecutorBudget {
+            max_states_expanded: 0,
+            ..budget
+        });
+        assert!(matches!(
+            censored.termination,
+            TrajectoryTermination::BudgetExhausted { .. }
+        ));
+        assert!(
+            audit_metric_trajectory(&instance, censored.clone(), &evaluator)
+                .unwrap()
+                .survival
+                .final_regret
+                .is_none()
+        );
+        let mut false_cost = censored;
+        false_cost.final_tour_cost = Some(3);
+        assert_eq!(
+            audit_metric_trajectory(&instance, false_cost, &evaluator),
+            Err(OracleEvaluationError::TraceMismatch)
+        );
     }
 }
