@@ -1278,8 +1278,25 @@ impl JitArtifact {
         arguments: &[NativeScalar],
     ) -> NativeJitResult<ExecutionOutcome> {
         self.validate_invocation_profile(false)?;
-        let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
+        closure.ensure_usable()?;
+        if !Arc::ptr_eq(&self.inner, &closure.artifact) {
+            return Err(NativeJitError::InvalidInvocation(
+                "closure belongs to a different JIT artifact".into(),
+            ));
+        }
+        let export = self
+            .inner
+            .closure_invokers
+            .get(closure.entry)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| {
+                NativeJitError::InvalidInvocation(format!(
+                    "closure entry {:?} has no invocation wrapper",
+                    closure.entry
+                ))
+            })?;
         validate_scalar_components(&export.results)?;
+        let (export, output, status) = self.call_closure_wrapper(closure, arguments)?;
         if status != 0 {
             return Ok(ExecutionOutcome::Trapped(decode_status(status)));
         }
@@ -2741,3 +2758,7 @@ impl JitArtifact {
 #[cfg(all(test, target_pointer_width="64"))]
 #[path="native_l1_entry.rs"]
 pub(crate) mod native_l1_entry;
+
+#[cfg(test)]
+#[path = "cp001_f01_f04_tests.rs"]
+mod cp001_f01_f04_tests;
