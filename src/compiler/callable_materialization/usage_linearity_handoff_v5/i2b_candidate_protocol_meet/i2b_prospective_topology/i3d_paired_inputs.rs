@@ -2030,3 +2030,244 @@ fn i3d_t32_owning_empty_full_comparison_compared_bytes_aggregate_priority_512k()
         );
     });
 }
+
+#[test]
+fn i3d_t32_owning_checked_division_priority_swap_is_a_difference_512k() {
+    i3d_t32_stack512(|| {
+        // SOURCE: PrioritizedCases tag2, count2, DivisionByZero2, Overflow1.
+        // The independent literals do not call either projection encoder.
+        let original = [2u8, 2, 0, 0, 0, 0, 0, 0, 0, 2, 1];
+        let swapped = [2u8, 2, 0, 0, 0, 0, 0, 0, 0, 1, 2];
+        // SOURCE: includes both SCC roles and the closed unknown=false sentinel.
+        let expected_counts: [usize; 15] = [1, 0, 2, 1, 1, 1, 1, 1, 1, 0, 1, 4, 0, 0, 1];
+        let empty_literal = i3d_t32_empty_encoding();
+        let mut callbacks = 0;
+        let mut direct_calls = 0;
+        let mut equal_reports = 0;
+        let mut different_reports = 0;
+        let mut reuse_passes = 0;
+        let mut observer = None;
+        let observations = visit_requests(
+            [i3d_t32_request("checked_division")],
+            |r, v4, v5, bridge, _| {
+                callbacks += 1;
+                let scope = v5
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .predecessor
+                    .resolution_scope
+                    .as_ref()
+                    .unwrap()
+                    .clone();
+                let before = scope.snapshot();
+                let v4_program = v4.program_identity_bytes().to_vec();
+                let v4_manifest = v4.evidence_manifest_bytes().to_vec();
+                let v4_work = v4.aggregate_work();
+                let v5_program = v5.program_identity().to_vec();
+                let v5_manifest = v5.evidence_manifest().to_vec();
+                let v5_work = v5.readiness.work;
+                let v5_counts = v5.readiness.counts;
+                let unchanged = || {
+                    assert_eq!(v4.program_identity_bytes(), v4_program);
+                    assert_eq!(v4.evidence_manifest_bytes(), v4_manifest);
+                    assert_eq!(v4.aggregate_work(), v4_work);
+                    assert_eq!(v5.program_identity(), v5_program);
+                    assert_eq!(v5.evidence_manifest(), v5_manifest);
+                    assert_eq!(v5.readiness.work, v5_work);
+                    assert_eq!(v5.readiness.counts, v5_counts);
+                    assert_eq!(scope.snapshot(), before);
+                };
+                for reverse in [false, true] {
+                    // SOURCE: side0 is unchanged, side1 V4, side2 V5, before reversal.
+                    for mutation_side in [0u8, 1, 2] {
+                        let view = V5View::new(v5, bridge);
+                        let mut setup = t32c::Meter::new(t32c::Limits::default());
+                        let relation = t32f::Correspondence::from_v5(&view, &mut setup).unwrap();
+                        let mut left = v4.full_projection(&relation, &mut setup).unwrap();
+                        let mut right = view.full_projection(&relation, &mut setup).unwrap();
+                        for projection in [&left, &right] {
+                            i3d_t32_assert_projection(r.case, projection);
+                            assert!(projection.gaps.is_empty());
+                            assert_eq!(projection.records.len(), 15);
+                            let mut census = [0usize; 15];
+                            for record in &projection.records {
+                                census[record.channel as usize] += 1;
+                            }
+                            assert_eq!(census, expected_counts);
+                        }
+                        assert_eq!(
+                            left.records
+                                .iter()
+                                .find(|record| record.channel == t32f::Channel::OrderedFailures)
+                                .unwrap()
+                                .key,
+                            right
+                                .records
+                                .iter()
+                                .find(|record| record.channel == t32f::Channel::OrderedFailures)
+                                .unwrap()
+                                .key
+                        );
+                        // SOURCE: test snapshots are outside the comparison meter/Scope.
+                        let left_records = left
+                            .records
+                            .iter()
+                            .map(|record| {
+                                (record.channel, record.key.clone(), record.value.clone())
+                            })
+                            .collect::<Vec<_>>();
+                        let right_records = right
+                            .records
+                            .iter()
+                            .map(|record| {
+                                (record.channel, record.key.clone(), record.value.clone())
+                            })
+                            .collect::<Vec<_>>();
+                        unchanged();
+                        if mutation_side != 0 {
+                            let projection = if mutation_side == 1 {
+                                &mut left
+                            } else {
+                                &mut right
+                            };
+                            let record = projection
+                                .records
+                                .iter_mut()
+                                .find(|record| record.channel == t32f::Channel::OrderedFailures)
+                                .unwrap();
+                            assert_eq!(record.value.as_slice(), original.as_slice());
+                            record.value.swap(9, 10);
+                            assert_eq!(record.value.as_slice(), swapped.as_slice());
+                        }
+                        for (side, projection, saved) in
+                            [(1u8, &left, &left_records), (2u8, &right, &right_records)]
+                        {
+                            assert_eq!(projection.records.len(), saved.len());
+                            for (record, old) in projection.records.iter().zip(saved.iter()) {
+                                assert_eq!(record.channel, old.0);
+                                assert_eq!(record.key.as_slice(), old.1.as_slice());
+                                if side == mutation_side
+                                    && record.channel == t32f::Channel::OrderedFailures
+                                {
+                                    assert_eq!(record.value.as_slice(), swapped.as_slice());
+                                } else {
+                                    assert_eq!(record.value.as_slice(), old.2.as_slice());
+                                }
+                            }
+                            for (channel, value) in [
+                                (t32f::Channel::Membership, &[3u8, 0][..]),
+                                (t32f::Channel::Totality, &[2u8][..]),
+                            ] {
+                                assert_eq!(
+                                    projection
+                                        .records
+                                        .iter()
+                                        .find(|record| record.channel == channel)
+                                        .unwrap()
+                                        .value
+                                        .as_slice(),
+                                    value
+                                );
+                            }
+                        }
+                        unchanged();
+                        let limits = t32c::Limits::default();
+                        assert_eq!(
+                            limits.channels,
+                            [134_217_728, 8_388_608, 8_388_608, 268_435_456]
+                        );
+                        assert_eq!(limits.aggregate, 536_870_912);
+                        let mut compared = t32c::Meter::new(limits);
+                        assert_eq!(compared.used, [0; 4]);
+                        assert_eq!(compared.aggregate, 0);
+                        let report = if reverse {
+                            t32f::compare(&mut right, &mut left, &mut compared)
+                        } else {
+                            t32f::compare(&mut left, &mut right, &mut compared)
+                        }
+                        .expect("T32 priority swap requires a complete Ok comparison report");
+                        assert_eq!(report.counts, [expected_counts; 2]);
+                        let changed = mutation_side != 0;
+                        let mut differences = [0usize; 15];
+                        differences[t32f::Channel::OrderedFailures as usize] = usize::from(changed);
+                        assert_eq!(report.differences, differences);
+                        assert_eq!(
+                            report.first,
+                            if changed {
+                                Some(t32f::FullDifference {
+                                    channel: t32f::Channel::OrderedFailures,
+                                    left: Some(4),
+                                    right: Some(4),
+                                })
+                            } else {
+                                None
+                            }
+                        );
+                        assert_eq!(report.gaps, [0, 0]);
+                        assert_eq!(report.canonical_equal, !changed);
+                        assert_eq!(report.equivalent, !changed);
+                        direct_calls += 1;
+                        unchanged();
+                        println!(
+                            "T32_PRIORITY_COMPARE reverse={reverse} mutation_side={mutation_side} counts={:?} differences={:?} first={:?} gaps={:?} canonical_equal={} equivalent={}",
+                            report.counts,
+                            report.differences,
+                            report.first,
+                            report.gaps,
+                            report.canonical_equal,
+                            report.equivalent
+                        );
+                        if changed {
+                            different_reports += 1;
+                            let saved_used = compared.used;
+                            let saved_aggregate = compared.aggregate;
+                            for reuse_reverse in [false, true] {
+                                i3d_t32_compare(
+                                    r.case,
+                                    v4,
+                                    v5,
+                                    bridge,
+                                    reuse_reverse,
+                                    &empty_literal,
+                                );
+                                reuse_passes += 1;
+                                unchanged();
+                            }
+                            assert_eq!(compared.used, saved_used);
+                            assert_eq!(compared.aggregate, saved_aggregate);
+                        } else {
+                            equal_reports += 1;
+                        }
+                        unchanged();
+                    }
+                }
+                observer = Some((scope.clone(), before.work, before.combined));
+                unchanged();
+                Ok(())
+            },
+        );
+        assert_eq!(callbacks, 1);
+        assert_eq!(observations.len(), 1);
+        i3d_t32_assert_observation(&observations[0], "checked_division", None);
+        assert_eq!(direct_calls, 6);
+        assert_eq!(equal_reports, 2);
+        assert_eq!(different_reports, 4);
+        assert_eq!(reuse_passes, 8);
+        println!(
+            "T32_PRIORITY_COUNTS callbacks={callbacks} observations={} direct_calls={direct_calls} equal_reports={equal_reports} different_reports={different_reports} reuse_passes={reuse_passes}",
+            observations.len()
+        );
+        let (observer, work, combined) = observer.unwrap();
+        let after = observer.snapshot();
+        assert_eq!(after.live, METER_PAYLOAD);
+        assert_eq!(after.work, work);
+        assert_eq!(after.combined, combined);
+        // SOURCE: observer-held ledger only; no physical peak/funding or final-zero claim.
+        println!(
+            "T32_PRIORITY_DROP raw_live={} retained_ledger_baseline={} sticky_combined={combined}",
+            after.live, METER_PAYLOAD
+        );
+    });
+}
