@@ -2587,7 +2587,19 @@ impl OwnershipValidator {
             }
         }
 
-        if straight_line {
+        // These terminals discharge the live frame in the canonical CFG pass.
+        // Keep the legacy sink census for every other one-block terminator.
+        if straight_line
+            && !function.blocks.values().any(|block| {
+                matches!(
+                    block
+                        .terminator
+                        .as_ref()
+                        .map(|terminal| &terminal.operation),
+                    Some(Terminator::Trap { .. } | Terminator::Unreachable)
+                )
+            })
+        {
             for (value, data) in function.values.iter() {
                 if matches!(data.ownership, ValueOwnership::Owned { .. })
                     && !function_sinks.contains(&value)
@@ -9896,3 +9908,7 @@ mod detached_task_validation_guard {
         assert_eq!(parity(&crlf,copy).unwrap(),original);
     }
 }
+
+#[cfg(test)]
+#[path = "ownership_validator/cg043_f01_tests.rs"]
+mod cg043_f01_tests;
