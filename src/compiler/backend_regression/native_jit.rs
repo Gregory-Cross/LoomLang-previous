@@ -1514,6 +1514,12 @@ fn lower_borrowed_callable_joins_with_protocol_controls(
                 source: consumer_domain,
                 target: adder_object,
             });
+        // SOURCE: the argument is the second field of this exact consumer domain.
+        module.node_semantic_signatures[argument] =
+            Some(Loom::pcg::callable_signature::SemanticMorphismSignature {
+                source: consumer_domain,
+                target: i64_object,
+            });
         let consumer_signature = module.callable_signatures.declare(CallableEntrySignature {
             domain: consumer_domain,
             codomain: i64_object,
@@ -13895,3 +13901,7 @@ mod native_l1_r0 {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "codex_h_s0001_f01_preservation.rs"]
+mod s0001_f01_preservation;

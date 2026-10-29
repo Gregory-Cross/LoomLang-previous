@@ -159,6 +159,328 @@ impl SsaLoweringInput {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ProjectionWidthPlan {
+    Ordinary {
+        left: usize,
+        right: usize,
+        selected: RepresentationId,
+    },
+    Logical,
+    OpaqueCapture,
+}
+
+impl SsaLoweringInput {
+    fn flat_width(&self, representation: RepresentationId) -> Result<usize, LoweringError> {
+        let data = self
+            .representations
+            .entries
+            .get(representation)
+            .ok_or_else(|| {
+                LoweringError::Internal("projection references an absent representation".into())
+            })?;
+        Ok(if data.is_zero_sized() {
+            0
+        } else if data.kind.callable_signature().is_some() {
+            1
+        } else {
+            data.components.len()
+        })
+    }
+
+    fn projection_width_plan(
+        &self,
+        definition: DefId,
+        node: MonoCatId,
+        field: usize,
+    ) -> Result<ProjectionWidthPlan, LoweringError> {
+        use crate::pcg::callable_signature::SemanticObject;
+        let missing = || {
+            LoweringError::Internal(format!(
+                "ordinary product projection {node:?} lacks classified field widths"
+            ))
+        };
+        if let Some(signature) = self.module.node_semantic_signatures[node] {
+            let source = self._semantic_representations[signature.source].ok_or_else(missing)?;
+            let data = &self.representations.entries[source];
+            if data
+                .aggregate
+                .as_ref()
+                .is_some_and(|a| a.logical_field_ranges.is_some())
+            {
+                return Ok(ProjectionWidthPlan::Logical);
+            }
+            let Some(SemanticObject::Product(fields)) = self
+                .module
+                .callable_signatures
+                .objects
+                .get(signature.source)
+            else {
+                return Err(missing());
+            };
+            let [left, right] = fields.as_slice() else {
+                return Err(missing());
+            };
+            let left = self._semantic_representations[*left].ok_or_else(missing)?;
+            let right = self._semantic_representations[*right].ok_or_else(missing)?;
+            let left_width = self.flat_width(left)?;
+            let right_width = self.flat_width(right)?;
+            if left_width.checked_add(right_width) != Some(self.flat_width(source)?) {
+                return Err(missing());
+            }
+            return Ok(ProjectionWidthPlan::Ordinary {
+                left: left_width,
+                right: right_width,
+                selected: if field == 0 { left } else { right },
+            });
+        }
+
+        // SOURCE: environment-bearing nodes omit public semantic objects, but
+        // retain exact concrete source/target signatures from semantic typing.
+        // Fst's target is the left field; Snd's target is the right field.
+        let signature = self.module.node_signatures[node]
+            .as_ref()
+            .ok_or_else(missing)?;
+        let source = self._structure_representations[signature.source].ok_or_else(missing)?;
+        let selected = self._structure_representations[signature.target].ok_or_else(missing)?;
+        let source_data = &self.representations.entries[source];
+        if source_data
+            .aggregate
+            .as_ref()
+            .is_some_and(|a| a.logical_field_ranges.is_some())
+        {
+            return Ok(ProjectionWidthPlan::Logical);
+        }
+        let total = self.flat_width(source)?;
+        let selected_width = self.flat_width(selected)?;
+        if source_data.aggregate.is_some() {
+            let other = total.checked_sub(selected_width).ok_or_else(missing)?;
+            return Ok(ProjectionWidthPlan::Ordinary {
+                left: if field == 0 { selected_width } else { other },
+                right: if field == 0 { other } else { selected_width },
+                selected,
+            });
+        }
+        let hidden = self.function_abis[definition]
+            .as_ref()
+            .and_then(|abi| abi.params.first())
+            .is_some_and(|p| p.role == AbiParameterRole::HiddenEnvironment);
+        if hidden
+            && total == 1
+            && source_data.components.as_slice() == [LirType::EnvironmentRef]
+            && selected_width == 1
+            && self
+                .closure_planning
+                .resolve_helper_capture(definition, field as u16 + 1)
+                .is_some_and(|capture| {
+                    self.flat_width(capture.source_representation).ok() == Some(1)
+                })
+        {
+            return Ok(ProjectionWidthPlan::OpaqueCapture);
+        }
+        Err(missing())
+    }
+
+    fn call_result_representation(&self, callee: DefId) -> Result<RepresentationId, LoweringError> {
+        let semantic = self.module.callable_signatures.outputs_by_definition[callee]
+            .and_then(|object| self._semantic_representations[object]);
+        let concrete = self
+            .module
+            .definitions
+            .get(callee)
+            .and_then(|definition| definition.signature.as_ref())
+            .and_then(|signature| self._structure_representations[signature.target]);
+        let representation = semantic.or(concrete).ok_or_else(|| {
+            LoweringError::Internal(format!(
+                "call {callee:?} lacks its result-space representation"
+            ))
+        })?;
+        let abi = self.function_abis[callee]
+            .as_ref()
+            .ok_or(LoweringError::MissingAbiSignature(callee))?;
+        if self.flat_width(representation)? != abi.returns.len() {
+            return Err(LoweringError::Internal(format!(
+                "call {callee:?} result-space width disagrees with its ABI"
+            )));
+        }
+        Ok(representation)
+    }
+
+    fn binder_entry_width(&self, definition: DefId) -> Option<usize> {
+        use crate::pcg::callable_signature::SemanticObject;
+        let owner = self.module.definitions.get(definition)?;
+        if owner.kind != DefinitionKind::Closure {
+            return None;
+        }
+        let abi = self.function_abis[definition].as_ref()?;
+        if abi.params.first()?.role != AbiParameterRole::HiddenEnvironment {
+            return None;
+        }
+        let protocol = self.module.callable_signatures.by_definition[definition]?;
+        let domain = self
+            .module
+            .callable_signatures
+            .semantic(protocol)
+            .ok()?
+            .domain;
+        let count = usize::from(owner.user_parameter_count);
+        let arguments = if count == 0 {
+            if !matches!(
+                self.module.callable_signatures.objects.get(domain),
+                Some(SemanticObject::Unit)
+            ) {
+                return None;
+            }
+            Vec::new()
+        } else if count == 1 {
+            vec![domain]
+        } else {
+            let SemanticObject::Product(fields) =
+                self.module.callable_signatures.objects.get(domain)?
+            else {
+                return None;
+            };
+            if fields.len() != count {
+                return None;
+            }
+            fields.to_vec()
+        };
+        if arguments.iter().any(|object| {
+            self._semantic_representations[*object].and_then(|r| self.flat_width(r).ok()) != Some(1)
+        }) || abi.params.len() != count.checked_add(1)?
+            || abi
+                .params
+                .iter()
+                .skip(1)
+                .any(|p| p.role != AbiParameterRole::User)
+        {
+            return None;
+        }
+        Some(abi.params.len())
+    }
+
+    fn validate_projection_walk(
+        &self,
+        definition: DefId,
+        node: MonoCatId,
+        binder: Option<usize>,
+        cache: &mut std::collections::BTreeMap<(MonoCatId, Option<usize>), Option<usize>>,
+        active: &mut std::collections::BTreeSet<(MonoCatId, Option<usize>)>,
+    ) -> Result<Option<usize>, LoweringError> {
+        let key = (node, binder);
+        if let Some(result) = cache.get(&key) {
+            return Ok(*result);
+        }
+        if !active.insert(key) {
+            return Err(LoweringError::Internal(
+                "cycle in product-width preflight".into(),
+            ));
+        }
+        let value = self
+            .module
+            .graph
+            .get_node(node)
+            .ok_or(LoweringError::MissingMorphism(node))?;
+        let result = match value {
+            MonoCatNode::CatIdentity => binder,
+            MonoCatNode::CatCompose { inner, outer } => {
+                let intermediate =
+                    self.validate_projection_walk(definition, *inner, binder, cache, active)?;
+                self.validate_projection_walk(definition, *outer, intermediate, cache, active)?
+            }
+            MonoCatNode::CatFanout { left, right } => {
+                self.validate_projection_walk(definition, *left, binder, cache, active)?;
+                self.validate_projection_walk(definition, *right, binder, cache, active)?;
+                None
+            }
+            MonoCatNode::CatFst | MonoCatNode::CatSnd => {
+                let field = if matches!(value, MonoCatNode::CatSnd) {
+                    1
+                } else {
+                    0
+                };
+                if let Some(width) = binder {
+                    if width > 1 {
+                        if field == 0 { Some(width - 1) } else { None }
+                    } else {
+                        let capture = self
+                            .closure_planning
+                            .resolve_helper_capture(definition, field as u16 + 1)
+                            .ok_or_else(|| {
+                                LoweringError::Internal(
+                                    "opaque binder projection lacks capture geometry".into(),
+                                )
+                            })?;
+                        if self.flat_width(capture.source_representation)? != 1 {
+                            return Err(LoweringError::Internal(
+                                "opaque binder projection is not one component".into(),
+                            ));
+                        }
+                        None
+                    }
+                } else {
+                    self.projection_width_plan(definition, node, field)?;
+                    None
+                }
+            }
+            MonoCatNode::CatApplyStatic { callee, args } => {
+                self.call_result_representation(*callee)?;
+                self.validate_projection_walk(definition, *args, binder, cache, active)?;
+                None
+            }
+            MonoCatNode::CatEval { closure, arguments } => {
+                for child in std::iter::once(*closure).chain(arguments.iter().copied()) {
+                    self.validate_projection_walk(definition, child, binder, cache, active)?;
+                }
+                None
+            }
+            MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            }
+            | MonoCatNode::CatSelect {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                for child in [cond, then_branch, else_branch] {
+                    self.validate_projection_walk(definition, *child, binder, cache, active)?;
+                }
+                None
+            }
+            _ => {
+                let mut children = Vec::new();
+                value.visit_children(|child| children.push(child));
+                for child in children {
+                    self.validate_projection_walk(definition, child, None, cache, active)?;
+                }
+                None
+            }
+        };
+        active.remove(&key);
+        cache.insert(key, result);
+        Ok(result)
+    }
+
+    fn validate_projection_widths(&self) -> Result<(), LoweringError> {
+        // SOURCE: a shared binder projection may have several instantiated
+        // inputs. Keep that context, rather than guessing a per-node signature.
+        // This pass precedes construction of the first LIR module or builder.
+        for (definition, owner) in self.module.definitions.iter() {
+            self.call_result_representation(definition)?;
+            self.validate_projection_walk(
+                definition,
+                owner.root,
+                self.binder_entry_width(definition),
+                &mut std::collections::BTreeMap::new(),
+                &mut std::collections::BTreeSet::new(),
+            )?;
+        }
+        Ok(())
+    }
+}
+
 pub struct SSALowerer<'a> {
     source: &'a SsaLoweringInput,
     source_calls: std::collections::BTreeMap<MonoCatId, DefId>,
@@ -221,6 +543,7 @@ impl SSALowerer<'_> {
             crate::compiler::source_entry_transport::reconstruct_local(&source.module)
                 .map_err(|error| LoweringError::Internal(error.to_string()))?
                 .calls;
+        source.validate_projection_widths()?;
         let mut lowerer = SSALowerer {
             source,
             source_calls,
@@ -403,6 +726,7 @@ impl SSALowerer<'_> {
         }
 
         let mut context = FunctionLoweringContext {
+            binder_bundles: std::collections::BTreeMap::new(),
             mono: &self.source,
             definition: def_id,
             declarations: &self.declarations,
@@ -413,6 +737,14 @@ impl SSALowerer<'_> {
             context.new_bundle(smallvec::smallvec![value], representation);
         }
         let input = context.new_bundle(input_vals, self.source.representations.builtins.zero_sized);
+        if let Some(width) = self.source.binder_entry_width(def_id) {
+            if width != input.values.len() {
+                return Err(LoweringError::Internal(
+                    "binder entry width mismatch".into(),
+                ));
+            }
+            context.binder_bundles.insert(input.id, width);
+        }
 
         match context.lower_morphism(definition.root, input, entry)? {
             FlowResult::Continues { block, value } => {
@@ -1106,10 +1438,100 @@ struct FunctionLoweringContext<'a, 'm> {
     definition: DefId,
     declarations: &'a FunctionDeclarations,
     source_calls: &'a std::collections::BTreeMap<MonoCatId, DefId>,
+    binder_bundles: std::collections::BTreeMap<ValueBundleId, usize>,
     builder: LirFunctionBuilder<'m>,
 }
 
 impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
+    fn ordinary_binary_projection(
+        &mut self,
+        node: MonoCatId,
+        block: BlockId,
+        input: &ValueBundle,
+        field: usize,
+    ) -> Result<Option<ValueBundle>, LoweringError> {
+        if let Some(width) = self.binder_bundles.get(&input.id) {
+            if *width != input.values.len() {
+                return Err(LoweringError::Internal(
+                    "binder input width mismatch".into(),
+                ));
+            }
+            return Ok(None);
+        }
+        let plan = self
+            .mono
+            .projection_width_plan(self.definition, node, field)?;
+        let ProjectionWidthPlan::Ordinary {
+            left,
+            right,
+            selected,
+        } = plan
+        else {
+            return match plan {
+                ProjectionWidthPlan::OpaqueCapture if input.values.len() == 1 => Ok(None),
+                _ => Err(LoweringError::Internal(
+                    "projection width plan disagrees with its input".into(),
+                )),
+            };
+        };
+        if left.checked_add(right) != Some(input.values.len()) {
+            return Err(LoweringError::Internal(
+                "ordinary product projection input width mismatch".into(),
+            ));
+        }
+        if right == 1 && left > 0 {
+            // SOURCE: retain the existing binder lowering byte-for-byte.
+            return Ok(None);
+        }
+        let range = if field == 0 {
+            0..left
+        } else {
+            left..left + right
+        };
+        let start = range.start;
+        let values = input.values[range].iter().copied().collect::<SmallVec<_>>();
+        let metadata = &self.mono.representations.entries[selected];
+        let expected = if metadata.kind.callable_signature().is_some() {
+            vec![LirType::EnvironmentRef]
+        } else {
+            metadata.components.to_vec()
+        };
+        if values
+            .iter()
+            .map(|v| self.builder.function().values[*v].lir_type)
+            .collect::<Vec<_>>()
+            != expected
+        {
+            return Err(LoweringError::Internal(
+                "ordinary projection selected-space type mismatch".into(),
+            ));
+        }
+        let component = match self.mono.representations.ownership_shape(selected) {
+            OwnershipShape::SingleManagedComponent { component } => {
+                start.checked_add(usize::from(component))
+            }
+            _ => Some(start),
+        }
+        .and_then(|i| u16::try_from(i).ok())
+        .ok_or_else(|| {
+            LoweringError::Internal("ordinary projection component index overflow".into())
+        })?;
+        let value = if matches!(
+            self.mono.representations.ownership_shape(selected),
+            OwnershipShape::Trivial
+        ) {
+            self.new_bundle(values, selected)
+        } else if self.mono.representations.entries[input.representation]
+            .aggregate
+            .is_some()
+        {
+            self.project_bundle(block, input, values, selected, component)
+        } else {
+            self.transport_bundle(input, values, selected)
+        };
+        Ok(Some(value))
+    }
+
     fn logical_binary_projection(
         &mut self,
         block: BlockId,
@@ -3412,7 +3834,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         provenance,
                     );
                     self.annotate_call_results(&results, &abi.returns, &call_arguments)?;
-                    let representation = self.bundle_representation(&results);
+                    let representation =
+                        self.mono.call_result_representation(callable_definition)?;
                     let value = self.new_bundle(results.into_iter().collect(), representation);
                     return Ok(FlowResult::Continues {
                         block: args_block,
@@ -3548,7 +3971,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         LoweringError::Internal("indirect call produced no result".into())
                     })?;
                     let final_values = res_call.into_iter().collect::<SmallVec<[ValueId; 4]>>();
-                    current_representation = self.bundle_representation(&final_values);
+                    current_representation =
+                        self.mono.call_result_representation(current_definition)?;
                     final_bundle = self.new_bundle(final_values, current_representation);
                     current_atom = final_bundle.ownership_atom.expand();
                     if argument_index + 1 < arguments.len() && final_bundle.values.len() != 1 {
@@ -3631,7 +4055,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         provenance,
                     );
                     self.annotate_call_results(&res, &abi.returns, &call_arguments)?;
-                    let representation = self.bundle_representation(&res);
+                    let representation = self.mono.call_result_representation(def_id)?;
                     let value = self.new_bundle(res.into_iter().collect(), representation);
                     return Ok(FlowResult::Continues { block, value });
                 }
@@ -3824,6 +4248,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 })
             }
             MonoCatNode::CatApplyStatic { callee, args } => {
+                let rep_id = self.mono.call_result_representation(*callee)?;
                 let args_res = self.lower_morphism(*args, input, block)?;
                 let FlowResult::Continues {
                     block: args_exit,
@@ -3851,11 +4276,6 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let abi_signature = self.mono.function_abis[*callee]
                     .clone()
                     .ok_or_else(|| LoweringError::MissingAbiSignature(*callee))?;
-                let rep_id = abi_signature
-                    .returns
-                    .first()
-                    .map(|result| result.representation)
-                    .unwrap_or(self.mono.representations.builtins.zero_sized);
                 let return_reps = abi_signature
                     .returns
                     .iter()
@@ -3895,6 +4315,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 if let Some(value) = self.logical_binary_projection(block, &input, 0)? {
                     return Ok(FlowResult::Continues { block, value });
                 }
+                if let Some(value) = self.ordinary_binary_projection(morphism, block, &input, 0)? {
+                    return Ok(FlowResult::Continues { block, value });
+                }
                 if input.values.len() == 1 && self.has_hidden_environment() {
                     let (rep_id, ty) = self.helper_capture_scalar(1)?;
                     let res = self.builder.append_instruction(
@@ -3927,6 +4350,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     } else {
                         self.transport_bundle(&input, fst_vals, rep_id)
                     };
+                    if let Some(width) = self.binder_bundles.get(&input.id).copied() {
+                        self.binder_bundles.insert(value.id, width - 1);
+                    }
                     Ok(FlowResult::Continues { block, value })
                 } else {
                     Err(LoweringError::Internal(
@@ -3936,6 +4362,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             }
             MonoCatNode::CatSnd => {
                 if let Some(value) = self.logical_binary_projection(block, &input, 1)? {
+                    return Ok(FlowResult::Continues { block, value });
+                }
+                if let Some(value) = self.ordinary_binary_projection(morphism, block, &input, 1)? {
                     return Ok(FlowResult::Continues { block, value });
                 }
                 if input.values.len() == 1 && self.has_hidden_environment() {
@@ -5223,6 +5652,7 @@ mod tests {
         };
         let source_calls = std::collections::BTreeMap::new();
         let mut context = FunctionLoweringContext {
+            binder_bundles: std::collections::BTreeMap::new(),
             mono: &mono,
             definition: helper,
             declarations: &declarations,
@@ -5489,6 +5919,7 @@ mod tests {
         graph: MonoCatGraph,
         root: MonoCatId,
         source_components: usize,
+        typed_projection: Option<MonoCatId>,
     ) -> Result<LirModule, LoweringError> {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
@@ -5545,6 +5976,35 @@ mod tests {
                         target: sum_object,
                     });
             }
+        }
+        // SOURCE: only the explicitly supplied projection receives an authority.
+        // The malformed continuation payload remains the negative-test witness.
+        if let Some(projection) = typed_projection {
+            let ConcreteStructure::Product { fields } = &structures.nodes[source] else {
+                panic!("typed projection requires a product input");
+            };
+            let SemanticObject::Product(objects) =
+                &module.callable_signatures.objects[source_object]
+            else {
+                panic!("typed projection requires a semantic product input");
+            };
+            assert_eq!(fields.len(), 2);
+            assert_eq!(objects.len(), 2);
+            let field = match module.graph.get_node(projection).unwrap() {
+                MonoCatNode::CatFst => 0,
+                MonoCatNode::CatSnd => 1,
+                _ => panic!("typed projection must be Fst or Snd"),
+            };
+            module.node_signatures[projection] =
+                Some(crate::lir::types::ConcreteMorphismSignature {
+                    source,
+                    target: fields[field],
+                });
+            module.node_semantic_signatures[projection] =
+                Some(crate::pcg::callable_signature::SemanticMorphismSignature {
+                    source: source_object,
+                    target: objects[field],
+                });
         }
         module.definitions.push(MonoCatDefinition {
             name: "main".into(),
@@ -5618,6 +6078,20 @@ mod tests {
         });
         module.callable_signatures.by_definition[definition] = Some(function_signature);
         module.callable_signatures.outputs_by_definition[definition] = Some(pair_object);
+
+        // SOURCE: exact logical projection authorities for this defensive fixture.
+        for projection in [fst, snd] {
+            module.node_signatures[projection] =
+                Some(crate::lir::types::ConcreteMorphismSignature {
+                    source: pair,
+                    target: closure,
+                });
+            module.node_semantic_signatures[projection] =
+                Some(crate::pcg::callable_signature::SemanticMorphismSignature {
+                    source: pair_object,
+                    target: callable_object,
+                });
+        }
 
         let classified = classify_existing_fixture(module, structures);
         let mut lir = match SSALowerer::lower(classified) {
@@ -6177,7 +6651,7 @@ mod tests {
             SourceAnchor::default(),
         );
 
-        let error = lower_function_with_arity(graph, root, 2)
+        let error = lower_function_with_arity(graph, root, 2, Some(fst))
             .err()
             .expect("undersized payload must be rejected");
         assert!(matches!(
@@ -6215,7 +6689,7 @@ mod tests {
             SourceAnchor::default(),
         );
 
-        let error = lower_function_with_arity(graph, root, 1)
+        let error = lower_function_with_arity(graph, root, 1, None)
             .err()
             .expect("oversized payload must be rejected");
         assert!(matches!(
@@ -6818,3 +7292,7 @@ mod tests {
         crate::lir::validator::LirValidator::validate(&lir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "ssa_lowerer/codex_h_s0001_f01.rs"]
+mod s0001_f01_tests;
