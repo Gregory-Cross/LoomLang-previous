@@ -217,10 +217,21 @@ def exact_listing(path, selector, expected):
     if actual != ([selector] if expected else []): raise ValueError('zero/wrong/duplicate discovery')
 
 
+SINGLETON_SUMMARY = re.compile(r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+\.[0-9]+s')
+
+
 def singleton_pass(path,selector):
-    text = Path(path).read_text(encoding='utf-8')
-    if len(re.findall(r'^test '+re.escape(selector)+r' \.\.\. ok\s*$',text,re.M)) != 1: raise ValueError('wrong/non-singleton outcome')
-    if not re.search(r'test result: ok\. 1 passed; 0 failed; 0 ignored;',text): raise ValueError('missing singleton summary')
+    """libtest --nocapture --test-threads=1 prints `test <selector> ... ` before the case runs, so the case's own output
+    may continue that line. Accept only: the header, exactly one test start (ours), the case's result token `ok` just
+    before the blank line that precedes the one exact summary, and nothing after it. The token is decided on its own line,
+    the ignored form first: `ignored` or `ignored, <reason>` to the line's end refuses even when the reason ends in `ok`."""
+    lines = Path(path).read_bytes().decode('utf-8').split('\n'); start = 'test '+selector+' ... '
+    if lines[:2] != ['','running 1 test'] or len(lines) < 3 or not lines[2].startswith(start): raise ValueError('wrong/non-singleton outcome')
+    if sum(line.startswith('test ') and ' ... ' in line for line in lines) != 1: raise ValueError('wrong/non-singleton outcome')
+    if [i for i,line in enumerate(lines) if line.startswith('test result:')] != [len(lines)-3] or [lines[-4],lines[-2],lines[-1]] != ['','',''] or not SINGLETON_SUMMARY.fullmatch(lines[-3]): raise ValueError('missing singleton summary')
+    tail = '\n'.join(lines[2:-4])[len(start):].rsplit('\n',1)[-1]
+    token = 'ignored' if re.search(r'ignored(, .*)?\Z',tail) else 'FAILED' if tail.endswith('FAILED') else 'ok' if tail.endswith('ok') else 'missing token'
+    if token != 'ok': raise ValueError('case result not ok: '+token)
 
 
 def main():
