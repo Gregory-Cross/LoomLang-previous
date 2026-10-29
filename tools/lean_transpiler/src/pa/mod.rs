@@ -1,4 +1,5 @@
 //! Proposed P-A contract and owned raw retention; persistence and checked import remain later work.
+pub mod census;
 pub mod format;
 pub mod retention;
 
@@ -214,4 +215,97 @@ impl From<crate::g3::G3Error> for PaError {
             _ => Self::RetentionInvariant,
         }
     }
+}
+
+/// SOURCE: Semantic reasons have explicit PA wire codes, independent of enum order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapReason {
+    PackageNotExported,
+    ModuleNotExported,
+    SourceContentNotExported,
+    EnvironmentFingerprintUndecided,
+    AttributesNotExported,
+    InstanceMetadataNotExported,
+    ReducibilityStatusNotExported,
+    ExecutionQualifiersNotExported,
+    StructureAndClassInfoNotExported,
+    FingerprintContractUndecided,
+    TelescopePolicyUndecided,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentValue {
+    Declared,
+    Header,
+    Empty,
+    Bool(bool),
+    Fact(crate::g3::census::Fact),
+}
+
+/// SOURCE: Present data and unsupported targets are not absent observations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldObservation {
+    Present(PresentValue),
+    Absent(GapReason),
+    NotApplicable,
+    PresentUnadmitted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CensusProvenance {
+    Capture,
+    Sidecar,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CensusRow {
+    pub key: crate::g3::census::RowKey,
+    pub disposition: crate::g3::census::Disposition,
+    pub observation: FieldObservation,
+    pub provenance: CensusProvenance,
+}
+
+/// SOURCE: Caller annotations never replace a captured observation or confer admission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SidecarObservation {
+    pub key: crate::g3::census::RowKey,
+    pub observation: FieldObservation,
+}
+
+#[must_use = "release summary descriptor to the same aggregate account"]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CensusSummary {
+    pub profile_rows: u64,
+    pub sidecar_rows: u64,
+    pub declarations: u64,
+    pub dependencies: u64,
+    pub surplus: u64,
+    pub fields: u64,
+    pub artifact_fields: u64,
+    pub declaration_fields: u64,
+    pub headers: u64,
+    pub lambda_pi_roles: u64,
+    pub dispositions: [u64; 8],
+    pub gaps: [u64; 11],
+    grant: u64,
+}
+
+impl CensusSummary {
+    pub fn release(self, a: &mut master_graph_types::composition::meter::Account) {
+        let grant = self.grant;
+        drop(self);
+        a.release(grant);
+    }
+}
+
+/// SOURCE: Owned canonical rows, not a checked core or native-import capability.
+#[must_use = "release census storage to the same aggregate account"]
+#[derive(Debug)]
+pub struct PaCensus {
+    rows: Vec<CensusRow>,
+    limits: PaLimits,
+    g3_limits: crate::g3::G3Limits,
+    sidecar: Option<[u8; 32]>,
+    sidecar_rows: u64,
+    grants: [u64; 2],
 }

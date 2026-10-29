@@ -8,6 +8,8 @@ use std::mem::size_of;
 pub const MAGIC: &[u8; 8] = b"LOOMPA1\n";
 pub const VERSION: u16 = 1;
 pub const QUERY_VERSION: u16 = 1;
+pub const CENSUS_MAGIC: &[u8; 8] = b"LOOMPC1\n";
+pub const CENSUS_ROW_WORDS: usize = 10;
 pub const MEMBERS: [&str; 6] = [
     "source.ndjson",
     "census.bin",
