@@ -390,28 +390,30 @@ fn find_self_calls(graph: &BoundGraph, current_lambda: BoundId, body: BoundId) -
     calls
 }
 
-/// Recursively check if there exists a tail path from `current` to `target`.
+/// Check tail paths depth-first, preserving then-before-else short-circuit order.
 fn find_tail_path(graph: &BoundGraph, current: BoundId, target: BoundId) -> bool {
-    if current == target {
-        return true;
-    }
-
-    if let Some(node) = graph.get_node(current) {
-        match node {
-            // If-else: both branches are in tail position
-            BoundNode::If {
+    let mut pending = vec![current];
+    while let Some(current) = pending.pop() {
+        if current == target {
+            return true;
+        }
+        match graph.get_node(current) {
+            Some(BoundNode::If {
                 then_branch,
                 else_branch,
                 ..
-            } => {
-                find_tail_path(graph, *then_branch, target)
-                    || find_tail_path(graph, *else_branch, target)
+            }) => {
+                // LIFO: the complete then subtree precedes the else subtree.
+                pending.push(*else_branch);
+                pending.push(*then_branch);
             }
-            // Let: only the body is in tail position (value is NOT)
-            BoundNode::Let { body, .. } => find_tail_path(graph, *body, target),
-            _ => false,
+            Some(BoundNode::Let { body, .. }) => pending.push(*body),
+            _ => {}
         }
-    } else {
-        false
     }
+    false
 }
+
+#[cfg(test)]
+#[path = "tco_detector/cp008_stack_tests.rs"]
+mod cp008_stack_tests;

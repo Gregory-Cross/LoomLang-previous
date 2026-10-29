@@ -160,144 +160,191 @@ pub fn desugar_match(graph: &SurfaceGraph) -> Result<SurfaceGraph> {
     Ok(new_graph)
 }
 
+// Continuations preserve the recursive walk's depth-first child order and
+// postorder node allocation. Match cases resume right-to-left, body then guard.
+enum TransformWork {
+    Enter(SurfaceId),
+    Clone {
+        id: SurfaceId,
+        node: SurfaceNode,
+        anchor: SourceAnchor,
+    },
+    Match {
+        id: SurfaceId,
+        next: usize,
+        scrutinee: SurfaceId,
+        current_else: Option<SurfaceId>,
+        following_literal: bool,
+        anchor: SourceAnchor,
+    },
+    Case {
+        id: SurfaceId,
+        next: usize,
+        scrutinee: SurfaceId,
+        case_id: SurfaceId,
+        pattern: SurfaceId,
+        body: SurfaceId,
+        guard: Option<SurfaceId>,
+        body_ids: smallvec::SmallVec<[SurfaceId; 4]>,
+        current_else: Option<SurfaceId>,
+        following_literal: bool,
+        anchor: SourceAnchor,
+    },
+}
+
+// Retain the private entry name used by the existing guarded-match fixtures;
+// the implementation below has no recursive calls.
 fn transform_recursive(
     old: &SurfaceGraph,
     new: &mut SurfaceGraph,
     mapping: &mut MatchTransform,
-    id: SurfaceId,
+    root: SurfaceId,
 ) -> Result<SurfaceId> {
-    if let Some(&new_id) = mapping.nodes.get(&id) {
-        return Ok(new_id);
-    }
-
-    let node = &old.nodes[id];
-    let anchor = old.provenance[id].clone();
-
-    let new_id = match node {
-        SurfaceNode::Structure { head, body, .. } => {
-            if let SurfaceNode::Atom(name) = &old.nodes[*head] {
-                if name == "match" {
-                    let synthetic_anchor = SourceAnchor::Derived {
-                        old_id: id.index() as u32,
-                        rule: "match_desugar",
-                    };
-
-                    if body.len() < 2 {
-                        return Err(anyhow!("Match expression must have at least one case"));
-                    }
-
-                    let scrutinee_id = transform_recursive(old, new, mapping, body[0])?;
-                    let mut current_else: Option<SurfaceId> = None;
-
-                    let mut following_literal = false;
-                    for &case_id in body[1..].iter().rev() {
-                        current_else = Some(generate_case_expression(
-                            old,
-                            new,
-                            mapping,
-                            scrutinee_id,
-                            case_id,
-                            current_else,
-                            following_literal,
-                            synthetic_anchor.clone(),
-                        )?);
-                        following_literal = literal_case(old, case_id);
-                    }
-
-                    current_else.unwrap()
-                } else {
-                    clone_node(old, new, mapping, node, anchor)?
+    let mut pending = vec![TransformWork::Enter(root)];
+    while let Some(work) = pending.pop() {
+        match work {
+            TransformWork::Enter(id) => {
+                if mapping.nodes.contains_key(&id) {
+                    continue;
                 }
-            } else {
-                clone_node(old, new, mapping, node, anchor)?
+                let node = &old.nodes[id];
+                let anchor = old.provenance[id].clone();
+                if let SurfaceNode::Structure { head, body, .. } = node {
+                    if matches!(&old.nodes[*head], SurfaceNode::Atom(name) if name == "match") {
+                        if body.len() < 2 {
+                            return Err(anyhow!("Match expression must have at least one case"));
+                        }
+                        pending.push(TransformWork::Match {
+                            id,
+                            next: body.len() - 1,
+                            scrutinee: body[0],
+                            current_else: None,
+                            following_literal: false,
+                            anchor: SourceAnchor::Derived {
+                                old_id: id.index() as u32,
+                                rule: "match_desugar",
+                            },
+                        });
+                        pending.push(TransformWork::Enter(body[0]));
+                        continue;
+                    }
+                }
+                let mut node = node.clone();
+                let mut children = Vec::new();
+                // This existing exhaustive remapper lists precisely the edges
+                // clone_node visited, in the same order. Keep their old IDs until
+                // the children finish; the second remap installs their results.
+                node.try_remap_children::<std::convert::Infallible>(|child| {
+                    children.push(child);
+                    Ok(child)
+                })
+                .unwrap();
+                pending.push(TransformWork::Clone { id, node, anchor });
+                pending.extend(children.into_iter().rev().map(TransformWork::Enter));
+            }
+            TransformWork::Clone {
+                id,
+                mut node,
+                anchor,
+            } => {
+                node.try_remap_children::<std::convert::Infallible>(|child| {
+                    Ok(mapping.nodes[&child])
+                })
+                .unwrap();
+                let new_id = new.add_node(node, anchor);
+                mapping.nodes.insert(id, new_id);
+            }
+            TransformWork::Match {
+                id,
+                next,
+                scrutinee,
+                current_else,
+                following_literal,
+                anchor,
+            } => {
+                if next == 0 {
+                    mapping.nodes.insert(id, current_else.unwrap());
+                    continue;
+                }
+                let SurfaceNode::Structure { body, .. } = &old.nodes[id] else {
+                    unreachable!("match continuation belongs to a Structure");
+                };
+                let case_id = body[next];
+                let body_ids = match &old.nodes[case_id] {
+                    SurfaceNode::Structure { body, .. } => body.clone(),
+                    _ => return Err(anyhow!("Expected case to be a Structure")),
+                };
+                if body_ids.len() < 2 {
+                    return Err(anyhow!("Case must have a pattern and a body"));
+                }
+                let pattern = body_ids[0];
+                let (guard, body) = if body_ids.len() == 3 {
+                    (Some(body_ids[1]), body_ids[2])
+                } else {
+                    (None, body_ids[1])
+                };
+                pending.push(TransformWork::Case {
+                    id,
+                    next,
+                    scrutinee,
+                    case_id,
+                    pattern,
+                    body,
+                    guard,
+                    body_ids,
+                    current_else,
+                    following_literal,
+                    anchor,
+                });
+                if let Some(guard) = guard {
+                    pending.push(TransformWork::Enter(guard));
+                }
+                pending.push(TransformWork::Enter(body));
+            }
+            TransformWork::Case {
+                id,
+                next,
+                scrutinee,
+                case_id,
+                pattern,
+                body,
+                guard,
+                body_ids,
+                current_else,
+                following_literal,
+                anchor,
+            } => {
+                let scrutinee_new = mapping.nodes[&scrutinee];
+                let body_new = mapping.nodes[&body];
+                let guard_new = guard.map(|guard| (guard, mapping.nodes[&guard]));
+                let result = generate_case_expression(
+                    old,
+                    new,
+                    mapping,
+                    scrutinee_new,
+                    pattern,
+                    body_new,
+                    guard_new,
+                    current_else,
+                    following_literal,
+                    anchor.clone(),
+                );
+                // Keep the predecessor's cloned case inventory live through
+                // body/guard traversal and case construction, then retire it.
+                drop(body_ids);
+                let current_else = Some(result?);
+                pending.push(TransformWork::Match {
+                    id,
+                    next: next - 1,
+                    scrutinee,
+                    current_else,
+                    following_literal: literal_case(old, case_id),
+                    anchor,
+                });
             }
         }
-        _ => clone_node(old, new, mapping, node, anchor)?,
-    };
-
-    mapping.nodes.insert(id, new_id);
-    Ok(new_id)
-}
-
-fn clone_node(
-    old: &SurfaceGraph,
-    new: &mut SurfaceGraph,
-    mapping: &mut MatchTransform,
-    node: &SurfaceNode,
-    anchor: SourceAnchor,
-) -> Result<SurfaceId> {
-    let mut new_node = node.clone();
-
-    // Remap all inner IDs
-    match &mut new_node {
-        SurfaceNode::Structure { head, body, .. } => {
-            *head = transform_recursive(old, new, mapping, *head)?;
-            for child in body.iter_mut() {
-                *child = transform_recursive(old, new, mapping, *child)?;
-            }
-        }
-        SurfaceNode::Lambda { param, body } => {
-            *param = transform_recursive(old, new, mapping, *param)?;
-            *body = transform_recursive(old, new, mapping, *body)?;
-        }
-        SurfaceNode::Let { pattern, value } => {
-            *pattern = transform_recursive(old, new, mapping, *pattern)?;
-            *value = transform_recursive(old, new, mapping, *value)?;
-        }
-        SurfaceNode::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            *condition = transform_recursive(old, new, mapping, *condition)?;
-            *then_branch = transform_recursive(old, new, mapping, *then_branch)?;
-            if let Some(e) = else_branch {
-                *e = transform_recursive(old, new, mapping, *e)?;
-            }
-        }
-        SurfaceNode::Case {
-            scrutinee,
-            branches,
-        } => {
-            *scrutinee = transform_recursive(old, new, mapping, *scrutinee)?;
-            for branch in branches.iter_mut() {
-                *branch = transform_recursive(old, new, mapping, *branch)?;
-            }
-        }
-        SurfaceNode::Pattern { bindings, .. } => {
-            for b in bindings.iter_mut() {
-                *b = transform_recursive(old, new, mapping, *b)?;
-            }
-        }
-        SurfaceNode::Module { declarations, .. } => {
-            for d in declarations.iter_mut() {
-                *d = transform_recursive(old, new, mapping, *d)?;
-            }
-        }
-        SurfaceNode::Constructor { fields, .. } => {
-            for f in fields.iter_mut() {
-                *f = transform_recursive(old, new, mapping, *f)?;
-            }
-        }
-        SurfaceNode::Drop { value, cascade } => {
-            *value = transform_recursive(old, new, mapping, *value)?;
-            if let Some(c) = cascade {
-                *c = transform_recursive(old, new, mapping, *c)?;
-            }
-        }
-        SurfaceNode::RcInc { value, cascade } => {
-            *value = transform_recursive(old, new, mapping, *value)?;
-            if let Some(c) = cascade {
-                *c = transform_recursive(old, new, mapping, *c)?;
-            }
-        }
-        SurfaceNode::Metadata { target, .. } => {
-            *target = transform_recursive(old, new, mapping, *target)?;
-        }
-        _ => {}
     }
-
-    Ok(new.add_node(new_node, anchor))
+    Ok(mapping.nodes[&root])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -306,31 +353,14 @@ fn generate_case_expression(
     new: &mut SurfaceGraph,
     mapping: &mut MatchTransform,
     scrutinee: SurfaceId,
-    case_struct_id: SurfaceId,
+    pattern_id: SurfaceId,
+    mut current_body: SurfaceId,
+    guard: Option<(SurfaceId, SurfaceId)>,
     else_expr: Option<SurfaceId>,
     following_literal: bool,
     anchor: SourceAnchor,
 ) -> Result<SurfaceId> {
-    let body_ids = match &old.nodes[case_struct_id] {
-        SurfaceNode::Structure { body, .. } => body.clone(),
-        _ => return Err(anyhow!("Expected case to be a Structure")),
-    };
-
-    if body_ids.len() < 2 {
-        return Err(anyhow!("Case must have a pattern and a body"));
-    }
-
-    let pattern_id = body_ids[0];
-    let (guard_id, body_id) = if body_ids.len() == 3 {
-        (Some(body_ids[1]), body_ids[2])
-    } else {
-        (None, body_ids[1])
-    };
-
-    let mut current_body = transform_recursive(old, new, mapping, body_id)?;
-
-    if let Some(guard) = guard_id {
-        let guard_new = transform_recursive(old, new, mapping, guard)?;
+    if let Some((guard, guard_new)) = guard {
         let else_id = else_expr
             .ok_or_else(|| anyhow!("Guarded match must have a following fallback case"))?;
         if let Some(pattern) = integer_pattern_key(&old.nodes[pattern_id]) {
@@ -575,3 +605,7 @@ mod tests {
         assert!(error.to_string().contains("Constructor pattern 'Some'"));
     }
 }
+
+#[cfg(test)]
+#[path = "hir_transform/cp008_stack_tests.rs"]
+mod cp008_stack_tests;
