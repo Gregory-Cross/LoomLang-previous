@@ -463,7 +463,10 @@ no live interior `BorrowRoot`, no active construction or mutation token, an
 exact owner cleanup obligation, a valid descriptor, complete managed payload
 shape, and a fully preflighted instruction sequence. Preparation clones the
 successor ownership frame into a linear token; abandoning that token leaves
-the published vector, active frame, and cleanup set unchanged.
+the published vector, active frame, and cleanup set unchanged. A prepared drop
+or promotion is refused as stale if the ownership frame (or, for a promotion,
+the provenance) changed after preparation, so its cloned successor never
+reverts an interleaved borrow start or end; the caller prepares again.
 
 Before the first release, preflight proves the last address touched by every
 managed component:

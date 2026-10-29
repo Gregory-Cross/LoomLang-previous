@@ -1001,21 +1001,79 @@ pub enum ManagedVectorBorrowEvent {
     },
 }
 
+/// Only `borrow_callable_element` constructs a projection. Its fields are
+/// read-only so a holder cannot retarget it at another vector's borrow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BorrowedVectorElementProjection {
-    pub vector_owner: OwnershipAtomId,
-    pub vector_layout_identity: StableCandidateFingerprint,
-    pub element_layout_fingerprint: StableVectorElementLayoutFingerprint,
-    pub ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
-    pub projection_plan_fingerprint: StableBorrowedVectorElementProjectionPlanFingerprint,
-    pub element_index: u32,
-    pub function_ref_component: BorrowedVectorComponentPlan,
-    pub environment_ref_component: BorrowedVectorComponentPlan,
-    pub function_ref_bits: u64,
-    pub environment_ref_bits: u64,
-    pub borrow_root: BorrowRoot,
-    pub borrow_region: BorrowRegionId,
-    pub borrowed_environment_atom: OwnershipAtomId,
+    vector_owner: OwnershipAtomId,
+    vector_layout_identity: StableCandidateFingerprint,
+    element_layout_fingerprint: StableVectorElementLayoutFingerprint,
+    ownership_plan_fingerprint: StableVectorElementOwnershipPlanFingerprint,
+    projection_plan_fingerprint: StableBorrowedVectorElementProjectionPlanFingerprint,
+    element_index: u32,
+    function_ref_component: BorrowedVectorComponentPlan,
+    environment_ref_component: BorrowedVectorComponentPlan,
+    function_ref_bits: u64,
+    environment_ref_bits: u64,
+    borrow_root: BorrowRoot,
+    borrow_region: BorrowRegionId,
+    borrowed_environment_atom: OwnershipAtomId,
+}
+
+impl BorrowedVectorElementProjection {
+    pub fn vector_owner(&self) -> OwnershipAtomId {
+        self.vector_owner
+    }
+
+    pub fn vector_layout_identity(&self) -> &StableCandidateFingerprint {
+        &self.vector_layout_identity
+    }
+
+    pub fn element_layout_fingerprint(&self) -> &StableVectorElementLayoutFingerprint {
+        &self.element_layout_fingerprint
+    }
+
+    pub fn ownership_plan_fingerprint(&self) -> &StableVectorElementOwnershipPlanFingerprint {
+        &self.ownership_plan_fingerprint
+    }
+
+    pub fn projection_plan_fingerprint(
+        &self,
+    ) -> &StableBorrowedVectorElementProjectionPlanFingerprint {
+        &self.projection_plan_fingerprint
+    }
+
+    pub fn element_index(&self) -> u32 {
+        self.element_index
+    }
+
+    pub fn function_ref_component(&self) -> &BorrowedVectorComponentPlan {
+        &self.function_ref_component
+    }
+
+    pub fn environment_ref_component(&self) -> &BorrowedVectorComponentPlan {
+        &self.environment_ref_component
+    }
+
+    pub fn function_ref_bits(&self) -> u64 {
+        self.function_ref_bits
+    }
+
+    pub fn environment_ref_bits(&self) -> u64 {
+        self.environment_ref_bits
+    }
+
+    pub fn borrow_root(&self) -> BorrowRoot {
+        self.borrow_root
+    }
+
+    pub fn borrow_region(&self) -> BorrowRegionId {
+        self.borrow_region
+    }
+
+    pub fn borrowed_environment_atom(&self) -> OwnershipAtomId {
+        self.borrowed_environment_atom
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -1277,7 +1335,7 @@ pub fn derive_borrowed_callable_promotion_plan(
 pub struct PromotedBorrowedCallable {
     pub function_ref_bits: u64,
     pub environment_ref_bits: u64,
-    pub owned_environment_atom: OwnershipAtomId,
+    owned_environment_atom: OwnershipAtomId,
     pub promotion_plan_fingerprint: StableBorrowedCallablePromotionPlanFingerprint,
     pub source_element_index: u32,
     destination: RawTraversalDestinationId,
@@ -1288,6 +1346,12 @@ pub struct PromotedBorrowedCallable {
 impl PromotedBorrowedCallable {
     pub fn events(&self) -> &[ManagedVectorBorrowEvent] {
         &self.events
+    }
+
+    /// Read-only: `use_owned` and `release` act on this atom, so it is fixed
+    /// by the promotion that created it.
+    pub fn owned_environment_atom(&self) -> OwnershipAtomId {
+        self.owned_environment_atom
     }
 
     pub fn use_owned(&self, frame: &OwnershipFrame) -> Result<(u64, u64), PromotedCallableError> {
@@ -1375,6 +1439,8 @@ pub struct PreparedBorrowedCallablePromotion {
     expected_token_count: usize,
     expected_region_count: usize,
     expected_cleanup: CleanupPlanId,
+    input_provenance: OwnershipProvenance,
+    input_frame: OwnershipFrame,
     success_provenance: OwnershipProvenance,
     success_frame: OwnershipFrame,
     promoted: PromotedBorrowedCallable,
@@ -1672,16 +1738,54 @@ pub struct PreparedVectorElementCommit {
     region: ManagedVectorCommitRegion,
 }
 
+/// The success-edge record of one prepared commit. Only
+/// `PreparedVectorElementCommit::commit` constructs it, and its fields are
+/// read-only, so the record stays readable for later legalization without
+/// letting a caller retarget the proven source binding.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CommitVectorElement {
-    pub destination: RawTraversalDestinationId,
-    pub index: u32,
-    pub source_bundle: ValueBundleId,
-    pub source_atoms: Box<[OwnershipAtomId]>,
-    pub ownership_plan: StableVectorElementOwnershipPlanFingerprint,
-    pub prior_initialized_prefix: InitializedPrefixId,
-    pub published_initialized_prefix: InitializedPrefixId,
-    pub region: ManagedVectorCommitRegion,
+    destination: RawTraversalDestinationId,
+    index: u32,
+    source_bundle: ValueBundleId,
+    source_atoms: Box<[OwnershipAtomId]>,
+    ownership_plan: StableVectorElementOwnershipPlanFingerprint,
+    prior_initialized_prefix: InitializedPrefixId,
+    published_initialized_prefix: InitializedPrefixId,
+    region: ManagedVectorCommitRegion,
+}
+
+impl CommitVectorElement {
+    pub fn destination(&self) -> RawTraversalDestinationId {
+        self.destination
+    }
+
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+
+    pub fn source_bundle(&self) -> ValueBundleId {
+        self.source_bundle
+    }
+
+    pub fn source_atoms(&self) -> &[OwnershipAtomId] {
+        &self.source_atoms
+    }
+
+    pub fn ownership_plan(&self) -> &StableVectorElementOwnershipPlanFingerprint {
+        &self.ownership_plan
+    }
+
+    pub fn prior_initialized_prefix(&self) -> InitializedPrefixId {
+        self.prior_initialized_prefix
+    }
+
+    pub fn published_initialized_prefix(&self) -> InitializedPrefixId {
+        self.published_initialized_prefix
+    }
+
+    pub fn region(&self) -> &ManagedVectorCommitRegion {
+        &self.region
+    }
 }
 
 impl PreparedVectorElementCommit {
@@ -2121,6 +2225,42 @@ impl ManagedVectorConstruction {
             commit.prior_initialized_prefix,
             commit.published_initialized_prefix,
         )?;
+        // Re-derive the source binding preparation proved: the bundle and its
+        // representation, its managed atoms, and each stored component value.
+        let bundle = provenance.bundles.get(commit.source_bundle).ok_or(
+            ManagedVectorConstructionError::Preparation(
+                PrepareVectorElementCommitError::SourceRepresentationMismatch,
+            ),
+        )?;
+        if bundle.representation != layout.representation
+            || bundle.values.len() != layout.components.len()
+            || commit
+                .region
+                .steps
+                .iter()
+                .zip(bundle.values.iter())
+                .any(|(step, value)| {
+                    !matches!(
+                        step,
+                        ManagedVectorCommitStep::Store(store) if store.source_value == *value
+                    )
+                })
+        {
+            return Err(ManagedVectorConstructionError::Preparation(
+                PrepareVectorElementCommitError::SourceRepresentationMismatch,
+            ));
+        }
+        if commit.source_atoms.iter().any(|atom| {
+            bundle.ownership_atom.expand() != Some(*atom)
+                && !bundle
+                    .field_atoms
+                    .iter()
+                    .any(|field_atom| field_atom.expand() == Some(*atom))
+        }) {
+            return Err(ManagedVectorConstructionError::Preparation(
+                PrepareVectorElementCommitError::SourceOwnershipShapeMismatch,
+            ));
+        }
 
         let source_atom = commit.source_atoms[0];
         let cleanup_id = frame
@@ -2364,6 +2504,7 @@ pub struct PreparedPublishedVectorDrop {
     descriptor: StablePublishedVectorDropDescriptorFingerprint,
     owner_atom: OwnershipAtomId,
     expected_cleanup: CleanupPlanId,
+    input_frame: OwnershipFrame,
     success_frame: OwnershipFrame,
     instructions: Box<[PublishedVectorDropInstruction]>,
 }
@@ -2703,6 +2844,24 @@ impl PublishedManagedVector {
         ) {
             return Err(ManagedVectorGetError::StaleBorrowedVectorProjection);
         }
+        // The record's own fields agreeing is not enough: its atom must be the
+        // borrow of its region, the region must be rooted at this vector's
+        // owner, and the bits must be this element's stored bits.
+        let index = projection.element_index as usize;
+        if provenance
+            .atoms
+            .get(projection.borrowed_environment_atom)
+            .map(|atom| atom.origin)
+            != Some(OwnershipAtomOrigin::Borrowed {
+                region: projection.borrow_region,
+            })
+            || !borrow_region_is_rooted_at(provenance, projection.borrow_region, self.owner_atom)
+                .unwrap_or(false)
+            || self.function_ref_bits.get(index) != Some(&projection.function_ref_bits)
+            || self.environment_pointer_bits.get(index) != Some(&projection.environment_ref_bits)
+        {
+            return Err(ManagedVectorGetError::StaleBorrowedVectorProjection);
+        }
         provenance.validate_borrow_live(projection.borrow_region, frame)?;
         Ok(())
     }
@@ -2771,6 +2930,8 @@ impl PublishedManagedVector {
             expected_token_count,
             expected_region_count,
             expected_cleanup: cleanup_id,
+            input_provenance: provenance.clone(),
+            input_frame: frame.clone(),
             success_provenance,
             success_frame,
             promoted: PromotedBorrowedCallable {
@@ -2807,6 +2968,13 @@ impl PublishedManagedVector {
         }
         self.validate_borrowed_projection(&prepared.projection, provenance, frame)
             .map_err(|_| BorrowedCallablePromotionError::StaleBorrowedProjection)?;
+        // The successor is a clone of the prepared inputs. Installing it after
+        // any interleaved change would revert that change, so refuse instead.
+        if *provenance != prepared.input_provenance
+            || !same_ownership_frame(frame, &prepared.input_frame)
+        {
+            return Err(BorrowedCallablePromotionError::StalePromotionToken);
+        }
         let destination_atom = prepared.promoted.owned_environment_atom;
         let expected_cleanup = provenance
             .cleanup_plans
@@ -2968,6 +3136,7 @@ impl PublishedManagedVector {
             descriptor: self.descriptor.stable_fingerprint,
             owner_atom: self.owner_atom,
             expected_cleanup: cleanup_id,
+            input_frame: frame.clone(),
             success_frame,
             instructions,
         })
@@ -3013,6 +3182,12 @@ impl PublishedManagedVector {
         ) {
             self.state = PublishedVectorDropState::Published;
             return Err(error);
+        }
+        // The successor is a clone of the prepared frame. Installing it after
+        // an interleaved borrow start or end would revert that change.
+        if !same_ownership_frame(frame, &prepared.input_frame) {
+            self.state = PublishedVectorDropState::Published;
+            return Err(PublishedVectorDropError::StalePreparedDrop);
         }
 
         // Infallible region: all descriptor lookup, address arithmetic,
@@ -3177,6 +3352,13 @@ fn build_published_vector_drop_instructions_unchecked(
     // Kept separate so validation reconstructs rather than trusting a stored
     // instruction stream. It performs only preflight arithmetic.
     build_published_vector_drop_instructions(descriptor, ownership)
+}
+
+/// True when no ownership state or cleanup changed since `prepared` was cloned.
+/// The frame's local borrow-root set is fixed when the frame is created, so
+/// these two public fields are all of its mutable state.
+fn same_ownership_frame(current: &OwnershipFrame, prepared: &OwnershipFrame) -> bool {
+    current.states == prepared.states && current.active_cleanup == prepared.active_cleanup
 }
 
 fn active_interior_borrow_count(
@@ -5994,3 +6176,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "vector_element_ownership/cp006_tests.rs"]
+mod cp006_tests;
