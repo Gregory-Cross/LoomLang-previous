@@ -1308,7 +1308,10 @@ fn lower_function(
         }
     }
 
-    for (old_block, block) in source.blocks.iter() {
+    // Parameters and block IDs are already declared. Instruction results must
+    // instead follow CFG dominance, which is independent of arena numbering.
+    for old_block in storage_block_order(source)? {
+        let block = &source.blocks[old_block];
         let new_block = maps.blocks[old_block].expect("all blocks are declared");
         for old_instruction in block.instructions.iter().copied() {
             let emitted_start = output.blocks[new_block].instructions.len();
@@ -1362,6 +1365,68 @@ fn lower_function(
     }
     origin.values = maps.values.clone();
     Ok((output, origin))
+}
+
+// Reverse postorder places every strict dominator before its uses, including
+// in loops. Keep the validator's all-blocks-reachable policy: do not silently
+// discard an unreachable arena member. Traversal is iterative to bound stack use.
+fn storage_block_order(
+    source: &crate::lir::function::LirFunction,
+) -> Result<Vec<BlockId>, LegalizationError> {
+    let entry = source.entry_block.ok_or_else(|| {
+        LegalizationError::Internal("validated function has no entry block".into())
+    })?;
+    let mut discovered = HashSet::new();
+    let mut postorder = Vec::new();
+    let mut stack = vec![(entry, false)];
+    while let Some((block_id, completed)) = stack.pop() {
+        if completed {
+            postorder.push(block_id);
+            continue;
+        }
+        if !discovered.insert(block_id) {
+            continue;
+        }
+        let block = source.blocks.get(block_id).ok_or_else(|| {
+            LegalizationError::Internal("validated CFG names a missing block".into())
+        })?;
+        let terminator = block.terminator.as_ref().ok_or_else(|| {
+            LegalizationError::Internal("validated block has no terminator".into())
+        })?;
+        stack.push((block_id, true));
+        match &terminator.operation {
+            Terminator::Jump { target, .. } => stack.push((*target, false)),
+            Terminator::Branch {
+                then_target,
+                else_target,
+                ..
+            } => {
+                stack.push((*else_target, false));
+                stack.push((*then_target, false));
+            }
+            Terminator::Switch {
+                arms,
+                default_target,
+                ..
+            } => {
+                stack.push((*default_target, false));
+                for arm in arms.iter().rev() {
+                    stack.push((arm.target, false));
+                }
+            }
+            Terminator::Return { .. }
+            | Terminator::AbortInvalidSumTag { .. }
+            | Terminator::Trap { .. }
+            | Terminator::Unreachable => {}
+        }
+    }
+    if postorder.len() != source.blocks.len() {
+        return Err(LegalizationError::Internal(
+            "validated function contains an unreachable block".into(),
+        ));
+    }
+    postorder.reverse();
+    Ok(postorder)
 }
 
 fn materialize_declared_edge_plans(
@@ -1915,18 +1980,22 @@ fn normalize_backend_edge(
             ),
         });
     }
-    let mut result = source.clone();
+    // Resolve every source position against the immutable incoming frame.
+    // Forwarding renames a binding; it is not a new acquisition. Deferring
+    // compaction also prevents earlier arguments from shifting later positions.
+    let mut active = source.active.iter().copied().map(Some).collect::<Vec<_>>();
     let mut actions = Vec::new();
     for (&argument, &parameter) in arguments.iter().zip(parameters) {
         let source_atom = function.values[argument].ownership_atom.expand();
         let target_atom = function.values[parameter].ownership_atom.expand();
-        if let Some(source_atom) = source_atom
-            && let Some(position) = result
+        let position = source_atom.and_then(|atom| {
+            source
                 .active
                 .iter()
-                .rposition(|binding| binding.atom == source_atom)
-        {
-            result.active.remove(position);
+                .rposition(|binding| binding.atom == atom)
+        });
+        if let Some(position) = position {
+            active[position] = None;
         }
         if matches!(
             function.values[parameter].ownership,
@@ -1948,18 +2017,24 @@ fn normalize_backend_edge(
                     },
                 );
             }
-            if !result
-                .active
+            let binding = BackendOwnershipBinding {
+                atom: target_atom,
+                value: parameter,
+            };
+            if let Some(position) = position {
+                active[position] = Some(binding);
+            } else if !active
                 .iter()
+                .flatten()
                 .any(|binding| binding.atom == target_atom)
             {
-                result.active.push(BackendOwnershipBinding {
-                    atom: target_atom,
-                    value: parameter,
-                });
+                active.push(Some(binding));
             }
         }
     }
+    let result = BackendOwnershipFrame {
+        active: active.into_iter().flatten().collect(),
+    };
     Ok((result, actions))
 }
 
@@ -3867,3 +3942,7 @@ mod p8a2a_status_tests {
         assert!(backend_instruction_can_fail_for_report(&operation));
     }
 }
+
+#[cfg(test)]
+#[path = "storage_legalizer/g086_f02_f03_tests.rs"]
+mod g086_f02_f03_tests;
