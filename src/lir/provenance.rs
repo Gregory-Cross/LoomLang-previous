@@ -969,7 +969,13 @@ impl OwnershipProvenance {
             for action in old.actions.iter().copied() {
                 if action == CleanupAction::ReleaseAtom(record.parent_atom) {
                     replaced = true;
-                    actions.extend(children.iter().copied().map(CleanupAction::ReleaseAtom));
+                    actions.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .copied()
+                            .map(CleanupAction::ReleaseAtom),
+                    );
                 } else {
                     actions.push(action);
                 }
@@ -1792,3 +1798,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "provenance/cg044_f02_order_tests.rs"]
+mod cg044_f02_order_tests;
