@@ -2851,6 +2851,25 @@ fn encode_sealed_bounds(
             crate::compiler::backend_regression::cap_attrib::sample(6, 2, bytes.len());
         }
     }
+    // The header contributes bytes even when there are no explicit records.
+    // Keep the per-record checks above and check the complete snapshot as well.
+    if bytes.len() > max_bytes {
+        #[cfg(test)]
+        {
+            crate::compiler::backend_regression::cap_attrib::raw(6, 2, bytes.len());
+            crate::compiler::backend_regression::cap_attrib::refusal(
+                6,
+                2,
+                0,
+                0,
+                Some(bytes.len()),
+                max_bytes,
+                &(EffectPreparationError::AggregateCanonicalBudgetExceeded { limit: max_bytes }),
+            );
+        }
+
+        return Err(EffectPreparationError::AggregateCanonicalBudgetExceeded { limit: max_bytes });
+    }
     Ok(bytes.into_boxed_slice())
 }
 
@@ -6220,3 +6239,7 @@ mod s1_r8_production_pair_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "g080_f02_tests.rs"]
+mod g080_f02_tests;
