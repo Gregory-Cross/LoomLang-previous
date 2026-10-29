@@ -593,6 +593,47 @@ impl<'a> ElabCtx<'a> {
         Ok(Some(product))
     }
 
+    // Follow expression edges only: a Variable's target is lexical identity,
+    // not another expression to enter. Descendant lambdas matter here because
+    // binding records a capture on the immediate user, not every enclosing one.
+    fn references_binder(&self, root: BoundId, binder: BoundId) -> Result<bool, ElaborationError> {
+        let mut pending = vec![root];
+        let mut visited = BTreeSet::new();
+        while let Some(node) = pending.pop() {
+            if !visited.insert(node) {
+                continue;
+            }
+            match self.bound_node(node)? {
+                BoundNode::Variable(target) if *target == binder => return Ok(true),
+                BoundNode::Structure { head, body, .. } => {
+                    pending.push(*head);
+                    pending.extend(body.iter().copied());
+                }
+                BoundNode::Lambda { body, .. } => pending.push(*body),
+                BoundNode::Let { value, body, .. } => pending.extend([*value, *body]),
+                BoundNode::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    pending.extend([*condition, *then_branch, *else_branch]);
+                }
+                BoundNode::Apply { func, args } => pending.extend([*func, *args]),
+                BoundNode::Constructor { fields, .. } => pending.extend(fields.iter().copied()),
+                BoundNode::Metadata { target, .. } => pending.push(*target),
+                BoundNode::Drop { value, cascade } | BoundNode::RcInc { value, cascade } => {
+                    pending.push(*value);
+                    pending.extend(cascade.iter().copied());
+                }
+                BoundNode::Variable(_)
+                | BoundNode::Binder(_)
+                | BoundNode::HIR(_)
+                | BoundNode::Literal(_) => {}
+            }
+        }
+        Ok(false)
+    }
+
     fn abstract_node_with_tail(
         &mut self,
         node_id: BoundId,
@@ -602,6 +643,50 @@ impl<'a> ElabCtx<'a> {
     ) -> Result<CatId, ElaborationError> {
         let node = self.bound_node(node_id)?.clone();
         let anchor = self.source_anchor(node_id)?;
+
+        if let Some(enclosing) = recursive_context
+            && enclosing != node_id
+            && !self.src.roots.contains(&enclosing)
+            && env.get(&enclosing).is_none()
+            && matches!(&node, BoundNode::Lambda { .. })
+            && self.references_binder(node_id, enclosing)?
+        {
+            // The enclosing callable is a value at this construction site.
+            // Introduce the exact Lambda BoundId as a lexical binder, just as
+            // `let {saved, self, nested_lambda}` does for an explicit alias.
+            // The nested lambda still establishes its own recursive context.
+            let mut capture_env = env.clone();
+            self.prefix_environment(&mut capture_env, node_id, &anchor)?;
+            capture_env.insert(
+                enclosing,
+                ProjectionPath {
+                    steps: smallvec::smallvec![ProjectionStep::Snd],
+                },
+                CaptureSourceAuthority::LocalLexicalBinder {
+                    lexical_ordinal: u32::try_from(env.order.len()).map_err(|_| {
+                        ElaborationError::ParameterCountOverflow {
+                            node: enclosing,
+                            count: env.order.len(),
+                        }
+                    })?,
+                },
+            );
+            let value = self.add_cat(CatNode::CurrentClosure, anchor.clone());
+            let body = self.abstract_node_with_tail(
+                node_id,
+                &capture_env,
+                tail_context,
+                recursive_context,
+            )?;
+            let binding = self.add_curry(body, &env.order, env, false, anchor.clone())?;
+            return Ok(self.add_cat(
+                CatNode::Eval {
+                    closure: binding,
+                    arguments: smallvec::smallvec![value],
+                },
+                anchor,
+            ));
+        }
 
         match node {
             BoundNode::Lambda {
@@ -1404,6 +1489,10 @@ pub(crate) fn intrinsic_node(
         arity: primitive.semantic_arity(),
     })
 }
+
+#[cfg(test)]
+#[path = "categorical_elaboration/g094_f01_tests.rs"]
+mod g094_f01_tests;
 
 #[cfg(test)]
 #[path = "categorical_elaboration_source_entry_tests.rs"]
