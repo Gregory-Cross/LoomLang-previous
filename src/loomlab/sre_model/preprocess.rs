@@ -2,9 +2,11 @@
 //! Caller manifests/bindings are data, not authenticated study admission.
 //! CV selection, calibration, capacity variants and process limits are external.
 use super::data::{resolve_interactions, validate_columns};
+use super::fit_control::{FitControl, FitFailure, FitPhase};
 use super::{
     Dataset, EdgeLabel, EdgeRow, FitConfig, FitReport, FitResult, ImportLimits, Interaction, Model,
-    ModelError, ObservationWeighting, Scaling, SplitPlan, Target, finite, fit, valid_name,
+    ModelError, ObservationWeighting, Scaling, SplitPlan, Target, finite, valid_identity,
+    valid_name,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -179,8 +181,8 @@ fn primary_rows(data: &MaskedDataset, manifest: &[PrimaryBase]) -> Result<Vec<us
     let mut bases = BTreeMap::new();
     let mut instances = BTreeSet::new();
     for b in manifest {
-        if !valid_name(&b.base_instance)
-            || !valid_name(&b.instance)
+        if !valid_identity(&b.base_instance)
+            || !valid_identity(&b.instance)
             || b.vertices < 2
             || bases.insert(&b.base_instance, b).is_some()
             || !instances.insert(&b.instance)
@@ -286,9 +288,11 @@ fn moments(
     name: String,
     expression: TermExpression,
     observations: &[(String, f64)],
+    control: &mut FitControl<'_>,
 ) -> Result<TermMoments, ModelError> {
     let mut counts = BTreeMap::new();
-    for (b, _) in observations {
+    for (ordinal, (b, _)) in observations.iter().enumerate() {
+        control.checkpoint(FitPhase::Preprocessing, 0, ordinal)?;
         *counts.entry(b).or_insert(0_usize) += 1;
     }
     let mut term = TermMoments {
@@ -315,11 +319,13 @@ fn moments(
     // Each column/product recomputes its own observed base and edge counts.
     let weight = |b: &String| (1.0 / counts.len() as f64) / counts[b] as f64;
     let mut mean = 0.0;
-    for (b, x) in observations {
+    for (ordinal, (b, x)) in observations.iter().enumerate() {
+        control.checkpoint(FitPhase::Preprocessing, 0, ordinal)?;
         mean = finite(mean + finite(weight(b) * x)?)?;
     }
     let mut variance = 0.0;
-    for (b, x) in observations {
+    for (ordinal, (b, x)) in observations.iter().enumerate() {
+        control.checkpoint(FitPhase::Preprocessing, 0, ordinal)?;
         let d = finite(x - mean)?;
         let square = finite(d * d)?;
         if d != 0.0 && square == 0.0 {
@@ -344,6 +350,24 @@ impl FrozenPreprocessor {
         binding: TransformBinding,
         max_terms: usize,
     ) -> Result<Self, ModelError> {
+        Self::fit_monitored(
+            data,
+            manifest,
+            interactions,
+            binding,
+            max_terms,
+            &mut FitControl::unbounded(),
+        )
+    }
+    fn fit_monitored(
+        data: &MaskedDataset,
+        manifest: &[PrimaryBase],
+        interactions: &[Interaction],
+        binding: TransformBinding,
+        max_terms: usize,
+        control: &mut FitControl<'_>,
+    ) -> Result<Self, ModelError> {
+        control.checkpoint(FitPhase::Preprocessing, 0, 0)?;
         binding.validate()?;
         let n = data.features.len();
         if n.checked_add(interactions.len())
@@ -362,19 +386,22 @@ impl FrozenPreprocessor {
         let selected = primary_rows(data, manifest)?;
         let mut terms = Vec::new();
         for j in 0..n {
-            let observed = selected
-                .iter()
-                .filter_map(|&i| {
-                    data.row_values(i).unwrap()[j].map(|v| (data.rows[i].base_instance.clone(), v))
-                })
-                .collect::<Vec<_>>();
+            let mut observed = Vec::new();
+            for (ordinal, &i) in selected.iter().enumerate() {
+                control.checkpoint(FitPhase::Preprocessing, 0, ordinal)?;
+                if let Some(value) = data.row_values(i).unwrap()[j] {
+                    observed.push((data.rows[i].base_instance.clone(), value));
+                }
+            }
             terms.push(moments(
                 names[j].clone(),
                 TermExpression::Main(j),
                 &observed,
+                control,
             )?);
         }
         for (term, &(a, b)) in interactions.iter().zip(&products) {
+            control.checkpoint(FitPhase::Preprocessing, 0, 0)?;
             let expression = TermExpression::Product(a, b);
             if terms[a].disposition != DropReason::Retained
                 || terms[b].disposition != DropReason::Retained
@@ -391,7 +418,8 @@ impl FrozenPreprocessor {
                 continue;
             }
             let mut observed = Vec::new();
-            for &i in &selected {
+            for (ordinal, &i) in selected.iter().enumerate() {
+                control.checkpoint(FitPhase::Preprocessing, 0, ordinal)?;
                 let raw = data.row_values(i).unwrap();
                 if let (Some(x), Some(y)) = (raw[a], raw[b]) {
                     observed.push((
@@ -400,7 +428,7 @@ impl FrozenPreprocessor {
                     ));
                 }
             }
-            terms.push(moments(term.name.clone(), expression, &observed)?);
+            terms.push(moments(term.name.clone(), expression, &observed, control)?);
         }
         Self::from_snapshot(
             PreprocessingSnapshot {
@@ -610,6 +638,56 @@ impl PreparedFit {
         l2: f64,
         max_terms: usize,
     ) -> Result<Self, ModelError> {
+        Self::fit_controlled(
+            data,
+            labels,
+            manifest,
+            interactions,
+            binding,
+            l2,
+            max_terms,
+            &mut FitControl::registered(),
+        )
+        .map_err(|failure| failure.error)
+    }
+    /// PROPOSED: One cooperative300s attempt including preprocessing. The caller
+    /// must separately bind/enforce the G10 worker; controls are single-use.
+    pub fn fit_controlled(
+        data: &MaskedDataset,
+        labels: &[EdgeLabel],
+        manifest: &[PrimaryBase],
+        interactions: &[Interaction],
+        binding: TransformBinding,
+        l2: f64,
+        max_terms: usize,
+        control: &mut FitControl<'_>,
+    ) -> Result<Self, FitFailure> {
+        let result = (|| {
+            control.begin()?;
+            Self::fit_monitored(
+                data,
+                labels,
+                manifest,
+                interactions,
+                binding,
+                l2,
+                max_terms,
+                control,
+            )
+        })();
+        result.map_err(|error| control.failure(error))
+    }
+    fn fit_monitored(
+        data: &MaskedDataset,
+        labels: &[EdgeLabel],
+        manifest: &[PrimaryBase],
+        interactions: &[Interaction],
+        binding: TransformBinding,
+        l2: f64,
+        max_terms: usize,
+        control: &mut FitControl<'_>,
+    ) -> Result<Self, ModelError> {
+        let config = registered_config(l2, max_terms)?;
         if binding.protocol != "SRE-EVAL-0037-R1" {
             return Err(ModelError::InvalidConfiguration(
                 "registered protocol version".into(),
@@ -618,16 +696,46 @@ impl PreparedFit {
         if labels.len() != data.rows.len() {
             return Err(ModelError::InvalidData("label shape".into()));
         }
+        // SOURCE: M failure precedence: check caller-supplied integrity before
+        // a local empty-selection return or cancellation/deadline callbacks.
+        // The same construction-started timer covers every admission check.
+        binding.validate()?;
+        if data
+            .features
+            .len()
+            .checked_add(interactions.len())
+            .is_none_or(|n| n > max_terms)
+        {
+            return Err(ModelError::InvalidConfiguration(
+                "preprocessing term limit".into(),
+            ));
+        }
+        resolve_interactions(
+            &data
+                .features
+                .iter()
+                .map(|f| f.name.clone())
+                .collect::<Vec<_>>(),
+            interactions,
+        )?;
         let selected = primary_rows(data, manifest)?;
         if selected.iter().any(|&i| labels[i] == EdgeLabel::Unknown) {
             return Err(ModelError::InvalidData(
                 "incomplete known training labels".into(),
             ));
         }
-        let preprocessing =
-            FrozenPreprocessor::fit(data, manifest, interactions, binding, max_terms)?;
+        control.checkpoint(FitPhase::Admission, 0, 0)?;
+        let preprocessing = FrozenPreprocessor::fit_monitored(
+            data,
+            manifest,
+            interactions,
+            binding,
+            max_terms,
+            control,
+        )?;
         let mut values = Vec::new();
-        for &i in &selected {
+        for (ordinal, &i) in selected.iter().enumerate() {
+            control.checkpoint(FitPhase::Design, 0, ordinal)?;
             values.extend(
                 preprocessing
                     .transform_row(&data.features, data.row_values(i).unwrap())?
@@ -647,13 +755,7 @@ impl PreparedFit {
                 .map(|b| (b.base_instance.clone(), "training".into()))
                 .collect(),
         )?;
-        let result = fit(
-            &dense,
-            &split,
-            "training",
-            &[],
-            &registered_config(l2, max_terms)?,
-        )?;
+        let result = super::fit::fit_monitored(&dense, &split, "training", &[], &config, control)?;
         Ok(Self {
             preprocessing,
             result,

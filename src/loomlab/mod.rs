@@ -16,3 +16,15 @@ pub mod tsp;
 
 #[cfg(feature = "loomlab-atomic-metric-pilot")]
 pub mod atomic_metric;
+
+pub mod sre_study;
+
+pub mod sre_search_work;
+
+pub mod sre_study_identity;
+
+pub mod sre_constrained_fit;
+
+pub mod sre_search;
+
+pub mod sre_study_checks;

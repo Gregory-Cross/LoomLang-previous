@@ -1,4 +1,4 @@
-use super::{ModelError, finite, valid_name};
+use super::{ModelError, finite, valid_identity, valid_name};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// SOURCE: `Some` is optional support, not a negative or an optimum frequency.
@@ -67,7 +67,10 @@ impl Dataset {
         let mut edges = BTreeSet::new();
         let mut bases = BTreeMap::new();
         for row in &rows {
-            if !valid_name(&row.base_instance) || !valid_name(&row.instance) || row.from == row.to {
+            if !valid_identity(&row.base_instance)
+                || !valid_identity(&row.instance)
+                || row.from == row.to
+            {
                 return Err(ModelError::InvalidData("edge identity".into()));
             }
             if !edges.insert((&row.instance, row.from, row.to)) {
@@ -180,7 +183,7 @@ impl SplitPlan {
     pub fn new(data: &Dataset, assignments: Vec<(String, String)>) -> Result<Self, ModelError> {
         let mut map = BTreeMap::new();
         for (base, partition) in assignments {
-            if !valid_name(&base)
+            if !valid_identity(&base)
                 || !valid_name(&partition)
                 || map.insert(base, partition).is_some()
             {

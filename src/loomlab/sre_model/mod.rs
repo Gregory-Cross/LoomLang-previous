@@ -21,11 +21,14 @@
 
 mod data;
 mod fit;
+pub mod fit_control;
 mod model;
 pub mod preprocess;
 
 pub use data::{Dataset, EdgeLabel, EdgeRow, Interaction, SplitPlan, Target};
-pub use fit::{FitConfig, FitReport, FitResult, ObservationWeighting, Scaling, fit};
+pub use fit::{
+    FitConfig, FitReport, FitResult, ObservationWeighting, Scaling, fit, fit_controlled,
+};
 pub use model::{Coefficient, EdgeScore, ImportLimits, Model};
 
 /// SOURCE: Errors are explicit; invalid/unknown inputs do not become negatives.
@@ -36,6 +39,8 @@ pub enum ModelError {
     InvalidConfiguration(String),
     InvalidModel(String),
     NumericOverflow,
+    FitCancelled,
+    FitDeadline,
     NoTrainingRows,
     MissingClass,
 }
@@ -64,6 +69,16 @@ pub(crate) fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
 }
 
+/// PROPOSED: Opaque base/instance identity; preserve exact bytes and ASCII order.
+/// Feature, partition, protocol and group names keep valid_name semantics.
+pub(crate) fn valid_identity(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 256
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.:-|".contains(&c))
+}
+
 pub(crate) fn sigmoid(x: f64) -> f64 {
     if x >= 0.0 {
         1.0 / (1.0 + (-x).exp())
@@ -78,3 +93,6 @@ mod tests;
 
 #[cfg(test)]
 mod preprocess_tests;
+
+#[cfg(test)]
+mod g08_06_tests;

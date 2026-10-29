@@ -1,4 +1,7 @@
 use super::data::{expand, resolve_interactions};
+use super::fit_control::{
+    FIT_GRADIENT_TOLERANCE, FIT_MAX_ITERATIONS, FitControl, FitFailure, FitPhase,
+};
 use super::{Dataset, Interaction, Model, ModelError, SplitPlan, Target, finite, sigmoid};
 use std::collections::BTreeMap;
 
@@ -85,6 +88,65 @@ pub fn fit(
     interactions: &[Interaction],
     config: &FitConfig,
 ) -> Result<FitResult, ModelError> {
+    fit_monitored(
+        data,
+        split,
+        training_partition,
+        interactions,
+        config,
+        &mut FitControl::unbounded(),
+    )
+}
+
+/// PROPOSED: Fixed-v1 cooperative fit route. Generic fit remains unbounded and
+/// preserves its original settings; prepared fitting uses this bounded contract.
+pub fn fit_controlled(
+    data: &Dataset,
+    split: &SplitPlan,
+    training_partition: &str,
+    interactions: &[Interaction],
+    config: &FitConfig,
+    control: &mut FitControl<'_>,
+) -> Result<FitResult, FitFailure> {
+    let result = (|| {
+        control.begin()?;
+        if config.max_iterations > FIT_MAX_ITERATIONS
+            || config.gradient_tolerance != FIT_GRADIENT_TOLERANCE
+        {
+            return Err(ModelError::InvalidConfiguration(
+                "controlled fit limits".into(),
+            ));
+        }
+        // SOURCE: A local cancellation must not mask an invalid admitted input.
+        let dimensions = data
+            .columns
+            .len()
+            .checked_add(interactions.len())
+            .ok_or(ModelError::NumericOverflow)?;
+        config.validate(dimensions)?;
+        resolve_interactions(&data.columns, interactions)?;
+        split.row_indices(data, training_partition)?;
+        control.checkpoint(FitPhase::Admission, 0, 0)?;
+        fit_monitored(
+            data,
+            split,
+            training_partition,
+            interactions,
+            config,
+            control,
+        )
+    })();
+    result.map_err(|error| control.failure(error))
+}
+
+pub(crate) fn fit_monitored(
+    data: &Dataset,
+    split: &SplitPlan,
+    training_partition: &str,
+    interactions: &[Interaction],
+    config: &FitConfig,
+    control: &mut FitControl<'_>,
+) -> Result<FitResult, ModelError> {
     let dimensions = data
         .columns
         .len()
@@ -108,6 +170,7 @@ pub fn fit(
     if positives == 0 || positives == selected.len() {
         return Err(ModelError::MissingClass);
     }
+    control.checkpoint(FitPhase::Design, 0, 0)?;
     let mut base_counts = BTreeMap::new();
     for &i in &selected {
         *base_counts
@@ -122,7 +185,8 @@ pub fn fit(
     let mut matrix = Vec::with_capacity(cells);
     let mut responses = Vec::with_capacity(selected.len());
     let mut weights = Vec::with_capacity(selected.len());
-    for &i in &selected {
+    for (ordinal, &i) in selected.iter().enumerate() {
+        control.checkpoint(FitPhase::Design, 0, ordinal)?;
         matrix.extend(expand(
             data.row_values(i).expect("validated row"),
             &products,
@@ -153,6 +217,7 @@ pub fn fit(
     if config.scaling == Scaling::TrainingStandardDeviation {
         let mut m2 = vec![0.0; dimensions];
         for (i, row) in matrix.chunks_exact(dimensions).enumerate() {
+            control.checkpoint(FitPhase::Design, 0, i)?;
             for j in 0..dimensions {
                 let delta = finite(row[j] - means[j])?;
                 means[j] = finite(means[j] + delta / (i + 1) as f64)?;
@@ -168,13 +233,15 @@ pub fn fit(
                 scales[j] = finite(variance.sqrt())?;
             }
         }
-        for row in matrix.chunks_exact_mut(dimensions) {
+        for (ordinal, row) in matrix.chunks_exact_mut(dimensions).enumerate() {
+            control.checkpoint(FitPhase::Design, 0, ordinal)?;
             for j in 0..dimensions {
                 row[j] = finite((row[j] - means[j]) / scales[j])?;
             }
         }
     }
     // SOURCE: Divide first by maximum weight to avoid overflow of weight sums.
+    control.checkpoint(FitPhase::Weighting, 0, 0)?;
     let largest = weights.iter().copied().fold(0.0_f64, f64::max);
     for w in &mut weights {
         *w = finite(*w / largest)?;
@@ -187,7 +254,8 @@ pub fn fit(
         }
     }
     let mut curvature = 0.0;
-    for (row, &w) in matrix.chunks_exact(dimensions).zip(&weights) {
+    for (ordinal, (row, &w)) in matrix.chunks_exact(dimensions).zip(&weights).enumerate() {
+        control.checkpoint(FitPhase::OptimizerSetup, 0, ordinal)?;
         let mut norm = 1.0;
         for &x in row {
             norm = finite(norm + finite(x * x)?)?;
@@ -200,20 +268,22 @@ pub fn fit(
         return Err(ModelError::NumericOverflow);
     }
     let mut coefficients = vec![0.0; dimensions + 1];
+    control.checkpoint(FitPhase::Objective, 0, 0)?;
     let initial = objective_gradient(&matrix, &responses, &weights, &coefficients, config.l2)?.0;
     let mut iterations = 0;
     loop {
+        control.checkpoint(FitPhase::Objective, iterations, 0)?;
         let (_, gradient) =
             objective_gradient(&matrix, &responses, &weights, &coefficients, config.l2)?;
         let maximum = gradient.iter().map(|g| g.abs()).fold(0.0_f64, f64::max);
         if maximum <= config.gradient_tolerance || iterations == config.max_iterations {
             break;
         }
-        for (beta, g) in coefficients.iter_mut().zip(gradient) {
-            *beta = finite(*beta - step * g)?;
-        }
+        control.checkpoint(FitPhase::Step, iterations, 0)?;
+        apply_step(&mut coefficients, &gradient, step)?;
         iterations += 1;
     }
+    control.checkpoint(FitPhase::Finalization, iterations, 0)?;
     let (objective, gradient) =
         objective_gradient(&matrix, &responses, &weights, &coefficients, config.l2)?;
     let maximum = gradient.iter().map(|g| g.abs()).fold(0.0_f64, f64::max);
@@ -228,6 +298,15 @@ pub fn fit(
         training_partition: training_partition.into(),
     };
     model.validate()?;
+    control.checkpoint(
+        if maximum <= config.gradient_tolerance {
+            FitPhase::Converged
+        } else {
+            FitPhase::IterationLimit
+        },
+        iterations,
+        selected.len(),
+    )?;
     Ok(FitResult {
         model,
         report: FitReport {
@@ -246,7 +325,7 @@ pub fn fit(
     })
 }
 
-fn objective_gradient(
+pub(crate) fn objective_gradient(
     matrix: &[f64],
     responses: &[f64],
     weights: &[f64],
@@ -277,4 +356,12 @@ fn objective_gradient(
         }
     }
     Ok((objective, gradient))
+}
+
+// SOURCE: Shared by the actual optimizer and bounded one-step qualification API.
+pub(crate) fn apply_step(beta: &mut [f64], gradient: &[f64], step: f64) -> Result<(), ModelError> {
+    for (coefficient, g) in beta.iter_mut().zip(gradient) {
+        *coefficient = finite(*coefficient - step * g)?;
+    }
+    Ok(())
 }
