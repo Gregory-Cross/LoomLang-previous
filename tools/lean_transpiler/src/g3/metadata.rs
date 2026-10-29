@@ -338,3 +338,25 @@ pub(super) fn validate(
         (cursor.position() - start) as u32,
     ))
 }
+
+// SOURCE: B0 test-only private workspace layout observation.
+#[cfg(test)]
+pub(super) fn b0_layouts() -> Vec<(&'static str, usize, usize)> {
+    vec![
+        (
+            "metadata.Frame",
+            std::mem::size_of::<Frame>(),
+            std::mem::align_of::<Frame>(),
+        ),
+        (
+            "metadata.Key",
+            std::mem::size_of::<Key>(),
+            std::mem::align_of::<Key>(),
+        ),
+        (
+            "metadata.Workspace",
+            std::mem::size_of::<Workspace>(),
+            std::mem::align_of::<Workspace>(),
+        ),
+    ]
+}

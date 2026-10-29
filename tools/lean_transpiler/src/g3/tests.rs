@@ -5874,3 +5874,4 @@ fn p3r4_replay_metadata_is_read_once_before_sizing() {
 }
 
 include!("pb9_tests.rs");
+include!("b0_tests.rs");

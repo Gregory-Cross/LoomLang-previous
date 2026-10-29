@@ -2465,3 +2465,149 @@ impl super::metadata::Cursor for MetadataCursor<'_, '_, '_> {
         })
     }
 }
+
+// SOURCE: B0 test-only native layout observation; production paths unchanged.
+#[cfg(test)]
+pub(super) fn b0_layouts() -> Vec<(&'static str, usize, usize)> {
+    vec![
+        (
+            "source.NameRec",
+            std::mem::size_of::<NameRec>(),
+            std::mem::align_of::<NameRec>(),
+        ),
+        (
+            "source.LevelRec",
+            std::mem::size_of::<LevelRec>(),
+            std::mem::align_of::<LevelRec>(),
+        ),
+        (
+            "source.ExprRec",
+            std::mem::size_of::<ExprRec>(),
+            std::mem::align_of::<ExprRec>(),
+        ),
+        (
+            "source.DeclRec",
+            std::mem::size_of::<DeclRec>(),
+            std::mem::align_of::<DeclRec>(),
+        ),
+        (
+            "source.TypeRec",
+            std::mem::size_of::<TypeRec>(),
+            std::mem::align_of::<TypeRec>(),
+        ),
+        (
+            "source.CtorRec",
+            std::mem::size_of::<CtorRec>(),
+            std::mem::align_of::<CtorRec>(),
+        ),
+        (
+            "source.RecRec",
+            std::mem::size_of::<RecRec>(),
+            std::mem::align_of::<RecRec>(),
+        ),
+        (
+            "source.RuleRec",
+            std::mem::size_of::<RuleRec>(),
+            std::mem::align_of::<RuleRec>(),
+        ),
+        (
+            "source.Counts",
+            std::mem::size_of::<Counts>(),
+            std::mem::align_of::<Counts>(),
+        ),
+        (
+            "source.Arenas",
+            std::mem::size_of::<Arenas>(),
+            std::mem::align_of::<Arenas>(),
+        ),
+        (
+            "source.CheckedSource",
+            std::mem::size_of::<CheckedSource<'static>>(),
+            std::mem::align_of::<CheckedSource<'static>>(),
+        ),
+    ]
+}
+
+#[cfg(test)]
+pub(super) fn b0_arena_rows(s: &CheckedSource<'_>) -> Vec<(&'static str, u64, u64, u64)> {
+    vec![
+        (
+            "names",
+            s.names.len() as u64,
+            std::mem::size_of::<NameRec>() as u64,
+            s.names.capacity() as u64,
+        ),
+        (
+            "levels",
+            s.levels.len() as u64,
+            std::mem::size_of::<LevelRec>() as u64,
+            s.levels.capacity() as u64,
+        ),
+        (
+            "exprs",
+            s.exprs.len() as u64,
+            std::mem::size_of::<ExprRec>() as u64,
+            s.exprs.capacity() as u64,
+        ),
+        (
+            "decls",
+            s.decls.len() as u64,
+            std::mem::size_of::<DeclRec>() as u64,
+            s.decls.capacity() as u64,
+        ),
+        (
+            "decl_lines",
+            s.decl_lines.len() as u64,
+            std::mem::size_of::<u32>() as u64,
+            s.decl_lines.capacity() as u64,
+        ),
+        (
+            "types",
+            s.types.len() as u64,
+            std::mem::size_of::<TypeRec>() as u64,
+            s.types.capacity() as u64,
+        ),
+        (
+            "ctors",
+            s.ctors.len() as u64,
+            std::mem::size_of::<CtorRec>() as u64,
+            s.ctors.capacity() as u64,
+        ),
+        (
+            "recs",
+            s.recs.len() as u64,
+            std::mem::size_of::<RecRec>() as u64,
+            s.recs.capacity() as u64,
+        ),
+        (
+            "rules",
+            s.rules.len() as u64,
+            std::mem::size_of::<RuleRec>() as u64,
+            s.rules.capacity() as u64,
+        ),
+        (
+            "children",
+            s.children.len() as u64,
+            std::mem::size_of::<u32>() as u64,
+            s.children.capacity() as u64,
+        ),
+        (
+            "text",
+            s.text.len() as u64,
+            std::mem::size_of::<u8>() as u64,
+            s.text.capacity() as u64,
+        ),
+        (
+            "name_index",
+            s.name_index.len() as u64,
+            std::mem::size_of::<u32>() as u64,
+            s.name_index.capacity() as u64,
+        ),
+        (
+            "declared",
+            s.declared.len() as u64,
+            std::mem::size_of::<u32>() as u64,
+            s.declared.capacity() as u64,
+        ),
+    ]
+}
