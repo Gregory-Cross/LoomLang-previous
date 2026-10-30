@@ -54,7 +54,7 @@ const REVIEWED: &[(&[u8], &str)] = &[
     ),
     (
         include_bytes!("../../sre_search_work.rs"),
-        "95f687e3da453c4b119890a9e2791186255ea1546bd55876b9a4df0b9f1cd633",
+        "79293b282c395324d11b4a0c4ac1422b09a3ff8c80c4eb029fd112db36d306aa",
     ),
     (
         include_bytes!("../../sre_search.rs"),

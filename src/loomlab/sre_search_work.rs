@@ -834,3 +834,6 @@ impl<'p, 'a> SearchSession<'p, 'a> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) mod g09_05;
