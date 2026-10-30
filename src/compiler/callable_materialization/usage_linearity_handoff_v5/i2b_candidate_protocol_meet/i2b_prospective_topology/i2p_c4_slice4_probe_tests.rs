@@ -884,12 +884,13 @@ fn e45() {
     // Open slots and separate obligations, never filled by stand-ins.
     print_request(
         "ID-raw",
-        "status=NOT RUN missing=i3d_paired_inputs.rs:931-981 corpus() is private to \
-         its module (mounted at i3d_comparison_tests.rs:288), outside this piece's paths",
+        "status=NOT RUN here separate=i3d_paired_inputs.rs c4s4_e45_slots::c4s4_e45_raw_id_* \
+         (one exact test per corpus() request); this module cannot name paired_inputs",
     );
     print_request(
         "ID-genuine/initializer",
-        "status=NOT RUN separate=i3d_source_entry_tests.rs:794+ real-inferred initializer entrance",
+        "status=NOT RUN here separate=i3d_paired_inputs.rs \
+         c4s4_e45_slots::c4s4_e45_real_inferred_initializer_entry",
     );
     print_request(
         "N13-twins",

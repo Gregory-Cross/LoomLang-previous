@@ -2271,3 +2271,555 @@ fn i3d_t32_owning_checked_division_priority_swap_is_a_difference_512k() {
         );
     });
 }
+
+// C4 Slice 4 E4-5, the remaining slots: the ten raw ID requests of `corpus()`
+// and the real-inferred initializer entrance of i3d_source_entry_tests.rs:794+.
+// The S4 probe (i2p_c4_slice4_probe_tests.rs) cannot name this module, so these
+// observations use its collector here, with its collection checks copied from
+// i2p_c4_slice4_probe_tests.rs:66-74, 145-293, 494-534 and 568-682. Only P is
+// observed; later stages print NOT_RUN, or NOT_REACHED after a P refusal. No
+// outcome is pinned: expected values are UNKNOWN until measured.
+#[cfg(test)]
+mod c4s4_e45_slots {
+    use super::*;
+    use crate::compiler::callable_materialization::s4_probe::{
+        self as probe, Knowledge, RunResult, Snapshot, Step, UseOutcome, UseStage,
+    };
+    use crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::i2p_private_candidate::semantic_authority_parts_preserved_for_test;
+    use crate::structure_graph::StructureGraph;
+    use std::collections::BTreeSet;
+
+    /// The ten raw ID requests of `corpus()`, in its order.
+    const RAW_ID_CASES: [&str; 10] = [
+        "empty",
+        "checked_cycle",
+        "checked_cycle_with_caller",
+        "recursive_option",
+        "wrapping_option",
+        "recursive_vector",
+        "wrapping_vector",
+        "iterate_no_capture",
+        "checked_division",
+        "explicit_bound_iterate",
+    ];
+
+    /// The stages after P on the fixture route (`finalize_v5`, :368-418).
+    const LATER: &str = "I3-A,EA-inputs,EA-preparation,EA-preparation.observation,\
+                         EA-2.build,EA-3.resolve,EA-3E,EA-4-A,EA-4-B,EA-4-C";
+
+    fn on_large_stack(name: &'static str, body: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .name(name.into())
+            .stack_size(64 * 1024 * 1024)
+            .spawn(body)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// As i2p_c4_slice4_probe_tests.rs:148-152.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Reach {
+        Required,
+        Optional,
+    }
+
+    /// As i2p_c4_slice4_probe_tests.rs:155-162.
+    fn attempted_step(entry: &probe::OrdinaryUse) -> Option<bool> {
+        match entry.stage {
+            UseStage::TransportProbe => Some(entry.transport == Step::Attempted),
+            UseStage::Construction => Some(entry.construction == Step::Attempted),
+            UseStage::NodeProtocol => Some(entry.node_signature == Step::Attempted),
+            _ => None,
+        }
+    }
+
+    /// As i2p_c4_slice4_probe_tests.rs:164-168.
+    fn has_attempted(entry: &probe::OrdinaryUse) -> bool {
+        entry.transport == Step::Attempted
+            || entry.construction == Step::Attempted
+            || entry.node_signature == Step::Attempted
+    }
+
+    /// The probe's collection checks, as i2p_c4_slice4_probe_tests.rs:170-275.
+    fn assert_complete(label: &str, snapshot: &Snapshot, reach: Reach) -> bool {
+        assert!(snapshot.enabled, "{label}: collected while enabled");
+        assert_eq!(
+            snapshot.overflow,
+            probe::Overflow::default(),
+            "{label}: no overflow, orphan step or busy seam"
+        );
+        let uses: Vec<_> = snapshot.uses.iter().flatten().collect();
+        let mut partial = false;
+        let mut runs = 0;
+        for (index, run) in snapshot.runs.iter().enumerate() {
+            let Some(run) = run else { continue };
+            runs += 1;
+            let mine: Vec<_> = uses
+                .iter()
+                .filter(|entry| entry.run == Some(index))
+                .collect();
+            match &run.result {
+                RunResult::Entered => {
+                    assert!(
+                        !run.entry_charged && mine.is_empty(),
+                        "{label}: run {index} either exited or refused at its entry debit"
+                    );
+                    assert!(reach == Reach::Optional, "{label}: run {index} completes");
+                }
+                RunResult::Completed { invocations } => {
+                    assert!(run.entry_charged, "{label}: run {index} entry debit");
+                    assert!(
+                        mine.iter()
+                            .all(|entry| entry.outcome != UseOutcome::Entered),
+                        "{label}: completed run {index} finished every use"
+                    );
+                    let recorded: BTreeSet<_> = mine
+                        .iter()
+                        .filter(|entry| matches!(entry.outcome, UseOutcome::Recorded { .. }))
+                        .map(|entry| (entry.owner, entry.path, entry.path_len))
+                        .collect();
+                    assert_eq!(
+                        recorded.len(),
+                        *invocations,
+                        "{label}: run {index} recorded uses reconcile with its invocations"
+                    );
+                }
+                RunResult::Refused(text) => {
+                    partial |= text.truncated;
+                    assert!(reach == Reach::Optional, "{label}: run {index} completes");
+                    let unfinished: Vec<_> = mine
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, entry)| entry.outcome == UseOutcome::Entered)
+                        .collect();
+                    assert!(
+                        unfinished.len() <= 1,
+                        "{label}: run {index} one unfinished use"
+                    );
+                    if let Some((position, entry)) = unfinished.first() {
+                        assert_eq!(*position + 1, mine.len(), "{label}: unfinished use is last");
+                        assert_ne!(entry.stage, UseStage::Done, "{label}: unfinished stage");
+                        if let Some(attempted) = attempted_step(entry) {
+                            assert!(attempted, "{label}: a begun step that refused is Attempted");
+                        }
+                    }
+                }
+            }
+        }
+        for (position, entry) in uses.iter().enumerate() {
+            assert!(
+                entry.run.is_some_and(|run| snapshot.runs[run].is_some()),
+                "{label}: use {position} names a recorded run"
+            );
+            if entry.outcome != UseOutcome::Entered {
+                assert!(entry.declared.is_some(), "{label}: use {position} declared");
+                assert!(
+                    !has_attempted(entry),
+                    "{label}: use {position} no Attempted step"
+                );
+            }
+            if let UseOutcome::Recorded { knowledge, .. } = entry.outcome {
+                assert_eq!(entry.stage, UseStage::Done, "{label}: use {position} done");
+                if let Knowledge::Closed { truncated, .. } = knowledge {
+                    partial |= truncated;
+                }
+            }
+        }
+        if reach == Reach::Required {
+            assert!(runs > 0, "{label}: the native ordinary replay was reached");
+        }
+        partial
+    }
+
+    /// As i2p_c4_slice4_probe_tests.rs:277-293.
+    fn assert_off(label: &str) {
+        let off = probe::snapshot();
+        assert!(!off.enabled, "{label}: collector off");
+        assert!(
+            off.frames.iter().all(Option::is_none)
+                && off.runs.iter().all(Option::is_none)
+                && off.uses.iter().all(Option::is_none)
+                && off.edges.iter().all(Option::is_none),
+            "{label}: nothing collected while off"
+        );
+        assert_eq!(
+            off.overflow,
+            probe::Overflow::default(),
+            "{label}: off counters"
+        );
+    }
+
+    /// One owning P preparation as the probe's typed projection, as
+    /// i2p_c4_slice4_probe_tests.rs:487-534.
+    fn project(
+        result: PrivateI2paPrepareResultV1,
+        before: &MonoCatModule,
+        structures: &StructureGraph,
+    ) -> (impl PartialEq + std::fmt::Debug + use<>, bool, bool) {
+        match result {
+            PrivateI2paPrepareResultV1::Prepared(prepared) => {
+                let custody = semantic_authority_parts_preserved_for_test(
+                    before,
+                    structures,
+                    prepared.source.module(),
+                    prepared.source.structures(),
+                );
+                let projection = Ok((
+                    prepared.eligible.identity.clone(),
+                    prepared.exact_witness.identity.clone(),
+                    prepared.binding.behavior.clone(),
+                    prepared.binding.identity.clone(),
+                    prepared.adjuncts.derived_indexes.identity.clone(),
+                    prepared.adjuncts.reconstruction.identity.clone(),
+                    prepared.adjuncts.readiness.identity.clone(),
+                    prepared.adjuncts.readiness.counters,
+                ));
+                (projection, custody, true)
+            }
+            PrivateI2paPrepareResultV1::Rejected(failure) => {
+                let custody = semantic_authority_parts_preserved_for_test(
+                    before,
+                    structures,
+                    failure.source.module(),
+                    failure.source.structures(),
+                );
+                let blocked = failure
+                    .blocked
+                    .as_ref()
+                    .map(|blocked| blocked.identity.clone());
+                let projection = Err((failure.stage, failure.error, blocked));
+                (projection, custody, false)
+            }
+        }
+    }
+
+    fn print_request(id: &str, fields: &str) {
+        println!("C4S4_E45_REQUEST id={id} {fields}");
+    }
+
+    /// As i2p_c4_slice4_probe_tests.rs:572-646.
+    fn print_observations(id: &str, snapshot: &Snapshot) {
+        let mut runs = 0;
+        for (index, run) in snapshot.runs.iter().enumerate() {
+            let Some(run) = run else { continue };
+            runs += 1;
+            let result = match &run.result {
+                RunResult::Entered => "Entered(refused at the entry debit)".to_string(),
+                RunResult::Completed { invocations } => {
+                    format!("Completed invocations={invocations}")
+                }
+                RunResult::Refused(text) => {
+                    format!("Refused({}) truncated={}", text.as_str(), text.truncated)
+                }
+            };
+            println!(
+                "C4S4_E45_RUN subject={id} run={index} order={} totals={} entry_charged={} result={result}",
+                if run.reverse { "Reverse" } else { "Forward" },
+                run.totals,
+                run.entry_charged
+            );
+        }
+        if runs == 0 {
+            println!("C4S4_E45_RUN subject={id} native ordinary replay NOT REACHED");
+        }
+        for entry in snapshot.uses.iter().flatten() {
+            println!(
+                "C4S4_E45_USE subject={id} run={:?} owner={:?} path={:?} eval={:?} closure={:?} \
+                 transport={:?} construction={:?} node_signature={:?} declared={:?} \
+                 bootstrap={:?} stage={:?} outcome={:?}",
+                entry.run,
+                entry.owner,
+                &entry.path[..entry.path_len.min(probe::PATH_CAPACITY)],
+                entry.eval,
+                entry.closure,
+                entry.transport,
+                entry.construction,
+                entry.node_signature,
+                entry.declared,
+                entry.bootstrap,
+                entry.stage,
+                entry.outcome
+            );
+        }
+        for edge in snapshot.edges.iter().flatten() {
+            let protocol_rule = if edge.transport.is_some() {
+                "transport"
+            } else if edge.construction.is_some() {
+                "construction"
+            } else if edge.node_signature.is_some() {
+                "node-signature"
+            } else {
+                "inferred"
+            };
+            let target_rule = if edge.construction.is_some() {
+                "construction"
+            } else if edge.transport.is_some() {
+                "transport"
+            } else {
+                "none"
+            };
+            println!(
+                "C4S4_E45_V4EDGE subject={id} owner={:?} eval={:?} closure={:?} protocol={:?} \
+                 transport={:?} construction={:?} node_signature={:?} \
+                 protocol_rule=transport-first:{protocol_rule} \
+                 target_rule=construction-first:{target_rule}",
+                edge.owner,
+                edge.eval,
+                edge.closure,
+                edge.protocol,
+                edge.transport,
+                edge.construction,
+                edge.node_signature
+            );
+        }
+    }
+
+    /// As i2p_c4_slice4_probe_tests.rs:648-682, with two additions: the
+    /// collected values print (C4S4_E45_COLLECTED, then the RUN, USE and
+    /// V4EDGE lines) before any check, so a failing check keeps the
+    /// observation; and the Prepared flag is returned for C4S4_E45_LATER.
+    fn observe<R: PartialEq + std::fmt::Debug>(
+        id: &str,
+        run: impl Fn() -> (R, bool, bool),
+    ) -> (Snapshot, bool) {
+        let session = probe::enable();
+        let (with_value, with_custody, reached) = run();
+        let snapshot = probe::snapshot();
+        drop(session);
+        let (without_value, without_custody, _) = run();
+        println!(
+            "C4S4_E45_COLLECTED subject={id} prepared={reached} custody={with_custody}/{without_custody} \
+             equal={} runs={} uses={} v4_edges={} projection={with_value:?}",
+            with_value == without_value,
+            snapshot.runs.iter().flatten().count(),
+            snapshot.uses.iter().flatten().count(),
+            snapshot.edges.iter().flatten().count()
+        );
+        print_observations(id, &snapshot);
+        assert_off(id);
+        let reach = if reached {
+            Reach::Required
+        } else {
+            Reach::Optional
+        };
+        let partial = assert_complete(id, &snapshot, reach);
+        println!(
+            "C4S4_E45_OUTCOME subject={id} projection={with_value:?} custody={with_custody}/{without_custody} \
+             reach={reach:?} partial_payload={partial} runs={} uses={} v4_edges={}",
+            snapshot.runs.iter().flatten().count(),
+            snapshot.uses.iter().flatten().count(),
+            snapshot.edges.iter().flatten().count()
+        );
+        assert!(
+            with_value == without_value,
+            "{id}: equal typed projections with and without collection"
+        );
+        assert!(with_custody && without_custody, "{id}: source custody");
+        (snapshot, reached)
+    }
+
+    fn print_config(id: &str, session: &PrivateI2paConstructionSessionV1) {
+        println!(
+            "C4S4_E45_CONFIG subject={id} profile={:?} limits={:?}",
+            session.derivation_profile, session.limits
+        );
+    }
+
+    fn print_later(id: &str, prepared: bool, claims: usize) {
+        let status = if prepared {
+            "NOT_RUN reason=this-probe-observes-P-only"
+        } else {
+            "NOT_REACHED reason=P-refused"
+        };
+        println!(
+            "C4S4_E45_LATER subject={id} after=P.prepare stages={LATER} status={status} \
+             supplied_claims={claims} claims_enter=EA-preparation(i3d_paired_inputs.rs:374-379)"
+        );
+    }
+
+    /// The V5 fixture entrance of `v5` (:249-262), up to its `finalize_v5` call:
+    /// the same ordinals, P limits, `entry_v1` and `invocation_v2` selections.
+    fn fixture_entrance(
+        typed: SemanticallyTypedMonoCatProgram,
+        request: &PairedInput,
+    ) -> PrivateI2paConstructionSessionV1 {
+        let mut p = PrivateI2paConstructionSessionV1::fixture(
+            typed,
+            request.ordinals.clone().into_iter().collect(),
+            I2paLimitsV1::default(),
+            None,
+        );
+        if request.entry_v1 {
+            p.derivation_profile =
+                super::super::paired_dimension_acquisition::complete::SelectedProfile::entry();
+        }
+        if request.invocation_v2 {
+            p.derivation_profile = p.derivation_profile.with_invocation_v2();
+        }
+        p
+    }
+
+    fn raw_id(case: &'static str) {
+        let requests = corpus();
+        let index = requests
+            .iter()
+            .position(|request| request.case == case)
+            .unwrap_or_else(|| panic!("{case}: a corpus() request"));
+        let request = requests.into_iter().nth(index).unwrap();
+        let id = format!("ID-raw/{case}");
+        let claims = match &request.claims {
+            ClaimRequest::NoExplicitClaims => Vec::new(),
+            ClaimRequest::Declared(claims) => claims.clone(),
+        };
+        print_request(
+            &id,
+            &format!(
+                "label=raw source=i3d_paired_inputs.rs:931-981(corpus()[{index}]) mode=Fixture \
+                 entrance=i3d_paired_inputs.rs:245-264(v5:typed_preserving_original+\
+                 PrivateI2paConstructionSessionV1::fixture(ordinals,I2paLimitsV1::default,None)) \
+                 entry_v1={} invocation_v2={} derivation=entry_v1:{}+invocation_v2:{} \
+                 claims_supplied={} claims_explicit={} v5_limits_after_p={:?} \
+                 operational_profile_bound={} definitions={} original_topology={} ordinals={:?} \
+                 (profile and limits at P: C4S4_E45_CONFIG)",
+                request.entry_v1,
+                request.invocation_v2,
+                if request.entry_v1 {
+                    "SelectedProfile::entry"
+                } else {
+                    "fixture-default"
+                },
+                if request.invocation_v2 {
+                    "with_invocation_v2"
+                } else {
+                    "unchanged"
+                },
+                claims.len(),
+                matches!(request.claims, ClaimRequest::Declared(_)),
+                request.v5_limits,
+                request.profile.bound_profile,
+                request.module.definitions.len(),
+                if request.module.callable_topology.is_some() {
+                    "Some"
+                } else {
+                    "None"
+                },
+                request.ordinals
+            ),
+        );
+        for (position, claim) in claims.iter().enumerate() {
+            println!(
+                "C4S4_E45_CLAIM subject={id} index={position} protocol={:?} origin={:?} summary={:?}",
+                claim.protocol, claim.origin, claim.summary
+            );
+        }
+        // One acquisition, cloned for each run, as the probe's W1 (:838-842).
+        let typed = super::super::paired_dimension_acquisition::typed_preserving_original(
+            request.module.clone(),
+        );
+        let (_, prepared) = observe(&id, || {
+            let session = fixture_entrance(typed.clone(), &request);
+            print_config(&id, &session);
+            project(session.prepare(), typed.module(), typed.structures())
+        });
+        print_later(&id, prepared, claims.len());
+    }
+
+    #[test]
+    fn c4s4_e45_raw_id_corpus_binding() {
+        on_large_stack("c4s4_e45_raw_id_corpus_binding", || {
+            let cases: Vec<_> = corpus().iter().map(|request| request.case).collect();
+            println!(
+                "C4S4_E45_RAW_ID_CORPUS count={} cases={cases:?}",
+                cases.len()
+            );
+            assert_eq!(cases, RAW_ID_CASES, "corpus() names and order");
+        });
+    }
+
+    // Each exact test observes one corpus() request independently.
+    macro_rules! raw_id_observations {
+        ($($test:ident => $case:literal),+ $(,)?) => {$(
+            #[test]
+            fn $test() {
+                on_large_stack(stringify!($test), || raw_id($case));
+            }
+        )+};
+    }
+
+    raw_id_observations! {
+        c4s4_e45_raw_id_empty => "empty",
+        c4s4_e45_raw_id_checked_cycle => "checked_cycle",
+        c4s4_e45_raw_id_checked_cycle_with_caller => "checked_cycle_with_caller",
+        c4s4_e45_raw_id_recursive_option => "recursive_option",
+        c4s4_e45_raw_id_wrapping_option => "wrapping_option",
+        c4s4_e45_raw_id_recursive_vector => "recursive_vector",
+        c4s4_e45_raw_id_wrapping_vector => "wrapping_vector",
+        c4s4_e45_raw_id_iterate_no_capture => "iterate_no_capture",
+        c4s4_e45_raw_id_checked_division => "checked_division",
+        c4s4_e45_raw_id_explicit_bound_iterate => "explicit_bound_iterate",
+    }
+
+    /// The real-inferred initializer entrance of i3d_source_entry_tests.rs:794-817:
+    /// its source fixture, and the V5 session `run_pair` builds for it there
+    /// (:644, `selected_entry(source, Some(ordinals))` at :429-468), with
+    /// `selected_entry`'s own mode and compatibility checks; no explicit claims
+    /// (`run_pair`, :631).
+    #[test]
+    fn c4s4_e45_real_inferred_initializer_entry() {
+        on_large_stack("c4s4_e45_real_inferred_initializer_entry", || {
+            use crate::compiler::callable_materialization::usage_linearity_handoff_v5::i2b_candidate_protocol_meet::i2b_prospective_topology::tests::entry_v1_real_direct_source;
+            let id = "ID-genuine/initializer";
+            let (source, ordinals, initializer, _) = entry_v1_real_direct_source(1, false);
+            print_request(
+                id,
+                &format!(
+                    "label=genuine source=i2b_prospective_topology.rs:22361(tests::\
+                     entry_v1_real_direct_source(1,false)) mode=Fixture \
+                     entrance=i3d_source_entry_tests.rs:443-458(selected_entry(source,Some(ordinals))) \
+                     derivation=EntryV1 compatibility=V2 claims_supplied=0 claims_explicit=false \
+                     v5_limits_after_p={:?} initializer={initializer:?} \
+                     source_declaration_authority={} source_identity_context={} \
+                     initializer_entry={} initializer_signature={} definitions={} ordinals={ordinals:?} \
+                     (profile and limits at P: C4S4_E45_CONFIG)",
+                    Limits::default(),
+                    source.module().has_source_declaration_authority(),
+                    if source.module().source_identity_context.is_some() {
+                        "Some"
+                    } else {
+                        "None"
+                    },
+                    source.initializer_entry(initializer).is_some(),
+                    source.module().callable_signatures.by_definition[initializer].is_some(),
+                    source.module().definitions.len()
+                ),
+            );
+            let (_, prepared) = observe(id, || {
+                let mut session = PrivateI2paConstructionSessionV1::fixture(
+                    source.clone(),
+                    ordinals.clone().into_iter().collect(),
+                    I2paLimitsV1::default(),
+                    None,
+                );
+                session.derivation_profile =
+                    super::super::paired_dimension_acquisition::complete::SelectedProfile::entry();
+                assert!(matches!(
+                    &session.source_mode,
+                    PrivateI2paSourceModeV1::Fixture(_)
+                ));
+                session.derivation_profile = session.derivation_profile.with_invocation_v2();
+                assert_eq!(
+                    session.derivation_profile.mode(),
+                    EntryDerivationModeV1::EntryV1
+                );
+                assert_eq!(
+                    session.derivation_profile.meet_rule(),
+                    InvocationCompatibilityRule::V2
+                );
+                print_config(id, &session);
+                project(session.prepare(), source.module(), source.structures())
+            });
+            print_later(id, prepared, 0);
+        });
+    }
+}
