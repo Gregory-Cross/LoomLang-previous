@@ -1267,10 +1267,42 @@ impl RepresentationTable {
     }
 
     fn validate_aggregate_graph_is_acyclic(&self) -> Result<(), LayoutError> {
+        // Depth first on an explicit stack, in the recursive form's order: a
+        // representation is checked and marked on entry, each field is checked
+        // for presence and then entered left to right, and a representation is
+        // finished only after its fields.
         fn visit(
             table: &RepresentationTable,
             id: RepresentationId,
             state: &mut [u8],
+        ) -> Result<(), LayoutError> {
+            let mut stack = Vec::new();
+            enter(table, id, state, &mut stack)?;
+            while let Some(&(id, next)) = stack.last() {
+                let fields: &[RepresentationId] = match &table.entries[id].aggregate {
+                    Some(aggregate) => aggregate.fields.as_slice(),
+                    None => &[],
+                };
+                let Some(&field) = fields.get(next) else {
+                    state[id.index()] = 2;
+                    stack.pop();
+                    continue;
+                };
+                stack.last_mut().expect("current representation").1 += 1;
+                if table.entries.get(field).is_none() {
+                    return Err(LayoutError::InvalidAggregateLayout(format!(
+                        "aggregate {id:?} references missing field {field:?}"
+                    )));
+                }
+                enter(table, field, state, &mut stack)?;
+            }
+            Ok(())
+        }
+        fn enter(
+            table: &RepresentationTable,
+            id: RepresentationId,
+            state: &mut [u8],
+            stack: &mut Vec<(RepresentationId, usize)>,
         ) -> Result<(), LayoutError> {
             match state[id.index()] {
                 1 => {
@@ -1282,20 +1314,10 @@ impl RepresentationTable {
                 _ => {}
             }
             state[id.index()] = 1;
-            let representation = table.entries.get(id).ok_or_else(|| {
+            table.entries.get(id).ok_or_else(|| {
                 LayoutError::InvalidAggregateLayout(format!("missing representation {id:?}"))
             })?;
-            if let Some(aggregate) = &representation.aggregate {
-                for field in &aggregate.fields {
-                    if table.entries.get(*field).is_none() {
-                        return Err(LayoutError::InvalidAggregateLayout(format!(
-                            "aggregate {id:?} references missing field {field:?}"
-                        )));
-                    }
-                    visit(table, *field, state)?;
-                }
-            }
-            state[id.index()] = 2;
+            stack.push((id, 0));
             Ok(())
         }
 
@@ -1456,6 +1478,9 @@ pub enum ConstantData {
     Integer(i64),
     String(String),
 }
+
+#[cfg(test)]
+mod cp008_stage8a_tests;
 
 #[cfg(test)]
 mod callable_representation_tests {

@@ -1295,6 +1295,12 @@ impl RepresentationClassifier {
         })
     }
 
+    /// Classifies with an explicit frame stack in the recursive form's order:
+    /// the state check and the Visiting mark happen on entry, a sum checks its
+    /// tag and arity on entry, fields and variants are classified left to right
+    /// (each variant's representation read just after it), and every structure
+    /// is completed and recorded only after its children, so representations,
+    /// sums and errors occur in the same order.
     #[allow(clippy::too_many_arguments)]
     fn classify_structure(
         &mut self,
@@ -1305,6 +1311,135 @@ impl RepresentationClassifier {
         target: &TargetDataLayout,
         sums: &mut SecondaryMap<StructureId, Option<SumRepresentation>>,
     ) -> Result<Vec<(LirType, RepresentationId)>, ClassificationError> {
+        enum Frame {
+            Product {
+                id: StructureId,
+                next: usize,
+                components: Vec<(LirType, RepresentationId)>,
+            },
+            Sum {
+                id: StructureId,
+                next: usize,
+                classified_variants: SmallVec<[Vec<(LirType, RepresentationId)>; 2]>,
+                variant_representations: SmallVec<[RepresentationId; 2]>,
+            },
+        }
+        let mut frames = Vec::new();
+        let mut enter = Some(id);
+        let mut returned = None;
+        loop {
+            if let Some(id) = enter.take() {
+                match self.classify_structure_enter(
+                    id,
+                    structures,
+                    structure_representations,
+                    representations,
+                    target,
+                )? {
+                    StructureEntry::Done(components) => returned = Some(components),
+                    StructureEntry::Product => frames.push(Frame::Product {
+                        id,
+                        next: 0,
+                        components: Vec::new(),
+                    }),
+                    StructureEntry::Sum => frames.push(Frame::Sum {
+                        id,
+                        next: 0,
+                        classified_variants: SmallVec::new(),
+                        variant_representations: SmallVec::new(),
+                    }),
+                }
+            }
+            let Some(frame) = frames.last_mut() else {
+                return Ok(returned.expect("classified structure"));
+            };
+            match frame {
+                Frame::Product {
+                    id,
+                    next,
+                    components,
+                } => {
+                    let ConcreteStructure::Product { fields } = &structures.nodes[*id] else {
+                        unreachable!("product frame over a non-product structure")
+                    };
+                    if let Some(field) = returned.take() {
+                        components.extend(field);
+                        *next += 1;
+                    }
+                    if let Some(field) = fields.get(*next) {
+                        enter = Some(*field);
+                        continue;
+                    }
+                    let id = *id;
+                    let components = std::mem::take(components);
+                    frames.pop();
+                    let representation = Self::structure_product_representation(
+                        &components,
+                        representations,
+                        target,
+                    )?;
+                    returned = Some(self.record_structure(
+                        id,
+                        components,
+                        representation,
+                        structure_representations,
+                    ));
+                }
+                Frame::Sum {
+                    id,
+                    next,
+                    classified_variants,
+                    variant_representations,
+                } => {
+                    let ConcreteStructure::Sum { variants } = &structures.nodes[*id] else {
+                        unreachable!("sum frame over a non-sum structure")
+                    };
+                    if let Some(variant_components) = returned.take() {
+                        let variant = variants[*next];
+                        variant_representations.push(
+                            structure_representations[variant]
+                                .ok_or(ClassificationError::MissingStructure(variant))?,
+                        );
+                        classified_variants.push(variant_components);
+                        *next += 1;
+                    }
+                    if let Some(variant) = variants.get(*next) {
+                        enter = Some(*variant);
+                        continue;
+                    }
+                    let id = *id;
+                    let classified_variants = std::mem::take(classified_variants);
+                    let variant_representations = std::mem::take(variant_representations);
+                    frames.pop();
+                    let (components, representation) = Self::structure_sum_layout(
+                        id,
+                        classified_variants,
+                        variant_representations,
+                        representations,
+                        target,
+                        sums,
+                    )?;
+                    returned = Some(self.record_structure(
+                        id,
+                        components,
+                        representation,
+                        structure_representations,
+                    ));
+                }
+            }
+        }
+    }
+
+    /// The recursive form's entry: its state check, the Visiting mark, the node
+    /// lookup, a leaf's classification and record, or a sum's tag and arity.
+    fn classify_structure_enter(
+        &mut self,
+        id: StructureId,
+        structures: &StructureGraph,
+        structure_representations: &mut SecondaryMap<StructureId, Option<RepresentationId>>,
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<StructureEntry, ClassificationError> {
         match self
             .states
             .get(&id)
@@ -1317,7 +1452,8 @@ impl RepresentationClassifier {
             ClassificationState::Complete => {
                 return self.components[id]
                     .clone()
-                    .ok_or(ClassificationError::MissingStructure(id));
+                    .ok_or(ClassificationError::MissingStructure(id))
+                    .map(StructureEntry::Done);
             }
             ClassificationState::Unseen => {}
         }
@@ -1371,188 +1507,201 @@ impl RepresentationClassifier {
                 };
                 (vec![(ty, representation)], representation)
             }
-            ConcreteStructure::Product { fields } => {
-                let mut components = Vec::new();
-                for &field in fields {
-                    components.extend(self.classify_structure(
-                        field,
-                        structures,
-                        structure_representations,
-                        representations,
-                        target,
-                        sums,
-                    )?);
-                }
-                let component_representations = components
-                    .iter()
-                    .map(|(_, representation)| *representation)
-                    .collect::<Vec<_>>();
-                let ownership = aggregate_ownership(&component_representations, representations);
-                let representation = representations.push_aggregate(
-                    components.iter().map(|(ty, _)| *ty).collect(),
-                    &component_representations,
-                    ownership,
-                    target,
-                )?;
-                (components, representation)
-            }
+            ConcreteStructure::Product { .. } => return Ok(StructureEntry::Product),
             ConcreteStructure::Sum { variants } => {
                 representations.ensure_sum_tag(target)?;
                 if variants.len() != 2 {
                     return Err(ClassificationError::UnsupportedSumArity(variants.len()));
                 }
-                let mut classified_variants =
-                    SmallVec::<[Vec<(LirType, RepresentationId)>; 2]>::new();
-                let mut variant_representations = SmallVec::<[RepresentationId; 2]>::new();
-                for &variant in variants {
-                    let variant_components = self.classify_structure(
-                        variant,
-                        structures,
-                        structure_representations,
-                        representations,
-                        target,
-                        sums,
-                    )?;
-                    variant_representations.push(
-                        structure_representations[variant]
-                            .ok_or(ClassificationError::MissingStructure(variant))?,
-                    );
-                    classified_variants.push(variant_components);
-                }
-                let mut components = vec![(LirType::I8, representations.builtins.sum_tag)];
-                let mut component_ranges = SmallVec::<[std::ops::Range<usize>; 2]>::new();
-                for variant in &classified_variants {
-                    let start = components.len();
-                    components.extend(variant.iter().copied());
-                    component_ranges.push(start..components.len());
-                }
-
-                let tag = target.scalar(&LirType::I8)?;
-                let mut cursor = tag.size;
-                let mut sum_alignment = tag.alignment;
-                let mut variant_regions = SmallVec::new();
-                for (variant_ordinal, variant) in variant_representations.into_iter().enumerate() {
-                    let variant_index = variant_ordinal;
-                    let variant_layout = &representations.entries[variant];
-                    cursor = align_up(cursor, variant_layout.alignment)?;
-                    let base = cursor;
-                    let size = align_up(variant_layout.size, variant_layout.alignment)?;
-                    let mut memory = if let Some(aggregate) = &variant_layout.aggregate {
-                        aggregate.memory.clone()
-                    } else if variant_layout.kind.callable_signature().is_some() {
-                        vec![
-                            RepresentationMemoryComponent {
-                                path: smallvec::smallvec![0],
-                                representation: representations.builtins.function_ref,
-                                ty: LirType::FunctionRef,
-                                offset: 0,
-                                alignment: target.pointer_alignment,
-                            },
-                            RepresentationMemoryComponent {
-                                path: smallvec::smallvec![1],
-                                representation: representations.builtins.managed_environment,
-                                ty: LirType::EnvironmentRef,
-                                offset: target.pointer_size,
-                                alignment: target.pointer_alignment,
-                            },
-                        ]
-                    } else if variant_layout.is_zero_sized() {
-                        Vec::new()
-                    } else {
-                        vec![RepresentationMemoryComponent {
-                            path: smallvec::smallvec![0],
-                            representation: variant,
-                            ty: variant_layout.components[0],
-                            offset: 0,
-                            alignment: variant_layout.alignment,
-                        }]
-                    };
-                    let variant_ordinal = u16::try_from(variant_ordinal).map_err(|_| {
-                        crate::compiler::target_layout::LayoutError::InvalidAggregateShape(
-                            "too many sum variants",
-                        )
-                    })?;
-                    for field in &mut memory {
-                        field.path.insert(0, variant_ordinal);
-                        field.offset = field
-                            .offset
-                            .checked_add(base)
-                            .ok_or(crate::compiler::target_layout::LayoutError::SizeOverflow)?;
-                    }
-                    let owned_components = classified_variants[variant_index]
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(component, (_, representation))| {
-                            (representations.entries[*representation].ownership
-                                == OwnershipClass::Managed)
-                                .then_some(component as u16)
-                        })
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice();
-                    variant_regions.push(VariantRegionLayout {
-                        representation: variant,
-                        base_offset: base,
-                        size,
-                        alignment: variant_layout.alignment,
-                        memory,
-                        component_range: component_ranges[variant_index].clone(),
-                        owned_components,
-                    });
-                    cursor = cursor
-                        .checked_add(size)
-                        .ok_or(crate::compiler::target_layout::LayoutError::SizeOverflow)?;
-                    sum_alignment = sum_alignment.max(variant_layout.alignment);
-                }
-                let size = align_up(cursor, sum_alignment)?;
-                let ownership = aggregate_ownership(
-                    &components
-                        .iter()
-                        .skip(1)
-                        .map(|(_, representation)| *representation)
-                        .collect::<Vec<_>>(),
-                    representations,
-                );
-                let representation = representations.entries.push(Representation {
-                    kind: RepresentationKind::PLAIN,
-                    components: components.iter().map(|(ty, _)| *ty).collect(),
-                    aggregate: None,
-                    size,
-                    alignment: sum_alignment,
-                    passing: match components.len() {
-                        0 => PassingMode::ZeroSized,
-                        1 => PassingMode::Direct,
-                        2 => PassingMode::DirectPair,
-                        _ => PassingMode::Indirect,
-                    },
-                    ownership,
-                });
-                let sum_ownership = sum_ownership_profile(&variant_regions);
-                let layout = MaterializedSumLayout {
-                    representation,
-                    tag: SumTagLayout {
-                        ty: LirType::I8,
-                        representation: representations.builtins.sum_tag,
-                        offset: 0,
-                        left: 0,
-                        right: 1,
-                    },
-                    variant_regions,
-                    ownership: sum_ownership,
-                    size,
-                    alignment: sum_alignment,
-                    target: fingerprint_layout(target),
-                };
-                layout.validate(&representations.entries, target)?;
-                sums[id] = Some(layout);
-                (components, representation)
+                return Ok(StructureEntry::Sum);
             }
         };
+        Ok(StructureEntry::Done(self.record_structure(
+            id,
+            components,
+            representation,
+            structure_representations,
+        )))
+    }
 
+    /// The recursive form's tail: the representation, the components memo and
+    /// the Complete mark, in that order.
+    fn record_structure(
+        &mut self,
+        id: StructureId,
+        components: Vec<(LirType, RepresentationId)>,
+        representation: RepresentationId,
+        structure_representations: &mut SecondaryMap<StructureId, Option<RepresentationId>>,
+    ) -> Vec<(LirType, RepresentationId)> {
         structure_representations[id] = Some(representation);
         self.components[id] = Some(components.clone());
         self.states.insert(id, ClassificationState::Complete);
-        Ok(components)
+        components
     }
+
+    /// A product's aggregate over its flattened components, after its fields.
+    fn structure_product_representation(
+        components: &[(LirType, RepresentationId)],
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, ClassificationError> {
+        let component_representations = components
+            .iter()
+            .map(|(_, representation)| *representation)
+            .collect::<Vec<_>>();
+        let ownership = aggregate_ownership(&component_representations, representations);
+        let representation = representations.push_aggregate(
+            components.iter().map(|(ty, _)| *ty).collect(),
+            &component_representations,
+            ownership,
+            target,
+        )?;
+        Ok(representation)
+    }
+
+    /// A sum's materialized layout over its classified variants, after them.
+    fn structure_sum_layout(
+        id: StructureId,
+        classified_variants: SmallVec<[Vec<(LirType, RepresentationId)>; 2]>,
+        variant_representations: SmallVec<[RepresentationId; 2]>,
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+        sums: &mut SecondaryMap<StructureId, Option<SumRepresentation>>,
+    ) -> Result<(Vec<(LirType, RepresentationId)>, RepresentationId), ClassificationError> {
+        let mut components = vec![(LirType::I8, representations.builtins.sum_tag)];
+        let mut component_ranges = SmallVec::<[std::ops::Range<usize>; 2]>::new();
+        for variant in &classified_variants {
+            let start = components.len();
+            components.extend(variant.iter().copied());
+            component_ranges.push(start..components.len());
+        }
+
+        let tag = target.scalar(&LirType::I8)?;
+        let mut cursor = tag.size;
+        let mut sum_alignment = tag.alignment;
+        let mut variant_regions = SmallVec::new();
+        for (variant_ordinal, variant) in variant_representations.into_iter().enumerate() {
+            let variant_index = variant_ordinal;
+            let variant_layout = &representations.entries[variant];
+            cursor = align_up(cursor, variant_layout.alignment)?;
+            let base = cursor;
+            let size = align_up(variant_layout.size, variant_layout.alignment)?;
+            let mut memory = if let Some(aggregate) = &variant_layout.aggregate {
+                aggregate.memory.clone()
+            } else if variant_layout.kind.callable_signature().is_some() {
+                vec![
+                    RepresentationMemoryComponent {
+                        path: smallvec::smallvec![0],
+                        representation: representations.builtins.function_ref,
+                        ty: LirType::FunctionRef,
+                        offset: 0,
+                        alignment: target.pointer_alignment,
+                    },
+                    RepresentationMemoryComponent {
+                        path: smallvec::smallvec![1],
+                        representation: representations.builtins.managed_environment,
+                        ty: LirType::EnvironmentRef,
+                        offset: target.pointer_size,
+                        alignment: target.pointer_alignment,
+                    },
+                ]
+            } else if variant_layout.is_zero_sized() {
+                Vec::new()
+            } else {
+                vec![RepresentationMemoryComponent {
+                    path: smallvec::smallvec![0],
+                    representation: variant,
+                    ty: variant_layout.components[0],
+                    offset: 0,
+                    alignment: variant_layout.alignment,
+                }]
+            };
+            let variant_ordinal = u16::try_from(variant_ordinal).map_err(|_| {
+                crate::compiler::target_layout::LayoutError::InvalidAggregateShape(
+                    "too many sum variants",
+                )
+            })?;
+            for field in &mut memory {
+                field.path.insert(0, variant_ordinal);
+                field.offset = field
+                    .offset
+                    .checked_add(base)
+                    .ok_or(crate::compiler::target_layout::LayoutError::SizeOverflow)?;
+            }
+            let owned_components = classified_variants[variant_index]
+                .iter()
+                .enumerate()
+                .filter_map(|(component, (_, representation))| {
+                    (representations.entries[*representation].ownership == OwnershipClass::Managed)
+                        .then_some(component as u16)
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+            variant_regions.push(VariantRegionLayout {
+                representation: variant,
+                base_offset: base,
+                size,
+                alignment: variant_layout.alignment,
+                memory,
+                component_range: component_ranges[variant_index].clone(),
+                owned_components,
+            });
+            cursor = cursor
+                .checked_add(size)
+                .ok_or(crate::compiler::target_layout::LayoutError::SizeOverflow)?;
+            sum_alignment = sum_alignment.max(variant_layout.alignment);
+        }
+        let size = align_up(cursor, sum_alignment)?;
+        let ownership = aggregate_ownership(
+            &components
+                .iter()
+                .skip(1)
+                .map(|(_, representation)| *representation)
+                .collect::<Vec<_>>(),
+            representations,
+        );
+        let representation = representations.entries.push(Representation {
+            kind: RepresentationKind::PLAIN,
+            components: components.iter().map(|(ty, _)| *ty).collect(),
+            aggregate: None,
+            size,
+            alignment: sum_alignment,
+            passing: match components.len() {
+                0 => PassingMode::ZeroSized,
+                1 => PassingMode::Direct,
+                2 => PassingMode::DirectPair,
+                _ => PassingMode::Indirect,
+            },
+            ownership,
+        });
+        let sum_ownership = sum_ownership_profile(&variant_regions);
+        let layout = MaterializedSumLayout {
+            representation,
+            tag: SumTagLayout {
+                ty: LirType::I8,
+                representation: representations.builtins.sum_tag,
+                offset: 0,
+                left: 0,
+                right: 1,
+            },
+            variant_regions,
+            ownership: sum_ownership,
+            size,
+            alignment: sum_alignment,
+            target: fingerprint_layout(target),
+        };
+        layout.validate(&representations.entries, target)?;
+        sums[id] = Some(layout);
+        Ok((components, representation))
+    }
+}
+
+/// What entering one structure produced: a finished (memoized or leaf)
+/// classification, or a composite whose children come next.
+enum StructureEntry {
+    Done(Vec<(LirType, RepresentationId)>),
+    Product,
+    Sum,
 }
 
 fn aggregate_ownership(
@@ -1719,6 +1868,9 @@ fn sum_ownership_profile(regions: &[VariantRegionLayout]) -> SumOwnershipProfile
 
 #[cfg(test)]
 mod cp008_stage5_tests;
+
+#[cfg(test)]
+mod cp008_stage8a_tests;
 
 #[cfg(test)]
 mod sum_layout_tests {
