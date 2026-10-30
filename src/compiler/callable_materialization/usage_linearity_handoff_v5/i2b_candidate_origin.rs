@@ -438,11 +438,46 @@ impl CallableCandidateOriginV1 {
     }
 }
 
+/// AR-1: why a callable leaf is Open. Only `CallableParameter` names a callback
+/// parameter; the other seeds stay Open without that reason.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum OpenReasonV1 {
+    /// A leaf of `owner`'s root input: a parameter, or (for a closure) a
+    /// captured value, which keeps the input's parameter reason.
+    CallableParameter {
+        owner: DefId,
+        leaf_path: Box<[u16]>,
+    },
+    TargetFallback,
+    ProjectionResult,
+    InexactCapture,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum OpenSeedV1 {
+    Parameter(DefId),
+    TargetFallback,
+    ProjectionResult,
+}
+
+impl OpenSeedV1 {
+    fn reason(self, leaf_path: &[u16]) -> OpenReasonV1 {
+        match self {
+            Self::Parameter(owner) => OpenReasonV1::CallableParameter {
+                owner,
+                leaf_path: leaf_path.into(),
+            },
+            Self::TargetFallback => OpenReasonV1::TargetFallback,
+            Self::ProjectionResult => OpenReasonV1::ProjectionResult,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum OriginKnowledgeState {
     NoFlowYet,
     Closed(BTreeMap<DefId, BTreeSet<CallableCandidateOriginV1>>),
-    Open,
+    Open(BTreeSet<OpenReasonV1>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -457,30 +492,44 @@ enum OriginFlowTree {
 }
 
 impl OriginFlowTree {
-    fn from_predecessor_shape(shape: &CandidateFlowTree) -> Self {
-        match shape {
-            CandidateFlowTree::NonCallable => Self::NonCallable,
-            CandidateFlowTree::Callable { protocol, .. } => Self::Callable {
-                protocol: *protocol,
-                // The predecessor's collapsed candidate set is intentionally
-                // not imported as provenance authority.
-                knowledge: OriginKnowledgeState::Open,
-            },
-            CandidateFlowTree::Product(fields) => Self::Product(
-                fields
-                    .iter()
-                    .map(Self::from_predecessor_shape)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            ),
-            CandidateFlowTree::Sum(fields) => Self::Sum(
-                fields
-                    .iter()
-                    .map(Self::from_predecessor_shape)
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice(),
-            ),
+    /// A field index that does not fit a u16 path step is refused, so two
+    /// distinct leaves never share one `CallableParameter` path.
+    fn from_predecessor_shape(
+        shape: &CandidateFlowTree,
+        seed: OpenSeedV1,
+    ) -> Result<Self, I2bOriginError> {
+        fn walk(
+            shape: &CandidateFlowTree,
+            seed: OpenSeedV1,
+            path: &mut Vec<u16>,
+        ) -> Result<OriginFlowTree, I2bOriginError> {
+            let fields = match shape {
+                CandidateFlowTree::NonCallable => return Ok(OriginFlowTree::NonCallable),
+                CandidateFlowTree::Callable { protocol, .. } => {
+                    return Ok(OriginFlowTree::Callable {
+                        protocol: *protocol,
+                        // The predecessor's collapsed candidate set is intentionally
+                        // not imported as provenance authority.
+                        knowledge: OriginKnowledgeState::Open(BTreeSet::from([seed.reason(path)])),
+                    });
+                }
+                CandidateFlowTree::Product(fields) | CandidateFlowTree::Sum(fields) => fields,
+            };
+            let mut walked = Vec::with_capacity(fields.len());
+            for (index, field) in fields.iter().enumerate() {
+                let step =
+                    u16::try_from(index).map_err(|_| I2bOriginError::CanonicalLengthOverflow)?;
+                path.push(step);
+                walked.push(walk(field, seed, path)?);
+                path.pop();
+            }
+            let walked = walked.into_boxed_slice();
+            Ok(match shape {
+                CandidateFlowTree::Sum(_) => OriginFlowTree::Sum(walked),
+                _ => OriginFlowTree::Product(walked),
+            })
         }
+        walk(shape, seed, &mut Vec::new())
     }
 
     fn closed(
@@ -518,9 +567,21 @@ impl OriginFlowTree {
     fn open_callable_leaves(&self) -> Self {
         match self {
             Self::NonCallable => Self::NonCallable,
-            Self::Callable { protocol, .. } => Self::Callable {
+            Self::Callable {
+                protocol,
+                knowledge,
+            } => Self::Callable {
                 protocol: *protocol,
-                knowledge: OriginKnowledgeState::Open,
+                // An already-Open leaf keeps its reasons (a captured parameter
+                // stays a parameter); anything else opens as an inexact capture.
+                knowledge: match knowledge {
+                    OriginKnowledgeState::Open(reasons) => {
+                        OriginKnowledgeState::Open(reasons.clone())
+                    }
+                    OriginKnowledgeState::NoFlowYet | OriginKnowledgeState::Closed(_) => {
+                        OriginKnowledgeState::Open(BTreeSet::from([OpenReasonV1::InexactCapture]))
+                    }
+                },
             },
             Self::Product(fields) => Self::Product(
                 fields
@@ -624,8 +685,17 @@ fn join_origin_flows_observed(
                 return Err(I2bOriginError::CandidateFlowProtocolMismatch);
             }
             let knowledge = match (left_knowledge, right_knowledge) {
-                (OriginKnowledgeState::Open, _) | (_, OriginKnowledgeState::Open) => {
-                    OriginKnowledgeState::Open
+                (OriginKnowledgeState::Open(left), OriginKnowledgeState::Open(right)) => {
+                    let mut joined = left.clone();
+                    for reason in right {
+                        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                        joined.insert(reason.clone());
+                    }
+                    OriginKnowledgeState::Open(joined)
+                }
+                (OriginKnowledgeState::Open(reasons), _)
+                | (_, OriginKnowledgeState::Open(reasons)) => {
+                    OriginKnowledgeState::Open(reasons.clone())
                 }
                 (OriginKnowledgeState::NoFlowYet, right) => right.clone(),
                 (left, OriginKnowledgeState::NoFlowYet) => left.clone(),
@@ -743,7 +813,7 @@ fn origin_memberships_observed(
             }
             OriginFlowTree::NonCallable
             | OriginFlowTree::Callable {
-                knowledge: OriginKnowledgeState::NoFlowYet | OriginKnowledgeState::Open,
+                knowledge: OriginKnowledgeState::NoFlowYet | OriginKnowledgeState::Open(_),
                 ..
             } => {}
         }
@@ -827,6 +897,13 @@ pub(super) struct CandidateOriginArmV1 {
     pub(super) identity: StableCallableCandidateOriginSetIdentityV1,
 }
 
+/// AR-1: one callable-parameter leaf an Open invocation's callee flows from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OpenParameterOriginV1 {
+    pub(super) owner: StableCallableOwnerDefinitionIdentityV5,
+    pub(super) leaf_path: Box<[u16]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum OriginAwareCandidateKnowledgeV1 {
     Closed { arms: Box<[CandidateOriginArmV1]> },
@@ -842,6 +919,9 @@ pub(super) struct OriginAwareTraversalInvocationV1 {
     pub(super) local_protocol: CallableEntrySignatureId,
     pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
     pub(super) candidates: OriginAwareCandidateKnowledgeV1,
+    /// AR-1: the callable-parameter leaves an Open callee flows from, in
+    /// canonical (owner bytes, leaf path) order; empty when Closed.
+    pub(super) open_parameters: Box<[OpenParameterOriginV1]>,
     pub(super) identity: StableOriginAwareInvocationIdentityV1,
 }
 
@@ -853,6 +933,7 @@ impl PartialEq for OriginAwareTraversalInvocationV1 {
             && self.primitive == other.primitive
             && self.semantic_protocol == other.semantic_protocol
             && self.candidates == other.candidates
+            && self.open_parameters == other.open_parameters
             && self.identity == other.identity
     }
 }
@@ -894,6 +975,8 @@ pub(super) struct OriginAwareOrdinaryInvocationV1 {
     pub(super) candidate_origin_declarations: Box<[StableCallableProtocolDeclarationIdentity]>,
     pub(super) semantic_protocol: CallableSemanticProtocolIdentity,
     pub(super) candidates: OriginAwareCandidateKnowledgeV1,
+    /// AR-1: as on the traversal invocation.
+    pub(super) open_parameters: Box<[OpenParameterOriginV1]>,
     pub(super) identity: StableOrdinaryOriginInvocationIdentityV1,
 }
 
@@ -905,6 +988,7 @@ impl PartialEq for OriginAwareOrdinaryInvocationV1 {
             && self.candidate_origin_declarations == other.candidate_origin_declarations
             && self.semantic_protocol == other.semantic_protocol
             && self.candidates == other.candidates
+            && self.open_parameters == other.open_parameters
             && self.identity == other.identity
     }
 }
@@ -979,9 +1063,9 @@ fn open_source_shape_observed(
     authority_observer: &AuthorityObservationV1,
 ) -> Result<OriginFlowTree, I2bOriginError> {
     authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
-    candidate_source_flow(module, definition, node)
-        .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
-        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+    let shape = candidate_source_flow(module, definition, node)
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+    OriginFlowTree::from_predecessor_shape(&shape, OpenSeedV1::Parameter(definition))
 }
 
 fn open_target_shape(
@@ -1006,9 +1090,9 @@ fn open_target_shape_observed(
             return Ok(shape);
         }
     }
-    candidate_target_flow(module, node)
-        .map(|shape| OriginFlowTree::from_predecessor_shape(&shape))
-        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+    let shape = candidate_target_flow(module, node)
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+    OriginFlowTree::from_predecessor_shape(&shape, OpenSeedV1::TargetFallback)
 }
 
 fn projection_shape_observed(
@@ -1037,9 +1121,16 @@ fn projection_shape_observed(
         body.result(node)
             .ok_or(I2bOriginError::PredecessorReplayFailure)?
     };
-    CandidateFlowTree::from_object_open(module, object)
-        .map(|shape| Some(OriginFlowTree::from_predecessor_shape(&shape)))
-        .map_err(|_| I2bOriginError::PredecessorReplayFailure)
+    // The root input of a closure is its parameters and captures; a projection
+    // result is not a parameter.
+    let seed = if input {
+        OpenSeedV1::Parameter(definition)
+    } else {
+        OpenSeedV1::ProjectionResult
+    };
+    let shape = CandidateFlowTree::from_object_open(module, object)
+        .map_err(|_| I2bOriginError::PredecessorReplayFailure)?;
+    OriginFlowTree::from_predecessor_shape(&shape, seed).map(Some)
 }
 
 #[cfg(test)]
@@ -1054,7 +1145,7 @@ pub(super) fn projection_open_protocols_for_test(module: &MonoCatModule) -> usiz
                 },
             ) => {
                 assert_eq!(protocol, expected);
-                assert_eq!(knowledge, &OriginKnowledgeState::Open);
+                assert!(matches!(knowledge, OriginKnowledgeState::Open(_)));
                 1
             }
             (SemanticObject::Product(objects), OriginFlowTree::Product(flows))
@@ -2172,7 +2263,7 @@ fn s4_knowledge(knowledge: &OriginKnowledgeState) -> s4_probe::Knowledge {
     match knowledge {
         OriginKnowledgeState::NoFlowYet => s4_probe::Knowledge::NoFlowYet,
         OriginKnowledgeState::Closed(owners) => s4_probe::Knowledge::closed(owners.keys().copied()),
-        OriginKnowledgeState::Open => s4_probe::Knowledge::Open,
+        OriginKnowledgeState::Open(_) => s4_probe::Knowledge::Open,
     }
 }
 
@@ -2211,11 +2302,15 @@ fn finalize_invocation_observed(
         .ok_or(I2bOriginError::CandidateFlowProtocolMismatch)?
         .clone();
     let primitive_tag = traversal_primitive_tag_observed(raw.primitive, authority_observer)?;
+    let mut open_reasons = BTreeSet::new();
     let candidates = match raw.candidates {
         OriginKnowledgeState::NoFlowYet => {
             return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
         }
-        OriginKnowledgeState::Open => OriginAwareCandidateKnowledgeV1::Open,
+        OriginKnowledgeState::Open(reasons) => {
+            open_reasons = reasons;
+            OriginAwareCandidateKnowledgeV1::Open
+        }
         OriginKnowledgeState::Closed(candidates) => {
             if candidates.is_empty() {
                 return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
@@ -2384,6 +2479,9 @@ fn finalize_invocation_observed(
             }
         }
     }
+    let open_parameters =
+        open_parameter_origins_observed(&open_reasons, shadow, authority_observer)?;
+    write_open_parameters_observed(&mut payload, &open_parameters, authority_observer)?;
     budget.canonical_bytes(StableOriginAwareInvocationIdentityV1::DOMAIN.len() + payload.len())?;
     let identity = StableOriginAwareInvocationIdentityV1::mint(session, payload)?;
     Ok(OriginAwareTraversalInvocationV1 {
@@ -2394,8 +2492,71 @@ fn finalize_invocation_observed(
         local_protocol: raw.callable_protocol,
         semantic_protocol: semantic,
         candidates,
+        open_parameters,
         identity,
     })
+}
+
+/// AR-1: the callable-parameter reasons, as owner identities in canonical
+/// (owner bytes, leaf path) order. Other Open reasons record nothing here.
+fn open_parameter_origins_observed(
+    reasons: &BTreeSet<OpenReasonV1>,
+    shadow: &ShadowCallableUsageAuthorityV1,
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Box<[OpenParameterOriginV1]>, I2bOriginError> {
+    // A Closed invocation has no reasons and does no work here.
+    if reasons.is_empty() {
+        return Ok(Box::default());
+    }
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let mut parameters = Vec::new();
+    for reason in reasons {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        let OpenReasonV1::CallableParameter { owner, leaf_path } = reason else {
+            continue;
+        };
+        let owner = shadow
+            .owners
+            .get(owner)
+            .ok_or(I2bOriginError::MissingConstructionOrigin)?;
+        parameters.push(OpenParameterOriginV1 {
+            owner: authority_observer
+                .clone_source_canonical(owner, owner.canonical_bytes().len())?,
+            leaf_path: leaf_path.clone(),
+        });
+    }
+    authority_observer.charge(AuthorityWorkV1::Ordering, parameters.len())?;
+    parameters.sort_by(|left, right| {
+        (left.owner.canonical_bytes(), &left.leaf_path)
+            .cmp(&(right.owner.canonical_bytes(), &right.leaf_path))
+    });
+    // No dedup: the reasons are a set keyed by (DefId, leaf path), and each
+    // DefId has its own owner identity, so no two entries are equal.
+    Ok(parameters.into_boxed_slice())
+}
+
+/// AR-1: appended only when non-empty, so every invocation without a
+/// callable-parameter reason keeps its identity bytes.
+fn write_open_parameters_observed(
+    payload: &mut Vec<u8>,
+    parameters: &[OpenParameterOriginV1],
+    authority_observer: &AuthorityObservationV1,
+) -> Result<(), I2bOriginError> {
+    if parameters.is_empty() {
+        return Ok(());
+    }
+    authority_observation::emit_canonical_bytes(payload, &[3], authority_observer)?;
+    write_len_observed(payload, parameters.len(), authority_observer)?;
+    for parameter in parameters {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        write_bytes_observed(
+            payload,
+            parameter.owner.canonical_bytes(),
+            authority_observer,
+        )?;
+        write_path_observed(payload, &parameter.leaf_path, authority_observer)?;
+    }
+    Ok(())
 }
 
 fn direct_declaration_bytes(
@@ -2558,11 +2719,15 @@ fn finalize_ordinary_invocation_observed(
         .get(&raw.callable_protocol)
         .ok_or(I2bOriginError::OrdinaryProtocolReferenceMismatch)?
         .clone();
+    let mut open_reasons = BTreeSet::new();
     let candidates = match raw.candidates {
         OriginKnowledgeState::NoFlowYet => {
             return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
         }
-        OriginKnowledgeState::Open => OriginAwareCandidateKnowledgeV1::Open,
+        OriginKnowledgeState::Open(reasons) => {
+            open_reasons = reasons;
+            OriginAwareCandidateKnowledgeV1::Open
+        }
         OriginKnowledgeState::Closed(candidates) => {
             if candidates.is_empty() {
                 return Err(I2bOriginError::EmptyClosedCandidateOriginSet);
@@ -2745,6 +2910,9 @@ fn finalize_ordinary_invocation_observed(
             }
         }
     }
+    let open_parameters =
+        open_parameter_origins_observed(&open_reasons, shadow, authority_observer)?;
+    write_open_parameters_observed(&mut payload, &open_parameters, authority_observer)?;
     budget
         .canonical_bytes(StableOrdinaryOriginInvocationIdentityV1::DOMAIN.len() + payload.len())?;
     let identity = StableOrdinaryOriginInvocationIdentityV1::mint(session, payload)?;
@@ -2756,6 +2924,7 @@ fn finalize_ordinary_invocation_observed(
         candidate_origin_declarations,
         semantic_protocol: semantic,
         candidates,
+        open_parameters,
         identity,
     })
 }
@@ -3986,4 +4155,60 @@ fn transport_origin_observed(
             identity,
         }]),
     )
+}
+
+/// RC1 R3 (Q's R2-1): the last u16 field index is a path step; the next is refused.
+#[cfg(test)]
+mod ar1_leaf_path_tests {
+    use super::*;
+    use crate::compiler::callable_materialization::CandidateKnowledgeState;
+    use cranelift_entity::EntityRef;
+
+    fn wide_product(fields: usize) -> CandidateFlowTree {
+        let mut shape = vec![CandidateFlowTree::NonCallable; fields - 1];
+        shape.push(CandidateFlowTree::Callable {
+            protocol: CallableEntrySignatureId::new(0),
+            knowledge: CandidateKnowledgeState::Open,
+        });
+        CandidateFlowTree::Product(shape.into_boxed_slice())
+    }
+
+    #[test]
+    fn ar1_leaf_index_u16_max_is_a_path_step() {
+        let definition = DefId::new(0);
+        let flow = OriginFlowTree::from_predecessor_shape(
+            &wide_product(usize::from(u16::MAX) + 1),
+            OpenSeedV1::Parameter(definition),
+        )
+        .unwrap();
+        let OriginFlowTree::Product(fields) = flow else {
+            panic!("a product stays a product")
+        };
+        let OriginFlowTree::Callable {
+            knowledge: OriginKnowledgeState::Open(reasons),
+            ..
+        } = &fields[usize::from(u16::MAX)]
+        else {
+            panic!("the last field is the Open callable leaf")
+        };
+        assert_eq!(
+            reasons.iter().collect::<Vec<_>>(),
+            [&OpenReasonV1::CallableParameter {
+                owner: definition,
+                leaf_path: vec![u16::MAX].into_boxed_slice(),
+            }]
+        );
+    }
+
+    #[test]
+    fn ar1_leaf_index_past_u16_is_refused() {
+        let refused = OriginFlowTree::from_predecessor_shape(
+            &wide_product(usize::from(u16::MAX) + 2),
+            OpenSeedV1::Parameter(DefId::new(0)),
+        );
+        assert!(matches!(
+            refused,
+            Err(I2bOriginError::CanonicalLengthOverflow)
+        ));
+    }
 }

@@ -2170,9 +2170,30 @@ enum CallableTopologyBlockerV1 {
         requirement: StableProtocolUsageRequirementIdentityV1,
         identity: TopologyBlockerIdentityV1,
     },
+    /// D1's temporary unsupported-multiplicity boundary: a Closed use whose
+    /// arms name more than one distinct candidate owner. Every arm is kept
+    /// with its origin set, in canonical candidate order; none is dropped.
+    UnsupportedClosedMultiplicity {
+        use_site: StableCallableProtocolUseSiteIdentityV1,
+        arms: Box<
+            [(
+                StableCallableOwnerDefinitionIdentityV5,
+                StableCallableCandidateOriginSetIdentityV1,
+            )],
+        >,
+        identity: TopologyBlockerIdentityV1,
+    },
     OpenAdmissionAuthorityMissing {
         dependency: StableOpenCallableDependencyIdentityV5,
         relation: StableCallableProtocolUseRelationIdentityV1,
+        identity: TopologyBlockerIdentityV1,
+    },
+    /// AR-1 (X-6/C10): an Open invocation whose callee flows from a callable
+    /// parameter, directly, through a capture or through a `let` alias. It is
+    /// recorded beside, never instead of, that use's Open admission blocker.
+    UnsupportedCallableParameterInvocation {
+        invocation: Box<[u8]>,
+        parameters: Box<[i2b_candidate_origin::OpenParameterOriginV1]>,
         identity: TopologyBlockerIdentityV1,
     },
     UnsupportedCallableConstruction {
@@ -2197,7 +2218,9 @@ impl CallableTopologyBlockerV1 {
             Self::InitializerUnavailable { identity, .. }
             | Self::ClosedUseNoCommonProtocol { identity, .. }
             | Self::UnsupportedClosedUseRequirement { identity, .. }
+            | Self::UnsupportedClosedMultiplicity { identity, .. }
             | Self::OpenAdmissionAuthorityMissing { identity, .. }
+            | Self::UnsupportedCallableParameterInvocation { identity, .. }
             | Self::UnsupportedCallableConstruction { identity, .. }
             | Self::DirectCallUsageRuleUnavailable { identity, .. }
             | Self::UnsupportedDirectCallRequirement { identity, .. } => identity,
@@ -2233,6 +2256,23 @@ fn blocker_canonical_bytes(
             requirement.canonical_bytes().len(),
             identity.canonical_bytes().len(),
         ]),
+        CallableTopologyBlockerV1::UnsupportedClosedMultiplicity {
+            use_site,
+            arms,
+            identity,
+        } => clone_byte_sum(
+            [
+                use_site.canonical_bytes().len(),
+                identity.canonical_bytes().len(),
+            ]
+            .into_iter()
+            .chain(arms.iter().flat_map(|(candidate, arm)| {
+                [
+                    candidate.canonical_bytes().len(),
+                    arm.canonical_bytes().len(),
+                ]
+            })),
+        ),
         CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
             dependency,
             relation,
@@ -2242,6 +2282,20 @@ fn blocker_canonical_bytes(
             relation.canonical_bytes().len(),
             identity.canonical_bytes().len(),
         ]),
+        CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+            invocation,
+            parameters,
+            identity,
+        } => clone_byte_sum(
+            [invocation.len(), identity.canonical_bytes().len()]
+                .into_iter()
+                .chain(parameters.iter().flat_map(|parameter| {
+                    [
+                        parameter.owner.canonical_bytes().len(),
+                        parameter.leaf_path.len() * 2,
+                    ]
+                })),
+        ),
         CallableTopologyBlockerV1::UnsupportedCallableConstruction {
             requirement,
             identity,
@@ -2632,6 +2686,18 @@ fn candidate_knowledge_structural_equality_bound(
     }
 }
 
+/// AR-1: each callable-parameter leaf's owner bytes and leaf path.
+fn open_parameters_structural_equality_bound(
+    parameters: &[i2b_candidate_origin::OpenParameterOriginV1],
+) -> Result<usize, I2bDTopologyError> {
+    clone_byte_sum(parameters.iter().flat_map(|parameter| {
+        [
+            parameter.owner.canonical_bytes().len(),
+            parameter.leaf_path.len() * 2,
+        ]
+    }))
+}
+
 fn traversal_replay_structural_equality_bound(
     value: &PrivateCandidateOriginReplayV1,
 ) -> Result<usize, I2bDTopologyError> {
@@ -2642,6 +2708,7 @@ fn traversal_replay_structural_equality_bound(
             clone_byte_sum([
                 invocation.semantic_protocol.canonical_bytes().len(),
                 candidate_knowledge_structural_equality_bound(&invocation.candidates)?,
+                open_parameters_structural_equality_bound(&invocation.open_parameters)?,
                 invocation.identity.canonical_bytes().len(),
             ])?,
         )?;
@@ -2659,6 +2726,7 @@ fn ordinary_replay_structural_equality_bound(
             clone_byte_sum([
                 invocation.semantic_protocol.canonical_bytes().len(),
                 candidate_knowledge_structural_equality_bound(&invocation.candidates)?,
+                open_parameters_structural_equality_bound(&invocation.open_parameters)?,
                 invocation.identity.canonical_bytes().len(),
             ])?,
         )?;
@@ -10230,6 +10298,119 @@ fn blocker_identity_observed(
     )
 }
 
+/// The arms of a Closed use in canonical (candidate, origin set) order when
+/// they name more than one distinct candidate owner, else `None`. A second
+/// arm or origin of the same owner is kept but is not another candidate.
+fn closed_multiplicity_arms<'a>(
+    candidates: &'a [CandidateArmOutcomeV1],
+    authority_observer: &AuthorityObservationV1,
+) -> Result<Option<Vec<&'a CandidateArmOutcomeV1>>, I2bDTopologyError> {
+    authority_observer.charge(AuthorityWorkV1::Operation, 1)?;
+    let mut arms = candidates.iter().collect::<Vec<_>>();
+    authority_observer.charge(AuthorityWorkV1::Ordering, arms.len())?;
+    arms.sort_by(|left, right| {
+        (left.candidate.canonical_bytes(), left.arm.canonical_bytes()).cmp(&(
+            right.candidate.canonical_bytes(),
+            right.arm.canonical_bytes(),
+        ))
+    });
+    let mut owners = 0usize;
+    for (index, arm) in arms.iter().enumerate() {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        // Owner distinctness is semantic byte equality, so it is charged.
+        if index == 0
+            || !authority_observer.compare_bytes(
+                arms[index - 1].candidate.canonical_bytes(),
+                arm.candidate.canonical_bytes(),
+            )?
+        {
+            owners += 1;
+        }
+    }
+    Ok((owners > 1).then_some(arms))
+}
+
+/// The arm count, as fixed-width canonical bytes in the multiplicity record.
+fn multiplicity_count_bytes(pairs: &[(&[u8], &[u8])]) -> Result<[u8; 4], I2bDTopologyError> {
+    u32::try_from(pairs.len())
+        .map(u32::to_le_bytes)
+        .map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)
+}
+
+/// Site, arm count, then each (candidate, origin set) pair: the fields of
+/// both the blocker identity and its independent core record (tag 8).
+fn multiplicity_fields<'a>(
+    site: &'a [u8],
+    count: &'a [u8; 4],
+    pairs: &[(&'a [u8], &'a [u8])],
+) -> Vec<&'a [u8]> {
+    let mut fields = vec![site, count.as_slice()];
+    for &(candidate, arm) in pairs {
+        fields.push(candidate);
+        fields.push(arm);
+    }
+    fields
+}
+
+/// AR-1 (tag 9): each callable-parameter leaf as (owner bytes, leaf path as
+/// little-endian u16 bytes).
+fn callable_parameter_pairs(
+    parameters: &[i2b_candidate_origin::OpenParameterOriginV1],
+) -> Vec<(&[u8], Vec<u8>)> {
+    parameters
+        .iter()
+        .map(|parameter| {
+            (
+                parameter.owner.canonical_bytes(),
+                parameter
+                    .leaf_path
+                    .iter()
+                    .flat_map(|step| step.to_le_bytes())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Invocation, parameter count, then each (owner, leaf path): the fields of
+/// both the blocker identity and its independent core record (tag 9).
+fn callable_parameter_fields<'a>(
+    invocation: &'a [u8],
+    count: &'a [u8; 4],
+    pairs: &'a [(&'a [u8], Vec<u8>)],
+) -> Vec<&'a [u8]> {
+    let mut fields = vec![invocation, count.as_slice()];
+    for (owner, path) in pairs {
+        fields.push(*owner);
+        fields.push(path.as_slice());
+    }
+    fields
+}
+
+fn callable_parameter_count_bytes(len: usize) -> Result<[u8; 4], I2bDTopologyError> {
+    u32::try_from(len)
+        .map(u32::to_le_bytes)
+        .map_err(|_| I2bDTopologyError::CanonicalLengthOverflow)
+}
+
+/// The (invocation identity, callable-parameter leaves) of every origin-aware
+/// invocation, traversal first, as the derivation and validation both read it.
+fn callable_parameter_invocations<'a>(
+    traversal: &'a PrivateCandidateOriginReplayV1,
+    ordinary: &'a PrivateOrdinaryOriginReplayV1,
+) -> impl Iterator<Item = (&'a [u8], &'a [i2b_candidate_origin::OpenParameterOriginV1])> {
+    traversal
+        .invocations
+        .iter()
+        .map(|value| (value.identity.canonical_bytes(), &*value.open_parameters))
+        .chain(
+            ordinary
+                .invocations
+                .iter()
+                .map(|value| (value.identity.canonical_bytes(), &*value.open_parameters)),
+        )
+}
+
 fn derive_blockers(
     subjects: &PrivateSubjectRequirementDerivationV1,
     meets: &PrivateCandidateProtocolMeetDerivationV1,
@@ -10245,18 +10426,25 @@ fn derive_blockers(
         open_dependencies,
         cross_relations,
         direct_authority,
+        None,
         session,
         budget,
         &AuthorityObservationV1::disabled(),
     )
 }
 
+/// `origins` carries AR-1's callable-parameter reasons; `None` (the raw test
+/// wrapper only) derives no tag-9 blocker.
 fn derive_blockers_observed(
     subjects: &PrivateSubjectRequirementDerivationV1,
     meets: &PrivateCandidateProtocolMeetDerivationV1,
     open_dependencies: &[OpenCallableDependencyV5],
     cross_relations: &[BehaviorCrossRelationV1],
     direct_authority: &[DirectAuthorityBundleV1],
+    origins: Option<(
+        &PrivateCandidateOriginReplayV1,
+        &PrivateOrdinaryOriginReplayV1,
+    )>,
     session: &mut I1Session,
     budget: &mut I2bDTopologyBudget,
 
@@ -10277,7 +10465,47 @@ fn derive_blockers_observed(
     {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         let (site, outcome) = value;
-        if let ProspectiveUseOutcomeV1::Closed { outcome, .. } = outcome {
+        if let ProspectiveUseOutcomeV1::Closed {
+            candidates,
+            outcome,
+            ..
+        } = outcome
+        {
+            // D1: plural owners reach their own boundary whatever the meet
+            // found; the singleton rules below still record their reasons.
+            if let Some(arms) = closed_multiplicity_arms(candidates, authority_observer)? {
+                let pairs = arms
+                    .iter()
+                    .map(|arm| (arm.candidate.canonical_bytes(), arm.arm.canonical_bytes()))
+                    .collect::<Vec<_>>();
+                let count = multiplicity_count_bytes(&pairs)?;
+                let identity = blocker_identity_observed(
+                    8,
+                    &multiplicity_fields(site.identity.canonical_bytes(), &count, &pairs),
+                    session,
+                    budget,
+                    authority_observer,
+                )?;
+                let mut retained = Vec::with_capacity(arms.len());
+                for arm in arms {
+                    retained.push((
+                        authority_observer.clone_source_canonical(
+                            &arm.candidate,
+                            arm.candidate.canonical_bytes().len(),
+                        )?,
+                        authority_observer
+                            .clone_source_canonical(&arm.arm, arm.arm.canonical_bytes().len())?,
+                    ));
+                }
+                blockers.push(CallableTopologyBlockerV1::UnsupportedClosedMultiplicity {
+                    use_site: authority_observer.clone_source_canonical(
+                        &site.identity,
+                        site.identity.canonical_bytes().len(),
+                    )?,
+                    arms: retained.into_boxed_slice(),
+                    identity,
+                });
+            }
             match outcome {
                 ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(no_common) => {
                     let identity = blocker_identity_observed(
@@ -10330,6 +10558,45 @@ fn derive_blockers_observed(
                 }
                 ClosedProtocolUseMeetOutcomeV1::Requirement(_) => {}
             }
+        }
+    }
+    // AR-1: invoking a callable parameter is its own boundary, kept beside the
+    // Open admission blocker of the same use.
+    if let Some((traversal, ordinary)) = origins {
+        for (invocation, parameters) in callable_parameter_invocations(traversal, ordinary) {
+            authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+            if parameters.is_empty() {
+                continue;
+            }
+            let pairs = callable_parameter_pairs(parameters);
+            let count = callable_parameter_count_bytes(pairs.len())?;
+            let identity = blocker_identity_observed(
+                9,
+                &callable_parameter_fields(invocation, &count, &pairs),
+                session,
+                budget,
+                authority_observer,
+            )?;
+            let retained = pairs.iter().try_fold(0usize, |total, (owner, path)| {
+                total
+                    .checked_add(owner.len())
+                    .and_then(|total| total.checked_add(path.len()))
+                    .ok_or(I2bDTopologyError::CanonicalLengthOverflow)
+            })?;
+            blockers.push(
+                CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+                    invocation: authority_observer
+                        .copy_source_canonical_bytes(invocation)?
+                        .into_boxed_slice(),
+                    parameters: {
+                        // The same two charges as clone_source_canonical.
+                        authority_observer.charge(AuthorityWorkV1::CanonicalByteRead, retained)?;
+                        authority_observer.charge(AuthorityWorkV1::CanonicalByteWrite, retained)?;
+                        parameters.into()
+                    },
+                    identity,
+                },
+            );
         }
     }
     let mut open_relations = BTreeMap::new();
@@ -10501,6 +10768,7 @@ fn derive_blockers_from_core_observed(
         &core.open_dependencies,
         &core.cross_relations,
         &core.direct_authority,
+        Some((&core.predecessor.traversal, &core.predecessor.ordinary)),
         session,
         budget,
         authority_observer,
@@ -12250,7 +12518,31 @@ fn independently_validate_blocker_semantics_observed(
     {
         authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
         budget.reconstruction(1)?;
-        if let ProspectiveUseOutcomeV1::Closed { outcome, .. } = outcome {
+        if let ProspectiveUseOutcomeV1::Closed {
+            candidates,
+            outcome,
+            ..
+        } = outcome
+        {
+            // Recount owners from the retained arms, apart from the derivation.
+            let mut owners = BTreeSet::new();
+            let mut pairs = Vec::with_capacity(candidates.len());
+            for arm in candidates.iter() {
+                authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+                budget.reconstruction(1)?;
+                owners.insert(arm.candidate.canonical_bytes());
+                pairs.push((arm.candidate.canonical_bytes(), arm.arm.canonical_bytes()));
+            }
+            if owners.len() > 1 {
+                authority_observer.charge(AuthorityWorkV1::Ordering, pairs.len())?;
+                pairs.sort();
+                let count = multiplicity_count_bytes(&pairs)?;
+                expected.push(core_record_observed(
+                    8,
+                    &multiplicity_fields(site.identity.canonical_bytes(), &count, &pairs),
+                    authority_observer,
+                )?);
+            }
             match outcome {
                 ClosedProtocolUseMeetOutcomeV1::NoCommonProtocol(no_common) => {
                     expected.push(core_record_observed(
@@ -12314,6 +12606,21 @@ fn independently_validate_blocker_semantics_observed(
     }
     if !open_relations.is_empty() {
         return Err(I2bDTopologyError::GraphRelationMismatch);
+    }
+    for (invocation, parameters) in
+        callable_parameter_invocations(&core.predecessor.traversal, &core.predecessor.ordinary)
+    {
+        authority_observer.charge(AuthorityWorkV1::RecordVisit, 1)?;
+        budget.reconstruction(1)?;
+        if !parameters.is_empty() {
+            let pairs = callable_parameter_pairs(parameters);
+            let count = callable_parameter_count_bytes(pairs.len())?;
+            expected.push(core_record_observed(
+                9,
+                &callable_parameter_fields(invocation, &count, &pairs),
+                authority_observer,
+            )?);
+        }
     }
 
     for requirement in core.predecessor.subjects.requirements.iter() {
@@ -12410,6 +12717,19 @@ fn independently_validate_blocker_semantics_observed(
                 &[use_site.canonical_bytes(), requirement.canonical_bytes()],
                 authority_observer,
             )?,
+            // Stored order is used as is: a non-canonical arm order mismatches.
+            CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { use_site, arms, .. } => {
+                let pairs = arms
+                    .iter()
+                    .map(|(candidate, arm)| (candidate.canonical_bytes(), arm.canonical_bytes()))
+                    .collect::<Vec<_>>();
+                let count = multiplicity_count_bytes(&pairs)?;
+                core_record_observed(
+                    8,
+                    &multiplicity_fields(use_site.canonical_bytes(), &count, &pairs),
+                    authority_observer,
+                )?
+            }
             CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
                 dependency,
                 relation,
@@ -12419,6 +12739,20 @@ fn independently_validate_blocker_semantics_observed(
                 &[dependency.canonical_bytes(), relation.canonical_bytes()],
                 authority_observer,
             )?,
+            // Stored order is used as is: a non-canonical parameter order mismatches.
+            CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+                invocation,
+                parameters,
+                ..
+            } => {
+                let pairs = callable_parameter_pairs(parameters);
+                let count = callable_parameter_count_bytes(pairs.len())?;
+                core_record_observed(
+                    9,
+                    &callable_parameter_fields(invocation, &count, &pairs),
+                    authority_observer,
+                )?
+            }
             CallableTopologyBlockerV1::UnsupportedCallableConstruction { requirement, .. } => {
                 core_record_observed(4, &[requirement.canonical_bytes()], authority_observer)?
             }
@@ -13375,6 +13709,7 @@ fn independently_validate_native_i2b_d_selected_observed(
                 &reconstructed_assembly.open_dependencies,
                 &reconstructed_assembly.cross_relations,
                 &reconstructed_assembly.direct_authority,
+                Some((&predecessor.traversal, &predecessor.ordinary)),
                 &mut session,
                 &mut budget,
                 authority_observer,
@@ -15130,6 +15465,8 @@ pub(super) fn cc1_production_prepare_receipt_for_test(
 #[cfg(test)]
 mod tests {
     mod ma_a_scratch_tests;
+    mod rc1_closed_multiplicity_regression;
+    mod rc1_closed_multiplicity_tests;
 
     use super::*;
     use crate::pcg::arena::{MonoCatGraph, SourceAnchor};

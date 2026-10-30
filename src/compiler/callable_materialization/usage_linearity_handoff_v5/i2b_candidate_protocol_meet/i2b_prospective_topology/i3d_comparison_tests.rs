@@ -125,6 +125,23 @@ fn wrapping_control_source(option: bool) -> (MonoCatModule, Vec<(DefId, u32)>) {
             arity,
         };
     }
+    // RC1 R7 (D1, D's F1): keep the callback `CatSelect`, the structural
+    // Decision the i3d67 decision-alias rows mutate, but point its second arm
+    // at the first callback. The Closed callback use then names one distinct
+    // owner, which D1's boundary does not block; the second callback stays an
+    // uncalled definition.
+    let (first, second) = (ordinals[0].0, ordinals[1].0);
+    let references = module
+        .graph
+        .nodes
+        .keys()
+        .filter(|&node| module.static_definition_targets[node] == Some(second))
+        .collect::<Vec<_>>();
+    let [reference] = references.as_slice() else {
+        panic!("the second callback has one static reference")
+    };
+    module.static_definition_targets[*reference] = Some(first);
+    module.graph.nodes[*reference] = MonoCatNode::CatConstant("a-order-candidate".into());
     module.callable_topology = None;
     (module, ordinals)
 }
@@ -191,8 +208,9 @@ fn i3d65_corrected_routes_compare_borrowed_callable_and_control_membership() {
                 ));
             }
             for option in [true, false] {
+                // RC1 R6 (D1): the single-owner recursive traversal.
                 let (module, ordinals) = super::super::super::super::tests::traversal_source(
-                    option, true, true, false, false,
+                    option, false, true, false, false,
                 );
                 corpus.push((
                     if option { "recursive_option" } else { "recursive_vector" },

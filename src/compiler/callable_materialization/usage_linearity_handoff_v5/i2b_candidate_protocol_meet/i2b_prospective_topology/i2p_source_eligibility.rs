@@ -488,6 +488,26 @@ fn report_blocker(case: &SourceCase, index: usize, blocker: &CallableTopologyBlo
             use_site,
             requirement
         ),
+        CallableTopologyBlockerV1::UnsupportedClosedMultiplicity {
+            use_site,
+            arms,
+            identity,
+        } => {
+            use_site.validate().unwrap();
+            let mut fields = vec![("use_site", identity_label(&use_site.0))];
+            for (candidate, arm) in arms.iter() {
+                fields.push((
+                    "candidate",
+                    diagnostic_identity_label(candidate.canonical_bytes()),
+                ));
+                fields.push(("arm", diagnostic_identity_label(arm.canonical_bytes())));
+            }
+            fields.push(("identity", blocker_identity_label(identity)));
+            println!(
+                "I2PA_SOURCE_BLOCKER case={} index={index} kind=UnsupportedClosedMultiplicity fields={fields:?}",
+                case.name
+            );
+        }
         CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
             dependency,
             relation,
@@ -498,6 +518,25 @@ fn report_blocker(case: &SourceCase, index: usize, blocker: &CallableTopologyBlo
             dependency,
             relation
         ),
+        CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+            invocation,
+            parameters,
+            identity,
+        } => {
+            let mut fields = vec![("invocation", diagnostic_identity_label(invocation))];
+            for parameter in parameters.iter() {
+                fields.push((
+                    "owner",
+                    diagnostic_identity_label(parameter.owner.canonical_bytes()),
+                ));
+                fields.push(("leaf_path", format!("{:?}", parameter.leaf_path)));
+            }
+            fields.push(("identity", blocker_identity_label(identity)));
+            println!(
+                "I2PA_SOURCE_BLOCKER case={} index={index} kind=UnsupportedCallableParameterInvocation fields={fields:?}",
+                case.name
+            );
+        }
         CallableTopologyBlockerV1::UnsupportedCallableConstruction {
             requirement,
             identity,
@@ -1088,6 +1127,21 @@ fn assert_make_adder_blocked_chain(
         invocation.candidates,
         i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
     ));
+    // AR-1: f is apply's own parameter, so the Open callee names it.
+    assert_eq!(invocation.open_parameters.len(), 1);
+    assert_eq!(
+        invocation.open_parameters[0].owner,
+        inputs.shadow.owners[&invocation.owner_definition]
+    );
+    assert!(
+        inputs
+            .ordinary
+            .invocations
+            .iter()
+            .filter(|v| !std::ptr::eq(*v, invocation))
+            .all(|v| v.open_parameters.is_empty()),
+        "the closed calls name no parameter"
+    );
     let open_uses = inputs
         .meets
         .ordinary
@@ -1189,7 +1243,7 @@ fn assert_make_adder_blocked_chain(
     scc_open[0].0.identity.validate().unwrap();
     assert_eq!(
         blocked.blockers.len(),
-        1,
+        2,
         "complete multiplicity, not a kind set"
     );
     let CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing {
@@ -1200,6 +1254,16 @@ fn assert_make_adder_blocked_chain(
     else {
         panic!("wrong blocker")
     };
+    let CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+        invocation: p_invocation,
+        parameters: p_parameters,
+        identity: p_identity,
+    } = &blocked.blockers[1]
+    else {
+        panic!("AR-1: apply's parameter invocation blocker")
+    };
+    assert_eq!(p_invocation.as_ref(), invocation.identity.canonical_bytes());
+    assert_eq!(p_parameters, &invocation.open_parameters);
     assert_eq!(b_dependency, &dependency.identity);
     assert_eq!(b_relation, relation_identity);
     fn frame(bytes: &mut Vec<u8>, child: &[u8]) {
@@ -1214,6 +1278,25 @@ fn assert_make_adder_blocked_chain(
     frame(&mut expected_blocker, relation_identity.canonical_bytes());
     assert_eq!(b_identity.canonical_bytes(), expected_blocker);
     b_identity.validate_observed(&observer).unwrap();
+    let mut expected_parameter_blocker = TopologyBlockerIdentityV1::DOMAIN.to_vec();
+    expected_parameter_blocker.push(9);
+    frame(
+        &mut expected_parameter_blocker,
+        invocation.identity.canonical_bytes(),
+    );
+    frame(&mut expected_parameter_blocker, &1u32.to_le_bytes());
+    frame(
+        &mut expected_parameter_blocker,
+        invocation.open_parameters[0].owner.canonical_bytes(),
+    );
+    let path = invocation.open_parameters[0]
+        .leaf_path
+        .iter()
+        .flat_map(|step| step.to_le_bytes())
+        .collect::<Vec<_>>();
+    frame(&mut expected_parameter_blocker, &path);
+    assert_eq!(p_identity.canonical_bytes(), expected_parameter_blocker);
+    p_identity.validate_observed(&observer).unwrap();
     blocked
         .identity
         .validate_for_observed(mode, &observer)
@@ -1229,7 +1312,7 @@ fn assert_make_adder_blocked_chain(
     );
     assert_eq!(
         witness.blocker_identities.as_ref(),
-        std::slice::from_ref(b_identity)
+        [b_identity.clone(), p_identity.clone()].as_slice()
     );
     assert_eq!(witness.family_payloads.len(), 19);
     for (i, family) in witness.family_payloads.iter().enumerate() {
@@ -1251,8 +1334,9 @@ fn assert_make_adder_blocked_chain(
     for family in witness.family_payloads.iter() {
         frame(&mut witness_payload, family);
     }
-    witness_payload.extend_from_slice(&1u64.to_le_bytes());
+    witness_payload.extend_from_slice(&2u64.to_le_bytes());
     frame(&mut witness_payload, &expected_blocker);
+    frame(&mut witness_payload, &expected_parameter_blocker);
     witness_payload.extend_from_slice(&(witness.work as u64).to_le_bytes());
     assert_eq!(witness.canonical_bytes.as_ref(), witness_payload);
     let mut witness_identity = ReconstructionWitnessRootV1::domain(mode).to_vec();
@@ -1857,4 +1941,302 @@ pub(super) fn typed_open_for_i3c_record_test() -> SemanticallyTypedMonoCatProgra
     assert_eq!(case.name, "make_adder");
     let path = pinned_path(case);
     typed_source(case, path.to_str().unwrap()).unwrap()
+}
+
+// AR-1 controls. Each scratch source is written to its own fresh directory and
+// typed through the same boundary as the corpus; the expected parameter owner
+// is the invoking definition itself (a closure's captures are its root input).
+const AR1_DIRECT: &str =
+    "fn{main, {x}, apply{inc, x}}\nfn{apply, {f, a}, f{a}}\nfn{inc, {y}, add{y, 1}}\n";
+const AR1_CAPTURED: &str = "fn{main, {x}, twice{inc, x}}\nfn{twice, {f, a}, let{g, fn{step, {b}, f{b}}, g{a}}}\nfn{inc, {y}, add{y, 1}}\n";
+const AR1_ALIASED: &str =
+    "fn{main, {x}, apply{inc, x}}\nfn{apply, {f, a}, let{h, f, h{a}}}\nfn{inc, {y}, add{y, 1}}\n";
+// R5: a let-bound lambda is Open on this main line (its let helper reads it
+// from its own input), so the non-parameter control is W1's let-bound
+// partial application, which source transport keeps Closed.
+const AR1_LOCAL: &str = "fn{main, {}, let{q, recur{10}, add{q{2}, q{3}}}}\nfn{recur, {a, n}, if{eq{n, 0}, a, recur{add{a, 1}, sub{n, 1}}}}\n";
+
+fn ar1_on_stack(run: impl FnOnce() + Send + 'static) {
+    let result = std::thread::Builder::new()
+        .name("ar1-control".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(run)
+        .expect("AR-1 control worker")
+        .join();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn ar1_typed(name: &'static str, text: &str) -> SemanticallyTypedMonoCatProgram {
+    let directory = std::env::temp_dir().join(format!("loom_ar1_{}_{name}", std::process::id()));
+    std::fs::create_dir(&directory).expect("AR-1 owns a fresh directory");
+    struct OwnedDirectory(PathBuf);
+    impl Drop for OwnedDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _owned = OwnedDirectory(directory.clone());
+    let path = directory.join("program.loom");
+    std::fs::write(&path, text.as_bytes()).unwrap();
+    let case = SourceCase {
+        name,
+        path: "<AR-1 scratch>",
+        text: "",
+        sha256: "",
+    };
+    let typed = typed_source(&case, path.to_str().unwrap())
+        .unwrap_or_else(|stage| panic!("{name}: AR-1 source stopped before typing: {stage:?}"));
+    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+    typed
+}
+
+/// Every origin-aware invocation as (owner definition, Open?, parameters), and
+/// whether each parameter's owner is the invoking definition itself.
+fn ar1_invocations(source: &SemanticallyTypedMonoCatProgram) -> Vec<(DefId, bool, usize, bool)> {
+    let mode = EntryDerivationModeV1::EntryV1;
+    let observer = AuthorityObservationV1::disabled();
+    let mut module = source.module().clone();
+    module.callable_topology = Some(build_topology(&module).unwrap());
+    let inputs = derive_frozen_source_inputs_selected_observed(
+        mode,
+        &module,
+        &PrivateI2paSourceModeV1::Production,
+        &observer,
+    )
+    .unwrap();
+    independently_validate_frozen_source_inputs_selected_observed(
+        mode, &module, &inputs, &observer,
+    )
+    .unwrap();
+    let open = |candidates: &i2b_candidate_origin::OriginAwareCandidateKnowledgeV1| {
+        matches!(
+            candidates,
+            i2b_candidate_origin::OriginAwareCandidateKnowledgeV1::Open
+        )
+    };
+    let own = |owner: DefId, parameters: &[i2b_candidate_origin::OpenParameterOriginV1]| {
+        parameters
+            .iter()
+            .all(|parameter| parameter.owner == inputs.shadow.owners[&owner])
+    };
+    inputs
+        .traversal
+        .invocations
+        .iter()
+        .map(|v| {
+            let own = own(v.owner_definition, &v.open_parameters);
+            (
+                v.owner_definition,
+                open(&v.candidates),
+                v.open_parameters.len(),
+                own,
+            )
+        })
+        .chain(inputs.ordinary.invocations.iter().map(|v| {
+            let own = own(v.owner_definition, &v.open_parameters);
+            (
+                v.owner_definition,
+                open(&v.candidates),
+                v.open_parameters.len(),
+                own,
+            )
+        }))
+        .collect()
+}
+
+/// The production entry session's blocker kinds, or `None` when Prepared.
+fn ar1_blockers(name: &str, source: &SemanticallyTypedMonoCatProgram) -> Option<Vec<u8>> {
+    let session = PrivateI2paConstructionSessionV1::entry(source.clone());
+    match session.prepare() {
+        PrivateI2paPrepareResultV1::Prepared(_) => {
+            println!("AR1_CONTROL case={name} disposition=Prepared");
+            None
+        }
+        PrivateI2paPrepareResultV1::Rejected(failure) => {
+            let blocked = failure.blocked.as_ref().unwrap_or_else(|| {
+                panic!(
+                    "{name}: rejected without a sealed result: {:?}",
+                    failure.error
+                )
+            });
+            let kinds = blocked
+                .blockers
+                .iter()
+                .map(|blocker| match blocker {
+                    CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing { .. } => 3,
+                    CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { .. } => 8,
+                    CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+                        ..
+                    } => 9,
+                    _ => 0,
+                })
+                .collect::<Vec<u8>>();
+            println!("AR1_CONTROL case={name} disposition=Blocked kinds={kinds:?}");
+            Some(kinds)
+        }
+    }
+}
+
+fn ar1_parameter_case(name: &'static str, text: &'static str) {
+    ar1_on_stack(move || {
+        let source = ar1_typed(name, text);
+        let invocations = ar1_invocations(&source);
+        println!("AR1_CONTROL case={name} invocations={invocations:?}");
+        let named = invocations
+            .iter()
+            .filter(|(_, _, parameters, _)| *parameters > 0)
+            .collect::<Vec<_>>();
+        assert!(!named.is_empty(), "{name}: a callable-parameter invocation");
+        for (_, open, parameters, own) in &named {
+            assert!(*open, "{name}: a parameter reason only on an Open use");
+            assert_eq!(*parameters, 1, "{name}: one parameter leaf");
+            assert!(*own, "{name}: the invoking definition's own input");
+        }
+        let kinds = ar1_blockers(name, &source).expect("a parameter invocation is never admitted");
+        let tag9 = kinds.iter().filter(|kind| **kind == 9).count();
+        assert_eq!(
+            tag9,
+            named.len(),
+            "{name}: one tag-9 blocker per named invocation"
+        );
+        assert!(
+            kinds.iter().filter(|kind| **kind == 3).count() >= tag9,
+            "{name}: beside, never instead of, the Open admission blocker"
+        );
+    });
+}
+
+#[test]
+fn ar1_direct_parameter_invocation_is_blocked() {
+    ar1_parameter_case("ar1_direct", AR1_DIRECT);
+}
+
+#[test]
+fn ar1_captured_parameter_invocation_is_blocked() {
+    ar1_parameter_case("ar1_captured", AR1_CAPTURED);
+}
+
+#[test]
+fn ar1_let_aliased_parameter_invocation_is_blocked() {
+    ar1_parameter_case("ar1_aliased", AR1_ALIASED);
+}
+
+#[test]
+fn ar1_local_non_parameter_callable_stays_admitted() {
+    ar1_on_stack(|| {
+        let source = ar1_typed("ar1_local", AR1_LOCAL);
+        let invocations = ar1_invocations(&source);
+        println!("AR1_CONTROL case=ar1_local invocations={invocations:?}");
+        assert!(
+            invocations
+                .iter()
+                .all(|(_, open, parameters, _)| !open && *parameters == 0),
+            "a let-bound partial application is Closed and names no parameter"
+        );
+        // W1 prepares at the entry under invocation V2 (C's E45 row); any
+        // sealed refusal must carry neither an Open nor a parameter blocker.
+        let mut session = PrivateI2paConstructionSessionV1::entry(source);
+        session.derivation_profile =
+            dimension_acquisition::complete::SelectedProfile::entry().with_invocation_v2();
+        match session.prepare() {
+            PrivateI2paPrepareResultV1::Prepared(_) => {
+                println!("AR1_CONTROL case=ar1_local disposition=Prepared");
+            }
+            PrivateI2paPrepareResultV1::Rejected(failure) => {
+                let blocked = failure.blocked.as_ref().unwrap_or_else(|| {
+                    panic!(
+                        "ar1_local: refused without a sealed result: {:?}",
+                        failure.error
+                    )
+                });
+                assert!(!blocked.blockers.iter().any(|blocker| matches!(
+                    blocker,
+                    CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing { .. }
+                        | CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation { .. }
+                )));
+            }
+        }
+    });
+}
+
+#[test]
+fn ar1_stored_parameter_blocker_cannot_drift_from_its_core() {
+    ar1_on_stack(|| {
+        let case = &CORPUS[3];
+        assert_eq!(case.name, "make_adder");
+        let path = pinned_path(case);
+        let source = typed_source(case, path.to_str().unwrap()).unwrap();
+        let session = PrivateI2paConstructionSessionV1::entry(source);
+        let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("make_adder is not admitted")
+        };
+        let blocked = failure.blocked.as_ref().expect("complete sealed result");
+        let validate = |stored: &[CallableTopologyBlockerV1]| {
+            let mut budget = I2bDTopologyBudget::new(I2bDTopologyLimits::default());
+            independently_validate_blocker_semantics(&blocked.core, Some(stored), &mut budget)
+        };
+        validate(&blocked.blockers).unwrap();
+        let index = blocked
+            .blockers
+            .iter()
+            .position(|blocker| {
+                matches!(
+                    blocker,
+                    CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation { .. }
+                )
+            })
+            .expect("make_adder carries the tag-9 blocker");
+        let mut dropped = blocked.blockers.to_vec();
+        dropped.remove(index);
+        assert!(matches!(
+            validate(&dropped),
+            Err(I2bDTopologyError::ReconstructionMismatch)
+        ));
+        let mut moved = blocked.blockers.to_vec();
+        let CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+            parameters, ..
+        } = &mut moved[index]
+        else {
+            unreachable!()
+        };
+        let mut leaves = parameters.to_vec();
+        let mut path = leaves[0].leaf_path.to_vec();
+        path.push(0);
+        leaves[0].leaf_path = path.into_boxed_slice();
+        *parameters = leaves.into_boxed_slice();
+        assert!(matches!(
+            validate(&moved),
+            Err(I2bDTopologyError::ReconstructionMismatch)
+        ));
+    });
+}
+
+#[test]
+fn ar1_parameter_invocation_is_blocked_beyond_open_admission() {
+    ar1_on_stack(|| {
+        let source = ar1_typed("ar1_direct_count", AR1_DIRECT);
+        let session = PrivateI2paConstructionSessionV1::entry(source);
+        let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("a parameter invocation is never admitted")
+        };
+        let blocked = failure.blocked.as_ref().expect("complete sealed result");
+        let open = blocked
+            .blockers
+            .iter()
+            .filter(|blocker| {
+                matches!(
+                    blocker,
+                    CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing { .. }
+                )
+            })
+            .count();
+        assert_eq!(open, 1, "one Open admission blocker");
+        assert_eq!(
+            blocked.blockers.len(),
+            2,
+            "AR-1 records the parameter invocation beside the Open admission blocker"
+        );
+    });
 }

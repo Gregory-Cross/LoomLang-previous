@@ -3574,6 +3574,22 @@ fn authoritative_frozen_predecessor_record_census(
             }
         }
     }
+    // AR-1: each retained callable-parameter leaf is its own record.
+    for parameters in predecessor
+        .traversal
+        .invocations
+        .iter()
+        .map(|v| &v.open_parameters)
+        .chain(
+            predecessor
+                .ordinary
+                .invocations
+                .iter()
+                .map(|v| &v.open_parameters),
+        )
+    {
+        add(parameters.len())?;
+    }
     for requirement in predecessor.subjects.requirements.iter() {
         add(3)?; // requirement, subject, logical parameter profile
         add(requirement.parameter_profile.logical_parameters.len())?;
@@ -3825,6 +3841,24 @@ fn independently_count_frozen_predecessor_records(
                 }
             }
         }
+    }
+    // AR-1: as in the forward census.
+    for parameters in predecessor
+        .traversal
+        .invocations
+        .iter()
+        .rev()
+        .map(|v| &v.open_parameters)
+        .chain(
+            predecessor
+                .ordinary
+                .invocations
+                .iter()
+                .rev()
+                .map(|v| &v.open_parameters),
+        )
+    {
+        add(parameters.len())?;
     }
     for requirement in predecessor.subjects.requirements.iter().rev() {
         add(3)?; // requirement, subject, logical parameter profile

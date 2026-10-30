@@ -333,8 +333,7 @@ fn i3c_ea4a_meter_all_resources_checked_overflow_and_no_quota_reset() {
 
 #[test]
 fn i3c_ea4a_selected_c_v2_traversals_and_iterate_keep_full_owner() {
-    use super::super::super::super::super::super::super::tests::commit;
-    use super::super::tests::{iteration, traversal_source};
+    use super::super::tests::{assert_d1_sole_blocker, iteration, traversal_source};
     stack512(|| {
         for option in [true, false] {
             let (module, ordinals) = traversal_source(option, true, false, false, false);
@@ -342,23 +341,14 @@ fn i3c_ea4a_selected_c_v2_traversals_and_iterate_keep_full_owner() {
                 super::super::super::super::super::super::super::super::dimension_acquisition::typed_preserving_original(module),
                 ordinals.into_iter().collect(), I2paLimitsV1::default(), None);
             p.derivation_profile = p.derivation_profile.with_invocation_v2();
-            let candidate = commit(p);
-            assert_eq!(candidate.callable_source.core.candidate_edges.len(), 2);
-            let custody = Custody::take(&candidate);
-            let endpoint = resolve(candidate).refine().unwrap();
-            let expected_calls = endpoint
-                .predecessor
-                .predecessor
-                .preparation
-                .inputs
-                .predecessor
-                .candidate
-                .behavior_witness
-                .occurrences
-                .len();
-            let session = endpoint.begin_finalization().unwrap();
-            assert_eq!(session.core.calls, expected_calls);
-            custody.check(&recover(session.into_endpoint()));
+            // RC1 R6 (D1): the two-owner selected C V2 traversal is Blocked with
+            // D1's boundary as its sole blocker (its two-edge assertion cannot
+            // hold on a single-owner shape). Lost until plural support: its
+            // finalization call count and custody on this route.
+            assert_eq!(
+                assert_d1_sole_blocker(p),
+                crate::compiler::callable_materialization::usage_linearity_handoff_v5::initializer_entry::EntryDerivationModeV1::Baseline
+            );
         }
         let candidate = iteration();
         let custody = Custody::take(&candidate);

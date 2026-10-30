@@ -449,13 +449,140 @@ fn i3b_ea3e_distinct_candidate_owners_retain_preexisting_protocol_hold() {
         assert_eq!(failure.error, p::I2paErrorV1::BlockedSource);
         let blocked = failure.blocked.unwrap();
         blocked.identity.validate().unwrap();
-        assert_eq!(blocked.blockers.len(), 1);
-        assert!(matches!(
-            blocked.blockers[0],
+        // RC1: the two-owner site also reaches the explicit multiplicity
+        // boundary; the meet's own no-common reason is still recorded.
+        assert_eq!(blocked.blockers.len(), 2);
+        assert!(blocked.blockers.iter().any(|blocker| matches!(
+            blocker,
             p::CallableTopologyBlockerV1::ClosedUseNoCommonProtocol { .. }
-        ));
+        )));
+        assert!(blocked.blockers.iter().any(|blocker| matches!(
+            blocker,
+            p::CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { arms, .. }
+                if arms.len() == 2 && arms[0].0 != arms[1].0
+        )));
         assert_eq!(blocked.core.candidate_edges.len(), 2);
         assert!(blocked.core.open_dependencies.is_empty());
+    });
+}
+
+#[test]
+fn rc1_option_map_two_owner_site_reaches_the_multiplicity_boundary() {
+    stack512(|| {
+        let (module, ordinals) = traversal_source(true, true, false, false, false);
+        let session = p::PrivateI2paConstructionSessionV1::fixture(
+            dimension_acquisition::typed_preserving_original(module),
+            ordinals.into_iter().collect(),
+            p::I2paLimitsV1::default(),
+            None,
+        );
+        let p::PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+            panic!("a two-owner OptionMap callback site must not be admitted")
+        };
+        // Blocked stops at eligibility: no EA stage and no V4 route follows.
+        assert_eq!(failure.stage, p::I2paFailureStageV1::EligibilityValidation);
+        assert_eq!(failure.error, p::I2paErrorV1::BlockedSource);
+        let blocked = failure.blocked.unwrap();
+        blocked.identity.validate().unwrap();
+        assert!(blocked.blockers.iter().any(|blocker| matches!(
+            blocker,
+            p::CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { arms, .. }
+                if arms.len() == 2 && arms[0].0 != arms[1].0
+        )));
+    });
+}
+
+/// RC1 R6 (D1): a two-owner Closed callback site is Blocked, with D1's
+/// multiplicity boundary as its only blocker. For tests whose two-owner
+/// fixture cannot move to a single-owner shape. R9: the blocked root is
+/// validated in the mode its session minted it in (`validate()` is Baseline
+/// only), and that mode is returned for entry-mode callers.
+pub(super) fn assert_d1_sole_blocker(
+    session: p::PrivateI2paConstructionSessionV1,
+) -> crate::compiler::callable_materialization::usage_linearity_handoff_v5::initializer_entry::EntryDerivationModeV1
+{
+    let p::PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+        panic!("D1: a two-owner Closed callback site is never Prepared")
+    };
+    assert_eq!(failure.stage, p::I2paFailureStageV1::EligibilityValidation);
+    assert_eq!(failure.error, p::I2paErrorV1::BlockedSource);
+    let blocked = failure.blocked.unwrap();
+    let mode = blocked.core.identity.mode();
+    blocked
+        .identity
+        .validate_for_observed(
+            mode,
+            &crate::compiler::callable_materialization::usage_linearity_handoff_v5::authority_observation::AuthorityObservationV1::disabled(),
+        )
+        .unwrap();
+    assert!(matches!(
+        blocked.blockers.as_ref(),
+        [p::CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { arms, .. }]
+            if arms.len() == 2 && arms[0].0 != arms[1].0
+    ));
+    mode
+}
+
+/// RC1 R1 (D's N1): two distinct owners whose meet finds a common protocol,
+/// the case D1 exists for. The boundary must be its only blocker.
+/// R5: both callbacks wrap and the profile is invocation V2, the shape
+/// `traversal_with_wrapping_callbacks` builds and the parent prepares; R1's
+/// all-checked shape under the default profile already carried a blocker.
+fn common_protocol_two_owner_failure() -> p::PrivateI2paFailureV1 {
+    let (mut module, ordinals) = traversal_source(false, true, false, false, false);
+    for &(callback, _) in ordinals.iter().take(2) {
+        let root = module.definitions[callback].root;
+        let MonoCatNode::CatPrimitive { arity, .. } = module.graph.nodes[root] else {
+            panic!("nonrecursive callback must be primitive")
+        };
+        module.graph.nodes[root] = MonoCatNode::CatPrimitive {
+            primitive: PrimitiveId::I64NegWrapping,
+            arity,
+        };
+    }
+    module.callable_topology = None;
+    let mut session = p::PrivateI2paConstructionSessionV1::fixture(
+        dimension_acquisition::typed_preserving_original(module),
+        ordinals.into_iter().collect(),
+        p::I2paLimitsV1::default(),
+        None,
+    );
+    session.derivation_profile = session.derivation_profile.with_invocation_v2();
+    let p::PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+        panic!("a two-owner common-protocol callback site must not be admitted")
+    };
+    failure
+}
+
+#[test]
+fn rc1_two_owner_common_protocol_site_is_blocked_by_the_boundary_alone() {
+    stack512(|| {
+        let failure = common_protocol_two_owner_failure();
+        assert_eq!(failure.stage, p::I2paFailureStageV1::EligibilityValidation);
+        assert_eq!(failure.error, p::I2paErrorV1::BlockedSource);
+        let blocked = failure.blocked.unwrap();
+        blocked.identity.validate().unwrap();
+        assert_eq!(
+            blocked.blockers.len(),
+            1,
+            "the boundary is the only blocker"
+        );
+        let candidates = &blocked.core.candidate_edges;
+        assert_eq!(candidates.len(), 2);
+        assert_ne!(candidates[0].target_owner, candidates[1].target_owner);
+        println!("RC1 common_protocol blockers={}", blocked.blockers.len());
+    });
+}
+
+#[test]
+fn rc1_common_protocol_sole_blocker_is_the_multiplicity_boundary() {
+    stack512(|| {
+        let blocked = common_protocol_two_owner_failure().blocked.unwrap();
+        assert!(matches!(
+            blocked.blockers.as_ref(),
+            [p::CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { arms, .. }]
+                if arms.len() == 2 && arms[0].0 != arms[1].0
+        ));
     });
 }
 
@@ -550,10 +677,15 @@ fn i3b_ea3e_two_callback_binding_component_control_is_not_p_admission() {
         };
         assert_eq!(failure.error, p::I2paErrorV1::BlockedSource);
         let blocked = failure.blocked.unwrap();
-        assert!(matches!(
-            blocked.blockers.as_ref(),
-            [p::CallableTopologyBlockerV1::ClosedUseNoCommonProtocol { .. }]
-        ));
+        assert_eq!(blocked.blockers.len(), 2);
+        assert!(blocked.blockers.iter().any(|blocker| matches!(
+            blocker,
+            p::CallableTopologyBlockerV1::ClosedUseNoCommonProtocol { .. }
+        )));
+        assert!(blocked.blockers.iter().any(|blocker| matches!(
+            blocker,
+            p::CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { .. }
+        )));
         let candidates = &blocked.core.candidate_edges;
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0].occurrence, candidates[1].occurrence);
@@ -1224,110 +1356,23 @@ fn i2b_c_v2_genuine_two_owner_owning_endpoint_and_binding() {
                 .candidate,
         );
 
-        for (label, option) in [("option", true), ("vector", false)] {
+        // RC1 R6 (D1): the genuine two-owner selected C V2 callback site is
+        // plural Closed callback preparation itself, so it is re-expected as
+        // Blocked with D1's boundary as its sole blocker. Lost until plural
+        // support: its two retained edges, the endpoint's one actual control,
+        // the per-owner summaries and the Option/Vector control equations.
+        for option in [true, false] {
             let (module, ordinals) = traversal_source(option, true, false, false, false);
-            let candidate = selected(module, ordinals);
-            let edges = &candidate.callable_source.core.candidate_edges;
-            assert_eq!(edges.len(), 2, "{label}: two retained candidate edges");
-            assert_eq!(edges[0].occurrence, edges[1].occurrence);
-            assert_ne!(edges[0].target_owner, edges[1].target_owner);
-            assert_ne!(edges[0].ordinal, edges[1].ordinal);
-            assert_ne!(edges[0].identity, edges[1].identity);
-            // Copy only the already accepted exact coordinates before moving
-            // the owning candidate into I3. No synthetic candidate is made.
-            let coordinates: Vec<_> = edges
-                .iter()
-                .map(|edge| {
-                    (
-                        edge.ordinal,
-                        edge.identity.canonical_bytes().to_vec(),
-                        edge.target_owner.canonical_bytes().to_vec(),
-                    )
-                })
-                .collect();
-            let custody = Custody::take(&candidate);
-            let endpoint = resolve(candidate).refine().unwrap();
-            {
-                let equations: Vec<_> = endpoint
-                    .predecessor
-                    .product
-                    .definitions
-                    .iter()
-                    .flat_map(|definition| definition.as_ref().unwrap().rows.iter())
-                    .filter_map(|row| row.as_ref().unwrap().control.as_ref())
-                    .collect();
-                assert_eq!(equations.len(), 1, "{label}: one actual control");
-                let equation = equations[0];
-                // EA-2 sorts definitions by canonical owner bytes. Match the
-                // retained candidate target identity, never a local DefId or
-                // a guessed definition position.
-                let summaries: Vec<OperationalSummary> = coordinates
-                    .iter()
-                    .map(|(_, _, owner)| {
-                        let definitions: Vec<_> = endpoint
-                            .predecessor
-                            .predecessor
-                            .definitions
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, definition)| &*definition.owner == owner.as_slice())
-                            .collect();
-                        assert_eq!(definitions.len(), 1);
-                        let (index, definition) = definitions[0];
-                        assert_eq!(definition.records.len(), 1);
-                        endpoint.overlay.definitions[index].rows[0]
-                            .value
-                            .summary
-                            .clone()
-                    })
-                    .collect();
-                assert_ne!(summaries[0], summaries[1]);
-                if option {
-                    let control::Equation::Option {
-                        binding,
-                        some_invocations,
-                    } = equation
-                    else {
-                        panic!("{label}: expected Option control")
-                    };
-                    assert_eq!(
-                        *binding,
-                        crate::compiler::effect_preparation::effect_control::projection::BindingScope::PerDynamicTraversalEntry
-                    );
-                    assert_eq!(*some_invocations, 1);
-                } else {
-                    let exact: Vec<(u32, &[u8])> = coordinates
-                        .iter()
-                        .map(|(ordinal, edge, _)| (*ordinal, edge.as_slice()))
-                        .collect();
-                    let first = [(0, &summaries[0]), (0, &summaries[0])];
-                    let second = [(1, &summaries[1]), (1, &summaries[1])];
-                    let mixed = [(0, &summaries[0]), (1, &summaries[1])];
-                    assert!(accepts_vector_entries(Some(equation), &exact, &[&first]));
-                    assert!(accepts_vector_entries(Some(equation), &exact, &[&second]));
-                    assert!(accepts_vector_entries(
-                        Some(equation),
-                        &exact,
-                        &[&first, &second]
-                    ));
-                    assert!(!accepts_vector_entries(Some(equation), &exact, &[&mixed]));
-                    let equal_payloads = [(0, &summaries[0]), (1, &summaries[0])];
-                    assert_eq!(equal_payloads[0].1, equal_payloads[1].1);
-                    assert!(!accepts_vector_entries(
-                        Some(equation),
-                        &exact,
-                        &[&equal_payloads]
-                    ));
-                }
-            }
-            custody.check(
-                &endpoint
-                    .into_resolved()
-                    .into_ea2()
-                    .into_preparation()
-                    .into_inputs()
-                    .into_predecessor()
-                    .candidate,
+            let mut session = p::PrivateI2paConstructionSessionV1::fixture(
+                dimension_acquisition::typed_preserving_original(module),
+                ordinals.into_iter().collect(),
+                p::I2paLimitsV1::default(),
+                None,
+            );
+            session.derivation_profile = session.derivation_profile.with_invocation_v2();
+            assert_eq!(
+                assert_d1_sole_blocker(session),
+                crate::compiler::callable_materialization::usage_linearity_handoff_v5::initializer_entry::EntryDerivationModeV1::Baseline
             );
         }
     });
@@ -1335,6 +1380,10 @@ fn i2b_c_v2_genuine_two_owner_owning_endpoint_and_binding() {
 
 #[test]
 fn i2b_c_v2_entry_mode_and_rule_are_independent_in_the_owning_chain() {
+    // RC1 R6 (D1): the entry-mode V2 two-owner site is Blocked with D1's boundary
+    // as its sole blocker (its two-edge assertion cannot hold on a single-owner
+    // shape). Lost until plural support: this route's owning chain to the endpoint.
+    // R9: the entry mode reaches the blocked root, which validates as EntryV1.
     stack512(|| {
         let (module, ordinals) = traversal_source(false, true, false, false, false);
         let mut session = p::PrivateI2paConstructionSessionV1::fixture(
@@ -1345,105 +1394,32 @@ fn i2b_c_v2_entry_mode_and_rule_are_independent_in_the_owning_chain() {
         );
         session.derivation_profile =
             dimension_acquisition::complete::SelectedProfile::entry().with_invocation_v2();
-        let candidate = super::super::super::super::super::tests::commit(session);
-        assert_eq!(candidate.callable_source.core.candidate_edges.len(), 2);
-        let custody = Custody::take(&candidate);
-        let endpoint = resolve(candidate).refine().unwrap();
-        custody.check(
-            &endpoint
-                .into_resolved()
-                .into_ea2()
-                .into_preparation()
-                .into_inputs()
-                .into_predecessor()
-                .candidate,
+        assert_eq!(
+            assert_d1_sole_blocker(session),
+            crate::compiler::callable_materialization::usage_linearity_handoff_v5::initializer_entry::EntryDerivationModeV1::EntryV1
         );
     });
 }
 
 #[test]
 fn i2b_c_v2_accounting_owning_output_limit_preserves_source_and_spent_account() {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    // RC1 R6 (D1): the genuine two-owner V2 site no longer prepares, so this is
+    // re-expected as Blocked with D1's boundary as its sole blocker. Lost until
+    // plural support: the prepared readiness counters and identity, the two-edge
+    // owning route, and the one-short output-budget discriminator, whose limit
+    // came from that Prepared run.
     stack512(|| {
         let (module, ordinals) = traversal_source(false, true, false, false, false);
-        let source = dimension_acquisition::typed_preserving_original(module);
-        let make_session = |limits| {
-            let mut session = p::PrivateI2paConstructionSessionV1::fixture(
-                source.clone(),
-                ordinals.iter().copied().collect(),
-                limits,
-                None,
-            );
-            session.derivation_profile = session.derivation_profile.with_invocation_v2();
-            session
-        };
-        let mut accepted = make_session(p::I2paLimitsV1::default());
-        let terminal = Rc::new(RefCell::new(None));
-        accepted.terminal = Some(Rc::clone(&terminal));
-        let p::PrivateI2paPrepareResultV1::Prepared(prepared) = accepted.prepare() else {
-            panic!("genuine two-owner V2 fixture must prepare with unchanged defaults")
-        };
-        let counters = terminal.borrow().unwrap();
-        assert_eq!(prepared.adjuncts.readiness.counters, counters);
+        let mut session = p::PrivateI2paConstructionSessionV1::fixture(
+            dimension_acquisition::typed_preserving_original(module),
+            ordinals.into_iter().collect(),
+            p::I2paLimitsV1::default(),
+            None,
+        );
+        session.derivation_profile = session.derivation_profile.with_invocation_v2();
         assert_eq!(
-            prepared
-                .adjuncts
-                .readiness
-                .identity
-                .canonical_bytes()
-                .strip_prefix(p::StablePrivateI2paReadinessIdentityV1::DOMAIN)
-                .expect("readiness identity retains its exact domain"),
-            p::independently_encode_readiness_v1(counters)
-                .unwrap()
-                .as_ref(),
-        );
-        println!("C_V2_CORRECTED_P_COUNTERS {counters:?}");
-        let candidate = p::commit_private_candidate(prepared);
-        assert_eq!(candidate.callable_source.core.candidate_edges.len(), 2);
-        let custody = Custody::take(&candidate);
-        let endpoint = resolve(candidate).refine().unwrap();
-        custody.check(
-            &endpoint
-                .into_resolved()
-                .into_ea2()
-                .into_preparation()
-                .into_inputs()
-                .into_predecessor()
-                .candidate,
-        );
-
-        // This finite owning-route limit discriminator is separate from the
-        // independent operation-census tests. It does not prove event coverage.
-        let limit = counters.canonical_output_bytes.checked_sub(1).unwrap();
-        let mut limits = p::I2paLimitsV1::default();
-        limits.canonical_output_bytes = limit;
-        let mut denied = make_session(limits);
-        let spent = Rc::new(RefCell::new(None));
-        denied.terminal = Some(Rc::clone(&spent));
-        let p::PrivateI2paPrepareResultV1::Rejected(failure) = denied.prepare() else {
-            panic!("one-short output budget cannot issue Prepared authority")
-        };
-        assert_eq!(
-            failure.error,
-            p::I2paErrorV1::ResourceLimitExceeded {
-                resource: "I2-P-A canonical output bytes",
-                limit,
-            }
-        );
-        assert!(failure.blocked.is_none());
-        assert!(p::semantic_authority_preserved_for_test(
-            &source,
-            &failure.source
-        ));
-        assert!(failure.source.module().callable_topology.is_none());
-        let spent = spent.borrow().unwrap();
-        assert!(spent.canonical_output_bytes > 0);
-        assert!(spent.canonical_output_bytes <= limit);
-        assert!(spent.source_canonical_bytes > 0 && spent.aggregate_work > 0);
-        println!(
-            "C_V2_OUTPUT_DENIAL stage={:?} limit={limit} spent={spent:?}",
-            failure.stage
+            assert_d1_sole_blocker(session),
+            crate::compiler::callable_materialization::usage_linearity_handoff_v5::initializer_entry::EntryDerivationModeV1::Baseline
         );
     });
 }

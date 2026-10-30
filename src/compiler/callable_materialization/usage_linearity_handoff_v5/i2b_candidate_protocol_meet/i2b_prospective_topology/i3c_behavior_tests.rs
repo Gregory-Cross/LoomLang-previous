@@ -25,7 +25,9 @@ pub(super) fn selected_traversal(
     option: bool,
     recursive: bool,
 ) -> PrivateCallableMaterializedV5CandidateV1 {
-    let (module, ordinals) = traversal_source(option, true, recursive, false, false);
+    // RC1 R6 (D1): the single-owner traversal; its users test EA-4 routes,
+    // not plural Closed callback preparation, which D1 blocks.
+    let (module, ordinals) = traversal_source(option, false, recursive, false, false);
     let mut p=PrivateI2paConstructionSessionV1::fixture(
         super::super::super::super::super::super::super::super::super::dimension_acquisition::typed_preserving_original(module),
         ordinals.into_iter().collect(),I2paLimitsV1::default(),None);
@@ -688,15 +690,15 @@ pub(super) fn checked_cycle_with_caller(
 }
 
 // The existing traversal_source fixture puts checked negation in the owner and
-// its first callback. Change only that callback to wrapping for the asymmetric
-// case; the second callback already wraps. Keep the owner checked-negation.
+// its callback. RC1 R6 (D1): the single-owner shape, so its one callback is
+// made wrapping. Keep the owner checked-negation.
 pub(super) fn traversal_with_wrapping_callbacks(
     option: bool,
 ) -> PrivateCallableMaterializedV5CandidateV1 {
     use crate::pcg::primitive::PrimitiveId;
 
-    let (mut module, ordinals) = traversal_source(option, true, false, false, false);
-    for &(callback, _) in ordinals.iter().take(2) {
+    let (mut module, ordinals) = traversal_source(option, false, false, false, false);
+    for &(callback, _) in ordinals.iter().take(1) {
         let root = module.definitions[callback].root;
         let MonoCatNode::CatPrimitive { arity, .. } = module.graph.nodes[root] else {
             panic!("nonrecursive callback must be primitive")

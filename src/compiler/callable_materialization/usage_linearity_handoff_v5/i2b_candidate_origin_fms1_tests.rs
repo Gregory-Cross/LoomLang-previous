@@ -354,7 +354,7 @@ fn run_raw(mixed: bool) {
     if mixed {
         assert!(
             matches!(open_target_shape(module, *other).unwrap(), OriginFlowTree::Callable {
-            protocol, knowledge: OriginKnowledgeState::Open } if protocol == residual.protocol)
+            protocol, knowledge: OriginKnowledgeState::Open(_) } if protocol == residual.protocol)
         );
     }
     let replay = derive_native_ordinary_origin_replay_with_order_observed(

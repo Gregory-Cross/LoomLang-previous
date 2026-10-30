@@ -128,7 +128,8 @@ pub(super) fn c4_actual_peak_ledger_for_test(
     let mut a_records = 1;
     let (mut a_arms, mut a_origins, mut a_open) = (0, 0, 0);
     for v in f.traversal.invocations.iter() {
-        a_records += 1;
+        // AR-1: each retained callable-parameter leaf is its own record.
+        a_records += 1 + v.open_parameters.len();
         match &v.candidates {
             OriginAwareCandidateKnowledgeV1::Open => a_open += 1,
             OriginAwareCandidateKnowledgeV1::Closed { arms } => {

@@ -97,9 +97,15 @@ impl PrepareDiagnosticV1 {
                         CallableTopologyBlockerV1::UnsupportedClosedUseRequirement { .. } => {
                             "UnsupportedClosedUseRequirement"
                         }
+                        CallableTopologyBlockerV1::UnsupportedClosedMultiplicity { .. } => {
+                            "UnsupportedClosedMultiplicity"
+                        }
                         CallableTopologyBlockerV1::OpenAdmissionAuthorityMissing { .. } => {
                             "OpenAdmissionAuthorityMissing"
                         }
+                        CallableTopologyBlockerV1::UnsupportedCallableParameterInvocation {
+                            ..
+                        } => "UnsupportedCallableParameterInvocation",
                         CallableTopologyBlockerV1::UnsupportedCallableConstruction { .. } => {
                             "UnsupportedCallableConstruction"
                         }
@@ -118,7 +124,13 @@ impl PrepareDiagnosticV1 {
     pub(super) fn assert_make_adder_native_blocker(&self) {
         assert_eq!(
             self.native_disposition,
-            Some(("Blocked", vec!["OpenAdmissionAuthorityMissing"]))
+            Some((
+                "Blocked",
+                vec![
+                    "OpenAdmissionAuthorityMissing",
+                    "UnsupportedCallableParameterInvocation",
+                ],
+            ))
         );
     }
 

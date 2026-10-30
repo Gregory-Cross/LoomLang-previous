@@ -947,8 +947,9 @@ fn corpus() -> Vec<PairedInput> {
         ));
     }
     for option in [true, false] {
+        // RC1 R6 (D1): the single-owner recursive traversal.
         let (module, ordinals) = super::super::super::super::super::tests::traversal_source(
-            option, true, true, false, false,
+            option, false, true, false, false,
         );
         cases.push(PairedInput::new(
             if option {
