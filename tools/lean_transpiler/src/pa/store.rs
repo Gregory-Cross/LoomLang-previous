@@ -1,4 +1,4 @@
-//! SOURCE: P3S archive transport only. P3R semantic rebuild and replay remain separate.
+//! SOURCE: P3S archive transport and P3R fresh reconstruction under explicit policies.
 use super::{
     CorpusLocator, PaError, PaStoreCommit, PaStoreError as Error, PaStorePolicy, StoredPaPackage,
     format::{self, Manifest, Section},
@@ -728,4 +728,127 @@ mod tests {
         a.release(4);
         assert_eq!(a.live(), REFUSAL_BYTES as u64);
     }
+}
+
+/// SOURCE: Read only this archive, then reconstruct raw/index/census and compare all fixed values.
+/// No original fixture, cache, Lean process, network, retained old arena or optional core is used.
+pub fn reopen_retained(
+    path: &Path,
+    p: &super::PaReopenPolicy<'_>,
+    a: &mut Account,
+) -> Result<super::ReopenedPaCorpus, Error> {
+    let frame = (std::mem::size_of::<super::ReopenedPaCorpus>()
+        + std::mem::size_of::<super::PaReopenPolicy<'_>>()
+        + std::mem::size_of::<[u64; 32]>()) as u64;
+    a.reserve(Event::PaSessionBorrow, frame)?;
+    let result: Result<super::ReopenedPaCorpus, Error> = (|| {
+        // SOURCE: Policy/frame reads and temporary descriptor writes precede annotation-length inspection.
+        a.charge(
+            Event::PaPackageRead,
+            Debit {
+                work: 16,
+                read: frame,
+                output: frame.checked_mul(4).ok_or(PaError::Overflow)?,
+                ..Debit::NONE
+            },
+        )?;
+        let annotations = (p.sidecars.len() as u64)
+            .checked_mul(std::mem::size_of::<super::SidecarObservation>() as u64)
+            .ok_or(PaError::Overflow)?;
+        a.reserve(Event::PaSessionBorrow, annotations)?;
+        let held: Result<super::ReopenedPaCorpus, Error> = (|| {
+            let package = read_package(path, &p.store, a)?;
+            let rebuilt: Result<super::ReopenedPaCorpus, Error> = (|| {
+                let manifest =
+                    super::format::parse_manifest(package.manifest_bytes(), &p.store.limits, a)?;
+                let result: Result<super::ReopenedPaCorpus, Error> = (|| {
+                    let raw = package.member_bytes(0).ok_or(PaError::Inventory)?;
+                    let retained =
+                        super::retention::retain_pa(raw, &p.store.limits, &p.g3_limits, a)?;
+                    let result: Result<
+                        (super::PaCensus, super::replay::ReplayAnswers, u64),
+                        Error,
+                    > = (|| {
+                        let census = super::census::collect_census(
+                            &retained,
+                            p.sidecars,
+                            p.sidecar_provenance,
+                            a,
+                        )?;
+                        let result: Result<(super::replay::ReplayAnswers, u64), Error> = (|| {
+                            super::census::compare_census_rows(
+                                &census,
+                                package.member_bytes(1).ok_or(PaError::Inventory)?,
+                                a,
+                            )?;
+                            let answers = super::replay::fixed_probes(
+                                &retained,
+                                &census,
+                                manifest.value().selected_name,
+                                a,
+                            )?;
+                            let result: Result<u64, Error> = (|| {
+                                super::replay::compare_fixed(
+                                    &answers,
+                                    package.member_bytes(3).ok_or(PaError::Inventory)?,
+                                    a,
+                                )?;
+                                let grant = std::mem::size_of::<super::ReopenedPaCorpus>() as u64;
+                                a.reserve(Event::PaQueryWrite, grant)?;
+                                if let Err(e) = a.charge(
+                                    Event::PaQueryWrite,
+                                    Debit {
+                                        work: 1,
+                                        read: grant,
+                                        output: grant,
+                                        ..Debit::NONE
+                                    },
+                                ) {
+                                    a.release(grant);
+                                    return Err(e.into());
+                                }
+                                Ok(grant)
+                            })();
+                            match result {
+                                Ok(grant) => Ok((answers, grant)),
+                                Err(e) => {
+                                    answers.release(a);
+                                    Err(e)
+                                }
+                            }
+                        })(
+                        );
+                        match result {
+                            Ok((answers, grant)) => Ok((census, answers, grant)),
+                            Err(e) => {
+                                census.release(a);
+                                Err(e)
+                            }
+                        }
+                    })();
+                    match result {
+                        Ok((census, answers, grant)) => Ok(super::ReopenedPaCorpus {
+                            retained,
+                            census,
+                            answers,
+                            recorded_state: manifest.value().state,
+                            grant,
+                        }),
+                        Err(e) => {
+                            super::retention::release_retained(retained, a);
+                            Err(e)
+                        }
+                    }
+                })();
+                manifest.release(a);
+                result
+            })();
+            package.release(a);
+            rebuilt
+        })();
+        a.release(annotations);
+        held
+    })();
+    a.release(frame);
+    result
 }

@@ -1,6 +1,7 @@
-//! Proposed P-A contract and owned raw retention; persistence and checked import remain later work.
+//! SOURCE: P-A foreign retention, archive persistence and fresh query replay; no checked import.
 pub mod census;
 pub mod format;
+pub mod replay;
 pub mod retention;
 pub mod store;
 
@@ -387,6 +388,56 @@ impl PaStoreCommit {
     pub fn release(self, a: &mut master_graph_types::composition::meter::Account) {
         let grant = self.grant;
         drop(self);
+        a.release(grant);
+    }
+}
+
+/// SOURCE: Explicit fresh-rebuild policy; sidecar observations remain caller annotations, not proofs.
+#[derive(Clone, Copy, Debug)]
+pub struct PaReopenPolicy<'a> {
+    pub store: PaStorePolicy,
+    pub g3_limits: crate::g3::G3Limits,
+    pub sidecars: &'a [SidecarObservation],
+    pub sidecar_provenance: Option<[u8; 32]>,
+}
+/// SOURCE: Reconstructed raw/index/census and complete fixed responses, never a checked core.
+#[must_use = "release all rebuilt owners to the same aggregate account"]
+#[derive(Debug)]
+pub struct ReopenedPaCorpus {
+    retained: RetainedPaCorpus,
+    census: PaCensus,
+    answers: replay::ReplayAnswers,
+    recorded_state: RetentionState,
+    grant: u64,
+}
+impl ReopenedPaCorpus {
+    pub fn retained(&self) -> &RetainedPaCorpus {
+        &self.retained
+    }
+    pub fn census(&self) -> &PaCensus {
+        &self.census
+    }
+    pub fn answers(&self) -> &replay::ReplayAnswers {
+        &self.answers
+    }
+    /// SOURCE: Archived disposition only; retained().state() remains RetainedUnadmitted.
+    pub fn recorded_state(&self) -> RetentionState {
+        self.recorded_state
+    }
+    pub fn footprint(&self) -> u64 {
+        self.grant + self.retained.footprint() + self.census.footprint() + self.answers.footprint()
+    }
+    pub fn release(self, a: &mut master_graph_types::composition::meter::Account) {
+        let Self {
+            retained,
+            census,
+            answers,
+            grant,
+            ..
+        } = self;
+        answers.release(a);
+        census.release(a);
+        retention::release_retained(retained, a);
         a.release(grant);
     }
 }

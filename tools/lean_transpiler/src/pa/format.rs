@@ -606,3 +606,27 @@ pub fn encode_manifest(
     a.release(borrowed);
     result
 }
+
+/// SOURCE: Internal fixed-query use of the unchanged typed-name grammar, with its own borrow/frame.
+pub(super) fn validate_query_name(
+    bytes: &[u8],
+    limits: &PaLimits,
+    a: &mut Account,
+) -> Result<(), PaError> {
+    let borrow = add(STACK, bytes.len() as u64)?;
+    a.reserve(Event::PaSessionBorrow, borrow)?;
+    let result = (|| {
+        a.charge(
+            Event::PaNameRead,
+            Debit {
+                work: 1,
+                read: STACK,
+                output: STACK.checked_mul(4).ok_or(PaError::Overflow)?,
+                ..Debit::NONE
+            },
+        )?;
+        name(bytes, limits, a)
+    })();
+    a.release(borrow);
+    result
+}
