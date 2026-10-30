@@ -329,6 +329,21 @@ enum ProjectionWidthPlan {
     OpaqueCapture,
 }
 
+/// What entering one projection-walk node produced: a finished (cached or
+/// leaf) result, or a composite whose children come next.
+enum ProjectionWalkEntry {
+    Done(Option<usize>),
+    Compose {
+        key: (MonoCatId, Option<usize>),
+        inner: MonoCatId,
+        outer: MonoCatId,
+    },
+    Children {
+        key: (MonoCatId, Option<usize>),
+        children: Vec<(MonoCatId, Option<usize>)>,
+    },
+}
+
 impl SsaLoweringInput {
     fn flat_width(&self, representation: RepresentationId) -> Result<usize, LoweringError> {
         let data = self
@@ -518,6 +533,13 @@ impl SsaLoweringInput {
         Some(abi.params.len())
     }
 
+    /// Depth first on explicit heap frames, in the recursive form's order: a
+    /// cache hit returns on entry, a key is marked active before its node is
+    /// read, children are walked left to right (a composition's outer part with
+    /// the inner part's result), and each key is cached and released only after
+    /// its children, so results, refusals and cache effects occur in the same
+    /// order. A refusal returns at once and leaves the cache and the active set
+    /// as the parent's `?` left them.
     fn validate_projection_walk(
         &self,
         definition: DefId,
@@ -526,9 +548,97 @@ impl SsaLoweringInput {
         cache: &mut std::collections::BTreeMap<(MonoCatId, Option<usize>), Option<usize>>,
         active: &mut std::collections::BTreeSet<(MonoCatId, Option<usize>)>,
     ) -> Result<Option<usize>, LoweringError> {
+        enum Frame {
+            Compose {
+                key: (MonoCatId, Option<usize>),
+                outer: MonoCatId,
+                entered_outer: bool,
+            },
+            Children {
+                key: (MonoCatId, Option<usize>),
+                children: Vec<(MonoCatId, Option<usize>)>,
+                next: usize,
+            },
+        }
+        let mut frames = Vec::new();
+        let mut enter = Some((node, binder));
+        let mut returned = None;
+        loop {
+            if let Some((node, binder)) = enter.take() {
+                match self.validate_projection_enter(definition, node, binder, cache, active)? {
+                    ProjectionWalkEntry::Done(result) => returned = Some(result),
+                    ProjectionWalkEntry::Compose { key, inner, outer } => {
+                        frames.push(Frame::Compose {
+                            key,
+                            outer,
+                            entered_outer: false,
+                        });
+                        enter = Some((inner, key.1));
+                        continue;
+                    }
+                    ProjectionWalkEntry::Children { key, children } => {
+                        frames.push(Frame::Children {
+                            key,
+                            children,
+                            next: 0,
+                        })
+                    }
+                }
+            }
+            let Some(frame) = frames.last_mut() else {
+                return Ok(returned.expect("the walked node's result"));
+            };
+            match frame {
+                Frame::Compose {
+                    key,
+                    outer,
+                    entered_outer,
+                } => {
+                    let result = returned
+                        .take()
+                        .expect("a composition resumes with its part's result");
+                    if !*entered_outer {
+                        *entered_outer = true;
+                        enter = Some((*outer, result));
+                        continue;
+                    }
+                    let key = *key;
+                    frames.pop();
+                    returned = Some(Self::finish_projection_walk(key, result, cache, active));
+                }
+                Frame::Children {
+                    key,
+                    children,
+                    next,
+                } => {
+                    // A child's own result is not used by these parents.
+                    returned = None;
+                    if let Some(&child) = children.get(*next) {
+                        *next += 1;
+                        enter = Some(child);
+                        continue;
+                    }
+                    let key = *key;
+                    frames.pop();
+                    returned = Some(Self::finish_projection_walk(key, None, cache, active));
+                }
+            }
+        }
+    }
+
+    /// The recursive form's entry: the cache hit, the active mark, the node
+    /// lookup and a leaf's result (cached at once), or a composite's children.
+    fn validate_projection_enter(
+        &self,
+        definition: DefId,
+        node: MonoCatId,
+        binder: Option<usize>,
+        cache: &mut std::collections::BTreeMap<(MonoCatId, Option<usize>), Option<usize>>,
+        active: &mut std::collections::BTreeSet<(MonoCatId, Option<usize>)>,
+    ) -> Result<ProjectionWalkEntry, LoweringError> {
         let key = (node, binder);
         if let Some(result) = cache.get(&key) {
-            return Ok(*result);
+            return Ok(ProjectionWalkEntry::Done(*result));
         }
         if !active.insert(key) {
             return Err(LoweringError::Internal(
@@ -543,14 +653,17 @@ impl SsaLoweringInput {
         let result = match value {
             MonoCatNode::CatIdentity => binder,
             MonoCatNode::CatCompose { inner, outer } => {
-                let intermediate =
-                    self.validate_projection_walk(definition, *inner, binder, cache, active)?;
-                self.validate_projection_walk(definition, *outer, intermediate, cache, active)?
+                return Ok(ProjectionWalkEntry::Compose {
+                    key,
+                    inner: *inner,
+                    outer: *outer,
+                });
             }
             MonoCatNode::CatFanout { left, right } => {
-                self.validate_projection_walk(definition, *left, binder, cache, active)?;
-                self.validate_projection_walk(definition, *right, binder, cache, active)?;
-                None
+                return Ok(ProjectionWalkEntry::Children {
+                    key,
+                    children: vec![(*left, binder), (*right, binder)],
+                });
             }
             MonoCatNode::CatFst | MonoCatNode::CatSnd => {
                 let field = if matches!(value, MonoCatNode::CatSnd) {
@@ -584,14 +697,19 @@ impl SsaLoweringInput {
             }
             MonoCatNode::CatApplyStatic { callee, args } => {
                 self.call_result_representation(*callee)?;
-                self.validate_projection_walk(definition, *args, binder, cache, active)?;
-                None
+                return Ok(ProjectionWalkEntry::Children {
+                    key,
+                    children: vec![(*args, binder)],
+                });
             }
             MonoCatNode::CatEval { closure, arguments } => {
-                for child in std::iter::once(*closure).chain(arguments.iter().copied()) {
-                    self.validate_projection_walk(definition, child, binder, cache, active)?;
-                }
-                None
+                return Ok(ProjectionWalkEntry::Children {
+                    key,
+                    children: std::iter::once(*closure)
+                        .chain(arguments.iter().copied())
+                        .map(|child| (child, binder))
+                        .collect(),
+                });
             }
             MonoCatNode::CatIf {
                 cond,
@@ -603,23 +721,36 @@ impl SsaLoweringInput {
                 then_branch,
                 else_branch,
             } => {
-                for child in [cond, then_branch, else_branch] {
-                    self.validate_projection_walk(definition, *child, binder, cache, active)?;
-                }
-                None
+                return Ok(ProjectionWalkEntry::Children {
+                    key,
+                    children: vec![
+                        (*cond, binder),
+                        (*then_branch, binder),
+                        (*else_branch, binder),
+                    ],
+                });
             }
             _ => {
                 let mut children = Vec::new();
-                value.visit_children(|child| children.push(child));
-                for child in children {
-                    self.validate_projection_walk(definition, child, None, cache, active)?;
-                }
-                None
+                value.visit_children(|child| children.push((child, None)));
+                return Ok(ProjectionWalkEntry::Children { key, children });
             }
         };
+        Ok(ProjectionWalkEntry::Done(Self::finish_projection_walk(
+            key, result, cache, active,
+        )))
+    }
+
+    /// The recursive form's tail: release the active mark, then cache.
+    fn finish_projection_walk(
+        key: (MonoCatId, Option<usize>),
+        result: Option<usize>,
+        cache: &mut std::collections::BTreeMap<(MonoCatId, Option<usize>), Option<usize>>,
+        active: &mut std::collections::BTreeSet<(MonoCatId, Option<usize>)>,
+    ) -> Option<usize> {
         active.remove(&key);
         cache.insert(key, result);
-        Ok(result)
+        result
     }
 
     fn validate_projection_widths(&self) -> Result<(), LoweringError> {
@@ -6126,6 +6257,9 @@ mod cp008_stage6_tests;
 
 #[cfg(test)]
 mod cp008_stage7_tests;
+
+#[cfg(test)]
+mod cp008_stage9b_tests;
 
 #[cfg(test)]
 mod tests {
