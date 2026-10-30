@@ -1,6 +1,8 @@
 //! SOURCE: P-A foreign retention, archive persistence and fresh query replay; no checked import.
 pub mod census;
+pub mod dependencies;
 pub mod format;
+pub mod query;
 pub mod replay;
 pub mod retention;
 pub mod store;

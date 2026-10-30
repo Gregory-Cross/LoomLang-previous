@@ -14,14 +14,14 @@
 //! QueryNodes counts actual paid row/index/record probes across sizing and writing; dependency
 //! edges count emitted outside-dependency edges in both passes. Output bounds include all context.
 //! There is no cache. A future change in meaning, tags, record order or grammar requires a version.
+//! P4Q: the selection meaning (name lookup, record bytes, census filters, kind tags) is
+//! query.rs's shared implementation, used unchanged here; this file keeps only the fixed
+//! selection, framing and comparison harness.
 use super::{
-    CensusRow, FieldObservation, PaCensus, PaError, RetainedDeclaration, RetainedDeclarationKind,
-    RetainedPaCorpus, WireLine, census,
+    CensusRow, PaCensus, PaError, RetainedDeclaration, RetainedPaCorpus, WireLine, census,
+    query::{Item, Selection, Visits, declaration_record, kind_tag, retained_declaration, select},
 };
-use crate::g3::{
-    census::{Category, RowKey},
-    source,
-};
+use crate::g3::source;
 use master_graph_types::composition::meter::{Account, Debit, Event, ExternalBound};
 use std::mem::size_of;
 
@@ -108,156 +108,14 @@ const WORK: u64 = (size_of::<ReplayAnswers>()
 fn add(x: u64, y: u64) -> Result<u64, PaError> {
     x.checked_add(y).ok_or(PaError::Overflow)
 }
-struct Visits {
-    nodes: u64,
-    edges: u64,
-}
-impl Visits {
-    fn read(&mut self, width: u64, r: &RetainedPaCorpus, a: &mut Account) -> Result<(), PaError> {
-        let n = add(self.nodes, 1)?;
-        a.charge_external(
-            Event::PaQueryRead,
-            Debit {
-                work: 8,
-                read: add(
-                    width,
-                    (size_of::<super::PaLimits>() + size_of::<Visits>()) as u64,
-                )?,
-                compare: add(width, 16)?,
-                output: add(width.checked_mul(2).ok_or(PaError::Overflow)?, 64)?,
-                ..Debit::NONE
-            },
-            &[(ExternalBound::PaQueryNodes, n, r.limits().query_nodes)],
-        )?;
-        self.nodes = n;
-        Ok(())
-    }
-    fn edge(&mut self, r: &RetainedPaCorpus, a: &mut Account) -> Result<(), PaError> {
-        let n = add(self.edges, 1)?;
-        a.charge_external(
-            Event::PaQueryRead,
-            Debit {
-                work: 4,
-                read: 48,
-                output: 64,
-                ..Debit::NONE
-            },
-            &[(
-                ExternalBound::PaDependencyEdges,
-                n,
-                r.limits().dependency_edges,
-            )],
-        )?;
-        self.edges = n;
-        Ok(())
-    }
-}
-fn declaration<'a>(
-    r: &'a RetainedPaCorpus,
-    name: u32,
-    v: &mut Visits,
-    a: &mut Account,
-) -> Result<&'a RetainedDeclaration, PaError> {
-    let mut lo = 0;
-    let mut hi = r.declarations().len();
-    while lo < hi {
-        v.read(size_of::<RetainedDeclaration>() as u64, r, a)?;
-        let mid = lo + (hi - lo) / 2;
-        let d = &r.declarations()[mid];
-        match d.name.cmp(&name) {
-            std::cmp::Ordering::Less => lo = mid + 1,
-            std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => return Ok(d),
-        }
-    }
-    Err(PaError::RetentionInvariant)
-}
-fn record<'a>(
-    r: &'a RetainedPaCorpus,
-    d: &RetainedDeclaration,
-    v: &mut Visits,
-    a: &mut Account,
-) -> Result<&'a [u8], PaError> {
-    v.read(
-        (size_of::<WireLine>() + size_of::<RetainedDeclaration>()) as u64,
-        r,
-        a,
-    )?;
-    let i = d
-        .wire_line
-        .checked_sub(1)
-        .ok_or(PaError::RetentionInvariant)? as usize;
-    let w = r.wire_lines().get(i).ok_or(PaError::RetentionInvariant)?;
-    let end = (w.start as usize)
-        .checked_add(w.len as usize)
-        .ok_or(PaError::Overflow)?;
-    r.raw_bytes()
-        .get(w.start as usize..end)
-        .ok_or(PaError::RetentionInvariant)
-}
-enum Item<'a> {
-    Declaration(&'a RetainedDeclaration),
-    Absence(usize),
-}
-fn walk<'a>(
-    r: &'a RetainedPaCorpus,
-    c: &'a PaCensus,
-    kind: FixedProbe,
-    semi: u32,
-    monoid: u32,
-    block: u32,
-    v: &mut Visits,
-    a: &mut Account,
-    mut emit: impl FnMut(Item<'a>, &mut Visits, &mut Account) -> Result<(), PaError>,
-) -> Result<(), PaError> {
-    if kind == FixedProbe::Dependencies || kind == FixedProbe::Absence {
-        for (i, row) in c.rows().iter().enumerate() {
-            v.read(size_of::<CensusRow>() as u64, r, a)?;
-            match kind {
-                FixedProbe::Dependencies => {
-                    if let RowKey::Declaration {
-                        category: Category::Dependency,
-                        name,
-                    } = row.key
-                    {
-                        v.edge(r, a)?;
-                        emit(Item::Declaration(declaration(r, name, v, a)?), v, a)?;
-                    }
-                }
-                FixedProbe::Absence => {
-                    if matches!(row.observation, FieldObservation::Absent(_)) {
-                        emit(Item::Absence(i), v, a)?;
-                    }
-                }
-                _ => return Err(PaError::RetentionInvariant),
-            }
-        }
-    } else {
-        for d in r.declarations() {
-            v.read(size_of::<RetainedDeclaration>() as u64, r, a)?;
-            let keep = match kind {
-                FixedProbe::Semigroup => d.name == semi,
-                FixedProbe::Monoid => d.name == monoid,
-                FixedProbe::SourceGroup => d.block == block,
-                _ => false,
-            };
-            if keep {
-                emit(Item::Declaration(d), v, a)?;
-            }
-        }
-    }
-    Ok(())
-}
-fn tag(k: RetainedDeclarationKind) -> u64 {
-    match k {
-        RetainedDeclarationKind::Axiom => 0,
-        RetainedDeclarationKind::Definition => 1,
-        RetainedDeclarationKind::Theorem => 2,
-        RetainedDeclarationKind::Opaque => 3,
-        RetainedDeclarationKind::Quotient => 4,
-        RetainedDeclarationKind::Inductive => 5,
-        RetainedDeclarationKind::Constructor => 6,
-        RetainedDeclarationKind::Recursor => 7,
+/// SOURCE: The fixed probes as shared selections.
+fn probe_selection(kind: FixedProbe, semi: u32, monoid: u32, block: u32) -> Selection {
+    match kind {
+        FixedProbe::Semigroup => Selection::Name(semi),
+        FixedProbe::Monoid => Selection::Name(monoid),
+        FixedProbe::Dependencies => Selection::ProfileDependencies,
+        FixedProbe::SourceGroup => Selection::Block(block),
+        FixedProbe::Absence => Selection::Absence,
     }
 }
 fn slice(out: &mut [u8], at: &mut usize, bytes: &[u8], a: &mut Account) -> Result<(), PaError> {
@@ -338,24 +196,21 @@ pub fn fixed_probes(
             let monoid = s
                 .find_path(a, &[b"Monoid"])?
                 .ok_or(PaError::RetentionInvariant)?;
-            let mut visits = Visits { nodes: 0, edges: 0 };
-            let block = declaration(r, monoid, &mut visits, a)?.block;
+            let mut visits = Visits::new();
+            let block = retained_declaration(r, monoid, &mut visits, a)?.block;
             let mut counts = [0u64; 5];
             let mut lengths = [0usize; 5];
             for kind in FixedProbe::ALL {
-                walk(
+                select(
                     r,
                     c,
-                    kind,
-                    semi,
-                    monoid,
-                    block,
+                    probe_selection(kind, semi, monoid, block),
                     &mut visits,
                     a,
                     |item, v, a| {
                         let n = match item {
                             Item::Declaration(d) => 48usize
-                                .checked_add(record(r, d, v, a)?.len())
+                                .checked_add(declaration_record(r, d, v, a)?.len())
                                 .ok_or(PaError::Overflow)?,
                             Item::Absence(_) => CENSUS_ROW,
                         };
@@ -444,24 +299,21 @@ pub fn fixed_probes(
                     word(&mut bytes, &mut at, kind as u64, a)?;
                     word(&mut bytes, &mut at, counts[i], a)?;
                     word(&mut bytes, &mut at, lengths[i] as u64, a)?;
-                    walk(
+                    select(
                         r,
                         c,
-                        kind,
-                        semi,
-                        monoid,
-                        block,
+                        probe_selection(kind, semi, monoid, block),
                         &mut visits,
                         a,
                         |item, v, a| {
                             match item {
                                 Item::Declaration(d) => {
-                                    let raw = record(r, d, v, a)?;
+                                    let raw = declaration_record(r, d, v, a)?;
                                     word(&mut bytes, &mut at, d.name as u64, a)?;
                                     word(&mut bytes, &mut at, d.wire_line as u64, a)?;
                                     word(&mut bytes, &mut at, d.block as u64, a)?;
                                     word(&mut bytes, &mut at, d.member as u64, a)?;
-                                    word(&mut bytes, &mut at, tag(d.kind), a)?;
+                                    word(&mut bytes, &mut at, kind_tag(d.kind), a)?;
                                     word(&mut bytes, &mut at, raw.len() as u64, a)?;
                                     slice(&mut bytes, &mut at, raw, a)?;
                                 }
