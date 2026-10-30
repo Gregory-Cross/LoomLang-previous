@@ -17,7 +17,7 @@ pub(super) fn parent_form_selected() -> bool {
     PARENT_FORM.with(Cell::get)
 }
 
-fn with_parent_form<T>(work: impl FnOnce() -> T) -> T {
+pub(super) fn with_parent_form<T>(work: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -29,7 +29,10 @@ fn with_parent_form<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-fn on_stack<T: Send + 'static>(bytes: usize, work: impl FnOnce() -> T + Send + 'static) -> T {
+pub(super) fn on_stack<T: Send + 'static>(
+    bytes: usize,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
     std::thread::Builder::new()
         .stack_size(bytes)
         .spawn(work)
@@ -39,7 +42,7 @@ fn on_stack<T: Send + 'static>(bytes: usize, work: impl FnOnce() -> T + Send + '
 }
 
 /// Every `.loom` file under tests/ and tools/tests/, in sorted order.
-fn corpus() -> Vec<std::path::PathBuf> {
+pub(super) fn corpus() -> Vec<std::path::PathBuf> {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut pending = vec![root.join("tests"), root.join("tools").join("tests")];
     let mut files = Vec::new();
@@ -66,7 +69,7 @@ fn corpus() -> Vec<std::path::PathBuf> {
 /// The pipeline up to SSA lowering, as `lower_to_lir_for_backend_regression`
 /// (pipeline.rs:745-767) with the e-graph disabled. None when an earlier
 /// phase refuses: such a file reaches neither lowering form.
-fn classified(path: &std::path::Path) -> Option<LowerableMonoCatModule> {
+pub(super) fn classified(path: &std::path::Path) -> Option<LowerableMonoCatModule> {
     let monomorphized = crate::compiler::linker::Linker::new()
         .link_unclassified(path.to_str()?)
         .ok()?;
@@ -91,7 +94,7 @@ fn classified(path: &std::path::Path) -> Option<LowerableMonoCatModule> {
     crate::compiler::representation_classifier::RepresentationClassifier::classify(signed).ok()
 }
 
-fn render(result: Result<LirModule, LoweringError>) -> String {
+pub(super) fn render(result: Result<LirModule, LoweringError>) -> String {
     match result {
         Ok(module) => format!("Ok\n{}", LirPrinter::print(&module)),
         Err(error) => format!("Err {error:?}"),

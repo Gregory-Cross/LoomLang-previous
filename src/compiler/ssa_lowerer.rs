@@ -54,6 +54,7 @@ pub enum FlowResult {
 }
 
 /// CP008-F01 stage 6: one step of the explicit `lower_morphism` stack.
+/// Stage 7 adds sum children (`LowerSum`, finished by `SumDone`).
 enum MorphismStep {
     /// Lower a child morphism; `then` resumes the caller with its result.
     Lower {
@@ -62,7 +63,16 @@ enum MorphismStep {
         block: BlockId,
         then: Option<MorphismFrame>,
     },
+    /// Lower a child to sum continuations; `then` resumes the caller after it.
+    LowerSum {
+        morphism: MonoCatId,
+        input: ValueBundle,
+        block: BlockId,
+        continuations: SumContinuations,
+        then: Option<SumFrame>,
+    },
     Done(FlowResult),
+    SumDone,
 }
 
 /// The remaining work of a parent-form arm after one recursive call.
@@ -123,6 +133,57 @@ enum MorphismFrame {
         merge_block: BlockId,
         provenance: SourceAnchor,
     },
+    /// Stage 7: a sum-position compose, after its inner morphism.
+    SumComposeOuter {
+        outer: MonoCatId,
+        continuations: SumContinuations,
+    },
+    /// Stage 7: a sum-position If/Select, after its condition.
+    SumCondition {
+        then_branch: MonoCatId,
+        else_branch: MonoCatId,
+        input: ValueBundle,
+        continuations: SumContinuations,
+        provenance: SourceAnchor,
+    },
+    /// Stage 7: the sum fallback, after the whole sum value.
+    SumFallback {
+        continuations: SumContinuations,
+        provenance: SourceAnchor,
+    },
+}
+
+/// Stage 7: the remaining work after a sum child.
+enum SumFrame {
+    SumElse {
+        else_branch: MonoCatId,
+        input: ValueBundle,
+        else_block: BlockId,
+        continuations: SumContinuations,
+    },
+    IterateFinish {
+        after_block: BlockId,
+        after_args: SmallVec<[ValueId; 4]>,
+    },
+}
+
+/// Stage 7: the parent's `left_cont`, `right_cont` and `right_prefix`,
+/// owned (the prefix is copied from the iterate's loop arguments).
+#[derive(Clone)]
+struct SumContinuations {
+    left_cont: BlockId,
+    right_cont: BlockId,
+    right_prefix: SmallVec<[ValueId; 4]>,
+}
+
+enum LoweringFrame {
+    Morphism(MorphismFrame),
+    Sum(SumFrame),
+}
+
+enum LoweringOutcome {
+    Flow(FlowResult),
+    Sum,
 }
 
 /// The parent's direct-call locals between argument lowerings.
@@ -3607,6 +3668,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
     /// lowered in the parent's order and every pre- and post-call statement is
     /// the parent's, so builder effects, errors and results are unchanged. An
     /// error returns at once, as the parent's `?` did. No new limit is added.
+    /// Stage 7 runs sum lowering on the same stack (`run_lowering`).
     pub fn lower_morphism(
         &mut self,
         morphism: MonoCatId,
@@ -3617,8 +3679,26 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         if cp008_stage6_tests::parent_form_selected() {
             return self.lower_morphism_parent_form(morphism, input, block);
         }
-        let mut frames: Vec<MorphismFrame> = Vec::new();
-        let mut step = self.lower_morphism_enter(morphism, input, block)?;
+        match self.run_lowering(MorphismStep::Lower {
+            morphism,
+            input,
+            block,
+            then: None,
+        })? {
+            LoweringOutcome::Flow(result) => Ok(result),
+            LoweringOutcome::Sum => Err(LoweringError::Internal(
+                "morphism lowering finished with a sum result".into(),
+            )),
+        }
+    }
+
+    /// The one driver loop. A morphism child's result goes to the morphism
+    /// frame pushed with it, a sum child's to its sum frame; a step without a
+    /// frame is a tail step whose result goes to the frame below. The kinds
+    /// therefore always match, and the mismatch error below is unreachable.
+    fn run_lowering(&mut self, first: MorphismStep) -> Result<LoweringOutcome, LoweringError> {
+        let mut frames: Vec<LoweringFrame> = Vec::new();
+        let mut step = first;
         loop {
             step = match step {
                 MorphismStep::Lower {
@@ -3628,13 +3708,41 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     then,
                 } => {
                     if let Some(frame) = then {
-                        frames.push(frame);
+                        frames.push(LoweringFrame::Morphism(frame));
                     }
                     self.lower_morphism_enter(morphism, input, block)?
                 }
+                MorphismStep::LowerSum {
+                    morphism,
+                    input,
+                    block,
+                    continuations,
+                    then,
+                } => {
+                    if let Some(frame) = then {
+                        frames.push(LoweringFrame::Sum(frame));
+                    }
+                    self.lower_sum_enter(morphism, input, block, continuations)?
+                }
                 MorphismStep::Done(result) => match frames.pop() {
-                    Some(frame) => self.lower_morphism_resume(frame, result)?,
-                    None => return Ok(result),
+                    Some(LoweringFrame::Morphism(frame)) => {
+                        self.lower_morphism_resume(frame, result)?
+                    }
+                    Some(LoweringFrame::Sum(_)) => {
+                        return Err(LoweringError::Internal(
+                            "lowering continuation kind mismatch".into(),
+                        ));
+                    }
+                    None => return Ok(LoweringOutcome::Flow(result)),
+                },
+                MorphismStep::SumDone => match frames.pop() {
+                    Some(LoweringFrame::Sum(frame)) => self.lower_sum_resume(frame)?,
+                    Some(LoweringFrame::Morphism(_)) => {
+                        return Err(LoweringError::Internal(
+                            "lowering continuation kind mismatch".into(),
+                        ));
+                    }
+                    None => return Ok(LoweringOutcome::Sum),
                 },
             };
         }
@@ -3908,6 +4016,87 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     provenance,
                 }),
             }),
+            MonoCatNode::CatIterate {
+                step,
+                capture_components,
+            } => {
+                // Step is S -> A + S
+                let loop_block = self.builder.create_block();
+                let after_block = self.builder.create_block();
+
+                // Add block params for loop_block (which match input)
+                let mut loop_args = smallvec::SmallVec::new();
+                for &input_value in &input.values {
+                    loop_args.push(self.append_block_parameter_like(
+                        loop_block,
+                        input_value,
+                        provenance.clone(),
+                    ));
+                }
+
+                // Jump to loop block to start
+                self.builder
+                    .terminate(
+                        block,
+                        crate::lir::inst::Terminator::Jump {
+                            target: loop_block,
+                            args: input.values.clone(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate before iterate".into())
+                    })?;
+
+                let loop_input =
+                    self.transport_bundle(&input, loop_args.clone(), input.representation);
+
+                // Set up params for after_block (we don't strictly know A's length here,
+                // but for tests let's just inspect what `lower_sum_to_continuations` does.
+                // Wait! A's arity must be deduced.
+                // Let's assume A is 1 value for tests for now.
+                let mut after_args = smallvec::SmallVec::new();
+                let after_result = self.mono.function_abis[self.definition]
+                    .as_ref()
+                    .and_then(|abi| abi.returns.first())
+                    .cloned()
+                    .ok_or_else(|| {
+                        LoweringError::Internal("iterate requires a non-empty result ABI".into())
+                    })?;
+                let after_parameter = self.builder.append_block_parameter(
+                    after_block,
+                    after_result.representation,
+                    after_result.ty,
+                    provenance.clone(),
+                );
+                self.annotate_results(&[after_parameter], &[after_result]);
+                after_args.push(after_parameter);
+
+                // left goes to after_block (A)
+                // right goes to loop_block (S)
+                let capture_count = usize::from(*capture_components);
+                if capture_count > loop_args.len() {
+                    return Err(LoweringError::Internal(format!(
+                        "iterate reserves {} capture components but input has {}",
+                        capture_count,
+                        loop_args.len()
+                    )));
+                }
+                Ok(MorphismStep::LowerSum {
+                    morphism: *step,
+                    input: loop_input,
+                    block: loop_block,
+                    continuations: SumContinuations {
+                        left_cont: after_block,
+                        right_cont: loop_block,
+                        right_prefix: loop_args[..capture_count].iter().copied().collect(),
+                    },
+                    then: Some(SumFrame::IterateFinish {
+                        after_block,
+                        after_args,
+                    }),
+                })
+            }
             _ => Ok(MorphismStep::Done(
                 self.lower_morphism_leaf(morphism, input, block)?,
             )),
@@ -4277,6 +4466,91 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 merge_block,
                 provenance,
             )?)),
+            MorphismFrame::SumComposeOuter {
+                outer,
+                continuations,
+            } => match result {
+                FlowResult::Terminated => Ok(MorphismStep::SumDone),
+                FlowResult::Continues {
+                    block: mid_block,
+                    value: mid_val,
+                } => Ok(MorphismStep::LowerSum {
+                    morphism: outer,
+                    input: mid_val,
+                    block: mid_block,
+                    continuations,
+                    then: None,
+                }),
+            },
+            MorphismFrame::SumCondition {
+                then_branch,
+                else_branch,
+                input,
+                continuations,
+                provenance,
+            } => {
+                let condition = match result {
+                    FlowResult::Terminated => return Ok(MorphismStep::SumDone),
+                    FlowResult::Continues { block, value } => (block, value),
+                };
+                let Some(&condition_value) = condition.1.values.first() else {
+                    return Err(LoweringError::Internal(
+                        "phantom sum condition has no value".into(),
+                    ));
+                };
+                if self.builder.function().values[condition_value].lir_type != LirType::Bool {
+                    return Err(LoweringError::Internal(
+                        "phantom sum condition is not Bool".into(),
+                    ));
+                }
+                let then_block = self.builder.create_block();
+                let else_block = self.builder.create_block();
+                self.builder
+                    .terminate(
+                        condition.0,
+                        crate::lir::inst::Terminator::Branch {
+                            condition: condition_value,
+                            then_target: then_block,
+                            then_args: SmallVec::new(),
+                            else_target: else_block,
+                            else_args: SmallVec::new(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| LoweringError::Internal("Failed to branch phantom sum".into()))?;
+                Ok(MorphismStep::LowerSum {
+                    morphism: then_branch,
+                    input: input.clone(),
+                    block: then_block,
+                    continuations: continuations.clone(),
+                    then: Some(SumFrame::SumElse {
+                        else_branch,
+                        input,
+                        else_block,
+                        continuations,
+                    }),
+                })
+            }
+            MorphismFrame::SumFallback {
+                continuations,
+                provenance,
+            } => match result {
+                FlowResult::Terminated => Ok(MorphismStep::SumDone),
+                FlowResult::Continues {
+                    block: exit_block,
+                    value: sum_val,
+                } => {
+                    self.lower_sum_fallback_tail(
+                        exit_block,
+                        sum_val,
+                        continuations.left_cont,
+                        continuations.right_cont,
+                        &continuations.right_prefix,
+                        provenance,
+                    )?;
+                    Ok(MorphismStep::SumDone)
+                }
+            },
         }
     }
 
@@ -5349,88 +5623,6 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 SumVariant::Right,
                 provenance,
             ),
-            MonoCatNode::CatIterate {
-                step,
-                capture_components,
-            } => {
-                // Step is S -> A + S
-                let loop_block = self.builder.create_block();
-                let after_block = self.builder.create_block();
-
-                // Add block params for loop_block (which match input)
-                let mut loop_args = smallvec::SmallVec::new();
-                for &input_value in &input.values {
-                    loop_args.push(self.append_block_parameter_like(
-                        loop_block,
-                        input_value,
-                        provenance.clone(),
-                    ));
-                }
-
-                // Jump to loop block to start
-                self.builder
-                    .terminate(
-                        block,
-                        crate::lir::inst::Terminator::Jump {
-                            target: loop_block,
-                            args: input.values.clone(),
-                        },
-                        provenance.clone(),
-                    )
-                    .map_err(|_| {
-                        LoweringError::Internal("Failed to terminate before iterate".into())
-                    })?;
-
-                let loop_input =
-                    self.transport_bundle(&input, loop_args.clone(), input.representation);
-
-                // Set up params for after_block (we don't strictly know A's length here,
-                // but for tests let's just inspect what `lower_sum_to_continuations` does.
-                // Wait! A's arity must be deduced.
-                // Let's assume A is 1 value for tests for now.
-                let mut after_args = smallvec::SmallVec::new();
-                let after_result = self.mono.function_abis[self.definition]
-                    .as_ref()
-                    .and_then(|abi| abi.returns.first())
-                    .cloned()
-                    .ok_or_else(|| {
-                        LoweringError::Internal("iterate requires a non-empty result ABI".into())
-                    })?;
-                let after_parameter = self.builder.append_block_parameter(
-                    after_block,
-                    after_result.representation,
-                    after_result.ty,
-                    provenance.clone(),
-                );
-                self.annotate_results(&[after_parameter], &[after_result]);
-                after_args.push(after_parameter);
-
-                // left goes to after_block (A)
-                // right goes to loop_block (S)
-                let capture_count = usize::from(*capture_components);
-                if capture_count > loop_args.len() {
-                    return Err(LoweringError::Internal(format!(
-                        "iterate reserves {} capture components but input has {}",
-                        capture_count,
-                        loop_args.len()
-                    )));
-                }
-                self.lower_sum_to_continuations_with_right_prefix(
-                    *step,
-                    loop_input,
-                    loop_block,
-                    after_block,
-                    loop_block,
-                    &loop_args[..capture_count],
-                )?;
-
-                let representation = self.bundle_representation(&after_args);
-                let value = self.new_bundle(after_args, representation);
-                Ok(FlowResult::Continues {
-                    block: after_block,
-                    value,
-                })
-            }
             _ => Err(LoweringError::UnsupportedMorphism(morphism)),
         }
     }
@@ -5454,6 +5646,10 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         )
     }
 
+    /// CP008-F01 stage 7: sum lowering runs on the same explicit stack as
+    /// `lower_morphism`. A sum child is a `MorphismStep::LowerSum`, finished by
+    /// `SumDone`; its morphism children are ordinary `Lower` steps. The parent's
+    /// order, errors and builder effects are kept, and no new limit is added.
     fn lower_sum_to_continuations_with_right_prefix(
         &mut self,
         morphism: MonoCatId,
@@ -5463,6 +5659,49 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         right_cont: BlockId,
         right_prefix: &[ValueId],
     ) -> Result<(), LoweringError> {
+        #[cfg(test)]
+        if cp008_stage6_tests::parent_form_selected() {
+            return self.lower_sum_parent_form(
+                morphism,
+                input,
+                block,
+                left_cont,
+                right_cont,
+                right_prefix,
+            );
+        }
+        match self.run_lowering(MorphismStep::LowerSum {
+            morphism,
+            input,
+            block,
+            continuations: SumContinuations {
+                left_cont,
+                right_cont,
+                right_prefix: right_prefix.iter().copied().collect(),
+            },
+            then: None,
+        })? {
+            LoweringOutcome::Sum => Ok(()),
+            LoweringOutcome::Flow(_) => Err(LoweringError::Internal(
+                "sum lowering finished with a morphism result".into(),
+            )),
+        }
+    }
+
+    /// The parent sum arms up to their first child. Inl and Inr are the
+    /// parent's code; their `Ok(())` is `SumDone`.
+    fn lower_sum_enter(
+        &mut self,
+        morphism: MonoCatId,
+        input: ValueBundle,
+        block: BlockId,
+        continuations: SumContinuations,
+    ) -> Result<MorphismStep, LoweringError> {
+        let SumContinuations {
+            left_cont,
+            right_cont,
+            right_prefix,
+        } = continuations;
         let node = self
             .mono
             .module
@@ -5485,7 +5724,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         provenance,
                     )
                     .map_err(|_| LoweringError::Internal("Failed to jump inl".into()))?;
-                Ok(())
+                Ok(MorphismStep::SumDone)
             }
             MonoCatNode::CatInr => {
                 let right_arguments = right_prefix
@@ -5508,24 +5747,21 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         provenance,
                     )
                     .map_err(|_| LoweringError::Internal("Failed to jump inr".into()))?;
-                Ok(())
+                Ok(MorphismStep::SumDone)
             }
-            MonoCatNode::CatCompose { outer, inner } => {
-                match self.lower_morphism(*inner, input, block)? {
-                    FlowResult::Terminated => Ok(()),
-                    FlowResult::Continues {
-                        block: mid_block,
-                        value: mid_val,
-                    } => self.lower_sum_to_continuations_with_right_prefix(
-                        *outer,
-                        mid_val,
-                        mid_block,
+            MonoCatNode::CatCompose { outer, inner } => Ok(MorphismStep::Lower {
+                morphism: *inner,
+                input,
+                block,
+                then: Some(MorphismFrame::SumComposeOuter {
+                    outer: *outer,
+                    continuations: SumContinuations {
                         left_cont,
                         right_cont,
                         right_prefix,
-                    ),
-                }
-            }
+                    },
+                }),
+            }),
             MonoCatNode::CatIf {
                 cond,
                 then_branch,
@@ -5535,170 +5771,172 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 cond,
                 then_branch,
                 else_branch,
-            } => {
-                let condition = match self.lower_morphism(*cond, input.clone(), block)? {
-                    FlowResult::Terminated => return Ok(()),
-                    FlowResult::Continues { block, value } => (block, value),
-                };
-                let Some(&condition_value) = condition.1.values.first() else {
-                    return Err(LoweringError::Internal(
-                        "phantom sum condition has no value".into(),
-                    ));
-                };
-                if self.builder.function().values[condition_value].lir_type != LirType::Bool {
-                    return Err(LoweringError::Internal(
-                        "phantom sum condition is not Bool".into(),
-                    ));
-                }
-                let then_block = self.builder.create_block();
-                let else_block = self.builder.create_block();
-                self.builder
-                    .terminate(
-                        condition.0,
-                        crate::lir::inst::Terminator::Branch {
-                            condition: condition_value,
-                            then_target: then_block,
-                            then_args: SmallVec::new(),
-                            else_target: else_block,
-                            else_args: SmallVec::new(),
-                        },
-                        provenance.clone(),
-                    )
-                    .map_err(|_| LoweringError::Internal("Failed to branch phantom sum".into()))?;
-                self.lower_sum_to_continuations_with_right_prefix(
-                    *then_branch,
-                    input.clone(),
-                    then_block,
-                    left_cont,
-                    right_cont,
-                    right_prefix,
-                )?;
-                self.lower_sum_to_continuations_with_right_prefix(
-                    *else_branch,
+            } => Ok(MorphismStep::Lower {
+                morphism: *cond,
+                input: input.clone(),
+                block,
+                then: Some(MorphismFrame::SumCondition {
+                    then_branch: *then_branch,
+                    else_branch: *else_branch,
                     input,
-                    else_block,
-                    left_cont,
-                    right_cont,
-                    right_prefix,
-                )
-            }
+                    continuations: SumContinuations {
+                        left_cont,
+                        right_cont,
+                        right_prefix,
+                    },
+                    provenance,
+                }),
+            }),
             // Add `CatCase`, `CatApplyStatic`, etc. later if needed.
             _ => {
                 // Fallback: evaluate fully, then branch on tag.
-                match self.lower_morphism(morphism, input, block)? {
-                    FlowResult::Terminated => Ok(()),
-                    FlowResult::Continues {
-                        block: exit_block,
-                        value: sum_val,
-                    } => {
-                        if sum_val.values.is_empty() {
-                            return Err(LoweringError::Internal("Sum value has no tag".into()));
-                        }
-                        let (layout_id, layout) =
-                            self.sum_layout_for_representation(sum_val.representation)?;
-                        if sum_val.representation != layout.representation {
-                            return Err(LoweringError::RepresentationMismatch {
-                                expected: layout.representation,
-                                found: sum_val.representation,
-                                provenance,
-                            });
-                        }
-                        let tag = sum_val.values[0];
-                        let right_len = self.builder.block_params(right_cont).len();
-                        let left_len = self.builder.block_params(left_cont).len();
-                        if right_prefix.len() > right_len {
-                            return Err(LoweringError::Internal(format!(
-                                "iterate continuation has {} parameters but {} capture prefixes",
-                                right_len,
-                                right_prefix.len()
-                            )));
-                        }
-                        let right_payload_len = right_len - right_prefix.len();
-                        let left_region = &layout.variant_regions[SumVariant::Left.ordinal()];
-                        let right_region = &layout.variant_regions[SumVariant::Right.ordinal()];
-                        if left_region.component_range.len() != left_len {
-                            return Err(LoweringError::ContinuationPayloadMismatch {
-                                target: left_cont,
-                                expected_components: left_len,
-                                found_components: left_region.component_range.len(),
-                                provenance,
-                            });
-                        }
-                        if right_region.component_range.len() != right_payload_len {
-                            return Err(LoweringError::ContinuationPayloadMismatch {
-                                target: right_cont,
-                                expected_components: right_payload_len,
-                                found_components: right_region.component_range.len(),
-                                provenance,
-                            });
-                        }
-                        let then_args = right_prefix
-                            .iter()
-                            .copied()
-                            .chain(
-                                sum_val.values[right_region.component_range.clone()]
-                                    .iter()
-                                    .copied(),
-                            )
-                            .collect::<SmallVec<[ValueId; 4]>>();
-                        let else_args = sum_val.values[left_region.component_range.clone()]
-                            .iter()
-                            .copied()
-                            .collect::<SmallVec<[ValueId; 4]>>();
-                        self.validate_continuation_arguments(
-                            right_cont,
-                            &then_args,
-                            provenance.clone(),
-                        )?;
-                        self.validate_continuation_arguments(
+                Ok(MorphismStep::Lower {
+                    morphism,
+                    input,
+                    block,
+                    then: Some(MorphismFrame::SumFallback {
+                        continuations: SumContinuations {
                             left_cont,
-                            &else_args,
-                            provenance.clone(),
-                        )?;
-
-                        let corrupted = self.builder.create_block();
-                        self.builder
-                            .terminate(
-                                exit_block,
-                                crate::lir::inst::Terminator::Switch {
-                                    discriminant: tag,
-                                    arms: vec![
-                                        crate::lir::inst::SwitchArm {
-                                            value: u64::from(layout.tag.left),
-                                            target: left_cont,
-                                            args: else_args,
-                                        },
-                                        crate::lir::inst::SwitchArm {
-                                            value: u64::from(layout.tag.right),
-                                            target: right_cont,
-                                            args: then_args,
-                                        },
-                                    ],
-                                    default_target: corrupted,
-                                    default_args: SmallVec::new(),
-                                },
-                                provenance.clone(),
-                            )
-                            .map_err(|_| {
-                                LoweringError::Internal("Failed to branch on tag".into())
-                            })?;
-                        self.builder
-                            .terminate(
-                                corrupted,
-                                crate::lir::inst::Terminator::AbortInvalidSumTag {
-                                    layout: layout_id,
-                                    observed_tag: tag,
-                                },
-                                provenance,
-                            )
-                            .map_err(|_| {
-                                LoweringError::Internal("Failed to abort on invalid tag".into())
-                            })?;
-                        Ok(())
-                    }
-                }
+                            right_cont,
+                            right_prefix,
+                        },
+                        provenance,
+                    }),
+                })
             }
         }
+    }
+
+    /// Continues a frame whose sum child has finished.
+    fn lower_sum_resume(&mut self, frame: SumFrame) -> Result<MorphismStep, LoweringError> {
+        match frame {
+            SumFrame::SumElse {
+                else_branch,
+                input,
+                else_block,
+                continuations,
+            } => Ok(MorphismStep::LowerSum {
+                morphism: else_branch,
+                input,
+                block: else_block,
+                continuations,
+                then: None,
+            }),
+            SumFrame::IterateFinish {
+                after_block,
+                after_args,
+            } => {
+                let representation = self.bundle_representation(&after_args);
+                let value = self.new_bundle(after_args, representation);
+                Ok(MorphismStep::Done(FlowResult::Continues {
+                    block: after_block,
+                    value,
+                }))
+            }
+        }
+    }
+
+    /// The parent's fallback after the sum value is lowered, unchanged.
+    fn lower_sum_fallback_tail(
+        &mut self,
+        exit_block: BlockId,
+        sum_val: ValueBundle,
+        left_cont: BlockId,
+        right_cont: BlockId,
+        right_prefix: &[ValueId],
+        provenance: SourceAnchor,
+    ) -> Result<(), LoweringError> {
+        if sum_val.values.is_empty() {
+            return Err(LoweringError::Internal("Sum value has no tag".into()));
+        }
+        let (layout_id, layout) = self.sum_layout_for_representation(sum_val.representation)?;
+        if sum_val.representation != layout.representation {
+            return Err(LoweringError::RepresentationMismatch {
+                expected: layout.representation,
+                found: sum_val.representation,
+                provenance,
+            });
+        }
+        let tag = sum_val.values[0];
+        let right_len = self.builder.block_params(right_cont).len();
+        let left_len = self.builder.block_params(left_cont).len();
+        if right_prefix.len() > right_len {
+            return Err(LoweringError::Internal(format!(
+                "iterate continuation has {} parameters but {} capture prefixes",
+                right_len,
+                right_prefix.len()
+            )));
+        }
+        let right_payload_len = right_len - right_prefix.len();
+        let left_region = &layout.variant_regions[SumVariant::Left.ordinal()];
+        let right_region = &layout.variant_regions[SumVariant::Right.ordinal()];
+        if left_region.component_range.len() != left_len {
+            return Err(LoweringError::ContinuationPayloadMismatch {
+                target: left_cont,
+                expected_components: left_len,
+                found_components: left_region.component_range.len(),
+                provenance,
+            });
+        }
+        if right_region.component_range.len() != right_payload_len {
+            return Err(LoweringError::ContinuationPayloadMismatch {
+                target: right_cont,
+                expected_components: right_payload_len,
+                found_components: right_region.component_range.len(),
+                provenance,
+            });
+        }
+        let then_args = right_prefix
+            .iter()
+            .copied()
+            .chain(
+                sum_val.values[right_region.component_range.clone()]
+                    .iter()
+                    .copied(),
+            )
+            .collect::<SmallVec<[ValueId; 4]>>();
+        let else_args = sum_val.values[left_region.component_range.clone()]
+            .iter()
+            .copied()
+            .collect::<SmallVec<[ValueId; 4]>>();
+        self.validate_continuation_arguments(right_cont, &then_args, provenance.clone())?;
+        self.validate_continuation_arguments(left_cont, &else_args, provenance.clone())?;
+
+        let corrupted = self.builder.create_block();
+        self.builder
+            .terminate(
+                exit_block,
+                crate::lir::inst::Terminator::Switch {
+                    discriminant: tag,
+                    arms: vec![
+                        crate::lir::inst::SwitchArm {
+                            value: u64::from(layout.tag.left),
+                            target: left_cont,
+                            args: else_args,
+                        },
+                        crate::lir::inst::SwitchArm {
+                            value: u64::from(layout.tag.right),
+                            target: right_cont,
+                            args: then_args,
+                        },
+                    ],
+                    default_target: corrupted,
+                    default_args: SmallVec::new(),
+                },
+                provenance.clone(),
+            )
+            .map_err(|_| LoweringError::Internal("Failed to branch on tag".into()))?;
+        self.builder
+            .terminate(
+                corrupted,
+                crate::lir::inst::Terminator::AbortInvalidSumTag {
+                    layout: layout_id,
+                    observed_tag: tag,
+                },
+                provenance,
+            )
+            .map_err(|_| LoweringError::Internal("Failed to abort on invalid tag".into()))?;
+        Ok(())
     }
 
     fn marshal_call_arguments(
@@ -5885,6 +6123,9 @@ mod cp008_stage5_tests;
 
 #[cfg(test)]
 mod cp008_stage6_tests;
+
+#[cfg(test)]
+mod cp008_stage7_tests;
 
 #[cfg(test)]
 mod tests {
