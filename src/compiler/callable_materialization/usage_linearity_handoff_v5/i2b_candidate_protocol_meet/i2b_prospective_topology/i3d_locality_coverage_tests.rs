@@ -146,6 +146,14 @@ fn native(
     request: &paired_inputs::PairedInput,
     finalized: &Finalized,
 ) -> std::result::Result<Snapshot, String> {
+    native_with_owner_count(request, finalized, 2)
+}
+
+fn native_with_owner_count(
+    request: &paired_inputs::PairedInput,
+    finalized: &Finalized,
+    expected_owners: usize,
+) -> std::result::Result<Snapshot, String> {
     let b = &finalized.predecessor;
     let endpoint = &b.predecessor.predecessor;
     let resolved = &endpoint.predecessor;
@@ -270,9 +278,19 @@ fn native(
             return Err("duplicate native owner".into());
         }
     }
-    if locals.len() != 2 || finalized.core.bindings.len() != 2 || b.completed.definitions.len() != 2
+    if locals.len() != expected_owners
+        || finalized.core.bindings.len() != expected_owners
+        || b.completed.definitions.len() != expected_owners
     {
-        return Err("Curry construction/helper owner census".into());
+        if expected_owners == 2 {
+            return Err("Curry construction/helper owner census".into());
+        }
+        return Err(format!(
+            "native owner census: expected={expected_owners} locals={} bindings={} completed={}",
+            locals.len(),
+            finalized.core.bindings.len(),
+            b.completed.definitions.len()
+        ));
     }
     let core = &prepared.candidate.callable_source.core;
     let origin = if core.predecessor.traversal.invocations.is_empty() {
@@ -395,9 +413,17 @@ fn native(
 }
 
 fn collect(requests: Vec<paired_inputs::PairedInput>, label: &str) -> Vec<Snapshot> {
+    collect_with_owner_count(requests, label, 2)
+}
+
+fn collect_with_owner_count(
+    requests: Vec<paired_inputs::PairedInput>,
+    label: &str,
+    expected_owners: usize,
+) -> Vec<Snapshot> {
     let mut snapshots = Vec::new();
     let cases = paired_inputs::visit_requests(requests, |request, v4, v5, bridge, _| {
-        let mut snapshot = native(request, v5)?;
+        let mut snapshot = native_with_owner_count(request, v5, expected_owners)?;
         let result = (|| -> c::Result<()> {
             let view = V5View::new(v5, bridge);
             let mut meter = c::Meter::new(c::Limits::default());

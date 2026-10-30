@@ -252,3 +252,278 @@ fn i3a_ei84_source_v4_exact_one_short_read_write_and_live_boundaries() {
         }
     });
 }
+
+// SOURCE: RC2's dependency control uses the actual operational builder and
+// independent reconstruction. Raw excluded-field mutants below are deliberately
+// NOT offered as a second valid Eligible source or as the deferred X8 positive.
+type Rc2OperationalBytes = (Vec<u8>, Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>);
+
+fn rc2_operational(c: &PrivateCallableMaterializedV5CandidateV1) -> Rc2OperationalBytes {
+    let s = Scope::new(Limits::default()).unwrap();
+    let retained = view::View::retained(&s, &c.behavior_witness).unwrap();
+    let bound = view::bind(&s, &retained).unwrap();
+    let graph = graph::make_graph(&s, retained.owners.len(), &bound.pairs).unwrap();
+    let partition = graph::components_a(&s, &graph).unwrap();
+    let p = records::build(
+        &s,
+        &retained,
+        &bound,
+        &partition,
+        c.behavior_witness.identity.canonical_bytes(),
+    )
+    .unwrap();
+    let core = &c.callable_source.core;
+    let i = s.independent();
+    let projected = check::project(
+        &i,
+        view::CoreBehavior {
+            owners: &core.predecessor.shadow.owners,
+            occurrences: &core.occurrences,
+            direct: &core.direct_edges,
+            candidates: &core.candidate_edges,
+            open: &core.open_dependencies,
+            iterations: &core.iterations,
+        },
+    )
+    .unwrap();
+    view::equal(&i, projected.view(), &retained).unwrap();
+    let checked = projected.finish(&i).unwrap();
+    let old = legacy::reconstruct(
+        &i,
+        checked.view(),
+        checked.bound(),
+        checked.partition(),
+        &c.behavior_witness,
+    )
+    .unwrap();
+    check::verify(&i, &checked, &old.behavior.bytes, &p).unwrap();
+    (
+        p.profile.bytes.to_vec(),
+        p.authority.bytes.to_vec(),
+        p.records
+            .iter()
+            .map(|r| (r.slice.bytes.to_vec(), r.record.bytes.to_vec()))
+            .collect(),
+    )
+}
+
+fn rc2_capture_candidate(count: usize, entry: bool) -> PrivateCallableMaterializedV5CandidateV1 {
+    use crate::compiler::callable_materialization::usage_linearity_handoff_v5::tests::curry_fixture;
+    let (module, owner) = curry_fixture(false, count);
+    if !entry {
+        return fixture(module, vec![(owner, 1)]);
+    }
+    let mut p = PrivateI2paConstructionSessionV1::fixture(
+        super::super::super::dimension_acquisition::typed_preserving_original(module),
+        [(owner, 1)].into_iter().collect(),
+        I2paLimitsV1::default(),
+        None,
+    );
+    p.derivation_profile =
+        dimension_acquisition::complete::SelectedProfile::entry().with_invocation_v2();
+    commit(p)
+}
+
+#[test]
+fn rc2_c9_excluded_candidate_fields_do_not_feed_operational_reconstruction() {
+    stack512(|| {
+        let names = [
+            "exact witness",
+            "source behavior binding",
+            "parameter and result usage",
+            "capture contracts and provenance",
+            "invocation guarantee",
+            "environment guarantee",
+            "escape guarantee",
+            "duplicable guarantee",
+            "discardable guarantee",
+            "subject requirements",
+            "eligibility policy",
+            "P validation indexes",
+            "I1 work counters",
+            "reconstruction report work",
+            "terminal V4 correspondence work",
+            "subject readiness",
+            "declaration registry",
+            "construction producer records",
+            "rule producer identity",
+            "ordinary origin provenance root",
+            "traversal origin provenance root",
+            "protocol meet subject evidence",
+        ];
+        for (case, name) in names.iter().enumerate() {
+            let mut c = rc2_capture_candidate(1, false);
+            let other = rc2_capture_candidate(2, false);
+            entry::check(&Scope::new(Limits::default()).unwrap(), &c).unwrap();
+            let before = rc2_operational(&c);
+            let predecessor = &mut c.callable_source.core.predecessor;
+            match case {
+                0 => {
+                    assert_ne!(c.exact_witness.identity, other.exact_witness.identity);
+                    c.exact_witness = other.exact_witness;
+                }
+                1 => {
+                    assert_ne!(
+                        c.source_behavior_binding.identity,
+                        other.source_behavior_binding.identity
+                    );
+                    c.source_behavior_binding = other.source_behavior_binding;
+                }
+                2 => {
+                    assert!(!predecessor.shadow.definition_usage.is_empty());
+                    predecessor.shadow.definition_usage = Box::new([]);
+                }
+                3 => {
+                    assert!(!predecessor.shadow.capture_contracts.is_empty());
+                    predecessor.shadow.capture_contracts = Box::new([]);
+                }
+                4 => predecessor.shadow.ordinary_rule.invocation_multiple ^= true,
+                5 => predecessor.shadow.ordinary_rule.environment_borrowed ^= true,
+                6 => predecessor.shadow.ordinary_rule.may_escape ^= true,
+                7 => predecessor.shadow.ordinary_rule.guarantees_duplicable ^= true,
+                8 => predecessor.shadow.ordinary_rule.guarantees_discardable ^= true,
+                9 => {
+                    assert!(!predecessor.subjects.requirements.is_empty());
+                    predecessor.subjects.requirements = Box::new([]);
+                }
+                10 => c.callable_source.eligibility_profile.block_rule_unavailable ^= true,
+                11 => {
+                    assert!(!c.validation.derived_indexes.entries.is_empty());
+                    c.validation.derived_indexes.entries = Box::new([]);
+                }
+                12 => predecessor.shadow.readiness.aggregate_work += 1,
+                13 => c.validation.frozen_reconstruction.work += 1,
+                14 => c.validation.frozen_v4_correspondence.comparison_work += 1,
+                15 => predecessor.subjects.readiness.requirements += 1,
+                16 => {
+                    assert!(!predecessor.shadow.relations.references.is_empty());
+                    predecessor.shadow.relations.references = Box::new([]);
+                }
+                17 => {
+                    assert!(!predecessor.shadow.relations.constructions.is_empty());
+                    predecessor.shadow.relations.constructions = Box::new([]);
+                }
+                18 => {
+                    let requirement = &mut predecessor.subjects.requirements[0];
+                    let original = requirement.producer.clone();
+                    requirement.producer = StableCallableRequirementProducerIdentity::mint(
+                        &mut i2pa_identity_session(),
+                        vec![0xff, 0x52],
+                    )
+                    .unwrap();
+                    assert_ne!(original, requirement.producer);
+                }
+                19 => {
+                    let old = predecessor.ordinary.root.clone();
+                    predecessor.ordinary.root = crate::compiler::callable_materialization::usage_linearity_handoff_v5::StableOrdinaryOriginReplayIdentityV1::mint(
+                        &mut i2pa_identity_session(), vec![0xff, 0x53],
+                    ).unwrap();
+                    assert_ne!(old, predecessor.ordinary.root);
+                }
+                20 => {
+                    let old = predecessor.traversal.root.clone();
+                    predecessor.traversal.root = crate::compiler::callable_materialization::usage_linearity_handoff_v5::StableCandidateOriginReplayIdentityV1::mint(
+                        &mut i2pa_identity_session(), vec![0xff, 0x54],
+                    ).unwrap();
+                    assert_ne!(old, predecessor.traversal.root);
+                }
+                21 => {
+                    let old = predecessor.meets.subject_requirement_root.clone();
+                    predecessor.meets.subject_requirement_root =
+                        other.callable_source.core.predecessor.subjects.root.clone();
+                    assert_ne!(old, predecessor.meets.subject_requirement_root);
+                }
+                _ => unreachable!(),
+            }
+            let custody = Custody::take(&c);
+            assert_eq!(before, rc2_operational(&c), "excluded field {name}");
+            custody.check(&c);
+            println!(
+                "RC2_EXCLUDED case={case} field={name} operational=equal scope=kernel_dependency_only"
+            );
+        }
+    });
+}
+
+#[test]
+fn rc2_c9_complete_binding_rejects_coherent_cross_source_substitution_in_both_modes() {
+    stack512(|| {
+        for entry_mode in [false, true] {
+            for swap in 0..3 {
+                let mut c = rc2_capture_candidate(1, entry_mode);
+                let other = rc2_capture_candidate(2, entry_mode);
+                entry::check(&Scope::new(Limits::default()).unwrap(), &c).unwrap();
+                entry::check(&Scope::new(Limits::default()).unwrap(), &other).unwrap();
+                assert!(behavior_witness_equal(
+                    &c.behavior_witness,
+                    &other.behavior_witness
+                ));
+                assert_ne!(c.exact_witness.identity, other.exact_witness.identity);
+                let expected = match swap {
+                    0 => {
+                        c.exact_witness = other.exact_witness;
+                        "exact source link"
+                    }
+                    1 => {
+                        c.source_behavior_binding = other.source_behavior_binding;
+                        "binding exact"
+                    }
+                    2 => {
+                        c.exact_witness = other.exact_witness;
+                        c.source_behavior_binding = other.source_behavior_binding;
+                        assert_eq!(
+                            c.source_behavior_binding.exact_source,
+                            c.exact_witness.identity
+                        );
+                        "exact source link"
+                    }
+                    _ => unreachable!(),
+                };
+                let custody = Custody::take(&c);
+                let f = prepare_private_i3a_v3(c, Limits::default()).unwrap_err();
+                assert_eq!(f.stage, Stage::Entry);
+                assert_eq!(f.error, Error::Malformed(expected));
+                assert_eq!(f.accounting.live, 0);
+                custody.check(&f.candidate);
+                println!("RC2_BINDING entry={entry_mode} swap={swap} refusal={expected} live=0");
+            }
+        }
+    });
+}
+
+#[test]
+fn rc2_c9_source_envelope_changes_without_reseeding_local_records_in_both_modes() {
+    stack512(|| {
+        for entry_mode in [false, true] {
+            let one = rc2_capture_candidate(1, entry_mode);
+            let two = rc2_capture_candidate(2, entry_mode);
+            let one = prepare_private_i3a_v3(one, Limits::default()).unwrap();
+            let two = prepare_private_i3a_v3(two, Limits::default()).unwrap();
+            assert_eq!(
+                rc2_operational(&one.candidate),
+                rc2_operational(&two.candidate)
+            );
+            assert_ne!(
+                one.source_binding.bytes.as_ref(),
+                two.source_binding.bytes.as_ref()
+            );
+            assert_ne!(one.envelope.bytes.as_ref(), two.envelope.bytes.as_ref());
+            for p in [&one, &two] {
+                let binding = p
+                    .candidate
+                    .source_behavior_binding
+                    .identity
+                    .canonical_bytes();
+                assert_eq!(p.source_binding.bytes.as_ref(), specified(&p.candidate));
+                assert!(
+                    p.source_binding
+                        .bytes
+                        .windows(binding.len())
+                        .any(|w| w == binding)
+                );
+                let x = p.candidate.exact_witness.identity.canonical_bytes();
+                assert!(binding.windows(x.len()).any(|w| w == x));
+            }
+        }
+    });
+}

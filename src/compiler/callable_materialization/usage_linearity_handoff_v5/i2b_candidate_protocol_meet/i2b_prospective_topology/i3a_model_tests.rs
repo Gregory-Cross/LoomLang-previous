@@ -1859,3 +1859,309 @@ fn c9_k5c_ordered_trace_success_lookup_exact_and_one_short_with_owned_callback()
         );
     }
 }
+
+// SOURCE: These are typed algorithm controls, not an Eligible source producer.
+fn rc2_model() -> Model {
+    let mut m = Model::new(
+        3,
+        vec![
+            (0, Some(0), 1),
+            (0, Some(1), 1),
+            (0, Some(2), 5),
+            (0, None, 6),
+        ],
+    );
+    m.iterations = vec![(0, vec![1], 2)];
+    m
+}
+
+fn rc2_changed_view<'a>(m: &'a Model, s: &Scope, case: usize) -> View<'a> {
+    let mut v = m.view(s, false).unwrap();
+    match case {
+        0 => {}
+        1 => v.occurrences[0].path = &[7, 0],
+        2 => v.occurrences[0].kind = 2,
+        3 => v.occurrences[3].callback = Some(&[0, 1]),
+        4 => v.direct[1].target = &m.owners[2],
+        5 => {
+            // SOURCE: Ordinals rank the complete target-sorted population.
+            // Adding owner1 before owner2 gives the retained arm rank one.
+            let owner = v.candidates[0].owner;
+            let occurrence = v.candidates[0].occurrence;
+            v.candidates[0].ordinal = Some(1);
+            v.candidates
+                .push(Relation {
+                    owner,
+                    occurrence,
+                    target: &m.owners[1],
+                    ordinal: Some(0),
+                    id: b"RC2-ADDED-CANDIDATE-RELATION",
+                })
+                .unwrap();
+            sort(&mut v.candidates, |a, b| s.compare(a.id, b.id)).unwrap();
+        }
+        6 => v.candidates[0].target = &m.owners[1],
+        7 => v.open[0].protocol = b"MODEL-OTHER-SEMANTIC-PROTOCOL",
+        8 => v.iterations[0].path = &[4],
+        9 => v.iterations[0].captures = 3,
+        10 => {
+            v.occurrences[3].kind = 7;
+            v.open[0].kind = 7;
+        }
+        11 => v.iterations[0].owner = &m.owners[1],
+        12 => {
+            v.occurrences[0].id = b"RC2-OTHER-OCCURRENCE";
+            v.direct[0].occurrence = b"RC2-OTHER-OCCURRENCE";
+        }
+        _ => unreachable!(),
+    }
+    sort(&mut v.occurrences, |a, b| s.compare(a.id, b.id)).unwrap();
+    v
+}
+
+fn rc2_build_view(s: &Scope, v: &View<'_>) -> records::Product {
+    let b = view::bind(s, v).unwrap();
+    let g = graph::make_graph(s, v.owners.len(), &b.pairs).unwrap();
+    let partition = graph::components_a(s, &g).unwrap();
+    records::build(s, v, &b, &partition, b"MODEL-BEHAVIOR").unwrap()
+}
+
+fn rc2_check_view(s: &Scope, v: View<'_>, p: &records::Product) -> Result<()> {
+    let i = s.independent();
+    let inputs = check::Projected::from_model(v).finish(&i)?;
+    check::verify(&i, &inputs, b"MODEL-BEHAVIOR", p)
+}
+
+#[test]
+fn rc2_c9_allowed_behavior_coordinates_change_records_and_stale_products_reject() {
+    // SOURCE: Keep the lone-arm nonzero ordinal as an exact binder refusal.
+    {
+        let m = rc2_model();
+        let s = Scope::new(Limits::default()).unwrap();
+        let mut invalid = m.view(&s, false).unwrap();
+        invalid.candidates[0].ordinal = Some(1);
+        assert!(
+            matches!(
+                view::bind(&s, &invalid),
+                Err(Error::Malformed("candidate ordinal"))
+            ),
+            "a lone candidate arm cannot have ordinal one"
+        );
+        println!("RC2_INVALID_ORDINAL refused=candidate ordinal");
+    }
+    let names = [
+        "unchanged calibration",
+        "occurrence path",
+        "call kind",
+        "callback component path",
+        "direct target",
+        "candidate population and canonical rank",
+        "candidate target",
+        "open semantic protocol",
+        "control path",
+        "control capture width",
+        "open call kind",
+        "control owner",
+        "occurrence identity",
+    ];
+    for (case, name) in names.iter().enumerate().skip(1) {
+        let m = rc2_model();
+        let s = Scope::new(Limits::default()).unwrap();
+        let base = rc2_build_view(&s, &rc2_changed_view(&m, &s, 0));
+        rc2_check_view(&s, rc2_changed_view(&m, &s, 0), &base).unwrap();
+        let changed = rc2_build_view(&s, &rc2_changed_view(&m, &s, case));
+        rc2_check_view(&s, rc2_changed_view(&m, &s, case), &changed).unwrap();
+        assert_ne!(
+            base.authority.bytes.as_ref(),
+            changed.authority.bytes.as_ref(),
+            "{name}"
+        );
+        assert!(
+            base.records
+                .iter()
+                .map(|r| r.record.bytes.to_vec())
+                .collect::<Vec<_>>()
+                != changed
+                    .records
+                    .iter()
+                    .map(|r| r.record.bytes.to_vec())
+                    .collect::<Vec<_>>(),
+            "{name}"
+        );
+        // A producer that ignores the changed permitted input leaves this old
+        // product. Fresh reconstruction must reject it, not silently reuse it.
+        let stale = rc2_check_view(&s, rc2_changed_view(&m, &s, case), &base);
+        assert!(
+            matches!(stale, Err(Error::Malformed(_))),
+            "{name}: {stale:?}"
+        );
+        println!("RC2_ALLOWED case={case} input={name} changed=true stale=refused");
+    }
+    let mut m = rc2_model();
+    let s = Scope::new(Limits::default()).unwrap();
+    let base = build_model(&m, &s).unwrap();
+    let old_locals = (0..3)
+        .map(|i| c9_by_owner(&m, &base, &m.owners[i]))
+        .collect::<Vec<_>>();
+    let added = Model::new(4, vec![]).owners.pop().unwrap();
+    m.owners.push(added);
+    let changed = build_model(&m, &s).unwrap();
+    check_model(&m, &s, &changed).unwrap();
+    assert_ne!(
+        base.authority.bytes.as_ref(),
+        changed.authority.bytes.as_ref()
+    );
+    for (i, bytes) in old_locals.iter().enumerate() {
+        assert_eq!(
+            *bytes,
+            c9_by_owner(&m, &changed, &m.owners[i]),
+            "isolated insertion churned owner {i}"
+        );
+    }
+    assert!(matches!(
+        check_model(&m, &s, &base),
+        Err(Error::Malformed(_))
+    ));
+}
+
+#[test]
+fn rc2_c9_x51_all_excluded_context_seeds_reject_after_coherent_remint() {
+    let names = [
+        "candidate-origin",
+        "usage-guarantee",
+        "usage-requirement",
+        "parameter-result-usage",
+        "capture-provenance-contract",
+        "meet-evidence",
+        "mismatch-normal-form",
+        "declaration-producer",
+        "rule-producer",
+        "eligibility-blockers",
+        "proof-evidence",
+        "validation-index",
+        "readiness-work",
+        "reconstruction-report",
+        "terminal-equivalence-report",
+        "exact-source-binding",
+        "stage-final-envelope",
+        "complete-behavior",
+        "aggregate-operational-authority",
+    ];
+    let m = rc2_model();
+    for (case, name) in names.iter().enumerate() {
+        let s = Scope::new(Limits::default()).unwrap();
+        let mut p = build_model(&m, &s).unwrap();
+        check_model(&m, &s, &p).unwrap();
+        c9_calibrate(&s, &m, &p);
+        let (component, _) = c9_partition(&p, m.owners.len());
+        let c = component[0];
+        let unaffected = c9_by_owner(&m, &p, &m.owners[1]);
+        let payload = p.records[c].slice.bytes[records::SLICE.len()..].to_vec();
+        let excluded = match case {
+            17 => b"MODEL-BEHAVIOR".to_vec(),
+            18 => p.authority.bytes.to_vec(),
+            _ => name.as_bytes().to_vec(),
+        };
+        let slice = records::identity(&s, records::SLICE, |out| {
+            out.append(&payload)?;
+            out.framed(&excluded)
+        })
+        .unwrap();
+        assert_eq!(slice.digest, stable_digest(slice.domain, &slice.bytes));
+        c9_install(&s, &m, &mut p, c, slice);
+        c9_assert_installed(&p, &m, b"MODEL-BEHAVIOR");
+        assert_eq!(
+            check_model(&m, &s, &p),
+            Err(Error::Malformed("V3 independent encoding")),
+            "{name}"
+        );
+        assert_eq!(unaffected, c9_by_owner(&m, &p, &m.owners[1]));
+        println!("RC2_X51 excluded={name} coherent_digest=true refusal=V3-independent-encoding");
+    }
+}
+
+#[test]
+fn rc2_c9_x52_each_local_population_rejects_remove_add_duplicate_and_substitute() {
+    let m = rc2_model();
+    let families = [
+        "member",
+        "occurrence",
+        "internal",
+        "external",
+        "candidate",
+        "open",
+        "control",
+    ];
+    for (family, name) in families.iter().enumerate() {
+        for mutation in 0..4 {
+            let s = Scope::new(Limits::default()).unwrap();
+            let mut p = build_model(&m, &s).unwrap();
+            check_model(&m, &s, &p).unwrap();
+            c9_calibrate(&s, &m, &p);
+            let (component, position) = c9_partition(&p, m.owners.len());
+            let c = component[0];
+            let mut members = c9_members(&component, c);
+            let mut rows = c9_rows(&s, &m, &component, &position, c, 0);
+            if family == 0 {
+                assert_eq!(members, [0]);
+                match mutation {
+                    0 => members.clear(),
+                    1 => members.push(1),
+                    2 => members.push(0),
+                    3 => members[0] = 1,
+                    _ => unreachable!(),
+                }
+            } else {
+                let (population, index) =
+                    [(0, 0), (1, 0), (1, 1), (2, 0), (3, 0), (4, 0)][family - 1];
+                assert!(!rows[population].is_empty());
+                let original = rows[population][index].clone();
+                let mut different = original.clone();
+                *different.last_mut().unwrap() ^= 0x40;
+                assert_ne!(original, different);
+                match mutation {
+                    0 => {
+                        rows[population].remove(index);
+                    }
+                    1 => rows[population].push(different),
+                    2 => rows[population].push(original),
+                    3 => rows[population][index] = different,
+                    _ => unreachable!(),
+                }
+            }
+            let slice = c9_slice(&s, &p.profile.bytes, &m, &members, &rows);
+            assert_ne!(slice.bytes.as_ref(), p.records[c].slice.bytes.as_ref());
+            c9_install(&s, &m, &mut p, c, slice);
+            c9_assert_installed(&p, &m, b"MODEL-BEHAVIOR");
+            assert_eq!(
+                check_model(&m, &s, &p),
+                Err(Error::Malformed("V3 independent encoding")),
+                "{name}/{mutation}"
+            );
+            println!(
+                "RC2_X52 population={name} mutation={mutation} reminted=true refusal=V3-independent-encoding"
+            );
+        }
+    }
+}
+
+#[test]
+fn rc2_c9_unsupported_operational_profile_is_rejected_without_profile_fallback() {
+    let m = rc2_model();
+    let s = Scope::new(Limits::default()).unwrap();
+    let mut p = build_model(&m, &s).unwrap();
+    check_model(&m, &s, &p).unwrap();
+    let domain = p.profile.domain;
+    let mut body = p.profile.bytes[domain.len()..].to_vec();
+    body[0] ^= 0x20;
+    p.profile = records::identity(&s, domain, |out| out.append(&body)).unwrap();
+    p.authority = c9_authority(&s, &p, &m, b"MODEL-BEHAVIOR");
+    assert_eq!(
+        p.profile.digest,
+        stable_digest(p.profile.domain, &p.profile.bytes)
+    );
+    assert_eq!(
+        check_model(&m, &s, &p),
+        Err(Error::Malformed("V3 independent encoding"))
+    );
+}
