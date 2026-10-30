@@ -4176,48 +4176,64 @@ fn zero_value(
 }
 
 fn count_cfg_back_edges(function: &BackendLegalFunction) -> usize {
-    fn visit(
-        function: &BackendLegalFunction,
-        block: BackendBlockId,
-        colors: &mut SecondaryMap<BackendBlockId, u8>,
-    ) -> usize {
-        colors[block] = 1;
-        let successors: SmallVec<[BackendBlockId; 2]> =
-            match function.blocks[block].terminator.as_ref() {
-                Some(BackendTerminator::Jump { target, .. }) => smallvec::smallvec![*target],
-                Some(BackendTerminator::Branch {
-                    then_target,
-                    else_target,
-                    ..
-                }) => smallvec::smallvec![*then_target, *else_target],
-                Some(BackendTerminator::Switch {
-                    arms,
-                    default_target,
-                    ..
-                }) => arms
-                    .iter()
-                    .map(|arm| arm.target)
-                    .chain(std::iter::once(*default_target))
-                    .collect(),
-                _ => SmallVec::new(),
+    count_block_back_edges(&function.blocks)
+}
+
+/// CP008-F01 stage 10a: the depth-first back-edge count keeps each open
+/// block's remaining successors on a heap stack, not a native frame per block.
+/// A block turns gray on entry and black after its last successor, in the
+/// recursive form's order, so the count is unchanged. No new limit is added.
+fn count_block_back_edges(
+    blocks: &cranelift_entity::PrimaryMap<BackendBlockId, crate::lir::backend_legal::BackendBlock>,
+) -> usize {
+    fn successors(
+        block: &crate::lir::backend_legal::BackendBlock,
+    ) -> SmallVec<[BackendBlockId; 2]> {
+        match block.terminator.as_ref() {
+            Some(BackendTerminator::Jump { target, .. }) => smallvec::smallvec![*target],
+            Some(BackendTerminator::Branch {
+                then_target,
+                else_target,
+                ..
+            }) => smallvec::smallvec![*then_target, *else_target],
+            Some(BackendTerminator::Switch {
+                arms,
+                default_target,
+                ..
+            }) => arms
+                .iter()
+                .map(|arm| arm.target)
+                .chain(std::iter::once(*default_target))
+                .collect(),
+            _ => SmallVec::new(),
+        }
+    }
+
+    let mut colors: SecondaryMap<BackendBlockId, u8> = SecondaryMap::new();
+    let mut back_edges = 0;
+    // Each entry is an open (gray) block, its successors, and the next one to take.
+    let mut stack: Vec<(BackendBlockId, SmallVec<[BackendBlockId; 2]>, usize)> = Vec::new();
+    for root in blocks.keys() {
+        if colors[root] != 0 {
+            continue;
+        }
+        colors[root] = 1;
+        stack.push((root, successors(&blocks[root]), 0));
+        while let Some((block, pending, next)) = stack.last_mut() {
+            let Some(&successor) = pending.get(*next) else {
+                colors[*block] = 2;
+                stack.pop();
+                continue;
             };
-        let mut back_edges = 0;
-        for successor in successors {
+            *next += 1;
             match colors[successor] {
-                0 => back_edges += visit(function, successor, colors),
+                0 => {
+                    colors[successor] = 1;
+                    stack.push((successor, successors(&blocks[successor]), 0));
+                }
                 1 => back_edges += 1,
                 _ => {}
             }
-        }
-        colors[block] = 2;
-        back_edges
-    }
-
-    let mut colors = SecondaryMap::new();
-    let mut back_edges = 0;
-    for block in function.blocks.keys() {
-        if colors[block] == 0 {
-            back_edges += visit(function, block, &mut colors);
         }
     }
     back_edges
@@ -5928,3 +5944,7 @@ fn emit_l1_return_values(layout: &NativeL1EmissionLayout<'_>,
 #[cfg(test)]
 #[path = "codex_i_cp001_tests.rs"]
 mod codex_i_cp001_tests;
+
+#[cfg(test)]
+#[path = "cp008_stage10a_tests.rs"]
+mod cp008_stage10a_tests;
