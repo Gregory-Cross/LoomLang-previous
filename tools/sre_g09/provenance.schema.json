@@ -1,0 +1,470 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:loom:sre:g09:03:qual-receipt:v1",
+  "title": "PROPOSED: QUAL continuity receipt; not execution/custody/study authority",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "claim": {
+      "const": "SOURCE recorded QUAL receipts only"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^QUAL-G09-[A-Za-z0-9_-]+$"
+    },
+    "stage": {
+      "enum": [
+        "READY",
+        "TRAINING",
+        "CALIBRATION_READY",
+        "CALIBRATING",
+        "FROZEN",
+        "VALIDATED",
+        "UNAVAILABLE",
+        "STOP"
+      ]
+    },
+    "context": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "core": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "scaler": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "drop": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "products": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "config": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "cv_ledger": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "model",
+            "scaler",
+            "drop",
+            "products",
+            "config",
+            "cv_ledger"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "calibrator": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "failure": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "unavailable_ledger": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "BEGIN_TRAINING"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "context": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "context"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "FROZEN_TRAINING"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "scaler": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "drop": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "products": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "config": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "cv_ledger": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "model",
+                  "scaler",
+                  "drop",
+                  "products",
+                  "config",
+                  "cv_ledger"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "BEGIN_CALIBRATION"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "scaler": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "drop": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "products": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "config": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "cv_ledger": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "model",
+                  "scaler",
+                  "drop",
+                  "products",
+                  "config",
+                  "cv_ledger"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "FROZEN_CALIBRATION"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "calibrator": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "calibrator"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "VALIDATE_MECHANICS"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tuning": {
+                    "const": false
+                  }
+                },
+                "required": [
+                  "tuning"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "REFIT_UNAVAILABLE"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "runner_up": {
+                    "const": false
+                  },
+                  "ledger": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "runner_up",
+                  "ledger"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "STOP"
+              },
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "cause": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "cause"
+                ]
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "action",
+              "body",
+              "previous",
+              "ordinal",
+              "sha256"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "claim",
+    "run_id",
+    "stage",
+    "context",
+    "core",
+    "calibrator",
+    "failure",
+    "unavailable_ledger",
+    "events"
+  ]
+}

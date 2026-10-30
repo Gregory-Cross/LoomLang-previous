@@ -2823,3 +2823,8 @@ impl FitBackend for PreparedSreBackend {
 #[cfg(test)]
 #[path = "tests/cv.rs"]
 mod tests;
+
+// PROPOSED: G09-03 own QUAL controls; no production admission change.
+#[cfg(test)]
+#[path = "tests/g09_cv_provenance.rs"]
+pub(super) mod g09_provenance_tests;

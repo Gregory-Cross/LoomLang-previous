@@ -23,6 +23,8 @@ mod tree_tests;
 
 pub mod features;
 
+pub mod deploy;
+
 pub mod variants;
 
 #[cfg(test)]

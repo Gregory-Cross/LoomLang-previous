@@ -476,3 +476,7 @@ fn r0004_measure_n16() {
 fn r0004_measure_n20() {
     measure(20);
 }
+
+// PROPOSED: bounded G09-04 qualification only; no study execution.
+#[cfg(feature = "loomlab-atomic-metric-pilot")]
+mod g09_controls;

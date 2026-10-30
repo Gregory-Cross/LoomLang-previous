@@ -1553,3 +1553,8 @@ pub fn containment(
 #[cfg(test)]
 #[path = "tests/prediction.rs"]
 mod tests;
+
+// PROPOSED: G09-03 own QUAL controls; no production admission change.
+#[cfg(test)]
+#[path = "tests/g09_calibration_provenance.rs"]
+pub(super) mod g09_provenance_tests;

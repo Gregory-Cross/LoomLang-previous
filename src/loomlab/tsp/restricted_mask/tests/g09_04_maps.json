@@ -1,0 +1,195 @@
+{
+  "claim": "SOURCE tiny qualification vectors only; no study costs or labels",
+  "scope": "QUAL-G09-04-v1",
+  "primary": {
+    "claim": "SOURCE exact cost/index mapping only; no labels or learned covariance established",
+    "source_row_id": "QUAL-G09-01|J0058-Ring|original",
+    "target_row_id": "QUAL-G09-01|J0058-Ring|primary",
+    "kind": "permutation",
+    "n": 4,
+    "factor": 1,
+    "source_cost_sha256": "a4c9684fb5889c63a93644513b24eb677c22b98b45d33bac61d110dae8f9ed14",
+    "target_cost_sha256": "d9c704dbe19f77ca762447dbc5874eed36b1632fbc3ae829895cc2b0d12e6972",
+    "old_to_new": [
+      1,
+      3,
+      2,
+      0
+    ],
+    "new_to_old": [
+      3,
+      0,
+      2,
+      1
+    ],
+    "mapped_source_root0": 1,
+    "edge_map": [
+      [
+        0,
+        1,
+        1,
+        3
+      ],
+      [
+        0,
+        2,
+        1,
+        2
+      ],
+      [
+        0,
+        3,
+        0,
+        1
+      ],
+      [
+        1,
+        2,
+        2,
+        3
+      ],
+      [
+        1,
+        3,
+        0,
+        3
+      ],
+      [
+        2,
+        3,
+        0,
+        2
+      ]
+    ],
+    "edge_map_sha256": "1401f2ab30ec022fa62da2904466c0f922c1d5e10029bb87f72a5edf26ed0a46"
+  },
+  "sibling": {
+    "claim": "SOURCE exact cost/index mapping only; no labels or learned covariance established",
+    "source_row_id": "QUAL-G09-01|J0058-Ring|primary",
+    "target_row_id": "QUAL-G09-01|J0058-Ring|permuted",
+    "kind": "permutation",
+    "n": 4,
+    "factor": 1,
+    "source_cost_sha256": "d9c704dbe19f77ca762447dbc5874eed36b1632fbc3ae829895cc2b0d12e6972",
+    "target_cost_sha256": "2e79e3ccd4a998582bbc505811abf14a557d720cb5b43209f44e41e0f67a9c90",
+    "old_to_new": [
+      3,
+      2,
+      1,
+      0
+    ],
+    "new_to_old": [
+      3,
+      2,
+      1,
+      0
+    ],
+    "mapped_source_root0": 3,
+    "edge_map": [
+      [
+        0,
+        1,
+        2,
+        3
+      ],
+      [
+        0,
+        2,
+        1,
+        3
+      ],
+      [
+        0,
+        3,
+        0,
+        3
+      ],
+      [
+        1,
+        2,
+        1,
+        2
+      ],
+      [
+        1,
+        3,
+        0,
+        2
+      ],
+      [
+        2,
+        3,
+        0,
+        1
+      ]
+    ],
+    "edge_map_sha256": "184fe977ac574d5b36f7c37923307edf4642761e7f4270181535f2e81860ff40"
+  },
+  "scale3": {
+    "claim": "SOURCE exact cost/index mapping only; no labels or learned covariance established",
+    "source_row_id": "QUAL-G09-01|J0058-Ring|primary",
+    "target_row_id": "QUAL-G09-01|J0058-Ring|scaled3",
+    "kind": "scale3",
+    "n": 4,
+    "factor": 3,
+    "source_cost_sha256": "d9c704dbe19f77ca762447dbc5874eed36b1632fbc3ae829895cc2b0d12e6972",
+    "target_cost_sha256": "d43bb6a60078fcd1681547f100425e1c6a6bce2ded07df794d5d7b59d367bb1a",
+    "old_to_new": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "new_to_old": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "mapped_source_root0": 0,
+    "edge_map": [
+      [
+        0,
+        1,
+        0,
+        1
+      ],
+      [
+        0,
+        2,
+        0,
+        2
+      ],
+      [
+        0,
+        3,
+        0,
+        3
+      ],
+      [
+        1,
+        2,
+        1,
+        2
+      ],
+      [
+        1,
+        3,
+        1,
+        3
+      ],
+      [
+        2,
+        3,
+        2,
+        3
+      ]
+    ],
+    "edge_map_sha256": "91fdfc861a4165c5ca6f5edc72784e23e28024cf581391c368abe71344fa6a8f"
+  },
+  "original_costs_digest": "4d416a1354cca001b18823fe5618e7a5d94f8ece2aecdb4a37bb9f505de09116",
+  "primary_costs_digest": "32876d1970e8213b3ce8efe34de410bfaf77d57ca2d37fdd4e2a49eb8eb0e5fe",
+  "sibling_costs_digest": "b158c53351a5f07265300743d0c52adb30e91c82cd81b00b268f3865d69ab6ea",
+  "scaled_costs_digest": "1b76ff77fdb25675b0782b23ac0cbe0fec97c3ddaafea2f221dbc65f6d8947f1",
+  "cost_digest_encoding": "R10 SHA256 tag+n_u64LE+rowmajor_u64LE; G09-01 receipt cost hashes use its distinct versioned encoding; never equate encodings"
+}

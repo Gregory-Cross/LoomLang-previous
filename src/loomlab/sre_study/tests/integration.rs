@@ -42,7 +42,7 @@ const REVIEWED: &[(&[u8], &str)] = &[
     ),
     (
         include_bytes!("../cv.rs"),
-        "8437fcee858b1b4e5e0a10445b9cb9c2a16400b64e33aaf43ba1abf5abde0783",
+        "a44c60c6330acf6dd993941f5e2256bc3cbc9f94bff527fa17f70ff063efe764",
     ),
     (
         include_bytes!("../../sre_constrained_fit.rs"),
@@ -50,7 +50,7 @@ const REVIEWED: &[(&[u8], &str)] = &[
     ),
     (
         include_bytes!("../prediction.rs"),
-        "ab119212b642832d97c01c83b04e2b4d17a652a954bae132e2736f334bdebef9",
+        "8003c2fa002269258c0aa231d3b238d9839485bc2e26fcf58a1a2c0c89fadf7b",
     ),
     (
         include_bytes!("../../sre_search_work.rs"),
