@@ -1,4 +1,4 @@
-use crate::pcg::arena::{BoundGraph, SurfaceGraph};
+use crate::pcg::arena::{BoundGraph, SourceAnchor, SurfaceGraph};
 use crate::pcg::bound_node::BoundNode;
 use crate::pcg::ids::{BoundId, SurfaceId};
 use crate::pcg::private_p0_s1::{PrivateP0BindingIdentity, PrivateP0S1Operation};
@@ -11,6 +11,21 @@ use smallvec::SmallVec;
 use std::collections::HashMap;
 
 pub struct BindingResolver {}
+
+/// A diagnostic in the path-only linked scope, without I2A identity authority.
+#[derive(Debug, thiserror::Error)]
+pub enum BindingError {
+    #[error(
+        "duplicate top-level definition '{name}' at {duplicate_anchor:?} ({duplicate:?}); first at {first_anchor:?} ({first:?})"
+    )]
+    DuplicateTopLevelName {
+        name: String,
+        first: SurfaceId,
+        duplicate: SurfaceId,
+        first_anchor: SourceAnchor,
+        duplicate_anchor: SourceAnchor,
+    },
+}
 
 struct Env {
     // Maps a name to a stack of (Binder BoundId, scope_depth)
@@ -163,6 +178,7 @@ impl BindingResolver {
         let mut node_map = HashMap::new();
         let mut bound_roots = HashMap::new();
         let mut linked_names = HashMap::<String, SurfaceId>::new();
+        let mut named_roots = Vec::new();
 
         let mut lambda_captures = HashMap::new();
 
@@ -196,17 +212,32 @@ impl BindingResolver {
                 }
                 continue;
             }
-            if surface_graph.source_identity_context.is_some()
-                && linked_names.insert(name.clone(), root).is_some()
-            {
-                return Err(SourceIdentityError::DuplicateBoundName(name.clone()).into());
+            if let Some(first) = linked_names.insert(name.clone(), root) {
+                if surface_graph.source_identity_context.is_some() {
+                    return Err(SourceIdentityError::DuplicateBoundName(name.clone()).into());
+                }
+                return Err(BindingError::DuplicateTopLevelName {
+                    name: name.clone(),
+                    first,
+                    duplicate: root,
+                    first_anchor: surface_graph.provenance[first].clone(),
+                    duplicate_anchor: surface_graph.provenance[root].clone(),
+                }
+                .into());
             }
+            named_roots.push((root, name.clone()));
+        }
+
+        drop(linked_names);
+
+        // Validate the entire linked scope before publishing any binder.
+        for (root, name) in named_roots {
             let placeholder = poly_graph.add_node(
                 BoundNode::Literal("placeholder".to_string()),
                 surface_graph.provenance[root].clone(),
             );
             node_map.insert(root, placeholder);
-            env.push(name.clone(), placeholder, 0);
+            env.push(name, placeholder, 0);
         }
 
         for &root in &surface_graph.roots {

@@ -56,6 +56,14 @@ pub struct Linker {
 #[derive(Debug, thiserror::Error)]
 enum SurfaceMergeError {
     #[error(
+        "non-root import {node:?}, referenced by {containing_node:?}, at {source_provenance:?}"
+    )]
+    NonRootImport {
+        node: SurfaceId,
+        containing_node: Option<SurfaceId>,
+        source_provenance: SourceAnchor,
+    },
+    #[error(
         "source node {containing_node:?} references unmapped node {referenced_node:?} at {source_provenance:?}"
     )]
     MissingImportedNodeMapping {
@@ -383,7 +391,10 @@ impl Linker {
         crate::compiler::private_p0_s1::executable_lir::lower(source)
     }
 
-    fn finish_unclassified(unified_pcg: SurfaceGraph) -> Result<MonomorphizedMonoCatProgram> {
+    fn finish_unclassified(mut unified_pcg: SurfaceGraph) -> Result<MonomorphizedMonoCatProgram> {
+        let imports = Self::validate_root_imports(&unified_pcg)?;
+        unified_pcg.roots.retain(|root| !imports.contains(root));
+
         // Phase 1.5: Pure Functional HIR Transforms (Match Desugaring)
         let unified_pcg = crate::compiler::hir_transform::desugar_match(&unified_pcg)?;
 
@@ -530,6 +541,7 @@ impl Linker {
             // Merge imported PCG into current PCG
             // Phase 15 Week 1: For now, just add all nodes from imported module
             // Later (Week 2+): We'll implement proper namespacing and selective imports
+            Self::validate_root_imports(&imported_pcg)?;
             self.merge_pcg(&mut pcg, &imported_pcg).with_context(|| {
                 format!(
                     "Failed to merge imported module {} into {}",
@@ -631,6 +643,45 @@ impl Linker {
         let plan = Self::plan_merge(target, source)?;
         Self::apply_merge(target, plan);
         Ok(())
+    }
+
+    /// Import syntax is module input, never an expression or declaration.
+    fn validate_root_imports(
+        graph: &SurfaceGraph,
+    ) -> Result<HashSet<SurfaceId>, SurfaceMergeError> {
+        let roots: HashSet<_> = graph.roots.iter().copied().collect();
+        let mut imports = HashSet::new();
+        for (node, value) in graph.nodes.iter() {
+            if matches!(value, SurfaceNode::Import { .. }) {
+                if !roots.contains(&node) {
+                    return Err(SurfaceMergeError::NonRootImport {
+                        node,
+                        containing_node: None,
+                        source_provenance: graph.provenance[node].clone(),
+                    });
+                }
+                imports.insert(node);
+            }
+        }
+        if !imports.is_empty() {
+            for (containing_node, value) in graph.nodes.iter() {
+                // Reuse the exhaustive edge authority; a root used as a child
+                // is still an expression occurrence and cannot be omitted.
+                let mut value = value.clone();
+                value.try_remap_children(|node| {
+                    if imports.contains(&node) {
+                        Err(SurfaceMergeError::NonRootImport {
+                            node,
+                            containing_node: Some(containing_node),
+                            source_provenance: graph.provenance[node].clone(),
+                        })
+                    } else {
+                        Ok(node)
+                    }
+                })?;
+            }
+        }
+        Ok(imports)
     }
 
     /// Validates the complete imported topology without mutable target access.
@@ -1793,3 +1844,7 @@ impl<'a> SemanticNavigator<'a> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "linker/cp010_tests.rs"]
+mod cp010_tests;

@@ -99,7 +99,7 @@ impl EffectAuditPipelineError {
     fn at(stage: EffectAuditPipelineStage, error: impl fmt::Display) -> Self {
         Self {
             stage,
-            detail: error.to_string(),
+            detail: format!("{error:#}"),
         }
     }
 
