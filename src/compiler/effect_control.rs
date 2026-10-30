@@ -1835,10 +1835,20 @@ impl ControlResolutionTransaction {
             }
             _ => return Err(ControlResolutionError::IterateCaptureStateMismatch),
         };
-        if state_components.is_empty()
-            || left_exit_authority != result_authority
-            || !semantic_state_matches(module, right_continue_authority, state_components.as_ref())?
-        {
+        if state_components.is_empty() || left_exit_authority != result_authority {
+            return Err(ControlResolutionError::IterateCaptureStateMismatch);
+        }
+        // The right payload must equal the evolving state. A hidden record has
+        // already proved continue == state, and its state components are the
+        // Unit-dropped leaves of that same object, so only a SourceProduct
+        // compares the continue object with its component slice.
+        let continue_is_state = match capture_kind {
+            IterateCaptureKind::SourceProduct => {
+                semantic_state_matches(module, right_continue_authority, state_components.as_ref())?
+            }
+            IterateCaptureKind::HiddenClosureEnvironment => true,
+        };
+        if !continue_is_state {
             return Err(ControlResolutionError::IterateCaptureStateMismatch);
         }
         self.fail_if_injected(Ea3dAInjectedFailureStage::IterateCaptureStateValidation)?;

@@ -2,6 +2,9 @@
 //! Included as a child of i3d_source_entry_tests; no fixture re-entry issues authority.
 use super::*;
 #[cfg(test)]
+#[path = "fpre_cp009_f01_tests.rs"]
+mod cp009_f01_state_shape;
+#[cfg(test)]
 #[path = "fpre_hidden_b_account_control.rs"]
 mod hidden_b_account_control;
 use crate::compiler::callable_materialization::usage_linearity_handoff_v5::authority_observation::{

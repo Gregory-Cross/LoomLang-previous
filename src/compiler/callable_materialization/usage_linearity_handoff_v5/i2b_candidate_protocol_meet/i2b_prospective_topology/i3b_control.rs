@@ -409,6 +409,8 @@ pub(super) fn build(
                 s.charge(LOOKUP, 1)?;
                 read::<SemanticObject>(s)?;
                 // semantic_state_matches reads the complete product field slice.
+                // A hidden record skips that read; these charges stay unchanged,
+                // a safe overcharge that keeps every exact budget valid.
                 s.charge(
                     READ,
                     components
@@ -428,10 +430,20 @@ pub(super) fn build(
                         .and_then(|len| len.checked_mul(2 * size_of::<SemanticObjectId>()))
                         .ok_or(Error::Overflow)?,
                 )?;
-                if exit != result
-                    || !shared::semantic_state_matches(module, again, &components[n..])
-                        .map_err(|_| Error::Malformed("EA-3D state relationship"))?
-                {
+                if exit != result {
+                    return Err(Error::Malformed("EA-3D exit/state relationship"));
+                }
+                // The hidden record proved continue == state above, and the
+                // components after the prefix are the Unit-dropped leaves of
+                // that same object; only a SourceProduct compares the slice.
+                let continue_is_state = match capture_kind {
+                    IterateCaptureKind::SourceProduct => {
+                        shared::semantic_state_matches(module, again, &components[n..])
+                            .map_err(|_| Error::Malformed("EA-3D state relationship"))?
+                    }
+                    IterateCaptureKind::HiddenClosureEnvironment => true,
+                };
+                if !continue_is_state {
                     return Err(Error::Malformed("EA-3D exit/state relationship"));
                 }
                 Equation::Iterate {
