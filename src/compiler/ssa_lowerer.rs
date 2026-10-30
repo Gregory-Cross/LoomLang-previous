@@ -53,6 +53,104 @@ pub enum FlowResult {
     Terminated,
 }
 
+/// CP008-F01 stage 6: one step of the explicit `lower_morphism` stack.
+enum MorphismStep {
+    /// Lower a child morphism; `then` resumes the caller with its result.
+    Lower {
+        morphism: MonoCatId,
+        input: ValueBundle,
+        block: BlockId,
+        then: Option<MorphismFrame>,
+    },
+    Done(FlowResult),
+}
+
+/// The remaining work of a parent-form arm after one recursive call.
+enum MorphismFrame {
+    EvalDirect(EvalDirectState),
+    EvalClosureHead {
+        morphism: MonoCatId,
+        arguments: SmallVec<[MonoCatId; 4]>,
+        input: ValueBundle,
+        provenance: SourceAnchor,
+    },
+    EvalClosureArg(EvalClosureState),
+    ComposeOuter {
+        outer: MonoCatId,
+    },
+    FanoutRight {
+        right: MonoCatId,
+        input: ValueBundle,
+    },
+    FanoutJoin {
+        left_val: ValueBundle,
+    },
+    ApplyStatic {
+        callee: DefId,
+        rep_id: RepresentationId,
+        provenance: SourceAnchor,
+    },
+    CaseRight {
+        right: MonoCatId,
+        right_payload: ValueBundle,
+        right_block: BlockId,
+        merge_block: BlockId,
+        provenance: SourceAnchor,
+    },
+    CaseJoin {
+        left_res: FlowResult,
+        merge_block: BlockId,
+        provenance: SourceAnchor,
+    },
+    IfCondition {
+        then_branch: MonoCatId,
+        else_branch: MonoCatId,
+        input: ValueBundle,
+        provenance: SourceAnchor,
+    },
+    IfThen {
+        else_branch: MonoCatId,
+        input: ValueBundle,
+        then_block: BlockId,
+        else_block: BlockId,
+        merge_block: BlockId,
+        provenance: SourceAnchor,
+    },
+    IfElse {
+        then_res: FlowResult,
+        then_block: BlockId,
+        else_block: BlockId,
+        merge_block: BlockId,
+        provenance: SourceAnchor,
+    },
+}
+
+/// The parent's direct-call locals between argument lowerings.
+struct EvalDirectState {
+    arguments: SmallVec<[MonoCatId; 4]>,
+    next: usize,
+    input: ValueBundle,
+    args_block: BlockId,
+    argument_values: SmallVec<[ValueId; 4]>,
+    callable_definition: DefId,
+    current_recursive_call: bool,
+    provenance: SourceAnchor,
+}
+
+/// The parent's curried-application locals between argument lowerings.
+struct EvalClosureState {
+    morphism: MonoCatId,
+    arguments: SmallVec<[MonoCatId; 4]>,
+    next: usize,
+    input: ValueBundle,
+    provenance: SourceAnchor,
+    current_block: BlockId,
+    current_env: ValueId,
+    current_representation: RepresentationId,
+    current_atom: Option<OwnershipAtomId>,
+    final_bundle: ValueBundle,
+}
+
 struct FunctionDeclarations {
     by_def: SecondaryMap<DefId, Option<LirFunctionId>>,
     abi_by_def: SecondaryMap<DefId, Option<AbiSignatureId>>,
@@ -3502,7 +3600,1186 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         resolve_callable_definition(&self.mono.module, self.definition, morphism)
     }
 
+    /// CP008-F01 stage 6: the SSA lowering recursion runs on an explicit heap
+    /// stack of continuation frames. Each recursive call of the parent form is
+    /// a `MorphismStep::Lower`, and the caller's remaining work is a
+    /// `MorphismFrame`, resumed when that child's result is ready. Children are
+    /// lowered in the parent's order and every pre- and post-call statement is
+    /// the parent's, so builder effects, errors and results are unchanged. An
+    /// error returns at once, as the parent's `?` did. No new limit is added.
     pub fn lower_morphism(
+        &mut self,
+        morphism: MonoCatId,
+        input: ValueBundle,
+        block: BlockId,
+    ) -> Result<FlowResult, LoweringError> {
+        #[cfg(test)]
+        if cp008_stage6_tests::parent_form_selected() {
+            return self.lower_morphism_parent_form(morphism, input, block);
+        }
+        let mut frames: Vec<MorphismFrame> = Vec::new();
+        let mut step = self.lower_morphism_enter(morphism, input, block)?;
+        loop {
+            step = match step {
+                MorphismStep::Lower {
+                    morphism,
+                    input,
+                    block,
+                    then,
+                } => {
+                    if let Some(frame) = then {
+                        frames.push(frame);
+                    }
+                    self.lower_morphism_enter(morphism, input, block)?
+                }
+                MorphismStep::Done(result) => match frames.pop() {
+                    Some(frame) => self.lower_morphism_resume(frame, result)?,
+                    None => return Ok(result),
+                },
+            };
+        }
+    }
+
+    /// The parent's arms up to their first recursive call. Arms without one
+    /// are the parent's code unchanged, in `lower_morphism_leaf`.
+    fn lower_morphism_enter(
+        &mut self,
+        morphism: MonoCatId,
+        input: ValueBundle,
+        block: BlockId,
+    ) -> Result<MorphismStep, LoweringError> {
+        let node = self
+            .mono
+            .module
+            .graph
+            .nodes
+            .get(morphism)
+            .ok_or_else(|| LoweringError::MissingMorphism(morphism))?;
+        let provenance = self.mono.module.graph.provenance[morphism].clone();
+
+        match node {
+            MonoCatNode::CatEval { closure, arguments } => {
+                let callable_definition = self.resolve_callable_definition(*closure);
+                let current_recursive_call = matches!(
+                    self.mono.module.graph.get_node(*closure),
+                    Some(MonoCatNode::CatCurrentClosure)
+                );
+
+                // A direct function is a static callable, not a zero-argument
+                // initializer and not a closure environment. Lower its complete
+                // argument bundle through the same ABI marshaller as every
+                // other direct call.
+                if current_recursive_call
+                    || callable_definition.is_some_and(|definition| {
+                        self.mono.module.definitions[definition].kind == DefinitionKind::Function
+                    })
+                {
+                    let callable_definition = callable_definition.unwrap();
+                    let args_block = block;
+                    let mut argument_values = smallvec::SmallVec::new();
+                    if current_recursive_call {
+                        argument_values.push(*input.values.first().ok_or_else(|| {
+                            LoweringError::Internal(
+                                "recursive closure call has no current environment".into(),
+                            )
+                        })?);
+                    }
+                    return self.lower_eval_direct_next(EvalDirectState {
+                        arguments: arguments.iter().copied().collect(),
+                        next: 0,
+                        input,
+                        args_block,
+                        argument_values,
+                        callable_definition,
+                        current_recursive_call,
+                        provenance,
+                    });
+                }
+
+                Ok(MorphismStep::Lower {
+                    morphism: *closure,
+                    input: input.clone(),
+                    block,
+                    then: Some(MorphismFrame::EvalClosureHead {
+                        morphism,
+                        arguments: arguments.iter().copied().collect(),
+                        input,
+                        provenance,
+                    }),
+                })
+            }
+            MonoCatNode::CatCompose { outer, inner } => Ok(MorphismStep::Lower {
+                morphism: *inner,
+                input,
+                block,
+                then: Some(MorphismFrame::ComposeOuter { outer: *outer }),
+            }),
+            MonoCatNode::CatFanout { left, right } => {
+                if matches!(
+                    self.mono.module.graph.get_node(*left),
+                    Some(MonoCatNode::CatFst)
+                ) && matches!(
+                    self.mono.module.graph.get_node(*right),
+                    Some(MonoCatNode::CatSnd)
+                ) && let Some(result) =
+                    self.try_total_pair_destructure(block, input.clone(), provenance.clone())?
+                {
+                    return Ok(MorphismStep::Done(result));
+                }
+                Ok(MorphismStep::Lower {
+                    morphism: *left,
+                    input: input.clone(),
+                    block,
+                    then: Some(MorphismFrame::FanoutRight {
+                        right: *right,
+                        input,
+                    }),
+                })
+            }
+            MonoCatNode::CatApplyStatic { callee, args } => {
+                let rep_id = self.mono.call_result_representation(*callee)?;
+                Ok(MorphismStep::Lower {
+                    morphism: *args,
+                    input,
+                    block,
+                    then: Some(MorphismFrame::ApplyStatic {
+                        callee: *callee,
+                        rep_id,
+                        provenance,
+                    }),
+                })
+            }
+            MonoCatNode::CatCase { left, right } => {
+                if input.values.is_empty() {
+                    return Err(LoweringError::Internal(
+                        "Case input has no values (missing tag)".to_string(),
+                    ));
+                }
+                let tag_val = input.values[0];
+                let (layout_id, layout) = self.sum_layout_for_node(morphism, false)?;
+                if input.representation != layout.representation {
+                    return Err(LoweringError::RepresentationMismatch {
+                        expected: layout.representation,
+                        found: input.representation,
+                        provenance,
+                    });
+                }
+                let consume_parent = input.ownership_atom.expand().is_some_and(|atom| {
+                    matches!(
+                        self.builder.function().ownership_provenance.atoms[atom].origin,
+                        OwnershipAtomOrigin::Owned { .. }
+                    )
+                });
+
+                // Create blocks
+                let left_block = self.builder.create_block();
+                let right_block = self.builder.create_block();
+                let corrupted_block = self.builder.create_block();
+                let merge_block = self.builder.create_block();
+
+                // An inactive atom-free sum component is semantic poison, not
+                // a usable value. Route that physical companion through an
+                // explicit trivial arm parameter so the impossible arm never
+                // reads the Consumed source directly. The exact Switch edge is
+                // the sole bounded Consumed-to-trivial transport authority.
+                let mut left_input = input.clone();
+                let mut left_args = SmallVec::new();
+                for index in layout.variant_regions[SumVariant::Left.ordinal()]
+                    .component_range
+                    .clone()
+                {
+                    let source = input.values[index];
+                    if self.builder.function().values[source].ownership == ValueOwnership::Consumed
+                    {
+                        let source_data = &self.builder.function().values[source];
+                        let parameter = self.builder.append_block_parameter(
+                            left_block,
+                            source_data.representation,
+                            source_data.lir_type,
+                            provenance.clone(),
+                        );
+                        left_input.values[index] = parameter;
+                        left_input.field_atoms[index] = None.into();
+                        left_args.push(source);
+                    }
+                }
+                let mut right_input = input.clone();
+                let mut right_args = SmallVec::new();
+                for index in layout.variant_regions[SumVariant::Right.ordinal()]
+                    .component_range
+                    .clone()
+                {
+                    let source = input.values[index];
+                    if self.builder.function().values[source].ownership == ValueOwnership::Consumed
+                    {
+                        let source_data = &self.builder.function().values[source];
+                        let parameter = self.builder.append_block_parameter(
+                            right_block,
+                            source_data.representation,
+                            source_data.lir_type,
+                            provenance.clone(),
+                        );
+                        right_input.values[index] = parameter;
+                        right_input.field_atoms[index] = None.into();
+                        right_args.push(source);
+                    }
+                }
+
+                self.builder
+                    .terminate(
+                        block,
+                        crate::lir::inst::Terminator::Switch {
+                            discriminant: tag_val,
+                            arms: vec![
+                                crate::lir::inst::SwitchArm {
+                                    value: u64::from(layout.tag.left),
+                                    target: left_block,
+                                    args: left_args,
+                                },
+                                crate::lir::inst::SwitchArm {
+                                    value: u64::from(layout.tag.right),
+                                    target: right_block,
+                                    args: right_args,
+                                },
+                            ],
+                            default_target: corrupted_block,
+                            default_args: SmallVec::new(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate case block".to_string())
+                    })?;
+                self.builder
+                    .terminate(
+                        corrupted_block,
+                        crate::lir::inst::Terminator::AbortInvalidSumTag {
+                            layout: layout_id,
+                            observed_tag: tag_val,
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate corrupted sum tag".into())
+                    })?;
+
+                let left_payload = self.case_payload_bundle(
+                    left_block,
+                    &left_input,
+                    layout_id,
+                    SumVariant::Left,
+                    consume_parent,
+                    provenance.clone(),
+                )?;
+                let right_payload = self.case_payload_bundle(
+                    right_block,
+                    &right_input,
+                    layout_id,
+                    SumVariant::Right,
+                    consume_parent,
+                    provenance.clone(),
+                )?;
+
+                Ok(MorphismStep::Lower {
+                    morphism: *left,
+                    input: left_payload,
+                    block: left_block,
+                    then: Some(MorphismFrame::CaseRight {
+                        right: *right,
+                        right_payload,
+                        right_block,
+                        merge_block,
+                        provenance,
+                    }),
+                })
+            }
+            MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => Ok(MorphismStep::Lower {
+                morphism: *cond,
+                input: input.clone(),
+                block,
+                then: Some(MorphismFrame::IfCondition {
+                    then_branch: *then_branch,
+                    else_branch: *else_branch,
+                    input,
+                    provenance,
+                }),
+            }),
+            _ => Ok(MorphismStep::Done(
+                self.lower_morphism_leaf(morphism, input, block)?,
+            )),
+        }
+    }
+
+    /// Continues a frame with its child's result, exactly where the parent
+    /// form continued after that recursive call.
+    fn lower_morphism_resume(
+        &mut self,
+        frame: MorphismFrame,
+        result: FlowResult,
+    ) -> Result<MorphismStep, LoweringError> {
+        match frame {
+            MorphismFrame::EvalDirect(mut state) => {
+                let FlowResult::Continues {
+                    block: next_block,
+                    value,
+                } = result
+                else {
+                    return Ok(MorphismStep::Done(FlowResult::Terminated));
+                };
+                state.args_block = next_block;
+                state.argument_values.extend(value.values);
+                self.lower_eval_direct_next(state)
+            }
+            MorphismFrame::EvalClosureHead {
+                morphism,
+                arguments,
+                input,
+                provenance,
+            } => {
+                let closure_res = result;
+                let (current_block, closure_val) = match closure_res {
+                    FlowResult::Continues { block, value } => (block, value),
+                    FlowResult::Terminated => {
+                        return Ok(MorphismStep::Done(FlowResult::Terminated));
+                    }
+                };
+
+                let current_env = *closure_val.values.first().ok_or_else(|| {
+                    LoweringError::Internal("callable expression produced no value".into())
+                })?;
+                let current_representation = closure_val.representation;
+                let current_atom = closure_val.ownership_atom.expand();
+                let final_bundle = closure_val.clone();
+                self.builder
+                    .set_value_type(current_env, LirType::EnvironmentRef);
+                self.lower_eval_closure_next(EvalClosureState {
+                    morphism,
+                    arguments,
+                    next: 0,
+                    input,
+                    provenance,
+                    current_block,
+                    current_env,
+                    current_representation,
+                    current_atom,
+                    final_bundle,
+                })
+            }
+            MorphismFrame::EvalClosureArg(state) => {
+                let FlowResult::Continues {
+                    block: argument_block,
+                    value: argument_value,
+                } = result
+                else {
+                    return Ok(MorphismStep::Done(FlowResult::Terminated));
+                };
+                let EvalClosureState {
+                    morphism,
+                    arguments,
+                    next: argument_index,
+                    input,
+                    provenance,
+                    current_block: _,
+                    mut current_env,
+                    mut current_representation,
+                    mut current_atom,
+                    final_bundle: _,
+                } = state;
+                let current_block = argument_block;
+
+                let entry_signature =
+                    callable_entry_signature(&self.mono.representations, current_representation)?;
+                let signature = self.declarations.abi_by_callable[entry_signature]
+                    .ok_or(LoweringError::UnresolvedCallable(entry_signature))?;
+                let current_definition = if let Some(exact) = self.source_calls.get(&morphism) {
+                    if argument_index != 0
+                        || self.mono.module.callable_signatures.by_definition[*exact]
+                            != Some(entry_signature)
+                    {
+                        return Err(LoweringError::Internal(
+                            "declared stage target/protocol mismatch".into(),
+                        ));
+                    }
+                    *exact
+                } else {
+                    self.mono
+                        .module
+                        .callable_signatures
+                        .by_definition
+                        .iter()
+                        .find_map(|(definition, candidate)| {
+                            (*candidate == Some(entry_signature)).then_some(definition)
+                        })
+                        .ok_or(LoweringError::UnresolvedCallable(entry_signature))?
+                };
+                let res_load = self.builder.append_instruction(
+                    current_block,
+                    Instruction::LoadCapture {
+                        environment: current_env,
+                        capture: 0,
+                    },
+                    &[self.mono.representations.builtins.function_ref],
+                    &[LirType::FunctionRef],
+                    provenance.clone(),
+                );
+
+                let f_ref = res_load[0];
+                let call_representation =
+                    self.builder.function().values[current_env].representation;
+                let call_arguments = self.new_bundle_with_atom(
+                    std::iter::once(current_env)
+                        .chain(argument_value.values.iter().copied())
+                        .collect(),
+                    call_representation,
+                    current_atom,
+                );
+                let marshalled = self.marshal_call_arguments(
+                    self.definition,
+                    current_definition,
+                    call_arguments,
+                    current_block,
+                    provenance.clone(),
+                )?;
+                let abi = self.mono.function_abis[current_definition]
+                    .as_ref()
+                    .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
+                let return_representations = abi
+                    .returns
+                    .iter()
+                    .map(|result| result.representation)
+                    .collect::<Vec<_>>();
+                let return_types = abi
+                    .returns
+                    .iter()
+                    .map(|result| result.ty)
+                    .collect::<Vec<_>>();
+
+                let call_arguments = marshalled.clone();
+                let res_call = self.builder.append_instruction(
+                    current_block,
+                    Instruction::CallIndirect {
+                        callee: f_ref,
+                        signature,
+                        arguments: marshalled,
+                    },
+                    &return_representations,
+                    &return_types,
+                    provenance.clone(),
+                );
+                self.annotate_call_results(&res_call, &abi.returns, &call_arguments)?;
+
+                if self.mono.ownership_planning.callee_action(morphism)
+                    == crate::compiler::ownership::CalleeOwnershipAction::ReleaseOwnedAfterCall
+                    && matches!(
+                        self.builder.function().values[current_env].ownership,
+                        ValueOwnership::Owned { .. }
+                    )
+                {
+                    self.builder.append_instruction(
+                        current_block,
+                        Instruction::Release { value: current_env },
+                        &[],
+                        &[],
+                        provenance.clone(),
+                    );
+                }
+
+                current_env = *res_call.first().ok_or_else(|| {
+                    LoweringError::Internal("indirect call produced no result".into())
+                })?;
+                let final_values = res_call.into_iter().collect::<SmallVec<[ValueId; 4]>>();
+                current_representation =
+                    self.mono.call_result_representation(current_definition)?;
+                let final_bundle = self.new_bundle(final_values, current_representation);
+                current_atom = final_bundle.ownership_atom.expand();
+                if argument_index + 1 < arguments.len() && final_bundle.values.len() != 1 {
+                    return Err(LoweringError::Internal(format!(
+                        "intermediate curried application produced {} values instead of one environment",
+                        final_bundle.values.len()
+                    )));
+                }
+
+                self.lower_eval_closure_next(EvalClosureState {
+                    morphism,
+                    arguments,
+                    next: argument_index + 1,
+                    input,
+                    provenance,
+                    current_block,
+                    current_env,
+                    current_representation,
+                    current_atom,
+                    final_bundle,
+                })
+            }
+            MorphismFrame::ComposeOuter { outer } => match result {
+                FlowResult::Terminated => Ok(MorphismStep::Done(FlowResult::Terminated)),
+                FlowResult::Continues {
+                    block: mid_block,
+                    value: mid_val,
+                } => Ok(MorphismStep::Lower {
+                    morphism: outer,
+                    input: mid_val,
+                    block: mid_block,
+                    then: None,
+                }),
+            },
+            MorphismFrame::FanoutRight { right, input } => {
+                let left_res = result;
+                let FlowResult::Continues {
+                    block: left_exit,
+                    value: left_val,
+                } = left_res
+                else {
+                    return Err(LoweringError::Internal(
+                        "Unexpected termination in fanout left".to_string(),
+                    ));
+                };
+
+                Ok(MorphismStep::Lower {
+                    morphism: right,
+                    input,
+                    block: left_exit,
+                    then: Some(MorphismFrame::FanoutJoin { left_val }),
+                })
+            }
+            MorphismFrame::FanoutJoin { left_val } => Ok(MorphismStep::Done(
+                self.lower_fanout_join(left_val, result)?,
+            )),
+            MorphismFrame::ApplyStatic {
+                callee,
+                rep_id,
+                provenance,
+            } => Ok(MorphismStep::Done(
+                self.lower_apply_static_call(&callee, rep_id, result, provenance)?,
+            )),
+            MorphismFrame::CaseRight {
+                right,
+                right_payload,
+                right_block,
+                merge_block,
+                provenance,
+            } => Ok(MorphismStep::Lower {
+                morphism: right,
+                input: right_payload,
+                block: right_block,
+                then: Some(MorphismFrame::CaseJoin {
+                    left_res: result,
+                    merge_block,
+                    provenance,
+                }),
+            }),
+            MorphismFrame::CaseJoin {
+                left_res,
+                merge_block,
+                provenance,
+            } => Ok(MorphismStep::Done(self.lower_case_join(
+                left_res,
+                result,
+                merge_block,
+                provenance,
+            )?)),
+            MorphismFrame::IfCondition {
+                then_branch,
+                else_branch,
+                input,
+                provenance,
+            } => {
+                let cond_res = match result {
+                    FlowResult::Terminated => {
+                        return Ok(MorphismStep::Done(FlowResult::Terminated));
+                    }
+                    FlowResult::Continues { block, value } => (block, value),
+                };
+
+                if cond_res.1.values.is_empty() {
+                    return Err(LoweringError::Internal(
+                        "If condition returned no value".into(),
+                    ));
+                }
+
+                let cond_val = cond_res.1.values[0];
+                let condition_type = self.builder.function().values[cond_val].lir_type.clone();
+                if condition_type != LirType::Bool {
+                    return Err(LoweringError::Internal(format!(
+                        "if condition must be Bool, found {:?}",
+                        condition_type
+                    )));
+                }
+
+                let then_block = self.builder.create_block();
+                let else_block = self.builder.create_block();
+                let merge_block = self.builder.create_block();
+
+                // Jump to then/else
+                self.builder
+                    .terminate(
+                        cond_res.0,
+                        crate::lir::inst::Terminator::Branch {
+                            condition: cond_val,
+                            then_target: then_block,
+                            then_args: smallvec::SmallVec::new(),
+                            else_target: else_block,
+                            else_args: smallvec::SmallVec::new(),
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| LoweringError::Internal("Failed to branch".into()))?;
+
+                Ok(MorphismStep::Lower {
+                    morphism: then_branch,
+                    input: input.clone(),
+                    block: then_block,
+                    then: Some(MorphismFrame::IfThen {
+                        else_branch,
+                        input,
+                        then_block,
+                        else_block,
+                        merge_block,
+                        provenance,
+                    }),
+                })
+            }
+            MorphismFrame::IfThen {
+                else_branch,
+                input,
+                then_block,
+                else_block,
+                merge_block,
+                provenance,
+            } => Ok(MorphismStep::Lower {
+                morphism: else_branch,
+                input,
+                block: else_block,
+                then: Some(MorphismFrame::IfElse {
+                    then_res: result,
+                    then_block,
+                    else_block,
+                    merge_block,
+                    provenance,
+                }),
+            }),
+            MorphismFrame::IfElse {
+                then_res,
+                then_block,
+                else_block,
+                merge_block,
+                provenance,
+            } => Ok(MorphismStep::Done(self.lower_if_join(
+                then_res,
+                result,
+                then_block,
+                else_block,
+                merge_block,
+                provenance,
+            )?)),
+        }
+    }
+
+    /// The parent's direct-call argument loop: the next argument, or the call.
+    fn lower_eval_direct_next(
+        &mut self,
+        mut state: EvalDirectState,
+    ) -> Result<MorphismStep, LoweringError> {
+        if let Some(&argument) = state.arguments.get(state.next) {
+            state.next += 1;
+            let input = state.input.clone();
+            let block = state.args_block;
+            return Ok(MorphismStep::Lower {
+                morphism: argument,
+                input,
+                block,
+                then: Some(MorphismFrame::EvalDirect(state)),
+            });
+        }
+        let EvalDirectState {
+            input,
+            args_block,
+            argument_values,
+            callable_definition,
+            current_recursive_call,
+            provenance,
+            ..
+        } = state;
+        Ok(MorphismStep::Done(self.lower_eval_direct_call(
+            input,
+            args_block,
+            argument_values,
+            callable_definition,
+            current_recursive_call,
+            provenance,
+        )?))
+    }
+
+    /// The parent's direct call after its arguments, unchanged.
+    fn lower_eval_direct_call(
+        &mut self,
+        input: ValueBundle,
+        args_block: BlockId,
+        argument_values: SmallVec<[ValueId; 4]>,
+        callable_definition: DefId,
+        current_recursive_call: bool,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        let argument_representation = if current_recursive_call {
+            input.representation
+        } else {
+            self.bundle_representation(&argument_values)
+        };
+        let args_value = self.new_bundle(argument_values, argument_representation);
+        let marshalled = self.marshal_call_arguments(
+            self.definition,
+            callable_definition,
+            args_value,
+            args_block,
+            provenance.clone(),
+        )?;
+        let function = self.declarations.by_def[callable_definition].ok_or(
+            LoweringError::MissingFunctionDeclaration(callable_definition),
+        )?;
+        let abi = self.mono.function_abis[callable_definition]
+            .as_ref()
+            .ok_or(LoweringError::MissingAbiSignature(callable_definition))?;
+        let result_representations = abi
+            .returns
+            .iter()
+            .map(|result| result.representation)
+            .collect::<Vec<_>>();
+        let result_types = abi
+            .returns
+            .iter()
+            .map(|result| result.ty)
+            .collect::<Vec<_>>();
+        let call_arguments = marshalled.clone();
+        let results = self.builder.append_instruction(
+            args_block,
+            Instruction::CallStatic {
+                function,
+                args: marshalled,
+            },
+            &result_representations,
+            &result_types,
+            provenance,
+        );
+        self.annotate_call_results(&results, &abi.returns, &call_arguments)?;
+        let representation = self.mono.call_result_representation(callable_definition)?;
+        let value = self.new_bundle(results.into_iter().collect(), representation);
+        return Ok(FlowResult::Continues {
+            block: args_block,
+            value,
+        });
+    }
+
+    /// The parent's curried-application loop: the next argument, or the result.
+    fn lower_eval_closure_next(
+        &mut self,
+        state: EvalClosureState,
+    ) -> Result<MorphismStep, LoweringError> {
+        if let Some(&argument) = state.arguments.get(state.next) {
+            let input = state.input.clone();
+            let block = state.current_block;
+            return Ok(MorphismStep::Lower {
+                morphism: argument,
+                input,
+                block,
+                then: Some(MorphismFrame::EvalClosureArg(state)),
+            });
+        }
+        Ok(MorphismStep::Done(FlowResult::Continues {
+            block: state.current_block,
+            value: state.final_bundle,
+        }))
+    }
+
+    /// The parent's fanout join after its right child, unchanged.
+    fn lower_fanout_join(
+        &mut self,
+        left_val: ValueBundle,
+        right_res: FlowResult,
+    ) -> Result<FlowResult, LoweringError> {
+        let FlowResult::Continues {
+            block: right_exit,
+            value: right_val,
+        } = right_res
+        else {
+            return Err(LoweringError::Internal(
+                "Unexpected termination in fanout right".to_string(),
+            ));
+        };
+
+        let left_atom = left_val.ownership_atom.expand();
+        let right_atom = right_val.ownership_atom.expand();
+        let mut combined = SmallVec::new();
+        combined.extend(left_val.values);
+        combined.extend(right_val.values);
+
+        let rep_id = self.bundle_representation(&combined);
+        let ownership_atom = match (left_atom, right_atom) {
+            (Some(left), Some(right)) if left != right => {
+                return Err(LoweringError::Internal(
+                    "fanout of distinct ownership atoms requires aggregate ownership normalization"
+                        .into(),
+                ));
+            }
+            (Some(atom), _) | (_, Some(atom)) => Some(atom),
+            (None, None) => None,
+        };
+        let value = self.new_bundle_with_atom(combined, rep_id, ownership_atom);
+        Ok(FlowResult::Continues {
+            block: right_exit,
+            value,
+        })
+    }
+
+    /// The parent's static call after its arguments, unchanged.
+    fn lower_apply_static_call(
+        &mut self,
+        callee: &DefId,
+        rep_id: RepresentationId,
+        args_res: FlowResult,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        let FlowResult::Continues {
+            block: args_exit,
+            value: args_val,
+        } = args_res
+        else {
+            return Ok(FlowResult::Terminated);
+        };
+
+        let callee_lir_id = self
+            .declarations
+            .by_def
+            .get(*callee)
+            .and_then(|id| *id)
+            .ok_or_else(|| LoweringError::MissingFunctionDeclaration(*callee))?;
+
+        let args = self.marshal_call_arguments(
+            self.definition,
+            *callee,
+            args_val,
+            args_exit,
+            provenance.clone(),
+        )?;
+
+        let abi_signature = self.mono.function_abis[*callee]
+            .clone()
+            .ok_or_else(|| LoweringError::MissingAbiSignature(*callee))?;
+        let return_reps = abi_signature
+            .returns
+            .iter()
+            .map(|result| result.representation)
+            .collect::<Vec<_>>();
+        let return_types = abi_signature
+            .returns
+            .iter()
+            .map(|result| result.ty)
+            .collect::<Vec<_>>();
+
+        let call_arguments = args.clone();
+        let res = self.builder.append_instruction(
+            args_exit,
+            crate::lir::inst::Instruction::CallStatic {
+                function: callee_lir_id,
+                args,
+            },
+            &return_reps,
+            &return_types,
+            provenance,
+        );
+        self.annotate_call_results(&res, &abi_signature.returns, &call_arguments)?;
+
+        let mut values = smallvec::SmallVec::new();
+        for v in res {
+            values.push(v);
+        }
+
+        let value = self.new_bundle(values, rep_id);
+        Ok(FlowResult::Continues {
+            block: args_exit,
+            value,
+        })
+    }
+
+    /// The parent's case join after both branches, unchanged.
+    fn lower_case_join(
+        &mut self,
+        left_res: FlowResult,
+        right_res: FlowResult,
+        merge_block: BlockId,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        match (left_res, right_res) {
+            (
+                FlowResult::Continues {
+                    block: left_exit,
+                    value: left_value,
+                },
+                FlowResult::Continues {
+                    block: right_exit,
+                    value: right_value,
+                },
+            ) => {
+                if left_value.values.len() != right_value.values.len() {
+                    return Err(LoweringError::Internal(
+                        "case branches produce different physical arities".into(),
+                    ));
+                }
+                let (left_exit, left_value, right_exit, right_value, join_atom) = self
+                    .normalize_join_bundles(
+                        left_exit,
+                        left_value,
+                        right_exit,
+                        right_value,
+                        merge_block,
+                        provenance.clone(),
+                    )?;
+                let mut merge_args = SmallVec::new();
+                for source in &left_value.values {
+                    merge_args.push(self.append_block_parameter_like(
+                        merge_block,
+                        *source,
+                        provenance.clone(),
+                    ));
+                }
+                self.builder
+                    .terminate(
+                        left_exit,
+                        crate::lir::inst::Terminator::Jump {
+                            target: merge_block,
+                            args: left_value.values,
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate left branch".to_string())
+                    })?;
+                self.builder
+                    .terminate(
+                        right_exit,
+                        crate::lir::inst::Terminator::Jump {
+                            target: merge_block,
+                            args: right_value.values,
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate right branch".to_string())
+                    })?;
+                let value =
+                    self.new_bundle_with_atom(merge_args, left_value.representation, join_atom);
+                Ok(FlowResult::Continues {
+                    block: merge_block,
+                    value,
+                })
+            }
+            (FlowResult::Terminated, FlowResult::Terminated) => Ok(FlowResult::Terminated),
+            (FlowResult::Continues { block: exit, value }, FlowResult::Terminated)
+            | (FlowResult::Terminated, FlowResult::Continues { block: exit, value }) => {
+                let mut merge_args = SmallVec::new();
+                for source in &value.values {
+                    merge_args.push(self.append_block_parameter_like(
+                        merge_block,
+                        *source,
+                        provenance.clone(),
+                    ));
+                }
+                self.builder
+                    .terminate(
+                        exit,
+                        crate::lir::inst::Terminator::Jump {
+                            target: merge_block,
+                            args: value.values,
+                        },
+                        provenance.clone(),
+                    )
+                    .map_err(|_| {
+                        LoweringError::Internal("Failed to terminate case branch".into())
+                    })?;
+                let result = self.new_bundle_with_atom(
+                    merge_args,
+                    value.representation,
+                    value.ownership_atom.expand(),
+                );
+                Ok(FlowResult::Continues {
+                    block: merge_block,
+                    value: result,
+                })
+            }
+        }
+    }
+
+    /// The parent's conditional join after both branches, unchanged.
+    fn lower_if_join(
+        &mut self,
+        then_res: FlowResult,
+        else_res: FlowResult,
+        then_block: BlockId,
+        else_block: BlockId,
+        merge_block: BlockId,
+        provenance: SourceAnchor,
+    ) -> Result<FlowResult, LoweringError> {
+        let mut merge_args = smallvec::SmallVec::new();
+        let mut out_rep = self.mono.representations.builtins.zero_sized;
+
+        let mut then_exit_data = None;
+        let mut else_exit_data = None;
+
+        if let FlowResult::Continues {
+            block: tb,
+            value: ref tv,
+        } = then_res
+        {
+            out_rep = tv.representation;
+            then_exit_data = Some((tb, tv.clone()));
+        }
+
+        if let FlowResult::Continues {
+            block: eb,
+            value: ref ev,
+        } = else_res
+        {
+            out_rep = ev.representation;
+            else_exit_data = Some((eb, ev.clone()));
+        }
+
+        let mut join_atom = None;
+        match (then_exit_data.take(), else_exit_data.take()) {
+            (Some((then_exit, then_value)), Some((else_exit, else_value))) => {
+                if then_value.values.len() != else_value.values.len()
+                    && (then_value.ownership_atom.is_some() || else_value.ownership_atom.is_some())
+                {
+                    return Err(LoweringError::Internal(
+                        "managed conditional branches cannot be arity-padded".into(),
+                    ));
+                }
+                let (then_exit, then_value, else_exit, else_value, atom) = self
+                    .normalize_join_bundles(
+                        then_exit,
+                        then_value,
+                        else_exit,
+                        else_value,
+                        merge_block,
+                        provenance.clone(),
+                    )?;
+                out_rep = then_value.representation;
+                join_atom = atom;
+                then_exit_data = Some((then_exit, then_value));
+                else_exit_data = Some((else_exit, else_value));
+            }
+            (Some(then), None) => {
+                join_atom = then.1.ownership_atom.expand();
+                then_exit_data = Some(then);
+            }
+            (None, Some(else_value)) => {
+                join_atom = else_value.1.ownership_atom.expand();
+                else_exit_data = Some(else_value);
+            }
+            (None, None) => {}
+        }
+
+        let max_len = std::cmp::max(
+            then_exit_data
+                .as_ref()
+                .map(|(_, value)| value.values.len())
+                .unwrap_or(0),
+            else_exit_data
+                .as_ref()
+                .map(|(_, value)| value.values.len())
+                .unwrap_or(0),
+        );
+
+        for index in 0..max_len {
+            let source_value = then_exit_data
+                .as_ref()
+                .and_then(|(_, value)| value.values.get(index))
+                .or_else(|| {
+                    else_exit_data
+                        .as_ref()
+                        .and_then(|(_, value)| value.values.get(index))
+                })
+                .copied()
+                .ok_or_else(|| {
+                    LoweringError::Internal(
+                        "conditional merge has no source value for parameter".into(),
+                    )
+                })?;
+            merge_args.push(self.append_block_parameter_like(
+                merge_block,
+                source_value,
+                provenance.clone(),
+            ));
+        }
+
+        let pad_args =
+            |builder: &mut crate::lir::builder::LirFunctionBuilder,
+             block: crate::lir::ids::BlockId,
+             mut args: smallvec::SmallVec<[crate::lir::ids::ValueId; 4]>| {
+                while args.len() < max_len {
+                    let zero = builder.append_instruction(
+                        block,
+                        crate::lir::inst::Instruction::IConst { value: 0 },
+                        &[self.mono.representations.builtins.machine_i64],
+                        &[LirType::I64],
+                        provenance.clone(),
+                    )[0];
+                    args.push(zero);
+                }
+                args
+            };
+
+        let _then_exit = if let Some((tb, then_value)) = then_exit_data.take() {
+            let padded = pad_args(&mut self.builder, tb, then_value.values);
+            self.builder
+                .terminate(
+                    tb,
+                    crate::lir::inst::Terminator::Jump {
+                        target: merge_block,
+                        args: padded,
+                    },
+                    provenance.clone(),
+                )
+                .unwrap();
+            tb
+        } else {
+            then_block
+        };
+
+        let _else_exit = if let Some((eb, else_value)) = else_exit_data.take() {
+            let padded = pad_args(&mut self.builder, eb, else_value.values);
+            self.builder
+                .terminate(
+                    eb,
+                    crate::lir::inst::Terminator::Jump {
+                        target: merge_block,
+                        args: padded,
+                    },
+                    provenance.clone(),
+                )
+                .unwrap();
+            eb
+        } else {
+            else_block
+        };
+
+        if matches!(then_res, FlowResult::Terminated) && matches!(else_res, FlowResult::Terminated)
+        {
+            Ok(FlowResult::Terminated)
+        } else {
+            let value = self.new_bundle_with_atom(merge_args, out_rep, join_atom);
+            Ok(FlowResult::Continues {
+                block: merge_block,
+                value,
+            })
+        }
+    }
+
+    /// The parent's arms that lower no child morphism, unchanged.
+    fn lower_morphism_leaf(
         &mut self,
         morphism: MonoCatId,
         input: ValueBundle,
@@ -3775,238 +5052,6 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 let value = self.new_bundle(smallvec::smallvec![environment], rep_id);
                 Ok(FlowResult::Continues { block, value })
             }
-            MonoCatNode::CatEval { closure, arguments } => {
-                let callable_definition = self.resolve_callable_definition(*closure);
-                let current_recursive_call = matches!(
-                    self.mono.module.graph.get_node(*closure),
-                    Some(MonoCatNode::CatCurrentClosure)
-                );
-
-                // A direct function is a static callable, not a zero-argument
-                // initializer and not a closure environment. Lower its complete
-                // argument bundle through the same ABI marshaller as every
-                // other direct call.
-                if current_recursive_call
-                    || callable_definition.is_some_and(|definition| {
-                        self.mono.module.definitions[definition].kind == DefinitionKind::Function
-                    })
-                {
-                    let callable_definition = callable_definition.unwrap();
-                    let mut args_block = block;
-                    let mut argument_values = smallvec::SmallVec::new();
-                    if current_recursive_call {
-                        argument_values.push(*input.values.first().ok_or_else(|| {
-                            LoweringError::Internal(
-                                "recursive closure call has no current environment".into(),
-                            )
-                        })?);
-                    }
-                    for argument in arguments {
-                        let FlowResult::Continues {
-                            block: next_block,
-                            value,
-                        } = self.lower_morphism(*argument, input.clone(), args_block)?
-                        else {
-                            return Ok(FlowResult::Terminated);
-                        };
-                        args_block = next_block;
-                        argument_values.extend(value.values);
-                    }
-                    let argument_representation = if current_recursive_call {
-                        input.representation
-                    } else {
-                        self.bundle_representation(&argument_values)
-                    };
-                    let args_value = self.new_bundle(argument_values, argument_representation);
-                    let marshalled = self.marshal_call_arguments(
-                        self.definition,
-                        callable_definition,
-                        args_value,
-                        args_block,
-                        provenance.clone(),
-                    )?;
-                    let function = self.declarations.by_def[callable_definition].ok_or(
-                        LoweringError::MissingFunctionDeclaration(callable_definition),
-                    )?;
-                    let abi = self.mono.function_abis[callable_definition]
-                        .as_ref()
-                        .ok_or(LoweringError::MissingAbiSignature(callable_definition))?;
-                    let result_representations = abi
-                        .returns
-                        .iter()
-                        .map(|result| result.representation)
-                        .collect::<Vec<_>>();
-                    let result_types = abi
-                        .returns
-                        .iter()
-                        .map(|result| result.ty)
-                        .collect::<Vec<_>>();
-                    let call_arguments = marshalled.clone();
-                    let results = self.builder.append_instruction(
-                        args_block,
-                        Instruction::CallStatic {
-                            function,
-                            args: marshalled,
-                        },
-                        &result_representations,
-                        &result_types,
-                        provenance,
-                    );
-                    self.annotate_call_results(&results, &abi.returns, &call_arguments)?;
-                    let representation =
-                        self.mono.call_result_representation(callable_definition)?;
-                    let value = self.new_bundle(results.into_iter().collect(), representation);
-                    return Ok(FlowResult::Continues {
-                        block: args_block,
-                        value,
-                    });
-                }
-
-                let closure_res = self.lower_morphism(*closure, input.clone(), block)?;
-                let (mut current_block, closure_val) = match closure_res {
-                    FlowResult::Continues { block, value } => (block, value),
-                    FlowResult::Terminated => return Ok(FlowResult::Terminated),
-                };
-
-                let mut current_env = *closure_val.values.first().ok_or_else(|| {
-                    LoweringError::Internal("callable expression produced no value".into())
-                })?;
-                let mut current_representation = closure_val.representation;
-                let mut current_atom = closure_val.ownership_atom.expand();
-                let mut final_bundle = closure_val.clone();
-                self.builder
-                    .set_value_type(current_env, LirType::EnvironmentRef);
-
-                for (argument_index, argument) in arguments.iter().enumerate() {
-                    let FlowResult::Continues {
-                        block: argument_block,
-                        value: argument_value,
-                    } = self.lower_morphism(*argument, input.clone(), current_block)?
-                    else {
-                        return Ok(FlowResult::Terminated);
-                    };
-                    current_block = argument_block;
-
-                    let entry_signature = callable_entry_signature(
-                        &self.mono.representations,
-                        current_representation,
-                    )?;
-                    let signature = self.declarations.abi_by_callable[entry_signature]
-                        .ok_or(LoweringError::UnresolvedCallable(entry_signature))?;
-                    let current_definition = if let Some(exact) = self.source_calls.get(&morphism) {
-                        if argument_index != 0
-                            || self.mono.module.callable_signatures.by_definition[*exact]
-                                != Some(entry_signature)
-                        {
-                            return Err(LoweringError::Internal(
-                                "declared stage target/protocol mismatch".into(),
-                            ));
-                        }
-                        *exact
-                    } else {
-                        self.mono
-                            .module
-                            .callable_signatures
-                            .by_definition
-                            .iter()
-                            .find_map(|(definition, candidate)| {
-                                (*candidate == Some(entry_signature)).then_some(definition)
-                            })
-                            .ok_or(LoweringError::UnresolvedCallable(entry_signature))?
-                    };
-                    let res_load = self.builder.append_instruction(
-                        current_block,
-                        Instruction::LoadCapture {
-                            environment: current_env,
-                            capture: 0,
-                        },
-                        &[self.mono.representations.builtins.function_ref],
-                        &[LirType::FunctionRef],
-                        provenance.clone(),
-                    );
-
-                    let f_ref = res_load[0];
-                    let call_representation =
-                        self.builder.function().values[current_env].representation;
-                    let call_arguments = self.new_bundle_with_atom(
-                        std::iter::once(current_env)
-                            .chain(argument_value.values.iter().copied())
-                            .collect(),
-                        call_representation,
-                        current_atom,
-                    );
-                    let marshalled = self.marshal_call_arguments(
-                        self.definition,
-                        current_definition,
-                        call_arguments,
-                        current_block,
-                        provenance.clone(),
-                    )?;
-                    let abi = self.mono.function_abis[current_definition]
-                        .as_ref()
-                        .ok_or(LoweringError::MissingAbiSignature(current_definition))?;
-                    let return_representations = abi
-                        .returns
-                        .iter()
-                        .map(|result| result.representation)
-                        .collect::<Vec<_>>();
-                    let return_types = abi
-                        .returns
-                        .iter()
-                        .map(|result| result.ty)
-                        .collect::<Vec<_>>();
-
-                    let call_arguments = marshalled.clone();
-                    let res_call = self.builder.append_instruction(
-                        current_block,
-                        Instruction::CallIndirect {
-                            callee: f_ref,
-                            signature,
-                            arguments: marshalled,
-                        },
-                        &return_representations,
-                        &return_types,
-                        provenance.clone(),
-                    );
-                    self.annotate_call_results(&res_call, &abi.returns, &call_arguments)?;
-
-                    if self.mono.ownership_planning.callee_action(morphism)
-                        == crate::compiler::ownership::CalleeOwnershipAction::ReleaseOwnedAfterCall
-                        && matches!(
-                            self.builder.function().values[current_env].ownership,
-                            ValueOwnership::Owned { .. }
-                        )
-                    {
-                        self.builder.append_instruction(
-                            current_block,
-                            Instruction::Release { value: current_env },
-                            &[],
-                            &[],
-                            provenance.clone(),
-                        );
-                    }
-
-                    current_env = *res_call.first().ok_or_else(|| {
-                        LoweringError::Internal("indirect call produced no result".into())
-                    })?;
-                    let final_values = res_call.into_iter().collect::<SmallVec<[ValueId; 4]>>();
-                    current_representation =
-                        self.mono.call_result_representation(current_definition)?;
-                    final_bundle = self.new_bundle(final_values, current_representation);
-                    current_atom = final_bundle.ownership_atom.expand();
-                    if argument_index + 1 < arguments.len() && final_bundle.values.len() != 1 {
-                        return Err(LoweringError::Internal(format!(
-                            "intermediate curried application produced {} values instead of one environment",
-                            final_bundle.values.len()
-                        )));
-                    }
-                }
-
-                Ok(FlowResult::Continues {
-                    block: current_block,
-                    value: final_bundle,
-                })
-            }
             MonoCatNode::CatCurrentClosure => {
                 Err(LoweringError::UnsupportedDynamicRecursiveClosure)
             }
@@ -4200,136 +5245,6 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             MonoCatNode::CatEvidenceOperation { .. } => Err(LoweringError::Internal(
                 "static evidence operation reached SSA lowering".to_string(),
             )),
-            MonoCatNode::CatCompose { outer, inner } => {
-                match self.lower_morphism(*inner, input, block)? {
-                    FlowResult::Terminated => Ok(FlowResult::Terminated),
-                    FlowResult::Continues {
-                        block: mid_block,
-                        value: mid_val,
-                    } => self.lower_morphism(*outer, mid_val, mid_block),
-                }
-            }
-            MonoCatNode::CatFanout { left, right } => {
-                if matches!(
-                    self.mono.module.graph.get_node(*left),
-                    Some(MonoCatNode::CatFst)
-                ) && matches!(
-                    self.mono.module.graph.get_node(*right),
-                    Some(MonoCatNode::CatSnd)
-                ) && let Some(result) =
-                    self.try_total_pair_destructure(block, input.clone(), provenance.clone())?
-                {
-                    return Ok(result);
-                }
-                let left_res = self.lower_morphism(*left, input.clone(), block)?;
-                let FlowResult::Continues {
-                    block: left_exit,
-                    value: left_val,
-                } = left_res
-                else {
-                    return Err(LoweringError::Internal(
-                        "Unexpected termination in fanout left".to_string(),
-                    ));
-                };
-
-                let right_res = self.lower_morphism(*right, input, left_exit)?;
-                let FlowResult::Continues {
-                    block: right_exit,
-                    value: right_val,
-                } = right_res
-                else {
-                    return Err(LoweringError::Internal(
-                        "Unexpected termination in fanout right".to_string(),
-                    ));
-                };
-
-                let left_atom = left_val.ownership_atom.expand();
-                let right_atom = right_val.ownership_atom.expand();
-                let mut combined = SmallVec::new();
-                combined.extend(left_val.values);
-                combined.extend(right_val.values);
-
-                let rep_id = self.bundle_representation(&combined);
-                let ownership_atom = match (left_atom, right_atom) {
-                    (Some(left), Some(right)) if left != right => {
-                        return Err(LoweringError::Internal(
-                            "fanout of distinct ownership atoms requires aggregate ownership normalization"
-                                .into(),
-                        ));
-                    }
-                    (Some(atom), _) | (_, Some(atom)) => Some(atom),
-                    (None, None) => None,
-                };
-                let value = self.new_bundle_with_atom(combined, rep_id, ownership_atom);
-                Ok(FlowResult::Continues {
-                    block: right_exit,
-                    value,
-                })
-            }
-            MonoCatNode::CatApplyStatic { callee, args } => {
-                let rep_id = self.mono.call_result_representation(*callee)?;
-                let args_res = self.lower_morphism(*args, input, block)?;
-                let FlowResult::Continues {
-                    block: args_exit,
-                    value: args_val,
-                } = args_res
-                else {
-                    return Ok(FlowResult::Terminated);
-                };
-
-                let callee_lir_id = self
-                    .declarations
-                    .by_def
-                    .get(*callee)
-                    .and_then(|id| *id)
-                    .ok_or_else(|| LoweringError::MissingFunctionDeclaration(*callee))?;
-
-                let args = self.marshal_call_arguments(
-                    self.definition,
-                    *callee,
-                    args_val,
-                    args_exit,
-                    provenance.clone(),
-                )?;
-
-                let abi_signature = self.mono.function_abis[*callee]
-                    .clone()
-                    .ok_or_else(|| LoweringError::MissingAbiSignature(*callee))?;
-                let return_reps = abi_signature
-                    .returns
-                    .iter()
-                    .map(|result| result.representation)
-                    .collect::<Vec<_>>();
-                let return_types = abi_signature
-                    .returns
-                    .iter()
-                    .map(|result| result.ty)
-                    .collect::<Vec<_>>();
-
-                let call_arguments = args.clone();
-                let res = self.builder.append_instruction(
-                    args_exit,
-                    crate::lir::inst::Instruction::CallStatic {
-                        function: callee_lir_id,
-                        args,
-                    },
-                    &return_reps,
-                    &return_types,
-                    provenance,
-                );
-                self.annotate_call_results(&res, &abi_signature.returns, &call_arguments)?;
-
-                let mut values = smallvec::SmallVec::new();
-                for v in res {
-                    values.push(v);
-                }
-
-                let value = self.new_bundle(values, rep_id);
-                Ok(FlowResult::Continues {
-                    block: args_exit,
-                    value,
-                })
-            }
             MonoCatNode::CatFst => {
                 if let Some(value) = self.logical_binary_projection(block, &input, 0)? {
                     return Ok(FlowResult::Continues { block, value });
@@ -4434,448 +5349,6 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 SumVariant::Right,
                 provenance,
             ),
-            MonoCatNode::CatCase { left, right } => {
-                if input.values.is_empty() {
-                    return Err(LoweringError::Internal(
-                        "Case input has no values (missing tag)".to_string(),
-                    ));
-                }
-                let tag_val = input.values[0];
-                let (layout_id, layout) = self.sum_layout_for_node(morphism, false)?;
-                if input.representation != layout.representation {
-                    return Err(LoweringError::RepresentationMismatch {
-                        expected: layout.representation,
-                        found: input.representation,
-                        provenance,
-                    });
-                }
-                let consume_parent = input.ownership_atom.expand().is_some_and(|atom| {
-                    matches!(
-                        self.builder.function().ownership_provenance.atoms[atom].origin,
-                        OwnershipAtomOrigin::Owned { .. }
-                    )
-                });
-
-                // Create blocks
-                let left_block = self.builder.create_block();
-                let right_block = self.builder.create_block();
-                let corrupted_block = self.builder.create_block();
-                let merge_block = self.builder.create_block();
-
-                // An inactive atom-free sum component is semantic poison, not
-                // a usable value. Route that physical companion through an
-                // explicit trivial arm parameter so the impossible arm never
-                // reads the Consumed source directly. The exact Switch edge is
-                // the sole bounded Consumed-to-trivial transport authority.
-                let mut left_input = input.clone();
-                let mut left_args = SmallVec::new();
-                for index in layout.variant_regions[SumVariant::Left.ordinal()]
-                    .component_range
-                    .clone()
-                {
-                    let source = input.values[index];
-                    if self.builder.function().values[source].ownership == ValueOwnership::Consumed
-                    {
-                        let source_data = &self.builder.function().values[source];
-                        let parameter = self.builder.append_block_parameter(
-                            left_block,
-                            source_data.representation,
-                            source_data.lir_type,
-                            provenance.clone(),
-                        );
-                        left_input.values[index] = parameter;
-                        left_input.field_atoms[index] = None.into();
-                        left_args.push(source);
-                    }
-                }
-                let mut right_input = input.clone();
-                let mut right_args = SmallVec::new();
-                for index in layout.variant_regions[SumVariant::Right.ordinal()]
-                    .component_range
-                    .clone()
-                {
-                    let source = input.values[index];
-                    if self.builder.function().values[source].ownership == ValueOwnership::Consumed
-                    {
-                        let source_data = &self.builder.function().values[source];
-                        let parameter = self.builder.append_block_parameter(
-                            right_block,
-                            source_data.representation,
-                            source_data.lir_type,
-                            provenance.clone(),
-                        );
-                        right_input.values[index] = parameter;
-                        right_input.field_atoms[index] = None.into();
-                        right_args.push(source);
-                    }
-                }
-
-                self.builder
-                    .terminate(
-                        block,
-                        crate::lir::inst::Terminator::Switch {
-                            discriminant: tag_val,
-                            arms: vec![
-                                crate::lir::inst::SwitchArm {
-                                    value: u64::from(layout.tag.left),
-                                    target: left_block,
-                                    args: left_args,
-                                },
-                                crate::lir::inst::SwitchArm {
-                                    value: u64::from(layout.tag.right),
-                                    target: right_block,
-                                    args: right_args,
-                                },
-                            ],
-                            default_target: corrupted_block,
-                            default_args: SmallVec::new(),
-                        },
-                        provenance.clone(),
-                    )
-                    .map_err(|_| {
-                        LoweringError::Internal("Failed to terminate case block".to_string())
-                    })?;
-                self.builder
-                    .terminate(
-                        corrupted_block,
-                        crate::lir::inst::Terminator::AbortInvalidSumTag {
-                            layout: layout_id,
-                            observed_tag: tag_val,
-                        },
-                        provenance.clone(),
-                    )
-                    .map_err(|_| {
-                        LoweringError::Internal("Failed to terminate corrupted sum tag".into())
-                    })?;
-
-                let left_payload = self.case_payload_bundle(
-                    left_block,
-                    &left_input,
-                    layout_id,
-                    SumVariant::Left,
-                    consume_parent,
-                    provenance.clone(),
-                )?;
-                let right_payload = self.case_payload_bundle(
-                    right_block,
-                    &right_input,
-                    layout_id,
-                    SumVariant::Right,
-                    consume_parent,
-                    provenance.clone(),
-                )?;
-
-                // Lower left branch
-                let left_res = self.lower_morphism(*left, left_payload, left_block)?;
-                // Lower right branch
-                let right_res = self.lower_morphism(*right, right_payload, right_block)?;
-
-                match (left_res, right_res) {
-                    (
-                        FlowResult::Continues {
-                            block: left_exit,
-                            value: left_value,
-                        },
-                        FlowResult::Continues {
-                            block: right_exit,
-                            value: right_value,
-                        },
-                    ) => {
-                        if left_value.values.len() != right_value.values.len() {
-                            return Err(LoweringError::Internal(
-                                "case branches produce different physical arities".into(),
-                            ));
-                        }
-                        let (left_exit, left_value, right_exit, right_value, join_atom) = self
-                            .normalize_join_bundles(
-                                left_exit,
-                                left_value,
-                                right_exit,
-                                right_value,
-                                merge_block,
-                                provenance.clone(),
-                            )?;
-                        let mut merge_args = SmallVec::new();
-                        for source in &left_value.values {
-                            merge_args.push(self.append_block_parameter_like(
-                                merge_block,
-                                *source,
-                                provenance.clone(),
-                            ));
-                        }
-                        self.builder
-                            .terminate(
-                                left_exit,
-                                crate::lir::inst::Terminator::Jump {
-                                    target: merge_block,
-                                    args: left_value.values,
-                                },
-                                provenance.clone(),
-                            )
-                            .map_err(|_| {
-                                LoweringError::Internal(
-                                    "Failed to terminate left branch".to_string(),
-                                )
-                            })?;
-                        self.builder
-                            .terminate(
-                                right_exit,
-                                crate::lir::inst::Terminator::Jump {
-                                    target: merge_block,
-                                    args: right_value.values,
-                                },
-                                provenance.clone(),
-                            )
-                            .map_err(|_| {
-                                LoweringError::Internal(
-                                    "Failed to terminate right branch".to_string(),
-                                )
-                            })?;
-                        let value = self.new_bundle_with_atom(
-                            merge_args,
-                            left_value.representation,
-                            join_atom,
-                        );
-                        Ok(FlowResult::Continues {
-                            block: merge_block,
-                            value,
-                        })
-                    }
-                    (FlowResult::Terminated, FlowResult::Terminated) => Ok(FlowResult::Terminated),
-                    (FlowResult::Continues { block: exit, value }, FlowResult::Terminated)
-                    | (FlowResult::Terminated, FlowResult::Continues { block: exit, value }) => {
-                        let mut merge_args = SmallVec::new();
-                        for source in &value.values {
-                            merge_args.push(self.append_block_parameter_like(
-                                merge_block,
-                                *source,
-                                provenance.clone(),
-                            ));
-                        }
-                        self.builder
-                            .terminate(
-                                exit,
-                                crate::lir::inst::Terminator::Jump {
-                                    target: merge_block,
-                                    args: value.values,
-                                },
-                                provenance.clone(),
-                            )
-                            .map_err(|_| {
-                                LoweringError::Internal("Failed to terminate case branch".into())
-                            })?;
-                        let result = self.new_bundle_with_atom(
-                            merge_args,
-                            value.representation,
-                            value.ownership_atom.expand(),
-                        );
-                        Ok(FlowResult::Continues {
-                            block: merge_block,
-                            value: result,
-                        })
-                    }
-                }
-            }
-            MonoCatNode::CatIf {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                let cond_res = match self.lower_morphism(*cond, input.clone(), block)? {
-                    FlowResult::Terminated => return Ok(FlowResult::Terminated),
-                    FlowResult::Continues { block, value } => (block, value),
-                };
-
-                if cond_res.1.values.is_empty() {
-                    return Err(LoweringError::Internal(
-                        "If condition returned no value".into(),
-                    ));
-                }
-
-                let cond_val = cond_res.1.values[0];
-                let condition_type = self.builder.function().values[cond_val].lir_type.clone();
-                if condition_type != LirType::Bool {
-                    return Err(LoweringError::Internal(format!(
-                        "if condition must be Bool, found {:?}",
-                        condition_type
-                    )));
-                }
-
-                let then_block = self.builder.create_block();
-                let else_block = self.builder.create_block();
-                let merge_block = self.builder.create_block();
-
-                // Jump to then/else
-                self.builder
-                    .terminate(
-                        cond_res.0,
-                        crate::lir::inst::Terminator::Branch {
-                            condition: cond_val,
-                            then_target: then_block,
-                            then_args: smallvec::SmallVec::new(),
-                            else_target: else_block,
-                            else_args: smallvec::SmallVec::new(),
-                        },
-                        provenance.clone(),
-                    )
-                    .map_err(|_| LoweringError::Internal("Failed to branch".into()))?;
-
-                let then_res = self.lower_morphism(*then_branch, input.clone(), then_block)?;
-                let else_res = self.lower_morphism(*else_branch, input, else_block)?;
-
-                let mut merge_args = smallvec::SmallVec::new();
-                let mut out_rep = self.mono.representations.builtins.zero_sized;
-
-                let mut then_exit_data = None;
-                let mut else_exit_data = None;
-
-                if let FlowResult::Continues {
-                    block: tb,
-                    value: ref tv,
-                } = then_res
-                {
-                    out_rep = tv.representation;
-                    then_exit_data = Some((tb, tv.clone()));
-                }
-
-                if let FlowResult::Continues {
-                    block: eb,
-                    value: ref ev,
-                } = else_res
-                {
-                    out_rep = ev.representation;
-                    else_exit_data = Some((eb, ev.clone()));
-                }
-
-                let mut join_atom = None;
-                match (then_exit_data.take(), else_exit_data.take()) {
-                    (Some((then_exit, then_value)), Some((else_exit, else_value))) => {
-                        if then_value.values.len() != else_value.values.len()
-                            && (then_value.ownership_atom.is_some()
-                                || else_value.ownership_atom.is_some())
-                        {
-                            return Err(LoweringError::Internal(
-                                "managed conditional branches cannot be arity-padded".into(),
-                            ));
-                        }
-                        let (then_exit, then_value, else_exit, else_value, atom) = self
-                            .normalize_join_bundles(
-                                then_exit,
-                                then_value,
-                                else_exit,
-                                else_value,
-                                merge_block,
-                                provenance.clone(),
-                            )?;
-                        out_rep = then_value.representation;
-                        join_atom = atom;
-                        then_exit_data = Some((then_exit, then_value));
-                        else_exit_data = Some((else_exit, else_value));
-                    }
-                    (Some(then), None) => {
-                        join_atom = then.1.ownership_atom.expand();
-                        then_exit_data = Some(then);
-                    }
-                    (None, Some(else_value)) => {
-                        join_atom = else_value.1.ownership_atom.expand();
-                        else_exit_data = Some(else_value);
-                    }
-                    (None, None) => {}
-                }
-
-                let max_len = std::cmp::max(
-                    then_exit_data
-                        .as_ref()
-                        .map(|(_, value)| value.values.len())
-                        .unwrap_or(0),
-                    else_exit_data
-                        .as_ref()
-                        .map(|(_, value)| value.values.len())
-                        .unwrap_or(0),
-                );
-
-                for index in 0..max_len {
-                    let source_value = then_exit_data
-                        .as_ref()
-                        .and_then(|(_, value)| value.values.get(index))
-                        .or_else(|| {
-                            else_exit_data
-                                .as_ref()
-                                .and_then(|(_, value)| value.values.get(index))
-                        })
-                        .copied()
-                        .ok_or_else(|| {
-                            LoweringError::Internal(
-                                "conditional merge has no source value for parameter".into(),
-                            )
-                        })?;
-                    merge_args.push(self.append_block_parameter_like(
-                        merge_block,
-                        source_value,
-                        provenance.clone(),
-                    ));
-                }
-
-                let pad_args = |builder: &mut crate::lir::builder::LirFunctionBuilder, block: crate::lir::ids::BlockId, mut args: smallvec::SmallVec<[crate::lir::ids::ValueId; 4]>| {
-                    while args.len() < max_len {
-                        let zero = builder.append_instruction(
-                            block,
-                            crate::lir::inst::Instruction::IConst { value: 0 },
-                            &[self.mono.representations.builtins.machine_i64],
-                            &[LirType::I64],
-                            provenance.clone(),
-                        )[0];
-                        args.push(zero);
-                    }
-                    args
-                };
-
-                let _then_exit = if let Some((tb, then_value)) = then_exit_data.take() {
-                    let padded = pad_args(&mut self.builder, tb, then_value.values);
-                    self.builder
-                        .terminate(
-                            tb,
-                            crate::lir::inst::Terminator::Jump {
-                                target: merge_block,
-                                args: padded,
-                            },
-                            provenance.clone(),
-                        )
-                        .unwrap();
-                    tb
-                } else {
-                    then_block
-                };
-
-                let _else_exit = if let Some((eb, else_value)) = else_exit_data.take() {
-                    let padded = pad_args(&mut self.builder, eb, else_value.values);
-                    self.builder
-                        .terminate(
-                            eb,
-                            crate::lir::inst::Terminator::Jump {
-                                target: merge_block,
-                                args: padded,
-                            },
-                            provenance.clone(),
-                        )
-                        .unwrap();
-                    eb
-                } else {
-                    else_block
-                };
-
-                if matches!(then_res, FlowResult::Terminated)
-                    && matches!(else_res, FlowResult::Terminated)
-                {
-                    Ok(FlowResult::Terminated)
-                } else {
-                    let value = self.new_bundle_with_atom(merge_args, out_rep, join_atom);
-                    Ok(FlowResult::Continues {
-                        block: merge_block,
-                        value,
-                    })
-                }
-            }
             MonoCatNode::CatIterate {
                 step,
                 capture_components,
@@ -5409,6 +5882,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
 
 #[cfg(test)]
 mod cp008_stage5_tests;
+
+#[cfg(test)]
+mod cp008_stage6_tests;
 
 #[cfg(test)]
 mod tests {
