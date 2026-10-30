@@ -4509,6 +4509,26 @@ struct BlockOwnershipEntry {
 }
 
 fn owned_value_atom(function: &LirFunction, value: ValueId) -> Result<Option<OwnershipAtomId>> {
+    owned_value_atom_checked(None, function, value)
+}
+
+/// `owned_value_atom` inside a function body, with D30-OST1's one carrier: a
+/// locally constructed owned materialized sum's tag lane carries its sum
+/// group's whole-sum atom. Entry parameters, call arguments, closure captures,
+/// releases and returns keep the strict rule (D29-MS1's boundary stays shut).
+fn owned_local_value_atom(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+) -> Result<Option<OwnershipAtomId>> {
+    owned_value_atom_checked(Some(module), function, value)
+}
+
+fn owned_value_atom_checked(
+    module: Option<&LirModule>,
+    function: &LirFunction,
+    value: ValueId,
+) -> Result<Option<OwnershipAtomId>> {
     let data = function
         .values
         .get(value)
@@ -4527,12 +4547,51 @@ fn owned_value_atom(function: &LirFunction, value: ValueId) -> Result<Option<Own
         .atoms
         .get(atom)
         .ok_or(LirOwnershipContractError::MissingOwnershipAtom { value, atom })?;
-    if metadata.representation != Some(data.representation)
-        || !matches!(metadata.origin, OwnershipAtomOrigin::Owned { .. })
+    if !matches!(metadata.origin, OwnershipAtomOrigin::Owned { .. })
+        || (metadata.representation != Some(data.representation)
+            && !module.is_some_and(|module| {
+                owned_sum_tag_carrier(module, function, value, data.representation, atom)
+            }))
     {
         return Err(anyhow!("owned value has inconsistent atom metadata"));
     }
     Ok(Some(atom))
+}
+
+/// D30-OST1: `value` is lane 0 (the tag) of the recorded bundle of a locally
+/// constructed owned materialized sum, and `atom` is that bundle's whole-sum
+/// atom. Nothing else is admitted.
+fn owned_sum_tag_carrier(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+    representation: crate::compiler::lowering_plan::RepresentationId,
+    atom: OwnershipAtomId,
+) -> bool {
+    let Some(metadata) = function.ownership_provenance.atoms.get(atom) else {
+        return false;
+    };
+    let OwnershipAtomOrigin::Owned {
+        source: OwnershipAtomSource::SumConstruction { layout, .. },
+        ..
+    } = metadata.origin
+    else {
+        return false;
+    };
+    let Some(layout) = module.materialized_sum_layouts.get(layout) else {
+        return false;
+    };
+    representation == layout.tag.representation
+        && metadata.representation == Some(layout.representation)
+        && function
+            .ownership_provenance
+            .bundles
+            .values()
+            .any(|bundle| {
+                bundle.representation == layout.representation
+                    && bundle.values.first() == Some(&value)
+                    && bundle.field_atoms.first().and_then(|field| field.expand()) == Some(atom)
+            })
 }
 
 fn entry_ownership_frame(function: &LirFunction, entry: BlockId) -> Result<CfgOwnershipFrame> {
@@ -4698,7 +4757,7 @@ fn validate_operand_in_frame(
         .ok_or_else(|| anyhow!("instruction ownership references a missing operand"))?;
     match data.ownership {
         ValueOwnership::Owned { .. } => {
-            if let Some(atom) = owned_value_atom(function, value)?
+            if let Some(atom) = owned_local_value_atom(module, function, value)?
                 && !frame.live_owned.contains(&atom)
             {
                 return Err(LirOwnershipContractError::OwnedAtomUnavailableAtUse {
@@ -4728,6 +4787,7 @@ fn validate_operand_in_frame(
 }
 
 fn acquire_owned_results(
+    module: &LirModule,
     function: &LirFunction,
     instruction: InstId,
     results: &[ValueId],
@@ -4735,7 +4795,7 @@ fn acquire_owned_results(
 ) -> Result<()> {
     let mut acquired_here = HashSet::new();
     for &result in results {
-        let Some(atom) = owned_value_atom(function, result)? else {
+        let Some(atom) = owned_local_value_atom(module, function, result)? else {
             continue;
         };
         if !acquired_here.insert(atom) {
@@ -4747,13 +4807,14 @@ fn acquire_owned_results(
 }
 
 fn distinct_owned_atoms(
+    module: &LirModule,
     function: &LirFunction,
     values: &[ValueId],
 ) -> Result<Vec<OwnershipAtomId>> {
     let mut seen = HashSet::new();
     let mut atoms = Vec::new();
     for &value in values {
-        if let Some(atom) = owned_value_atom(function, value)?
+        if let Some(atom) = owned_local_value_atom(module, function, value)?
             && seen.insert(atom)
         {
             atoms.push(atom);
@@ -5634,7 +5695,7 @@ fn apply_instruction_ownership_under(
             else {
                 return Err(anyhow!("heap dictionary raw value was not allocated"));
             };
-            let replacements = distinct_owned_atoms(function, &data.results)?
+            let replacements = distinct_owned_atoms(module, function, &data.results)?
                 .into_iter()
                 .map(CleanupObligation::OwnedAtom)
                 .collect::<Vec<_>>();
@@ -5681,11 +5742,11 @@ fn apply_instruction_ownership_under(
             false
         }
         Instruction::ConstructSum { payload, .. } => {
-            let removed = distinct_owned_atoms(function, payload)?
+            let removed = distinct_owned_atoms(module, function, payload)?
                 .into_iter()
                 .map(CleanupObligation::OwnedAtom)
                 .collect::<Vec<_>>();
-            let replacements = distinct_owned_atoms(function, &data.results)?
+            let replacements = distinct_owned_atoms(module, function, &data.results)?
                 .into_iter()
                 .map(CleanupObligation::OwnedAtom)
                 .collect::<Vec<_>>();
@@ -5803,7 +5864,7 @@ fn apply_instruction_ownership_under(
                         }
                     }
                 }
-                let replacements = distinct_owned_atoms(function, &data.results)?
+                let replacements = distinct_owned_atoms(module, function, &data.results)?
                     .into_iter()
                     .map(CleanupObligation::OwnedAtom)
                     .collect::<Vec<_>>();
@@ -5844,7 +5905,7 @@ fn apply_instruction_ownership_under(
     };
 
     if publish_results {
-        acquire_owned_results(function, instruction, &data.results, &mut output)?;
+        acquire_owned_results(module, function, instruction, &data.results, &mut output)?;
     }
     if matches!(data.operation, Instruction::MakeEnvironment { .. }) {
         register_stack_environment_results(function, instruction, &data.results, &mut output)?;
@@ -5911,7 +5972,7 @@ fn validate_authority_at_terminator(
         .ok_or_else(|| anyhow!("terminator ownership references a missing value"))?;
     match data.ownership {
         ValueOwnership::Owned { .. } => {
-            if let Some(atom) = owned_value_atom(function, value)?
+            if let Some(atom) = owned_local_value_atom(module, function, value)?
                 && !frame.live_owned.contains(&atom)
             {
                 return Err(anyhow!("terminator uses unavailable owned atom {atom:?}"));
@@ -6169,8 +6230,8 @@ fn transfer_semantic_ownership_edge(
         match (argument_data.ownership, parameter_data.ownership) {
             (ValueOwnership::Owned { .. }, ValueOwnership::Owned { .. }) => {
                 match (
-                    owned_value_atom(function, argument)?,
-                    owned_value_atom(function, parameter)?,
+                    owned_local_value_atom(module, function, argument)?,
+                    owned_local_value_atom(module, function, parameter)?,
                 ) {
                     (Some(source), Some(destination)) if source == destination => {
                         if !transferred.insert(source) {
@@ -6268,7 +6329,7 @@ fn transfer_semantic_ownership_edge(
     let expected = destination
         .params
         .iter()
-        .filter_map(|value| owned_value_atom(function, *value).transpose())
+        .filter_map(|value| owned_local_value_atom(module, function, *value).transpose())
         .collect::<Result<HashSet<_>>>()?;
     if output.live_owned != expected {
         if let Some(atom) = expected.difference(&output.live_owned).next().copied() {
@@ -9912,3 +9973,7 @@ mod detached_task_validation_guard {
 #[cfg(test)]
 #[path = "ownership_validator/cg043_f01_tests.rs"]
 mod cg043_f01_tests;
+
+#[cfg(test)]
+#[path = "ownership_validator/ost1_tests.rs"]
+mod ost1_tests;
