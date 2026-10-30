@@ -2,6 +2,7 @@
 pub mod census;
 pub mod format;
 pub mod retention;
+pub mod store;
 
 use master_graph_types::composition::meter::{ExternalBound, Refusal};
 
@@ -308,4 +309,84 @@ pub struct PaCensus {
     sidecar: Option<[u8; 32]>,
     sidecar_rows: u64,
     grants: [u64; 2],
+}
+
+/// SOURCE: Archive integrity pin supplied by the caller; never a Lean admission capability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaStorePolicy {
+    pub limits: PaLimits,
+    pub manifest_sha256: [u8; 32],
+}
+
+/// SOURCE: Bounded transport failures; no allocated path or diagnostic string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaStoreError {
+    Pa(PaError),
+    Io { operation: u8, code: i32 },
+    UnsafePath,
+    UnsafeNode,
+    Inventory,
+    Integrity,
+    ShortRead,
+    Busy,
+    UnsupportedPlatform,
+}
+
+impl From<PaError> for PaStoreError {
+    fn from(value: PaError) -> Self {
+        Self::Pa(value)
+    }
+}
+impl From<master_graph_types::composition::meter::Refusal> for PaStoreError {
+    fn from(value: master_graph_types::composition::meter::Refusal) -> Self {
+        Self::Pa(PaError::Refused(value))
+    }
+}
+
+/// SOURCE: Owned serialized archive bytes only. No checked source, census or core is constructed.
+#[must_use = "release archive buffers through the same aggregate account"]
+#[derive(Debug)]
+pub struct StoredPaPackage {
+    buffers: [Vec<u8>; 7],
+    count: usize,
+    grant: u64,
+}
+impl StoredPaPackage {
+    pub fn manifest_bytes(&self) -> &[u8] {
+        &self.buffers[0]
+    }
+    pub fn member_bytes(&self, index: usize) -> Option<&[u8]> {
+        if index < self.count {
+            Some(&self.buffers[index + 1])
+        } else {
+            None
+        }
+    }
+    pub fn member_count(&self) -> usize {
+        self.count
+    }
+    pub fn footprint(&self) -> u64 {
+        self.grant
+    }
+    pub fn release(self, a: &mut master_graph_types::composition::meter::Account) {
+        let grant = self.grant;
+        drop(self);
+        a.release(grant);
+    }
+}
+
+/// SOURCE: Successful archive commit metadata, not a proof, publication or qualification token.
+#[must_use = "release commit metadata through the same aggregate account"]
+#[derive(Debug)]
+pub struct PaStoreCommit {
+    pub manifest_sha256: [u8; 32],
+    pub package_bytes: u64,
+    grant: u64,
+}
+impl PaStoreCommit {
+    pub fn release(self, a: &mut master_graph_types::composition::meter::Account) {
+        let grant = self.grant;
+        drop(self);
+        a.release(grant);
+    }
 }
