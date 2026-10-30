@@ -26,6 +26,9 @@ pub(crate) use iterate_authority::tamper_iterate_authority_for_test;
 #[path = "semantic_entry_review_probes.rs"]
 mod entry_review_probes;
 
+#[cfg(test)]
+mod cp008_stage3_tests;
+
 /// Constructed only by this semantic producer and retained with the exact
 /// sealed/opened module. Projection interpretation and separately classified
 /// genuine source results; neither supplies a callable domain or capture slot.
@@ -717,81 +720,125 @@ impl TypeSolver {
         SemanticType::Variable(variable)
     }
 
+    /// Resolves every bound variable, compressing each binding to its
+    /// resolution. An explicit post-order work stack visits subterms in the
+    /// recursive order (fields left to right, domain before codomain), so
+    /// the same bindings are compressed in the same order.
     fn resolve(&mut self, ty: SemanticType) -> SemanticType {
-        match ty {
-            SemanticType::Variable(variable) => match self.bindings[variable].clone() {
-                Some(binding) => {
-                    let resolved = self.resolve(binding);
-                    self.bindings[variable] = Some(resolved.clone());
-                    resolved
-                }
-                None => SemanticType::Variable(variable),
-            },
-            SemanticType::Product(fields) => SemanticType::Product(
-                fields
-                    .into_iter()
-                    .map(|field| self.resolve(field))
-                    .collect(),
-            ),
-            SemanticType::Sum(variants) => SemanticType::Sum(
-                variants
-                    .into_iter()
-                    .map(|variant| self.resolve(variant))
-                    .collect(),
-            ),
-            SemanticType::Environment(captures) => {
-                SemanticType::Environment(Box::new(self.resolve(*captures)))
-            }
-            SemanticType::Callable { domain, codomain } => SemanticType::Callable {
-                domain: Box::new(self.resolve(*domain)),
-                codomain: Box::new(self.resolve(*codomain)),
-            },
-            concrete => concrete,
+        enum Step {
+            Enter(SemanticType),
+            Compress(usize),
+            Product(usize),
+            Sum(usize),
+            Environment,
+            Callable,
         }
+        let mut steps = vec![Step::Enter(ty)];
+        let mut done = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Enter(SemanticType::Variable(variable)) => {
+                    match self.bindings[variable].clone() {
+                        Some(binding) => {
+                            steps.push(Step::Compress(variable));
+                            steps.push(Step::Enter(binding));
+                        }
+                        None => done.push(SemanticType::Variable(variable)),
+                    }
+                }
+                Step::Enter(SemanticType::Product(fields)) => {
+                    steps.push(Step::Product(fields.len()));
+                    steps.extend(fields.into_iter().rev().map(Step::Enter));
+                }
+                Step::Enter(SemanticType::Sum(variants)) => {
+                    steps.push(Step::Sum(variants.len()));
+                    steps.extend(variants.into_iter().rev().map(Step::Enter));
+                }
+                Step::Enter(SemanticType::Environment(captures)) => {
+                    steps.push(Step::Environment);
+                    steps.push(Step::Enter(*captures));
+                }
+                Step::Enter(SemanticType::Callable { domain, codomain }) => {
+                    steps.push(Step::Callable);
+                    steps.push(Step::Enter(*codomain));
+                    steps.push(Step::Enter(*domain));
+                }
+                Step::Enter(concrete) => done.push(concrete),
+                Step::Compress(variable) => {
+                    let resolved = done.last().expect("resolved binding").clone();
+                    self.bindings[variable] = Some(resolved);
+                }
+                Step::Product(count) => {
+                    let fields = done.split_off(done.len() - count);
+                    done.push(SemanticType::Product(fields));
+                }
+                Step::Sum(count) => {
+                    let variants = done.split_off(done.len() - count);
+                    done.push(SemanticType::Sum(variants));
+                }
+                Step::Environment => {
+                    let captures = done.pop().expect("resolved captures");
+                    done.push(SemanticType::Environment(Box::new(captures)));
+                }
+                Step::Callable => {
+                    let codomain = done.pop().expect("resolved codomain");
+                    let domain = done.pop().expect("resolved domain");
+                    done.push(SemanticType::Callable {
+                        domain: Box::new(domain),
+                        codomain: Box::new(codomain),
+                    });
+                }
+            }
+        }
+        done.pop().expect("resolved term")
     }
 
+    /// Unifies depth first, left to right, resolving each pair just before
+    /// it is compared, exactly as the recursive form did: a pending pair is
+    /// only reached after every pair before it, with all their bindings.
     fn unify(&mut self, left: SemanticType, right: SemanticType) -> Result<()> {
-        let left = self.resolve(left);
-        let right = self.resolve(right);
-        match (left, right) {
-            (SemanticType::Variable(variable), ty) | (ty, SemanticType::Variable(variable)) => {
-                self.bind(variable, ty)
-            }
-            (SemanticType::Unit, SemanticType::Unit)
-            | (SemanticType::I64, SemanticType::I64)
-            | (SemanticType::Bool, SemanticType::Bool) => Ok(()),
-            (SemanticType::Environment(left), SemanticType::Environment(right)) => {
-                self.unify(*left, *right)
-            }
-            (
-                SemanticType::Callable {
-                    domain: left_domain,
-                    codomain: left_codomain,
-                },
-                SemanticType::Callable {
-                    domain: right_domain,
-                    codomain: right_codomain,
-                },
-            ) => {
-                self.unify(*left_domain, *right_domain)?;
-                self.unify(*left_codomain, *right_codomain)
-            }
-            (SemanticType::Product(left), SemanticType::Product(right))
-            | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
-                if left.len() != right.len() {
-                    bail!(
-                        "semantic shape mismatch: {} components versus {}",
-                        left.len(),
-                        right.len()
-                    );
+        let mut pending = vec![(left, right)];
+        while let Some((left, right)) = pending.pop() {
+            let left = self.resolve(left);
+            let right = self.resolve(right);
+            match (left, right) {
+                (SemanticType::Variable(variable), ty) | (ty, SemanticType::Variable(variable)) => {
+                    self.bind(variable, ty)?
                 }
-                for (left, right) in left.into_iter().zip(right) {
-                    self.unify(left, right)?;
+                (SemanticType::Unit, SemanticType::Unit)
+                | (SemanticType::I64, SemanticType::I64)
+                | (SemanticType::Bool, SemanticType::Bool) => {}
+                (SemanticType::Environment(left), SemanticType::Environment(right)) => {
+                    pending.push((*left, *right));
                 }
-                Ok(())
+                (
+                    SemanticType::Callable {
+                        domain: left_domain,
+                        codomain: left_codomain,
+                    },
+                    SemanticType::Callable {
+                        domain: right_domain,
+                        codomain: right_codomain,
+                    },
+                ) => {
+                    pending.push((*left_codomain, *right_codomain));
+                    pending.push((*left_domain, *right_domain));
+                }
+                (SemanticType::Product(left), SemanticType::Product(right))
+                | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
+                    if left.len() != right.len() {
+                        bail!(
+                            "semantic shape mismatch: {} components versus {}",
+                            left.len(),
+                            right.len()
+                        );
+                    }
+                    pending.extend(left.into_iter().zip(right).rev());
+                }
+                (left, right) => bail!("incompatible semantic types: {left:?} and {right:?}"),
             }
-            (left, right) => bail!("incompatible semantic types: {left:?} and {right:?}"),
         }
+        Ok(())
     }
 
     fn bind(&mut self, variable: usize, ty: SemanticType) -> Result<()> {
@@ -805,18 +852,32 @@ impl TypeSolver {
         Ok(())
     }
 
+    /// The recursive form resolved each subterm again before inspecting it.
+    /// A resolved term holds only unbound variables, and occurs binds none,
+    /// so those inner resolutions returned their input and wrote nothing:
+    /// one resolution, then a plain walk, gives the same answer and state.
     fn occurs(&mut self, variable: usize, ty: SemanticType) -> bool {
-        match self.resolve(ty) {
-            SemanticType::Variable(other) => variable == other,
-            SemanticType::Product(fields) | SemanticType::Sum(fields) => {
-                fields.into_iter().any(|field| self.occurs(variable, field))
+        let resolved = self.resolve(ty);
+        let mut pending = vec![&resolved];
+        while let Some(ty) = pending.pop() {
+            match ty {
+                SemanticType::Variable(other) => {
+                    if variable == *other {
+                        return true;
+                    }
+                }
+                SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+                    pending.extend(fields.iter().rev());
+                }
+                SemanticType::Environment(captures) => pending.push(captures),
+                SemanticType::Callable { domain, codomain } => {
+                    pending.push(codomain);
+                    pending.push(domain);
+                }
+                SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => {}
             }
-            SemanticType::Environment(captures) => self.occurs(variable, *captures),
-            SemanticType::Callable { domain, codomain } => {
-                self.occurs(variable, *domain) || self.occurs(variable, *codomain)
-            }
-            SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => false,
         }
+        false
     }
 
     fn concrete(&mut self, ty: SemanticType, context: &str) -> Result<SemanticType> {
@@ -829,17 +890,22 @@ impl TypeSolver {
 }
 
 fn contains_variable(ty: &SemanticType) -> bool {
-    match ty {
-        SemanticType::Variable(_) => true,
-        SemanticType::Product(fields) | SemanticType::Sum(fields) => {
-            fields.iter().any(contains_variable)
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            SemanticType::Variable(_) => return true,
+            SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+                pending.extend(fields.iter().rev());
+            }
+            SemanticType::Environment(captures) => pending.push(captures),
+            SemanticType::Callable { domain, codomain } => {
+                pending.push(codomain);
+                pending.push(domain);
+            }
+            SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => {}
         }
-        SemanticType::Environment(captures) => contains_variable(captures),
-        SemanticType::Callable { domain, codomain } => {
-            contains_variable(domain) || contains_variable(codomain)
-        }
-        SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => false,
     }
+    false
 }
 
 /// Derive concrete semantic signatures from categorical constraints.
@@ -1373,6 +1439,51 @@ fn structure_matches_semantic_object(
     Ok(matches)
 }
 
+/// One step of semantic inference on the explicit work stack that replaces
+/// the recursion through definitions, nodes and evaluations (CP008-F01).
+enum InferStep {
+    /// Derive a definition; leaves its output type.
+    Definition(DefId),
+    /// After a definition's root: unify its output with the root's result.
+    DefinitionExit {
+        definition: DefId,
+        output: SemanticType,
+    },
+    /// A node's pre-step; leaves the node's result after its exit step.
+    Node {
+        node: MonoCatId,
+        input: SemanticType,
+    },
+    /// Leave the cycle set and record or unify the node's types.
+    NodeExit {
+        node: MonoCatId,
+        input: SemanticType,
+    },
+    ComposeOuter {
+        outer: MonoCatId,
+    },
+    Fanout,
+    CaseJoin,
+    IfCondition,
+    IfJoin,
+    CurryFinish {
+        func: DefId,
+    },
+    EvaluationFinish {
+        closure: MonoCatId,
+        arguments: usize,
+    },
+    ApplyStaticFinish {
+        callee: DefId,
+    },
+    IterateFinish {
+        result: SemanticType,
+        input: SemanticType,
+        capture_count: usize,
+    },
+    DiscardAsUnit,
+}
+
 struct Derivation<'a> {
     module: &'a MonoCatModule,
     solver: TypeSolver,
@@ -1542,31 +1653,202 @@ impl<'a> Derivation<'a> {
             .ok_or_else(|| anyhow!("missing semantic variables for definition {definition:?}"))
     }
 
+    /// Derives one definition with an explicit heap work stack in place of
+    /// the recursion through `infer_definition`, `infer_node` and
+    /// `infer_evaluation`. Each node's pre-step runs when its step is popped
+    /// and each continuation after its children, in the recursive order, so
+    /// every fresh variable and unification happens in the same sequence.
     fn infer_definition(&mut self, definition: DefId) -> Result<SemanticType> {
-        let types = self.definition_types(definition)?;
-        if !self.visiting_definitions.insert(definition) {
-            return Ok(types.output);
+        let mut steps = vec![InferStep::Definition(definition)];
+        let mut values = Vec::new();
+        // One cycle set per definition being derived; the recursive form
+        // passed a fresh set to each definition's root.
+        let mut cycles = Vec::new();
+        while let Some(step) = steps.pop() {
+            if let Err(error) = self.infer_step(step, &mut steps, &mut values, &mut cycles) {
+                return Err(self.unwind_inference(error, steps));
+            }
         }
-
-        let root = self.module.definitions[definition].root;
-        let result = self.infer_node(root, types.input, &mut HashSet::new());
-        self.visiting_definitions.remove(&definition);
-        let result = result.with_context(|| {
-            format!(
-                "while deriving definition '{}'",
-                self.module.definitions[definition].name
-            )
-        })?;
-        self.solver.unify(types.output.clone(), result)?;
-        Ok(types.output)
+        Ok(values.pop().expect("definition result"))
     }
 
+    /// Every definition still being derived leaves its visiting set and
+    /// wraps the error in its context, innermost first, as the recursive
+    /// `?` chain did. A definition's own exit step is already popped, so an
+    /// error from its final unification carries only the outer contexts.
+    fn unwind_inference(
+        &mut self,
+        mut error: anyhow::Error,
+        steps: Vec<InferStep>,
+    ) -> anyhow::Error {
+        for step in steps.into_iter().rev() {
+            if let InferStep::DefinitionExit { definition, .. } = step {
+                self.visiting_definitions.remove(&definition);
+                error = error.context(format!(
+                    "while deriving definition '{}'",
+                    self.module.definitions[definition].name
+                ));
+            }
+        }
+        error
+    }
+
+    fn infer_step(
+        &mut self,
+        step: InferStep,
+        steps: &mut Vec<InferStep>,
+        values: &mut Vec<SemanticType>,
+        cycles: &mut Vec<HashSet<MonoCatId>>,
+    ) -> Result<()> {
+        match step {
+            InferStep::Definition(definition) => {
+                let types = self.definition_types(definition)?;
+                if !self.visiting_definitions.insert(definition) {
+                    values.push(types.output);
+                    return Ok(());
+                }
+                let root = self.module.definitions[definition].root;
+                cycles.push(HashSet::new());
+                steps.push(InferStep::DefinitionExit {
+                    definition,
+                    output: types.output,
+                });
+                steps.push(InferStep::Node {
+                    node: root,
+                    input: types.input,
+                });
+            }
+            InferStep::DefinitionExit { definition, output } => {
+                let result = values.pop().expect("definition root result");
+                cycles.pop();
+                self.visiting_definitions.remove(&definition);
+                self.solver.unify(output.clone(), result)?;
+                values.push(output);
+            }
+            InferStep::Node { node, input } => {
+                let stack = cycles.last_mut().expect("definition cycle set");
+                self.infer_node(node, input, steps, values, stack)?;
+            }
+            InferStep::NodeExit { node, input } => {
+                let result = values.pop().expect("node result");
+                cycles
+                    .last_mut()
+                    .expect("definition cycle set")
+                    .remove(&node);
+                if let Some(existing) = self.nodes[node].clone() {
+                    self.solver.unify(existing.input, input.clone())?;
+                    self.solver.unify(existing.output, result.clone())?;
+                } else {
+                    self.nodes[node] = Some(DefinitionTypes {
+                        input,
+                        output: result.clone(),
+                    });
+                }
+                values.push(result);
+            }
+            InferStep::ComposeOuter { outer } => {
+                let intermediate = values.pop().expect("compose inner result");
+                steps.push(InferStep::Node {
+                    node: outer,
+                    input: intermediate,
+                });
+            }
+            InferStep::Fanout => {
+                let right = values.pop().expect("fanout right result");
+                let left = values.pop().expect("fanout left result");
+                values.push(SemanticType::Product(vec![left, right]));
+            }
+            InferStep::CaseJoin => {
+                let right_result = values.pop().expect("case right result");
+                let left_result = values.pop().expect("case left result");
+                self.solver.unify(left_result.clone(), right_result)?;
+                values.push(left_result);
+            }
+            InferStep::IfCondition => {
+                let condition = values.pop().expect("condition result");
+                self.solver.unify(condition, SemanticType::Bool)?;
+            }
+            InferStep::IfJoin => {
+                let else_result = values.pop().expect("else result");
+                let then_result = values.pop().expect("then result");
+                self.solver.unify(then_result.clone(), else_result)?;
+                values.push(then_result);
+            }
+            InferStep::CurryFinish { func } => {
+                values.pop().expect("closure definition result");
+                values.push(self.callable_type(func)?);
+            }
+            InferStep::EvaluationFinish { closure, arguments } => {
+                let argument_types = values.split_off(values.len() - arguments);
+                let closure_type = values.pop().expect("evaluated closure result");
+                if let Some(callable) = resolve_callable_definition(self.module, closure)?
+                    && self.module.definitions[callable].kind == DefinitionKind::Function
+                {
+                    self.solver
+                        .unify(closure_type, self.callable_type(callable)?)?;
+                    self.constrain_call(callable, argument_types)?;
+                    steps.push(InferStep::Definition(callable));
+                    return Ok(());
+                }
+
+                let mut current = closure_type;
+                for argument in argument_types {
+                    let result = self.solver.fresh();
+                    self.solver.unify(
+                        current,
+                        SemanticType::Callable {
+                            domain: Box::new(argument),
+                            codomain: Box::new(result.clone()),
+                        },
+                    )?;
+                    current = result;
+                }
+                values.push(current);
+            }
+            InferStep::ApplyStaticFinish { callee } => {
+                let argument = values.pop().expect("static application argument");
+                let callee_types = self.definition_types(callee)?;
+                self.solver.unify(callee_types.input, argument)?;
+                steps.push(InferStep::Definition(callee));
+            }
+            InferStep::IterateFinish {
+                result,
+                input,
+                capture_count,
+            } => {
+                let step_result = values.pop().expect("iterate step result");
+                let flattened_input = flatten_product(input);
+                if flattened_input.len() <= capture_count {
+                    bail!(
+                        "iterate input has {} components but reserves {} captures",
+                        flattened_input.len(),
+                        capture_count
+                    );
+                }
+                let state = parameter_tuple(flattened_input[capture_count..].to_vec());
+                self.solver
+                    .unify(step_result, SemanticType::Sum(vec![result.clone(), state]))?;
+                values.push(result);
+            }
+            InferStep::DiscardAsUnit => {
+                values.pop().expect("dropped value result");
+                values.push(SemanticType::Unit);
+            }
+        }
+        Ok(())
+    }
+
+    /// One node's pre-step: the cycle check, the node lookup and its arm's
+    /// work up to its first child. Children and continuations are pushed in
+    /// reverse, so the first child runs first. A leaf pushes its result.
     fn infer_node(
         &mut self,
         node_id: MonoCatId,
         input: SemanticType,
+        steps: &mut Vec<InferStep>,
+        values: &mut Vec<SemanticType>,
         stack: &mut HashSet<MonoCatId>,
-    ) -> Result<SemanticType> {
+    ) -> Result<()> {
         if !stack.insert(node_id) {
             bail!("cyclic categorical graph at {node_id:?}");
         }
@@ -1577,6 +1859,10 @@ impl<'a> Derivation<'a> {
             .get_node(node_id)
             .cloned()
             .ok_or_else(|| anyhow!("missing categorical node {node_id:?}"))?;
+        steps.push(InferStep::NodeExit {
+            node: node_id,
+            input: node_input,
+        });
 
         let result = match node {
             MonoCatNode::CatIdentity => input,
@@ -1594,13 +1880,19 @@ impl<'a> Derivation<'a> {
                 }
             }
             MonoCatNode::CatCompose { outer, inner } => {
-                let intermediate = self.infer_node(inner, input, stack)?;
-                self.infer_node(outer, intermediate, stack)?
+                steps.push(InferStep::ComposeOuter { outer });
+                steps.push(InferStep::Node { node: inner, input });
+                return Ok(());
             }
-            MonoCatNode::CatFanout { left, right } => SemanticType::Product(vec![
-                self.infer_node(left, input.clone(), stack)?,
-                self.infer_node(right, input, stack)?,
-            ]),
+            MonoCatNode::CatFanout { left, right } => {
+                steps.push(InferStep::Fanout);
+                steps.push(InferStep::Node {
+                    node: right,
+                    input: input.clone(),
+                });
+                steps.push(InferStep::Node { node: left, input });
+                return Ok(());
+            }
             MonoCatNode::CatFst => {
                 let input = self.expose_environment(input);
                 let left = self.solver.fresh();
@@ -1627,10 +1919,16 @@ impl<'a> Derivation<'a> {
                     input,
                     SemanticType::Sum(vec![left_input.clone(), right_input.clone()]),
                 )?;
-                let left_result = self.infer_node(left, left_input, stack)?;
-                let right_result = self.infer_node(right, right_input, stack)?;
-                self.solver.unify(left_result.clone(), right_result)?;
-                left_result
+                steps.push(InferStep::CaseJoin);
+                steps.push(InferStep::Node {
+                    node: right,
+                    input: right_input,
+                });
+                steps.push(InferStep::Node {
+                    node: left,
+                    input: left_input,
+                });
+                return Ok(());
             }
             MonoCatNode::CatSelect {
                 cond,
@@ -1642,12 +1940,18 @@ impl<'a> Derivation<'a> {
                 then_branch,
                 else_branch,
             } => {
-                let condition = self.infer_node(cond, input.clone(), stack)?;
-                self.solver.unify(condition, SemanticType::Bool)?;
-                let then_result = self.infer_node(then_branch, input.clone(), stack)?;
-                let else_result = self.infer_node(else_branch, input, stack)?;
-                self.solver.unify(then_result.clone(), else_result)?;
-                then_result
+                steps.push(InferStep::IfJoin);
+                steps.push(InferStep::Node {
+                    node: else_branch,
+                    input: input.clone(),
+                });
+                steps.push(InferStep::Node {
+                    node: then_branch,
+                    input: input.clone(),
+                });
+                steps.push(InferStep::IfCondition);
+                steps.push(InferStep::Node { node: cond, input });
+                return Ok(());
             }
             MonoCatNode::CatPrimitive { primitive, arity } => {
                 self.infer_primitive(primitive, arity, input)?
@@ -1658,10 +1962,10 @@ impl<'a> Derivation<'a> {
             MonoCatNode::CatConstant(value) => {
                 if let Some((definition, kind)) = checked_static_definition(self.module, node_id)? {
                     if kind == DefinitionKind::GlobalInitializer {
-                        self.infer_definition(definition)?
-                    } else {
-                        self.callable_type(definition)?
+                        steps.push(InferStep::Definition(definition));
+                        return Ok(());
                     }
+                    self.callable_type(definition)?
                 } else if value.parse::<i64>().is_ok() {
                     SemanticType::I64
                 } else {
@@ -1671,62 +1975,72 @@ impl<'a> Derivation<'a> {
             MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => {
                 let capture_type = self.closure_capture_type(func)?;
                 self.solver.unify(capture_type, input.clone())?;
-                self.infer_definition(func)?;
-                self.callable_type(func)?
+                steps.push(InferStep::CurryFinish { func });
+                steps.push(InferStep::Definition(func));
+                return Ok(());
             }
             MonoCatNode::CatUncurry { .. } => {
                 bail!("uncurry lacks a concrete semantic rule in the bootstrap language")
             }
             MonoCatNode::CatEval { closure, arguments } => {
-                self.infer_evaluation(closure, &arguments, input, stack)?
+                steps.push(InferStep::EvaluationFinish {
+                    closure,
+                    arguments: arguments.len(),
+                });
+                for argument in arguments.iter().rev() {
+                    steps.push(InferStep::Node {
+                        node: *argument,
+                        input: input.clone(),
+                    });
+                }
+                steps.push(InferStep::Node {
+                    node: closure,
+                    input,
+                });
+                return Ok(());
             }
             MonoCatNode::CatApplyStatic { callee, args } => {
-                let argument = self.infer_node(args, input, stack)?;
-                let callee_types = self.definition_types(callee)?;
-                self.solver.unify(callee_types.input, argument)?;
-                self.infer_definition(callee)?
+                steps.push(InferStep::ApplyStaticFinish { callee });
+                steps.push(InferStep::Node { node: args, input });
+                return Ok(());
             }
-            MonoCatNode::CatTailRec { func } => self.infer_definition(func)?,
+            MonoCatNode::CatTailRec { func } => {
+                steps.push(InferStep::Definition(func));
+                return Ok(());
+            }
             MonoCatNode::CatIterate {
                 step,
                 capture_components,
             } => {
                 let result = self.solver.fresh();
-                let step_result = self.infer_node(step, input.clone(), stack)?;
-                let flattened_input = flatten_product(input);
-                let capture_count = usize::from(capture_components);
-                if flattened_input.len() <= capture_count {
-                    bail!(
-                        "iterate input has {} components but reserves {} captures",
-                        flattened_input.len(),
-                        capture_count
-                    );
-                }
-                let state = parameter_tuple(flattened_input[capture_count..].to_vec());
-                self.solver
-                    .unify(step_result, SemanticType::Sum(vec![result.clone(), state]))?;
-                result
+                steps.push(InferStep::IterateFinish {
+                    result,
+                    input: input.clone(),
+                    capture_count: usize::from(capture_components),
+                });
+                steps.push(InferStep::Node { node: step, input });
+                return Ok(());
             }
             MonoCatNode::CatCaptureAccess { .. } => self.solver.fresh(),
             MonoCatNode::Drop { value, .. } => {
-                self.infer_node(value, input, stack)?;
-                SemanticType::Unit
+                steps.push(InferStep::DiscardAsUnit);
+                steps.push(InferStep::Node { node: value, input });
+                return Ok(());
             }
-            MonoCatNode::RcInc { value, .. } => self.infer_node(value, input, stack)?,
-            MonoCatNode::Metadata { target, .. } => self.infer_node(target, input, stack)?,
+            MonoCatNode::RcInc { value, .. } => {
+                steps.push(InferStep::Node { node: value, input });
+                return Ok(());
+            }
+            MonoCatNode::Metadata { target, .. } => {
+                steps.push(InferStep::Node {
+                    node: target,
+                    input,
+                });
+                return Ok(());
+            }
         };
-
-        stack.remove(&node_id);
-        if let Some(existing) = self.nodes[node_id].clone() {
-            self.solver.unify(existing.input, node_input.clone())?;
-            self.solver.unify(existing.output, result.clone())?;
-        } else {
-            self.nodes[node_id] = Some(DefinitionTypes {
-                input: node_input,
-                output: result.clone(),
-            });
-        }
-        Ok(result)
+        values.push(result);
+        Ok(())
     }
 
     fn expose_environment(&mut self, input: SemanticType) -> SemanticType {
@@ -1803,43 +2117,6 @@ impl<'a> Derivation<'a> {
         Ok(result)
     }
 
-    fn infer_evaluation(
-        &mut self,
-        closure: MonoCatId,
-        arguments: &[MonoCatId],
-        input: SemanticType,
-        stack: &mut HashSet<MonoCatId>,
-    ) -> Result<SemanticType> {
-        let closure_type = self.infer_node(closure, input.clone(), stack)?;
-        let argument_types = arguments
-            .iter()
-            .map(|argument| self.infer_node(*argument, input.clone(), stack))
-            .collect::<Result<Vec<_>>>()?;
-
-        if let Some(callable) = resolve_callable_definition(self.module, closure)?
-            && self.module.definitions[callable].kind == DefinitionKind::Function
-        {
-            self.solver
-                .unify(closure_type, self.callable_type(callable)?)?;
-            self.constrain_call(callable, argument_types)?;
-            return self.infer_definition(callable);
-        }
-
-        let mut current = closure_type;
-        for argument in argument_types {
-            let result = self.solver.fresh();
-            self.solver.unify(
-                current,
-                SemanticType::Callable {
-                    domain: Box::new(argument),
-                    codomain: Box::new(result.clone()),
-                },
-            )?;
-            current = result;
-        }
-        Ok(current)
-    }
-
     fn constrain_call(&mut self, callable: DefId, arguments: Vec<SemanticType>) -> Result<()> {
         let data = &self.module.definitions[callable];
         let expected_count = usize::from(data.user_parameter_count);
@@ -1863,16 +2140,6 @@ impl<'a> Derivation<'a> {
             }
         };
         self.solver.unify(expected, actual_input)
-    }
-}
-
-trait ResultContext<T> {
-    fn with_context(self, context: impl FnOnce() -> String) -> Result<T>;
-}
-
-impl<T> ResultContext<T> for Result<T> {
-    fn with_context(self, context: impl FnOnce() -> String) -> Result<T> {
-        self.map_err(|error| error.context(context()))
     }
 }
 
@@ -1924,10 +2191,15 @@ fn right_associated_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
 }
 
 fn flatten_product(semantic: SemanticType) -> Vec<SemanticType> {
-    match semantic {
-        SemanticType::Product(fields) => fields.into_iter().flat_map(flatten_product).collect(),
-        other => vec![other],
+    let mut flattened = Vec::new();
+    let mut pending = vec![semantic];
+    while let Some(semantic) = pending.pop() {
+        match semantic {
+            SemanticType::Product(fields) => pending.extend(fields.into_iter().rev()),
+            other => flattened.push(other),
+        }
     }
+    flattened
 }
 
 fn callable_return_target(module: &MonoCatModule, definition: DefId) -> Option<DefId> {
