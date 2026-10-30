@@ -298,6 +298,40 @@ struct ElabCtx<'a> {
     selected_let_binders: BTreeMap<BoundId, usize>,
 }
 
+// A pending item is one suspended predecessor call. Environments are shared
+// only within this invocation; cloning a lexical environment still occurs at
+// the same Lambda/Let/capture boundaries. The entry adds one root-env clone.
+enum AbstractWork {
+    Node {
+        node: BoundId,
+        environment: std::rc::Rc<BinderEnvironment>,
+        tail: Option<BoundId>,
+        recursive: Option<BoundId>,
+    },
+    Product {
+        children: SmallVec<[BoundId; 4]>,
+        environment: std::rc::Rc<BinderEnvironment>,
+        recursive: Option<BoundId>,
+        anchor: SourceAnchor,
+    },
+    ProductFold {
+        remaining: SmallVec<[BoundId; 4]>,
+        product: Option<CatId>,
+        environment: std::rc::Rc<BinderEnvironment>,
+        recursive: Option<BoundId>,
+        anchor: SourceAnchor,
+    },
+    Then(
+        Box<
+            dyn for<'a> FnOnce(
+                &mut ElabCtx<'a>,
+                &mut Vec<AbstractWork>,
+                &mut Vec<CatId>,
+            ) -> Result<(), ElaborationError>,
+        >,
+    ),
+}
+
 impl<'a> ElabCtx<'a> {
     fn source_application(
         &mut self,
@@ -568,31 +602,6 @@ impl<'a> ElabCtx<'a> {
         Ok(matches!(generated, CatNode::Constant(name) if name.is_empty()))
     }
 
-    fn abstract_right_associated_product(
-        &mut self,
-        children: &[BoundId],
-        env: &BinderEnvironment,
-        recursive_context: Option<BoundId>,
-        provenance: &SourceAnchor,
-    ) -> Result<Option<CatId>, ElaborationError> {
-        let mut reversed = children.iter().rev();
-        let Some(&last) = reversed.next() else {
-            return Ok(None);
-        };
-        let mut product = self.abstract_node_with_tail(last, env, None, recursive_context)?;
-        for &child in reversed {
-            let left = self.abstract_node_with_tail(child, env, None, recursive_context)?;
-            product = self.add_cat(
-                CatNode::Fanout {
-                    left,
-                    right: product,
-                },
-                provenance.clone(),
-            );
-        }
-        Ok(Some(product))
-    }
-
     // Follow expression edges only: a Variable's target is lexical identity,
     // not another expression to enter. Descendant lambdas matter here because
     // binding records a capture on the immediate user, not every enclosing one.
@@ -641,9 +650,123 @@ impl<'a> ElabCtx<'a> {
         tail_context: Option<BoundId>,
         recursive_context: Option<BoundId>,
     ) -> Result<CatId, ElaborationError> {
+        self.run_abstract_work(AbstractWork::Node {
+            node: node_id,
+            environment: std::rc::Rc::new(env.clone()),
+            tail: tail_context,
+            recursive: recursive_context,
+        })
+    }
+
+    fn abstract_right_associated_product(
+        &mut self,
+        mut children: SmallVec<[BoundId; 4]>,
+        environment: std::rc::Rc<BinderEnvironment>,
+        recursive: Option<BoundId>,
+        anchor: SourceAnchor,
+        pending: &mut Vec<AbstractWork>,
+    ) {
+        let last = children.pop().expect("nonempty product request");
+        pending.push(AbstractWork::ProductFold {
+            remaining: children,
+            product: None,
+            environment: environment.clone(),
+            recursive,
+            anchor,
+        });
+        pending.push(AbstractWork::Node {
+            node: last,
+            environment,
+            tail: None,
+            recursive,
+        });
+    }
+
+    fn run_abstract_work(&mut self, first: AbstractWork) -> Result<CatId, ElaborationError> {
+        let mut pending = vec![first];
+        let mut results = Vec::new();
+        while let Some(work) = pending.pop() {
+            match work {
+                AbstractWork::Node {
+                    node,
+                    environment,
+                    tail,
+                    recursive,
+                } => {
+                    self.schedule_abstract_node(
+                        node,
+                        environment,
+                        tail,
+                        recursive,
+                        &mut pending,
+                        &mut results,
+                    )?;
+                }
+                AbstractWork::Then(continuation) => continuation(self, &mut pending, &mut results)?,
+                AbstractWork::Product {
+                    children,
+                    environment,
+                    recursive,
+                    anchor,
+                } => {
+                    self.abstract_right_associated_product(
+                        children,
+                        environment,
+                        recursive,
+                        anchor,
+                        &mut pending,
+                    );
+                }
+                AbstractWork::ProductFold {
+                    mut remaining,
+                    product,
+                    environment,
+                    recursive,
+                    anchor,
+                } => {
+                    let child = results.pop().expect("completed product operand");
+                    let product = match product {
+                        None => child,
+                        Some(right) => {
+                            self.add_cat(CatNode::Fanout { left: child, right }, anchor.clone())
+                        }
+                    };
+                    if let Some(next) = remaining.pop() {
+                        pending.push(AbstractWork::ProductFold {
+                            remaining,
+                            product: Some(product),
+                            environment: environment.clone(),
+                            recursive,
+                            anchor,
+                        });
+                        pending.push(AbstractWork::Node {
+                            node: next,
+                            environment,
+                            tail: None,
+                            recursive,
+                        });
+                    } else {
+                        results.push(product);
+                    }
+                }
+            }
+        }
+        debug_assert_eq!(results.len(), 1);
+        Ok(results.pop().expect("completed elaboration request"))
+    }
+
+    fn schedule_abstract_node(
+        &mut self,
+        node_id: BoundId,
+        environment: std::rc::Rc<BinderEnvironment>,
+        tail_context: Option<BoundId>,
+        recursive_context: Option<BoundId>,
+        pending: &mut Vec<AbstractWork>,
+        results: &mut Vec<CatId>,
+    ) -> Result<(), ElaborationError> {
         let node = self.bound_node(node_id)?.clone();
         let anchor = self.source_anchor(node_id)?;
-
+        let env = environment.as_ref();
         if let Some(enclosing) = recursive_context
             && enclosing != node_id
             && !self.src.roots.contains(&enclosing)
@@ -672,22 +795,35 @@ impl<'a> ElabCtx<'a> {
                 },
             );
             let value = self.add_cat(CatNode::CurrentClosure, anchor.clone());
-            let body = self.abstract_node_with_tail(
-                node_id,
-                &capture_env,
-                tail_context,
-                recursive_context,
-            )?;
-            let binding = self.add_curry(body, &env.order, env, false, anchor.clone())?;
-            return Ok(self.add_cat(
-                CatNode::Eval {
-                    closure: binding,
-                    arguments: smallvec::smallvec![value],
+            let outer_environment = environment.clone();
+            pending.push(AbstractWork::Then(Box::new(
+                move |ctx, _pending, results| {
+                    let env = outer_environment.as_ref();
+                    let body = results.pop().expect("completed capture body");
+                    let _retained_node = node;
+                    let result = (|| -> Result<CatId, ElaborationError> {
+                        let binding =
+                            ctx.add_curry(body, &env.order, env, false, anchor.clone())?;
+                        return Ok(ctx.add_cat(
+                            CatNode::Eval {
+                                closure: binding,
+                                arguments: smallvec::smallvec![value],
+                            },
+                            anchor,
+                        ));
+                    })();
+                    results.push(result?);
+                    Ok(())
                 },
-                anchor,
-            ));
+            )));
+            pending.push(AbstractWork::Node {
+                node: node_id,
+                environment: std::rc::Rc::new(capture_env),
+                tail: tail_context,
+                recursive: recursive_context,
+            });
+            return Ok(());
         }
-
         match node {
             BoundNode::Lambda {
                 name,
@@ -712,15 +848,29 @@ impl<'a> ElabCtx<'a> {
                 }
                 let current_recursive = (is_recursive && name.is_some()).then_some(node_id);
                 if params.is_empty() {
-                    let result =
-                        self.abstract_node_with_tail(body, env, tail_context, current_recursive)?;
-                    self.record_nested_closure_layers(
-                        node_id,
-                        0,
-                        result,
-                        SourceEntryRealizationV1::CurriedStages,
-                    )?;
-                    return Ok(result);
+                    pending.push(AbstractWork::Then(Box::new(
+                        move |ctx, _pending, results| {
+                            let result = results.pop().expect("completed zero-parameter body");
+                            let result = (|| -> Result<CatId, ElaborationError> {
+                                ctx.record_nested_closure_layers(
+                                    node_id,
+                                    0,
+                                    result,
+                                    SourceEntryRealizationV1::CurriedStages,
+                                )?;
+                                Ok(result)
+                            })();
+                            results.push(result?);
+                            Ok(())
+                        },
+                    )));
+                    pending.push(AbstractWork::Node {
+                        node: body,
+                        environment: environment,
+                        tail: tail_context,
+                        recursive: current_recursive,
+                    });
+                    return Ok(());
                 }
 
                 let mut current_env = env.clone();
@@ -760,56 +910,64 @@ impl<'a> ElabCtx<'a> {
                                 self.src, node_id,
                             )));
                 let target_tail_id = if use_iterate { Some(node_id) } else { None };
-                let abs_body = self.abstract_node_with_tail(
-                    body,
-                    &current_env,
-                    target_tail_id,
-                    current_recursive,
-                )?;
-                if is_recursive && name.is_some() && use_iterate {
-                    // Materialize Curry(Iterate(step)): the hidden closure
-                    // environment remains constant while the complete user
-                    // parameter tuple is loop state.
-                    let iterate = self.add_cat(
-                        CatNode::Iterate {
-                            step: abs_body,
-                            capture_components: 1,
-                            state_components: u16::try_from(params.len()).map_err(|_| {
-                                ElaborationError::ParameterCountOverflow {
-                                    node: node_id,
-                                    count: params.len(),
+                let child_environment = std::rc::Rc::new(current_env);
+                let retained_environment = child_environment.clone();
+                let outer_environment = environment.clone();
+                pending.push(AbstractWork::Then(Box::new(
+                    move |ctx, _pending, results| {
+                        let env = outer_environment.as_ref();
+                        let current_env = retained_environment.as_ref();
+                        let abs_body = results.pop().expect("completed lambda body");
+                        let result =
+                            (|| -> Result<CatId, ElaborationError> {
+                                if is_recursive && name.is_some() && use_iterate {
+                                    // Materialize Curry(Iterate(step)): the hidden closure
+                                    // environment remains constant while the complete user
+                                    // parameter tuple is loop state.
+                                    let iterate = ctx.add_cat(
+                                        CatNode::Iterate {
+                                            step: abs_body,
+                                            capture_components: 1,
+                                            state_components: u16::try_from(params.len()).map_err(
+                                                |_| ElaborationError::ParameterCountOverflow {
+                                                    node: node_id,
+                                                    count: params.len(),
+                                                },
+                                            )?,
+                                        },
+                                        anchor.clone(),
+                                    );
+                                    let result =
+                                        ctx.add_curry(iterate, &env.order, env, true, anchor)?;
+                                    if selected_root {
+                                        ctx.record_source_entry(
+                                            node_id,
+                                            &params,
+                                            result,
+                                            SourceEntryRealizationV1::SaturatedUnaryIterate,
+                                        )?;
+                                    }
+                                    ctx.record_nested_closure_layers(
+                                        node_id,
+                                        params.len(),
+                                        result,
+                                        SourceEntryRealizationV1::SaturatedUnaryIterate,
+                                    )?;
+                                    return Ok(result);
                                 }
-                            })?,
-                        },
-                        anchor.clone(),
-                    );
-                    let result = self.add_curry(iterate, &env.order, env, true, anchor)?;
-                    if selected_root {
-                        self.record_source_entry(
-                            node_id,
-                            &params,
-                            result,
-                            SourceEntryRealizationV1::SaturatedUnaryIterate,
-                        )?;
-                    }
-                    self.record_nested_closure_layers(
-                        node_id,
-                        params.len(),
-                        result,
-                        SourceEntryRealizationV1::SaturatedUnaryIterate,
-                    )?;
-                    return Ok(result);
-                }
 
-                // Currying proceeds from the final parameter outward. The
-                // inner helper captures the outer lexical context plus every
-                // already-applied parameter; each wrapping curry removes one
-                // more parameter. This preserves deterministic lexical order.
-                let layer_environment = |applied_parameters: usize| -> Result<_, ElaborationError> {
-                    let mut layer = current_env.clone();
-                    if applied_parameters > 0 {
-                        for (capture_ordinal, binder) in env.order.iter().copied().enumerate() {
-                            layer.capture_sources[binder] =
+                                // Currying proceeds from the final parameter outward. The
+                                // inner helper captures the outer lexical context plus every
+                                // already-applied parameter; each wrapping curry removes one
+                                // more parameter. This preserves deterministic lexical order.
+                                let layer_environment =
+                                    |applied_parameters: usize| -> Result<_, ElaborationError> {
+                                        let mut layer = current_env.clone();
+                                        if applied_parameters > 0 {
+                                            for (capture_ordinal, binder) in
+                                                env.order.iter().copied().enumerate()
+                                            {
+                                                layer.capture_sources[binder] =
                                 Some(CaptureSourceAuthority::CurrentEnvironmentSlot {
                                     capture_ordinal: u32::try_from(capture_ordinal).map_err(
                                         |_| ElaborationError::ParameterCountOverflow {
@@ -818,11 +976,14 @@ impl<'a> ElabCtx<'a> {
                                         },
                                     )?,
                                 });
-                        }
-                        for (parameter_ordinal, binder) in
-                            params.iter().copied().take(applied_parameters).enumerate()
-                        {
-                            layer.capture_sources[binder] =
+                                            }
+                                            for (parameter_ordinal, binder) in params
+                                                .iter()
+                                                .copied()
+                                                .take(applied_parameters)
+                                                .enumerate()
+                                            {
+                                                layer.capture_sources[binder] =
                                 Some(CaptureSourceAuthority::LocalLexicalBinder {
                                     lexical_ordinal: u32::try_from(
                                         env.order.len() + parameter_ordinal,
@@ -832,180 +993,83 @@ impl<'a> ElabCtx<'a> {
                                         count: env.order.len() + parameter_ordinal,
                                     })?,
                                 });
-                        }
-                    } else {
-                        for binder in &env.order {
-                            layer.capture_sources[*binder] = env.capture_sources[*binder];
-                        }
-                    }
-                    Ok(layer)
-                };
-                let mut applied_parameters = params.len() - 1;
-                let mut curry_captures = current_env.order.clone();
-                curry_captures.pop();
-                let authority_environment = layer_environment(applied_parameters)?;
-                let mut result = self.add_curry(
-                    abs_body,
-                    &curry_captures,
-                    &authority_environment,
-                    is_recursive && name.is_some() && !selected_root,
-                    anchor.clone(),
-                )?;
+                                            }
+                                        } else {
+                                            for binder in &env.order {
+                                                layer.capture_sources[*binder] =
+                                                    env.capture_sources[*binder];
+                                            }
+                                        }
+                                        Ok(layer)
+                                    };
+                                let mut applied_parameters = params.len() - 1;
+                                let mut curry_captures = current_env.order.clone();
+                                curry_captures.pop();
+                                let authority_environment = layer_environment(applied_parameters)?;
+                                let mut result = ctx.add_curry(
+                                    abs_body,
+                                    &curry_captures,
+                                    &authority_environment,
+                                    is_recursive && name.is_some() && !selected_root,
+                                    anchor.clone(),
+                                )?;
 
-                if params.len() > 1 {
-                    for _ in 1..params.len() {
-                        applied_parameters -= 1;
-                        curry_captures.pop();
-                        let authority_environment = layer_environment(applied_parameters)?;
-                        result = self.add_curry(
-                            result,
-                            &curry_captures,
-                            &authority_environment,
-                            false,
-                            anchor.clone(),
-                        )?;
-                    }
-                }
+                                if params.len() > 1 {
+                                    for _ in 1..params.len() {
+                                        applied_parameters -= 1;
+                                        curry_captures.pop();
+                                        let authority_environment =
+                                            layer_environment(applied_parameters)?;
+                                        result = ctx.add_curry(
+                                            result,
+                                            &curry_captures,
+                                            &authority_environment,
+                                            false,
+                                            anchor.clone(),
+                                        )?;
+                                    }
+                                }
 
-                if selected_root {
-                    self.record_source_entry(
-                        node_id,
-                        &params,
-                        result,
-                        SourceEntryRealizationV1::CurriedStages,
-                    )?;
-                }
-                self.record_nested_closure_layers(
-                    node_id,
-                    params.len(),
-                    result,
-                    SourceEntryRealizationV1::CurriedStages,
-                )?;
+                                if selected_root {
+                                    ctx.record_source_entry(
+                                        node_id,
+                                        &params,
+                                        result,
+                                        SourceEntryRealizationV1::CurriedStages,
+                                    )?;
+                                }
+                                ctx.record_nested_closure_layers(
+                                    node_id,
+                                    params.len(),
+                                    result,
+                                    SourceEntryRealizationV1::CurriedStages,
+                                )?;
 
-                if tail_context.is_some() {
-                    // A constructed callable terminates the enclosing Iterate.
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    Ok(self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: result,
-                        },
-                        anchor,
-                    ))
-                } else {
-                    Ok(result)
-                }
+                                if tail_context.is_some() {
+                                    // A constructed callable terminates the enclosing Iterate.
+                                    let inl = ctx.add_cat(CatNode::Inl, anchor.clone());
+                                    Ok(ctx.add_cat(
+                                        CatNode::Compose {
+                                            outer: inl,
+                                            inner: result,
+                                        },
+                                        anchor,
+                                    ))
+                                } else {
+                                    Ok(result)
+                                }
+                            })();
+                        results.push(result?);
+                        Ok(())
+                    },
+                )));
+                pending.push(AbstractWork::Node {
+                    node: body,
+                    environment: child_environment,
+                    tail: target_tail_id,
+                    recursive: current_recursive,
+                });
             }
-
-            BoundNode::Variable(binder_id) => {
-                let mut res = if self.selected_roots.contains(&binder_id) {
-                    let BoundNode::Lambda {
-                        name: Some(name),
-                        params,
-                        ..
-                    } = self.bound_node(binder_id)?
-                    else {
-                        return Err(ElaborationError::InvalidStaticDefinitionTarget {
-                            use_node: node_id,
-                            target: binder_id,
-                        });
-                    };
-                    let name = name.clone();
-                    let parameter_count = params.len();
-                    let reference = self.add_cat(CatNode::Constant(name), anchor.clone());
-                    self.selected_callable_values
-                        .insert(reference, parameter_count);
-                    self.pending_static_targets
-                        .push((reference, node_id, binder_id));
-                    reference
-                } else if recursive_context == Some(binder_id) {
-                    if !matches!(
-                        self.bound_node(binder_id)?,
-                        BoundNode::Lambda {
-                            name: Some(_),
-                            is_recursive: true,
-                            ..
-                        }
-                    ) {
-                        return Err(ElaborationError::InvalidRecursiveReference {
-                            use_node: node_id,
-                            target: binder_id,
-                            provenance: anchor,
-                        });
-                    }
-                    self.add_cat(CatNode::CurrentClosure, anchor.clone())
-                } else if let Some(path) = env.get(&binder_id) {
-                    let projection = self.projection(node_id, binder_id, path, &anchor)?;
-                    if let Some(uses) = self.let_uses.get_mut(&binder_id) {
-                        uses.push(projection);
-                    }
-                    if let Some(remaining) = self.selected_let_binders.get(&binder_id).copied() {
-                        self.selected_callable_values.insert(projection, remaining);
-                    }
-                    projection
-                } else {
-                    match self.src.get_node(binder_id) {
-                        Some(BoundNode::Lambda {
-                            name: Some(name), ..
-                        }) if self.src.roots.contains(&binder_id) => {
-                            self.source_anchor(binder_id)?;
-                            let reference =
-                                self.add_cat(CatNode::Constant(name.clone()), anchor.clone());
-                            self.pending_static_targets
-                                .push((reference, node_id, binder_id));
-                            reference
-                        }
-                        Some(_) | None => {
-                            return Err(ElaborationError::UnresolvedBinder {
-                                use_node: node_id,
-                                binder: binder_id,
-                                provenance: anchor,
-                            });
-                        }
-                    }
-                };
-
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
-            }
-
-            BoundNode::Binder(_) => Err(ElaborationError::UnexpectedBoundNode {
-                node: node_id,
-                kind: BoundNodeKind::Binder,
-                provenance: anchor,
-            }),
-
-            BoundNode::HIR(intrinsic) => {
-                if let Some(identity) =
-                    crate::pcg::private_p0_s1::PrivateP0BindingIdentity::from_intrinsic(&intrinsic)
-                {
-                    return Err(crate::compiler::private_p0_s1::gate_error(identity, anchor, Some(node_id),
-                        crate::compiler::errors::PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat).into());
-                }
-                let mut res = self.add_cat(intrinsic_node(&intrinsic)?, anchor.clone());
-
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
-            }
-
             BoundNode::Structure { head, body, .. } => {
                 if let Some(target_id) = tail_context {
                     if let BoundNode::Variable(v_id) = self.bound_node(head)? {
@@ -1014,210 +1078,297 @@ impl<'a> ElabCtx<'a> {
                                 self.src, target_id, node_id,
                             )
                         {
-                            let arg_eval = if body.is_empty() {
-                                self.add_cat(CatNode::Unit, anchor.clone())
-                            } else if body.len() == 1 {
-                                let only = *body
-                                    .first()
-                                    .ok_or(ElaborationError::MissingBoundNode { node: head })?;
-                                self.abstract_node_with_tail(only, env, None, recursive_context)?
-                            } else {
-                                self.abstract_right_associated_product(
-                                    &body,
-                                    env,
-                                    recursive_context,
-                                    &anchor,
-                                )?
-                                .ok_or(ElaborationError::MissingBoundNode { node: head })?
-                            };
-                            let inr = self.add_cat(CatNode::Inr, anchor.clone());
-                            let transfer = self.add_cat(
-                                CatNode::Compose {
-                                    outer: inr,
-                                    inner: arg_eval,
+                            let tail_anchor = anchor.clone();
+                            pending.push(AbstractWork::Then(Box::new(
+                                move |ctx, _pending, results| {
+                                    let anchor = tail_anchor;
+                                    let arg_eval = results.pop().expect("completed tail arguments");
+                                    let result = (|| -> Result<CatId, ElaborationError> {
+                                        let inr = ctx.add_cat(CatNode::Inr, anchor.clone());
+                                        let transfer = ctx.add_cat(
+                                            CatNode::Compose {
+                                                outer: inr,
+                                                inner: arg_eval,
+                                            },
+                                            anchor,
+                                        );
+                                        if ctx.selected_roots.contains(&target_id) {
+                                            ctx.out.source_tail_transfers.push(
+                                                SourceTailTransferV1 {
+                                                    source_owner: target_id,
+                                                    source: node_id,
+                                                    target: target_id,
+                                                    actuals: Box::new([arg_eval]),
+                                                    transfer,
+                                                },
+                                            );
+                                        }
+                                        Ok(transfer)
+                                    })();
+                                    results.push(result?);
+                                    Ok(())
                                 },
-                                anchor,
-                            );
-                            if self.selected_roots.contains(&target_id) {
-                                self.out.source_tail_transfers.push(SourceTailTransferV1 {
-                                    source_owner: target_id,
-                                    source: node_id,
-                                    target: target_id,
-                                    actuals: Box::new([arg_eval]),
-                                    transfer,
+                            )));
+                            if body.is_empty() {
+                                results.push(self.add_cat(CatNode::Unit, anchor.clone()));
+                            } else if body.len() == 1 {
+                                pending.push(AbstractWork::Node {
+                                    node: body[0],
+                                    environment: environment,
+                                    tail: None,
+                                    recursive: recursive_context,
+                                });
+                            } else {
+                                pending.push(AbstractWork::Product {
+                                    children: body,
+                                    environment,
+                                    recursive: recursive_context,
+                                    anchor,
                                 });
                             }
-                            return Ok(transfer);
+                            return Ok(());
                         }
                     }
                 }
-
-                let abs_head = self.abstract_node_with_tail(head, env, None, recursive_context)?;
-                let is_primitive = matches!(self.bound_node(head)?, BoundNode::HIR(_));
-
-                if self.selected_callable_values.contains_key(&abs_head) {
-                    let actuals = body
-                        .iter()
-                        .map(|argument| {
-                            self.abstract_node_with_tail(*argument, env, None, recursive_context)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let mut result =
-                        self.source_application(node_id, abs_head, actuals, anchor.clone())?;
-                    if tail_context.is_some() {
-                        let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                        result = self.add_cat(
-                            CatNode::Compose {
-                                outer: inl,
-                                inner: result,
-                            },
-                            anchor,
-                        );
-                    }
-                    return Ok(result);
-                }
-
-                let mut res = if body.is_empty() {
-                    let unit = self.add_cat(CatNode::Unit, anchor.clone());
-                    if is_primitive {
-                        self.add_cat(
-                            CatNode::Compose {
-                                outer: abs_head,
-                                inner: unit,
-                            },
-                            anchor.clone(),
-                        )
-                    } else {
-                        if self.generated_is_empty_constant(node_id, abs_head)? {
-                            return Ok(unit);
+                let outer_environment = environment.clone();
+                let continuation_anchor = anchor.clone();
+                pending.push(AbstractWork::Then(Box::new(
+                    move |ctx, pending, results| {
+                        let environment = outer_environment;
+                        let anchor = continuation_anchor;
+                        let abs_head = results.pop().expect("completed structure head");
+                        let is_primitive = matches!(ctx.bound_node(head)?, BoundNode::HIR(_));
+                        if ctx.selected_callable_values.contains_key(&abs_head) {
+                            let result_base = results.len();
+                            pending.push(AbstractWork::Then(Box::new(
+                                move |ctx, _pending, results| {
+                                    let actuals = results.split_off(result_base);
+                                    let result = (|| -> Result<CatId, ElaborationError> {
+                                        let mut result = ctx.source_application(
+                                            node_id,
+                                            abs_head,
+                                            actuals,
+                                            anchor.clone(),
+                                        )?;
+                                        if tail_context.is_some() {
+                                            let inl = ctx.add_cat(CatNode::Inl, anchor.clone());
+                                            result = ctx.add_cat(
+                                                CatNode::Compose {
+                                                    outer: inl,
+                                                    inner: result,
+                                                },
+                                                anchor,
+                                            );
+                                        }
+                                        Ok(result)
+                                    })();
+                                    results.push(result?);
+                                    Ok(())
+                                },
+                            )));
+                            for &argument in body.iter().rev() {
+                                pending.push(AbstractWork::Node {
+                                    node: argument,
+                                    environment: environment.clone(),
+                                    tail: None,
+                                    recursive: recursive_context,
+                                });
+                            }
+                            return Ok(());
                         }
-                        self.add_cat(
-                            CatNode::Eval {
-                                closure: abs_head,
-                                arguments: SmallVec::new(),
-                            },
-                            anchor.clone(),
-                        )
-                    }
-                } else if body.len() == 1 {
-                    let only = *body
-                        .first()
-                        .ok_or(ElaborationError::MissingBoundNode { node: head })?;
-                    let abs_arg =
-                        self.abstract_node_with_tail(only, env, None, recursive_context)?;
-                    if is_primitive {
-                        self.add_cat(
-                            CatNode::Compose {
-                                outer: abs_head,
-                                inner: abs_arg,
-                            },
-                            anchor.clone(),
-                        )
-                    } else {
-                        if self.generated_is_empty_constant(node_id, abs_head)? {
-                            return Ok(abs_arg);
-                        }
-                        self.add_cat(
-                            CatNode::Eval {
-                                closure: abs_head,
-                                arguments: smallvec::smallvec![abs_arg],
-                            },
-                            anchor.clone(),
-                        )
-                    }
-                } else {
-                    let is_product = self.generated_is_empty_constant(node_id, abs_head)?;
-                    if is_primitive || is_product {
-                        let current_product = self
-                            .abstract_right_associated_product(
-                                &body,
-                                env,
-                                recursive_context,
-                                &anchor,
-                            )?
-                            .ok_or(ElaborationError::MissingBoundNode { node: head })?;
-                        if is_product {
-                            return Ok(current_product);
-                        }
-                        self.add_cat(
-                            CatNode::Compose {
-                                outer: abs_head,
-                                inner: current_product,
-                            },
-                            anchor.clone(),
-                        )
-                    } else {
-                        let arguments = body
-                            .iter()
-                            .map(|argument| {
-                                self.abstract_node_with_tail(
-                                    *argument,
-                                    env,
-                                    None,
-                                    recursive_context,
-                                )
-                            })
-                            .collect::<Result<SmallVec<[CatId; 4]>, ElaborationError>>()?;
-                        self.add_cat(
-                            CatNode::Eval {
-                                closure: abs_head,
-                                arguments,
-                            },
-                            anchor.clone(),
-                        )
-                    }
-                };
+                        let is_product = if body.len() > 1 {
+                            ctx.generated_is_empty_constant(node_id, abs_head)?
+                        } else {
+                            false
+                        };
+                        let result_base = results.len();
+                        let count = body.len();
+                        let scheduled_body = body.clone();
+                        let scheduled_anchor = anchor.clone();
+                        let retained_environment = environment.clone();
+                        pending.push(AbstractWork::Then(Box::new(
+                            move |ctx, _pending, results| {
+                                let _environment = retained_environment;
+                                let result = (|| -> Result<CatId, ElaborationError> {
+                                    let mut res = if body.is_empty() {
+                                        let unit = ctx.add_cat(CatNode::Unit, anchor.clone());
+                                        if is_primitive {
+                                            ctx.add_cat(
+                                                CatNode::Compose {
+                                                    outer: abs_head,
+                                                    inner: unit,
+                                                },
+                                                anchor.clone(),
+                                            )
+                                        } else {
+                                            if ctx.generated_is_empty_constant(node_id, abs_head)? {
+                                                return Ok(unit);
+                                            }
+                                            ctx.add_cat(
+                                                CatNode::Eval {
+                                                    closure: abs_head,
+                                                    arguments: SmallVec::new(),
+                                                },
+                                                anchor.clone(),
+                                            )
+                                        }
+                                    } else if body.len() == 1 {
+                                        let only = *body.first().ok_or(
+                                            ElaborationError::MissingBoundNode { node: head },
+                                        )?;
+                                        let _ = only;
+                                        let abs_arg =
+                                            results.pop().expect("completed sole argument");
+                                        if is_primitive {
+                                            ctx.add_cat(
+                                                CatNode::Compose {
+                                                    outer: abs_head,
+                                                    inner: abs_arg,
+                                                },
+                                                anchor.clone(),
+                                            )
+                                        } else {
+                                            if ctx.generated_is_empty_constant(node_id, abs_head)? {
+                                                return Ok(abs_arg);
+                                            }
+                                            ctx.add_cat(
+                                                CatNode::Eval {
+                                                    closure: abs_head,
+                                                    arguments: smallvec::smallvec![abs_arg],
+                                                },
+                                                anchor.clone(),
+                                            )
+                                        }
+                                    } else {
+                                        // Checked before scheduling product/evaluation operands.
+                                        let is_product = is_product;
+                                        if is_primitive || is_product {
+                                            let current_product =
+                                                results.pop().expect("completed product");
+                                            if is_product {
+                                                return Ok(current_product);
+                                            }
+                                            ctx.add_cat(
+                                                CatNode::Compose {
+                                                    outer: abs_head,
+                                                    inner: current_product,
+                                                },
+                                                anchor.clone(),
+                                            )
+                                        } else {
+                                            let arguments: SmallVec<[CatId; 4]> =
+                                                results.drain(result_base..).collect();
+                                            ctx.add_cat(
+                                                CatNode::Eval {
+                                                    closure: abs_head,
+                                                    arguments,
+                                                },
+                                                anchor.clone(),
+                                            )
+                                        }
+                                    };
 
-                if matches!(self.out.get_node(res), Some(CatNode::Eval { .. })) {
-                    // The source owns logical arity, including zero versus one
-                    // Unit and one product versus several whole arguments.
-                    self.out.application_argument_counts[res] = Some(body.len());
-                }
+                                    if matches!(ctx.out.get_node(res), Some(CatNode::Eval { .. })) {
+                                        // The source owns logical arity, including zero versus one
+                                        // Unit and one product versus several whole arguments.
+                                        ctx.out.application_argument_counts[res] = Some(body.len());
+                                    }
 
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
+                                    if tail_context.is_some() {
+                                        let inl = ctx.add_cat(CatNode::Inl, anchor.clone());
+                                        res = ctx.add_cat(
+                                            CatNode::Compose {
+                                                outer: inl,
+                                                inner: res,
+                                            },
+                                            anchor,
+                                        );
+                                    }
+                                    Ok(res)
+                                })();
+                                results.push(result?);
+                                Ok(())
+                            },
+                        )));
+                        if count == 1 {
+                            pending.push(AbstractWork::Node {
+                                node: scheduled_body[0],
+                                environment,
+                                tail: None,
+                                recursive: recursive_context,
+                            });
+                        } else if count > 1 {
+                            if is_primitive || is_product {
+                                pending.push(AbstractWork::Product {
+                                    children: scheduled_body,
+                                    environment,
+                                    recursive: recursive_context,
+                                    anchor: scheduled_anchor,
+                                });
+                            } else {
+                                for &argument in scheduled_body.iter().rev() {
+                                    pending.push(AbstractWork::Node {
+                                        node: argument,
+                                        environment: environment.clone(),
+                                        tail: None,
+                                        recursive: recursive_context,
+                                    });
+                                }
+                            }
+                        }
+                        Ok(())
+                    },
+                )));
+                pending.push(AbstractWork::Node {
+                    node: head,
+                    environment: environment,
+                    tail: None,
+                    recursive: recursive_context,
+                });
             }
-
             BoundNode::If {
                 condition,
                 then_branch,
                 else_branch,
-                ..
             } => {
-                let abs_cond =
-                    self.abstract_node_with_tail(condition, env, None, recursive_context)?;
-                let abs_then = self.abstract_node_with_tail(
-                    then_branch,
-                    env,
-                    tail_context,
-                    recursive_context,
-                )?;
-                let abs_else = self.abstract_node_with_tail(
-                    else_branch,
-                    env,
-                    tail_context,
-                    recursive_context,
-                )?;
-
-                Ok(self.add_cat(
-                    CatNode::If {
-                        cond: abs_cond,
-                        then_branch: abs_then,
-                        else_branch: abs_else,
+                pending.push(AbstractWork::Then(Box::new(
+                    move |ctx, _pending, results| {
+                        let abs_else = results.pop().expect("completed else");
+                        let abs_then = results.pop().expect("completed then");
+                        let abs_cond = results.pop().expect("completed condition");
+                        let result = (|| -> Result<CatId, ElaborationError> {
+                            Ok(ctx.add_cat(
+                                CatNode::If {
+                                    cond: abs_cond,
+                                    then_branch: abs_then,
+                                    else_branch: abs_else,
+                                },
+                                anchor,
+                            ))
+                        })();
+                        results.push(result?);
+                        Ok(())
                     },
-                    anchor,
-                ))
+                )));
+                pending.push(AbstractWork::Node {
+                    node: else_branch,
+                    environment: environment.clone(),
+                    tail: tail_context,
+                    recursive: recursive_context,
+                });
+                pending.push(AbstractWork::Node {
+                    node: then_branch,
+                    environment: environment.clone(),
+                    tail: tail_context,
+                    recursive: recursive_context,
+                });
+                pending.push(AbstractWork::Node {
+                    node: condition,
+                    environment: environment,
+                    tail: None,
+                    recursive: recursive_context,
+                });
             }
-
             BoundNode::Let {
                 pattern,
                 value,
@@ -1232,86 +1383,120 @@ impl<'a> ElabCtx<'a> {
                 }
                 self.source_anchor(pattern)?;
 
-                let abs_value =
-                    self.abstract_node_with_tail(value, env, None, recursive_context)?;
-                if self.active_source_root.is_some() {
-                    self.let_uses.insert(pattern, Vec::new());
-                }
-                if let Some(remaining) = self.selected_callable_values.get(&abs_value).copied() {
-                    self.selected_let_binders.insert(pattern, remaining);
-                }
-                let mut body_env = env.clone();
-                self.prefix_environment(&mut body_env, node_id, &anchor)?;
-                body_env.insert(
-                    pattern,
-                    ProjectionPath {
-                        steps: smallvec::smallvec![ProjectionStep::Snd],
-                    },
-                    CaptureSourceAuthority::LocalLexicalBinder {
-                        lexical_ordinal: u32::try_from(env.order.len()).map_err(|_| {
-                            ElaborationError::ParameterCountOverflow {
-                                node: pattern,
-                                count: env.order.len(),
-                            }
-                        })?,
-                    },
-                );
-                let abs_body =
-                    self.abstract_node_with_tail(body, &body_env, tail_context, recursive_context)?;
-                self.selected_let_binders.remove(&pattern);
-                let curried_body =
-                    self.add_curry(abs_body, &env.order, env, false, anchor.clone())?;
+                let value_environment = environment.clone();
+                pending.push(AbstractWork::Then(Box::new(
+                    move |ctx, pending, results| {
+                        let env = environment.as_ref();
+                        let abs_value = results.pop().expect("completed let value");
+                        if ctx.active_source_root.is_some() {
+                            ctx.let_uses.insert(pattern, Vec::new());
+                        }
+                        if let Some(remaining) =
+                            ctx.selected_callable_values.get(&abs_value).copied()
+                        {
+                            ctx.selected_let_binders.insert(pattern, remaining);
+                        }
+                        let mut body_env = env.clone();
+                        ctx.prefix_environment(&mut body_env, node_id, &anchor)?;
+                        body_env.insert(
+                            pattern,
+                            ProjectionPath {
+                                steps: smallvec::smallvec![ProjectionStep::Snd],
+                            },
+                            CaptureSourceAuthority::LocalLexicalBinder {
+                                lexical_ordinal: u32::try_from(env.order.len()).map_err(|_| {
+                                    ElaborationError::ParameterCountOverflow {
+                                        node: pattern,
+                                        count: env.order.len(),
+                                    }
+                                })?,
+                            },
+                        );
+                        let outer_environment = environment.clone();
+                        pending.push(AbstractWork::Then(Box::new(
+                            move |ctx, _pending, results| {
+                                let env = outer_environment.as_ref();
+                                let abs_body = results.pop().expect("completed let body");
+                                let result = (|| -> Result<CatId, ElaborationError> {
+                                    ctx.selected_let_binders.remove(&pattern);
+                                    let curried_body = ctx.add_curry(
+                                        abs_body,
+                                        &env.order,
+                                        env,
+                                        false,
+                                        anchor.clone(),
+                                    )?;
 
-                let invocation = self.add_cat(
-                    CatNode::Eval {
-                        closure: curried_body,
-                        arguments: smallvec::smallvec![abs_value],
-                    },
-                    anchor,
-                );
-                if let Some(source_owner) = self.active_source_root {
-                    let uses = self.let_uses.remove(&pattern).unwrap_or_default();
-                    let Some(GeneratedFormCoordinateV1::Let { ordinal }) =
-                        self.src.generated_form_coordinates.get(&node_id)
-                    else {
-                        return Err(ElaborationError::InvalidGeneratedFormCoordinate {
-                            source_owner,
-                            node: node_id,
+                                    let invocation = ctx.add_cat(
+                                        CatNode::Eval {
+                                            closure: curried_body,
+                                            arguments: smallvec::smallvec![abs_value],
+                                        },
+                                        anchor,
+                                    );
+                                    if let Some(source_owner) = ctx.active_source_root {
+                                        let uses =
+                                            ctx.let_uses.remove(&pattern).unwrap_or_default();
+                                        let Some(GeneratedFormCoordinateV1::Let { ordinal }) =
+                                            ctx.src.generated_form_coordinates.get(&node_id)
+                                        else {
+                                            return Err(
+                                                ElaborationError::InvalidGeneratedFormCoordinate {
+                                                    source_owner,
+                                                    node: node_id,
+                                                },
+                                            );
+                                        };
+                                        ctx.out.generated_let_bindings.push(
+                                            GeneratedLetBindingV1 {
+                                                source_owner,
+                                                source: node_id,
+                                                occurrence: *ordinal,
+                                                binder: pattern,
+                                                value: abs_value,
+                                                construction: curried_body,
+                                                invocation,
+                                                parameter_ordinal: 0,
+                                                uses: uses.into_boxed_slice(),
+                                            },
+                                        );
+                                    }
+                                    Ok(invocation)
+                                })();
+                                results.push(result?);
+                                Ok(())
+                            },
+                        )));
+                        pending.push(AbstractWork::Node {
+                            node: body,
+                            environment: std::rc::Rc::new(body_env),
+                            tail: tail_context,
+                            recursive: recursive_context,
                         });
-                    };
-                    self.out.generated_let_bindings.push(GeneratedLetBindingV1 {
-                        source_owner,
-                        source: node_id,
-                        occurrence: *ordinal,
-                        binder: pattern,
-                        value: abs_value,
-                        construction: curried_body,
-                        invocation,
-                        parameter_ordinal: 0,
-                        uses: uses.into_boxed_slice(),
-                    });
-                }
-                Ok(invocation)
+                        Ok(())
+                    },
+                )));
+                pending.push(AbstractWork::Node {
+                    node: value,
+                    environment: value_environment,
+                    tail: None,
+                    recursive: recursive_context,
+                });
             }
-
-            BoundNode::Literal(value) => {
-                let mut res = self.add_cat(CatNode::Constant(value), anchor.clone());
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
-            }
-
             BoundNode::Constructor { name, fields } => {
-                let mut res = if fields.is_empty() {
-                    self.add_cat(CatNode::Constant(name), anchor.clone())
+                if fields.is_empty() {
+                    let mut res = self.add_cat(CatNode::Constant(name), anchor.clone());
+                    if tail_context.is_some() {
+                        let inl = self.add_cat(CatNode::Inl, anchor.clone());
+                        res = self.add_cat(
+                            CatNode::Compose {
+                                outer: inl,
+                                inner: res,
+                            },
+                            anchor,
+                        );
+                    }
+                    results.push(res);
                 } else {
                     let ctor = self.add_cat(
                         CatNode::Primitive {
@@ -1320,37 +1505,44 @@ impl<'a> ElabCtx<'a> {
                         },
                         anchor.clone(),
                     );
-
-                    let current_product = self
-                        .abstract_right_associated_product(
-                            &fields,
-                            env,
-                            recursive_context,
-                            &anchor,
-                        )?
-                        .ok_or(ElaborationError::MissingBoundNode { node: node_id })?;
-
-                    self.add_cat(
-                        CatNode::Compose {
-                            outer: ctor,
-                            inner: current_product,
+                    let completion_anchor = anchor.clone();
+                    pending.push(AbstractWork::Then(Box::new(
+                        move |ctx, _pending, results| {
+                            let anchor = completion_anchor;
+                            let current_product =
+                                results.pop().expect("completed constructor product");
+                            let result = (|| -> Result<CatId, ElaborationError> {
+                                let mut res = ctx.add_cat(
+                                    CatNode::Compose {
+                                        outer: ctor,
+                                        inner: current_product,
+                                    },
+                                    anchor.clone(),
+                                );
+                                if tail_context.is_some() {
+                                    let inl = ctx.add_cat(CatNode::Inl, anchor.clone());
+                                    res = ctx.add_cat(
+                                        CatNode::Compose {
+                                            outer: inl,
+                                            inner: res,
+                                        },
+                                        anchor,
+                                    );
+                                }
+                                Ok(res)
+                            })();
+                            results.push(result?);
+                            Ok(())
                         },
-                        anchor.clone(),
-                    )
-                };
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
+                    )));
+                    pending.push(AbstractWork::Product {
+                        children: fields,
+                        environment,
+                        recursive: recursive_context,
                         anchor,
-                    );
+                    });
                 }
-                Ok(res)
             }
-
             BoundNode::Apply { func, args } => {
                 // BindingResolver's selected textual path produces Structure.
                 // Do not silently apply its saturation rule to a packed fixture.
@@ -1363,77 +1555,252 @@ impl<'a> ElabCtx<'a> {
                 if let Some(target_id) = tail_context {
                     if let BoundNode::Variable(v_id) = self.bound_node(func)? {
                         if *v_id == target_id {
-                            let arg_eval =
-                                self.abstract_node_with_tail(args, env, None, recursive_context)?;
-                            let inr = self.add_cat(CatNode::Inr, anchor.clone());
-                            return Ok(self.add_cat(
-                                CatNode::Compose {
-                                    outer: inr,
-                                    inner: arg_eval,
+                            pending.push(AbstractWork::Then(Box::new(
+                                move |ctx, _pending, results| {
+                                    let arg_eval =
+                                        results.pop().expect("completed packed tail argument");
+                                    let result = (|| -> Result<CatId, ElaborationError> {
+                                        let inr = ctx.add_cat(CatNode::Inr, anchor.clone());
+                                        return Ok(ctx.add_cat(
+                                            CatNode::Compose {
+                                                outer: inr,
+                                                inner: arg_eval,
+                                            },
+                                            anchor,
+                                        ));
+                                    })();
+                                    results.push(result?);
+                                    Ok(())
                                 },
-                                anchor,
-                            ));
+                            )));
+                            pending.push(AbstractWork::Node {
+                                node: args,
+                                environment: environment,
+                                tail: None,
+                                recursive: recursive_context,
+                            });
+                            return Ok(());
                         }
                     }
                 }
 
-                let f = self.abstract_node_with_tail(func, env, None, recursive_context)?;
-                let a = self.abstract_node_with_tail(args, env, None, recursive_context)?;
-                let is_primitive = matches!(self.bound_node(func)?, BoundNode::HIR(_));
+                pending.push(AbstractWork::Then(Box::new(
+                    move |ctx, _pending, results| {
+                        let a = results.pop().expect("completed packed argument");
+                        let f = results.pop().expect("completed packed callee");
+                        let result = (|| -> Result<CatId, ElaborationError> {
+                            let is_primitive = matches!(ctx.bound_node(func)?, BoundNode::HIR(_));
 
-                // Preserve the source application boundary independently of
-                // the packed categorical argument value. The callee must not
-                // later be consulted to decide zero-vs-Unit or product
-                // grouping.
-                let logical_argument_count = match self.bound_node(args)? {
-                    BoundNode::Structure { body, .. } => body.len(),
-                    _ => 1,
-                };
+                            // Preserve the source application boundary independently of
+                            // the packed categorical argument value. The callee must not
+                            // later be consulted to decide zero-vs-Unit or product
+                            // grouping.
+                            let logical_argument_count = match ctx.bound_node(args)? {
+                                BoundNode::Structure { body, .. } => body.len(),
+                                _ => 1,
+                            };
 
-                let mut res = if is_primitive {
-                    self.add_cat(CatNode::Compose { outer: f, inner: a }, anchor.clone())
-                } else {
-                    let application = self.add_cat(
-                        CatNode::Eval {
-                            closure: f,
-                            arguments: smallvec::smallvec![a],
-                        },
-                        anchor.clone(),
-                    );
-                    self.out.application_argument_counts[application] =
-                        Some(logical_argument_count);
-                    application
-                };
+                            let mut res = if is_primitive {
+                                ctx.add_cat(CatNode::Compose { outer: f, inner: a }, anchor.clone())
+                            } else {
+                                let application = ctx.add_cat(
+                                    CatNode::Eval {
+                                        closure: f,
+                                        arguments: smallvec::smallvec![a],
+                                    },
+                                    anchor.clone(),
+                                );
+                                ctx.out.application_argument_counts[application] =
+                                    Some(logical_argument_count);
+                                application
+                            };
 
-                if tail_context.is_some() {
-                    let inl = self.add_cat(CatNode::Inl, anchor.clone());
-                    res = self.add_cat(
-                        CatNode::Compose {
-                            outer: inl,
-                            inner: res,
-                        },
-                        anchor,
-                    );
-                }
-                Ok(res)
+                            if tail_context.is_some() {
+                                let inl = ctx.add_cat(CatNode::Inl, anchor.clone());
+                                res = ctx.add_cat(
+                                    CatNode::Compose {
+                                        outer: inl,
+                                        inner: res,
+                                    },
+                                    anchor,
+                                );
+                            }
+                            Ok(res)
+                        })();
+                        results.push(result?);
+                        Ok(())
+                    },
+                )));
+                pending.push(AbstractWork::Node {
+                    node: args,
+                    environment: environment.clone(),
+                    tail: None,
+                    recursive: recursive_context,
+                });
+                pending.push(AbstractWork::Node {
+                    node: func,
+                    environment: environment,
+                    tail: None,
+                    recursive: recursive_context,
+                });
             }
+            leaf => {
+                let result = (|| -> Result<CatId, ElaborationError> {
+                    match leaf {
+                        BoundNode::Variable(binder_id) => {
+                            let mut res = if self.selected_roots.contains(&binder_id) {
+                                let BoundNode::Lambda {
+                                    name: Some(name),
+                                    params,
+                                    ..
+                                } = self.bound_node(binder_id)?
+                                else {
+                                    return Err(ElaborationError::InvalidStaticDefinitionTarget {
+                                        use_node: node_id,
+                                        target: binder_id,
+                                    });
+                                };
+                                let name = name.clone();
+                                let parameter_count = params.len();
+                                let reference =
+                                    self.add_cat(CatNode::Constant(name), anchor.clone());
+                                self.selected_callable_values
+                                    .insert(reference, parameter_count);
+                                self.pending_static_targets
+                                    .push((reference, node_id, binder_id));
+                                reference
+                            } else if recursive_context == Some(binder_id) {
+                                if !matches!(
+                                    self.bound_node(binder_id)?,
+                                    BoundNode::Lambda {
+                                        name: Some(_),
+                                        is_recursive: true,
+                                        ..
+                                    }
+                                ) {
+                                    return Err(ElaborationError::InvalidRecursiveReference {
+                                        use_node: node_id,
+                                        target: binder_id,
+                                        provenance: anchor,
+                                    });
+                                }
+                                self.add_cat(CatNode::CurrentClosure, anchor.clone())
+                            } else if let Some(path) = env.get(&binder_id) {
+                                let projection =
+                                    self.projection(node_id, binder_id, path, &anchor)?;
+                                if let Some(uses) = self.let_uses.get_mut(&binder_id) {
+                                    uses.push(projection);
+                                }
+                                if let Some(remaining) =
+                                    self.selected_let_binders.get(&binder_id).copied()
+                                {
+                                    self.selected_callable_values.insert(projection, remaining);
+                                }
+                                projection
+                            } else {
+                                match self.src.get_node(binder_id) {
+                                    Some(BoundNode::Lambda {
+                                        name: Some(name), ..
+                                    }) if self.src.roots.contains(&binder_id) => {
+                                        self.source_anchor(binder_id)?;
+                                        let reference = self.add_cat(
+                                            CatNode::Constant(name.clone()),
+                                            anchor.clone(),
+                                        );
+                                        self.pending_static_targets
+                                            .push((reference, node_id, binder_id));
+                                        reference
+                                    }
+                                    Some(_) | None => {
+                                        return Err(ElaborationError::UnresolvedBinder {
+                                            use_node: node_id,
+                                            binder: binder_id,
+                                            provenance: anchor,
+                                        });
+                                    }
+                                }
+                            };
 
-            BoundNode::Metadata { .. } => Err(ElaborationError::UnexpectedBoundNode {
-                node: node_id,
-                kind: BoundNodeKind::Metadata,
-                provenance: anchor,
-            }),
-            BoundNode::Drop { .. } => Err(ElaborationError::UnexpectedBoundNode {
-                node: node_id,
-                kind: BoundNodeKind::Drop,
-                provenance: anchor,
-            }),
-            BoundNode::RcInc { .. } => Err(ElaborationError::UnexpectedBoundNode {
-                node: node_id,
-                kind: BoundNodeKind::RcInc,
-                provenance: anchor,
-            }),
+                            if tail_context.is_some() {
+                                let inl = self.add_cat(CatNode::Inl, anchor.clone());
+                                res = self.add_cat(
+                                    CatNode::Compose {
+                                        outer: inl,
+                                        inner: res,
+                                    },
+                                    anchor,
+                                );
+                            }
+                            Ok(res)
+                        }
+
+                        BoundNode::Binder(_) => Err(ElaborationError::UnexpectedBoundNode {
+                            node: node_id,
+                            kind: BoundNodeKind::Binder,
+                            provenance: anchor,
+                        }),
+
+                        BoundNode::HIR(intrinsic) => {
+                            if let Some(identity) =
+                                crate::pcg::private_p0_s1::PrivateP0BindingIdentity::from_intrinsic(
+                                    &intrinsic,
+                                )
+                            {
+                                return Err(crate::compiler::private_p0_s1::gate_error(identity, anchor, Some(node_id),
+                        crate::compiler::errors::PrivateP0ProductionGateReason::PrivateP0OperationUnavailableBeforeCat).into());
+                            }
+                            let mut res = self.add_cat(intrinsic_node(&intrinsic)?, anchor.clone());
+
+                            if tail_context.is_some() {
+                                let inl = self.add_cat(CatNode::Inl, anchor.clone());
+                                res = self.add_cat(
+                                    CatNode::Compose {
+                                        outer: inl,
+                                        inner: res,
+                                    },
+                                    anchor,
+                                );
+                            }
+                            Ok(res)
+                        }
+
+                        BoundNode::Literal(value) => {
+                            let mut res = self.add_cat(CatNode::Constant(value), anchor.clone());
+                            if tail_context.is_some() {
+                                let inl = self.add_cat(CatNode::Inl, anchor.clone());
+                                res = self.add_cat(
+                                    CatNode::Compose {
+                                        outer: inl,
+                                        inner: res,
+                                    },
+                                    anchor,
+                                );
+                            }
+                            Ok(res)
+                        }
+
+                        BoundNode::Metadata { .. } => Err(ElaborationError::UnexpectedBoundNode {
+                            node: node_id,
+                            kind: BoundNodeKind::Metadata,
+                            provenance: anchor,
+                        }),
+                        BoundNode::Drop { .. } => Err(ElaborationError::UnexpectedBoundNode {
+                            node: node_id,
+                            kind: BoundNodeKind::Drop,
+                            provenance: anchor,
+                        }),
+                        BoundNode::RcInc { .. } => Err(ElaborationError::UnexpectedBoundNode {
+                            node: node_id,
+                            kind: BoundNodeKind::RcInc,
+                            provenance: anchor,
+                        }),
+                        _ => unreachable!("nonleaf scheduled separately"),
+                    }
+                })();
+                results.push(result?);
+            }
         }
+        Ok(())
     }
 }
 pub(crate) fn intrinsic_node(
@@ -2219,3 +2586,6 @@ mod tests {
 
 #[cfg(test)]
 mod returned_callable_tests;
+
+#[cfg(test)]
+mod cp008_stage2_tests;
