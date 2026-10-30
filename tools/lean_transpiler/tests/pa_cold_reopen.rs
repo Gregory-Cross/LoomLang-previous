@@ -1,4 +1,4 @@
-//! PROPOSED: P3R owning D01-D04. NOT RUN unless the exact-image native receipt says so.
+//! PROPOSED: P3R owning D01-D04 and P4C E05. NOT RUN unless the exact-image native receipt says so.
 #![cfg(windows)]
 use lean_transpiler::{
     g3,
@@ -7,9 +7,12 @@ use lean_transpiler::{
         PaStorePolicy, PresentValue, RetentionState, SidecarObservation,
         census::{collect_census, encode_census_rows},
         format::{self, Manifest, Section},
-        replay::{FixedProbe, fixed_probes},
+        query::{ConstituentAnswer, NameLookup, open_session},
+        replay::{
+            FixedProbe, checked_cores, encode_core_objects, fixed_probes, replay_checked_cores,
+        },
         retention::{release_retained, retain_pa},
-        store::{reopen_retained, write_package},
+        store::{read_package, reopen_retained, write_package},
     },
 };
 use master_graph_types::composition::{
@@ -139,6 +142,8 @@ struct Archive {
     selection: Vec<u8>,
     answers: Vec<u8>,
     six: bool,
+    core: Vec<u8>,
+    receipt: Vec<u8>,
 }
 impl Archive {
     fn new(six: bool) -> Self {
@@ -180,7 +185,24 @@ impl Archive {
             selection,
             answers,
             six,
+            core: b"opaque-unadmitted-core".to_vec(),
+            receipt: b"opaque-unadmitted-receipt".to_vec(),
         }
+    }
+    /// SOURCE: Six members whose core and receipt are a fresh checked import's exact bytes.
+    fn with_checked_cores() -> Self {
+        let mut x = Self::new(true);
+        let mut a = Account::open(budget()).unwrap();
+        let r = retain_pa(&x.raw, &limits(), &gl(), &mut a).unwrap();
+        let cores = checked_cores(&r, &mut a).unwrap();
+        let encoded = encode_core_objects(&cores, &limits(), &mut a).unwrap();
+        x.core = encoded.bytes().to_vec();
+        x.receipt = cores.checked().receipt().bytes().to_vec();
+        encoded.release(&mut a);
+        cores.release(&mut a);
+        release_retained(r, &mut a);
+        assert_eq!(a.live(), REFUSAL_BYTES as u64);
+        x
     }
     fn members(&self) -> [Option<&[u8]>; 6] {
         [
@@ -188,8 +210,8 @@ impl Archive {
             Some(&self.census),
             Some(&self.selection),
             Some(&self.answers),
-            self.six.then_some(b"opaque-unadmitted-core"),
-            self.six.then_some(b"opaque-unadmitted-receipt"),
+            self.six.then_some(&self.core[..]),
+            self.six.then_some(&self.receipt[..]),
         ]
     }
     fn publish(&self, p: &Path) -> PaStorePolicy {
@@ -755,4 +777,178 @@ fn pa_cold_rebuild_overlap_first_status_cleanup() {
         release_retained(r, &mut a);
         assert_eq!(a.live(), REFUSAL_BYTES as u64);
     }
+}
+/// Complete typed-name frame: u64 count, then tag0/u64 length/UTF8.
+fn name_frame(segments: &[&[u8]]) -> Vec<u8> {
+    let mut f = (segments.len() as u64).to_le_bytes().to_vec();
+    for s in segments {
+        f.push(0);
+        f.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        f.extend_from_slice(s);
+    }
+    f
+}
+#[test]
+fn pa_cold_rechecks_cores_and_all_four_query_families() {
+    let x = Archive::with_checked_cores();
+    let base = root("E05");
+    let package = base.join("package");
+    let p = x.publish(&package);
+    let rp = policy(p);
+    // SOURCE: The reopened archive is the only source here; the original bytes build the reference.
+    let mut a = Account::open(budget()).unwrap();
+    let cold = reopen_retained(&package, &rp, &mut a).unwrap();
+    assert!(
+        cold.answers().bytes() == x.answers,
+        "D01 retained probe equivalence"
+    );
+    let stored = read_package(&package, &p, &mut a).unwrap();
+    assert_eq!(stored.member_count(), 6);
+    let (core, receipt) = (
+        stored.member_bytes(4).unwrap(),
+        stored.member_bytes(5).unwrap(),
+    );
+    assert!(core == x.core && receipt == x.receipt);
+    // SOURCE (g3/receipt.rs): the receipt's own framing; section 5 is 20 limit words, then the
+    // eight account-observation words, then the disposition byte.
+    let layout = g3::receipt::layout(receipt).unwrap();
+    let history = layout.observations + 8 * 20..layout.observations + 8 * 28;
+    assert_eq!(history.end + 1, receipt.len());
+    // Stored bytes are only compared with a fresh checked import: any changed core byte, any
+    // changed receipt byte outside the account history, or changed framing refuses. Cases 8-10
+    // pin the excluded range's edges: the first limit byte, the disposition byte just after the
+    // history, and the last limit byte just before it (C459-F01).
+    for case in 0..11 {
+        let (mut c, mut r) = (core.to_vec(), receipt.to_vec());
+        match case {
+            0 => {
+                let middle = c.len() / 2;
+                c[middle] ^= 1;
+            }
+            1 => {
+                let middle = r.len() / 2;
+                r[middle] ^= 1;
+            }
+            2 => {
+                r.pop();
+            }
+            3 => c.push(0),
+            // A census row, an evidence field, a helper path and an output reference.
+            4 => r[layout.rows + 1] ^= 1,
+            5 => r[layout.evidence + 4] ^= 1,
+            6 => r[layout.paths + 4] ^= 1,
+            7 => r[layout.outputs + 4] ^= 1,
+            // A request limit, the disposition and the last limit byte.
+            8 => r[layout.observations] ^= 1,
+            9 => r[history.end] ^= 1,
+            _ => r[history.start - 1] ^= 1,
+        }
+        let live = a.live();
+        assert_eq!(
+            replay_checked_cores(cold.retained(), &c, &r, &mut a).unwrap_err(),
+            PaError::Inventory
+        );
+        assert_eq!(a.live(), live);
+    }
+    // The stored receipt came from another account history: equal data still passes, the fresh
+    // receipt differs from it in the eight account words only, and a change to any one of the
+    // 64 history bytes still passes (C459-F01).
+    let cores = replay_checked_cores(cold.retained(), core, receipt, &mut a).unwrap();
+    let fresh = cores.checked().receipt().bytes();
+    assert_eq!(fresh.len(), receipt.len());
+    assert!(fresh[history.clone()] != receipt[history.clone()]);
+    assert!(fresh[..history.start] == receipt[..history.start]);
+    assert!(fresh[history.end..] == receipt[history.end..]);
+    assert_eq!(history.len(), 64);
+    for at in history.clone() {
+        let mut other = receipt.to_vec();
+        other[at] ^= 1;
+        replay_checked_cores(cold.retained(), core, &other, &mut a)
+            .unwrap()
+            .release(&mut a);
+    }
+    let q = open_session(cold.retained(), cold.census(), &mut a).unwrap();
+
+    let mut b = Account::open(budget()).unwrap();
+    let r0 = retain_pa(&x.raw, &limits(), &gl(), &mut b).unwrap();
+    let c0 = collect_census(&r0, &[], None, &mut b).unwrap();
+    let q0 = open_session(&r0, &c0, &mut b).unwrap();
+    let k0 = checked_cores(&r0, &mut b).unwrap();
+    let found = |l: NameLookup| match l {
+        NameLookup::Found(n) => n,
+        other => panic!("not found: {other:?}"),
+    };
+    // All four query families, cold and from the original bytes: complete equal typed values;
+    // only the per-process receiver differs.
+    let paths: [&[&[u8]]; 4] = [
+        &[b"Semigroup"],
+        &[b"Monoid"],
+        &[b"Monoid", b"mk"],
+        &[b"Monoid", b"toSemigroup"],
+    ];
+    for path in paths {
+        let n = found(q.resolve(&name_frame(path), &mut a).unwrap());
+        assert_eq!(n, found(q0.resolve(&name_frame(path), &mut b).unwrap()));
+        // Every answer carries its own session's key; only the receiver is normalized, then the
+        // complete typed values are compared.
+        let d = q.declaration(n, &mut a).unwrap();
+        let mut d0 = q0.declaration(n, &mut b).unwrap();
+        assert_eq!((d.key, d0.key), (q.key(), q0.key()));
+        assert_ne!(d.key.receiver, d0.key.receiver);
+        d0.key.receiver = d.key.receiver;
+        assert_eq!(d, d0);
+        let d0 = q0.declaration(n, &mut b).unwrap();
+
+        let deps = q.dependencies(&d, &mut a).unwrap();
+        let mut deps0 = q0.dependencies(&d0, &mut b).unwrap();
+        assert_eq!(
+            (deps.key, deps0.key, deps.root, deps0.root),
+            (q.key(), q0.key(), n, n)
+        );
+        deps0.key.receiver = deps.key.receiver;
+        assert_eq!(deps, deps0, "complete dependency answers");
+        deps.release(&mut a);
+        deps0.release(&mut b);
+
+        let gaps = q.unsupported_fields(&d, &mut a).unwrap();
+        let mut gaps0 = q0.unsupported_fields(&d0, &mut b).unwrap();
+        assert_eq!(
+            (gaps.key, gaps0.key, gaps.name, gaps0.name),
+            (q.key(), q0.key(), n, n)
+        );
+        gaps0.key.receiver = gaps.key.receiver;
+        assert_eq!(gaps, gaps0, "complete unsupported answers");
+        gaps.release(&mut a);
+        gaps0.release(&mut b);
+
+        let k = q.constituents(&d, &cores, &mut a).unwrap();
+        let mut kk = q0.constituents(&d0, &k0, &mut b).unwrap();
+        match (&k, &mut kk) {
+            (ConstituentAnswer::Core(k), ConstituentAnswer::Core(kk)) => {
+                assert_eq!((k.key, kk.key, k.name, kk.name), (q.key(), q0.key(), n, n));
+                kk.key.receiver = k.key.receiver;
+                assert!(
+                    path.len() == 1,
+                    "only the selected classes have checked cores"
+                );
+            }
+            (ConstituentAnswer::Unsupported(_), ConstituentAnswer::Unsupported(_)) => {
+                assert!(path.len() == 2);
+            }
+            _ => panic!("cold and original constituent answers differ"),
+        }
+        assert_eq!(k, kk, "complete constituent answers");
+        k.release(&mut a);
+        kk.release(&mut b);
+    }
+    k0.release(&mut b);
+    q0.close(&mut b);
+    c0.release(&mut b);
+    release_retained(r0, &mut b);
+    assert_eq!(b.live(), REFUSAL_BYTES as u64);
+    q.close(&mut a);
+    cores.release(&mut a);
+    stored.release(&mut a);
+    cold.release(&mut a);
+    assert_eq!(a.live(), REFUSAL_BYTES as u64);
 }

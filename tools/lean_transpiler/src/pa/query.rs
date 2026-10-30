@@ -1,24 +1,30 @@
-//! SOURCE: P4Q public declaration, dependency and unsupported queries, version 1 (PA-4, first part).
-//! These answers confer no import/admission proof, checked core, model or publication.
+//! SOURCE: P4Q/P4C public declaration, dependency, constituent and unsupported queries, version 1
+//! (PA-4). These answers confer no import/admission proof, model or publication.
 //!
 //! A query session binds one retained P-A corpus, its complete census and a fresh G3 source
 //! admission of the retained raw bytes. Every answer carries the session key: the corpus locator,
 //! the persisted P-A and G3 limits, the census row count and a per-process receiver serial. An
 //! answer is accepted only by the session that produced it. Names are typed source-name table
 //! indices resolved from complete tagged-name frames; no display-name text is rendered or searched.
-//! Constituents are explicitly incomplete until P4C. Each query has its own node/edge visit
+//! Constituents (P4C) are copied from checked cores: a fresh g3::import of the same retained bytes
+//! (replay::checked_cores), bound to this session's corpus and G3 limits; any declaration other
+//! than the two selected classes answers NotSelectedCore. Each query has its own node/edge visit
 //! counters bounded by the persisted query_nodes and dependency_edges limits; there is no cache.
 //! The shared selection helpers below also back replay::fixed_probes, with unchanged charges.
 use super::{
     CensusRow, CorpusLocator, FieldObservation, PaCensus, PaError, PaLimits, RetainedDeclaration,
-    RetainedDeclarationKind, RetainedPaCorpus, WireLine, dependencies,
+    RetainedDeclarationKind, RetainedPaCorpus, WireLine, dependencies, replay::CheckedCores,
 };
 use crate::g3::{
     G3Limits,
-    census::{Category, RowKey},
+    census::{Category, Disposition, RowKey},
     source::{self, CheckedSource, CtorRec, DeclRec, RecRec, Span, TypeRec},
+    translate::{HelperPath, LawEvidence, OperationSlot},
 };
-use master_graph_types::composition::meter::{Account, Debit, Event, ExternalBound};
+use master_graph_types::composition::{
+    DeclarationReceipt, Key,
+    meter::{Account, Debit, Event, ExternalBound},
+};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -232,8 +238,9 @@ pub enum Unsupported {
     NotDeclared,
     /// The complete name is not in the source table.
     NotInSource,
-    /// Checked-core constituents arrive with P4C; this first increment never fabricates them.
-    ConstituentsPendingP4C,
+    /// The declaration is not one of the two selected G3 classes (Semigroup, Monoid): it has no
+    /// checked core, and none is fabricated.
+    NotSelectedCore,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,7 +324,9 @@ impl ClosureAnswer {
     }
 }
 
-/// SOURCE: Every census row of the declaration whose observation is not Present, in census order.
+/// SOURCE: Every unsupported census row of the declaration, in census order: its declaration
+/// metadata rows that are not Present and, for a selected class, its RetainedUnsupported
+/// constructor-field rows (Monoid's toNPow, npow_zero and npow_succ).
 #[must_use = "release query output to its owning aggregate account"]
 #[derive(Debug, PartialEq, Eq)]
 pub struct UnsupportedAnswer {
@@ -331,6 +340,51 @@ impl UnsupportedAnswer {
         let g = self.grant;
         drop(self);
         a.release(g);
+    }
+}
+
+/// SOURCE: The checked constituents of one selected class, copied from a fresh checked G3
+/// extraction: the structure, declaration and its receipt, every template key (sort, operations,
+/// laws in slot order), the derived telescope evidence (class, field count, operation slots with
+/// receiver dictionary/field and arity, law fields with variable counts) and the extraction's
+/// complete checked helper paths. It is not a model, an admission, or a published structure.
+#[must_use = "release query output to its owning aggregate account"]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CoreConstituents {
+    pub key: SessionKey,
+    pub name: u32,
+    /// G3 output index: 0 is Semigroup (SG), 1 is Monoid (MON).
+    pub output: u8,
+    pub structure: Key,
+    pub declaration: Key,
+    pub declaration_receipt: DeclarationReceipt,
+    pub templates: Vec<Key>,
+    pub class: u32,
+    pub fields: u64,
+    pub operations: Vec<OperationSlot>,
+    pub laws: Vec<LawEvidence>,
+    pub paths: Vec<HelperPath>,
+    grant: u64,
+}
+
+/// SOURCE: A checked core answer, or the explicit response for a declaration that is not one of
+/// the two selected G3 classes. No constituent is fabricated for any other declaration.
+#[must_use = "release query output to its owning aggregate account"]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConstituentAnswer {
+    Core(CoreConstituents),
+    Unsupported(Unsupported),
+}
+impl ConstituentAnswer {
+    pub fn release(self, a: &mut Account) {
+        match self {
+            Self::Core(c) => {
+                let g = c.grant;
+                drop(c);
+                a.release(g);
+            }
+            Self::Unsupported(_) => {}
+        }
     }
 }
 
@@ -455,6 +509,31 @@ fn exact<T>(n: usize, a: &mut Account) -> Result<(Vec<T>, u64), PaError> {
         return Err(PaError::RetentionInvariant);
     }
     Ok((v, bytes))
+}
+
+/// SOURCE: An exact copy of a checked slice into a priced buffer: the source read, the destination
+/// write and the length framing, charged before the copy.
+fn copied<T: Copy>(src: &[T], a: &mut Account) -> Result<(Vec<T>, u64), PaError> {
+    let n = (src.len() as u64)
+        .checked_mul(size_of::<T>() as u64)
+        .ok_or(PaError::Overflow)?;
+    let output = add(n, size_of::<usize>() as u64)?;
+    let (mut v, grant) = exact::<T>(src.len(), a)?;
+    if let Err(e) = a.charge(
+        Event::PaQueryWrite,
+        Debit {
+            work: 1,
+            read: n,
+            output,
+            ..Debit::NONE
+        },
+    ) {
+        drop(v);
+        a.release(grant);
+        return Err(e.into());
+    }
+    v.extend_from_slice(src);
+    Ok((v, grant))
 }
 
 impl<'s> QuerySession<'s> {
@@ -828,7 +907,8 @@ impl<'s> QuerySession<'s> {
         })
     }
 
-    /// SOURCE: Every census DeclarationMetadata row of the declaration that is not Present.
+    /// SOURCE: Every census DeclarationMetadata row of the declaration that is not Present, and
+    /// every RetainedUnsupported Field row it owns as a selected class.
     pub fn unsupported_fields(
         &self,
         d: &DeclarationAnswer,
@@ -837,9 +917,15 @@ impl<'s> QuerySession<'s> {
         self.admit_answer(d, a)?;
         let r = self.retained;
         let mut v = Visits::new();
-        let keep = |row: &CensusRow| {
-            matches!(row.key, RowKey::DeclarationMetadata { name, .. } if name == d.name)
-                && !matches!(row.observation, FieldObservation::Present(_))
+        let keep = |row: &CensusRow| match row.key {
+            RowKey::DeclarationMetadata { name, .. } => {
+                name == d.name && !matches!(row.observation, FieldObservation::Present(_))
+            }
+            // SOURCE (g3/profile.rs CLASSES): a class's retained constructor fields.
+            RowKey::Field { owner, .. } => {
+                owner == d.name && row.disposition == Disposition::RetainedUnsupported
+            }
+            _ => false,
         };
         let mut n = 0usize;
         for row in self.census.rows() {
@@ -878,14 +964,104 @@ impl<'s> QuerySession<'s> {
         })
     }
 
-    /// SOURCE: Explicitly incomplete in this increment: checked-core constituents arrive in P4C.
+    /// SOURCE: The checked constituents of a selected class (Semigroup or Monoid), from checked
+    /// cores imported from this session's retained corpus under its G3 limits. A foreign corpus or
+    /// limit refuses (Context); any other declaration answers NotSelectedCore.
     pub fn constituents(
         &self,
         d: &DeclarationAnswer,
+        cores: &CheckedCores,
         a: &mut Account,
-    ) -> Result<Unsupported, PaError> {
+    ) -> Result<ConstituentAnswer, PaError> {
         self.admit_answer(d, a)?;
-        Ok(Unsupported::ConstituentsPendingP4C)
+        let n = 2 * (size_of::<CorpusLocator>() + size_of::<G3Limits>()) as u64;
+        a.charge(
+            Event::PaQueryRead,
+            Debit {
+                work: 1,
+                read: n,
+                compare: n,
+                ..Debit::NONE
+            },
+        )?;
+        if cores.corpus() != self.key.corpus || *cores.g3_limits() != self.key.g3_limits {
+            return Err(PaError::Context);
+        }
+        let semi = self
+            .source
+            .find_path(a, &[b"Semigroup"])?
+            .ok_or(PaError::RetentionInvariant)?;
+        let monoid = self
+            .source
+            .find_path(a, &[b"Monoid"])?
+            .ok_or(PaError::RetentionInvariant)?;
+        // SOURCE: Two complete u32 name comparisons, both operands each.
+        a.charge(
+            Event::PaQueryRead,
+            Debit {
+                work: 1,
+                read: 16,
+                compare: 16,
+                ..Debit::NONE
+            },
+        )?;
+        let output = if d.name == semi {
+            0
+        } else if d.name == monoid {
+            1
+        } else {
+            return Ok(ConstituentAnswer::Unsupported(Unsupported::NotSelectedCore));
+        };
+        let x = cores.checked().extraction();
+        let e = x.evidence(output);
+        let mut held = 0u64;
+        let built = (|| -> Result<CoreConstituents, PaError> {
+            let (templates, g) = copied(x.templates(output), a)?;
+            held += g;
+            let (operations, g) = copied(&e.operations, a)?;
+            held += g;
+            let (laws, g) = copied(&e.laws, a)?;
+            held += g;
+            let (paths, g) = copied(x.paths(), a)?;
+            held += g;
+            // SOURCE: The answer frame's reads (B400-R02): the session key and name copied, the
+            // output index, the structure and declaration keys, the declaration receipt, and
+            // the evidence class and field count; then the answer write.
+            let read = size_of::<SessionKey>()
+                + 4
+                + size_of::<usize>()
+                + 2 * size_of::<Key>()
+                + size_of::<DeclarationReceipt>()
+                + 12;
+            a.charge(
+                Event::PaQueryWrite,
+                Debit {
+                    work: 1,
+                    read: read as u64,
+                    output: size_of::<CoreConstituents>() as u64,
+                    ..Debit::NONE
+                },
+            )?;
+            Ok(CoreConstituents {
+                key: self.key,
+                name: d.name,
+                output: output as u8,
+                structure: x.structure(output).key(),
+                declaration: x.declaration(output),
+                declaration_receipt: x.declaration_receipt(output),
+                templates,
+                class: e.class,
+                fields: e.fields,
+                operations,
+                laws,
+                paths,
+                grant: held,
+            })
+        })();
+        if built.is_err() {
+            a.release(held);
+        }
+        built.map(ConstituentAnswer::Core)
     }
 
     /// SOURCE: Every retained declaration of one wire block, in retained order (shared selection).
