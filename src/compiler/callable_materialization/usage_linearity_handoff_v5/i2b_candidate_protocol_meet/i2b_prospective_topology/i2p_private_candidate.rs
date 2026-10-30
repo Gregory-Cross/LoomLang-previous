@@ -3304,6 +3304,9 @@ fn independently_count_source_records(module: &MonoCatModule) -> Result<usize, I
     for _ in module.nested_closure_layers.iter().rev() {
         count = checked_sum("C2 source layer records", [count, 1])?;
     }
+    for _ in module.nested_capture_bindings.iter().rev() {
+        count = checked_sum("C2 source capture binding records", [count, 1])?;
+    }
     // Independently enumerate every raw association and nested operand. Do not
     // use the forward transport census as the expected result.
     for transfer in module.source_tail_transfers.iter().rev() {
@@ -7616,6 +7619,7 @@ fn semantic_authority_parts_preserved_for_test(
         source_applications,
         generated_let_bindings,
         nested_closure_layers,
+        nested_capture_bindings,
         source_tail_transfers,
         capture_source_authorities,
         recursive_callable_sites,
@@ -7676,6 +7680,7 @@ fn semantic_authority_parts_preserved_for_test(
         && source_applications == &b.source_applications
         && generated_let_bindings == &b.generated_let_bindings
         && nested_closure_layers == &b.nested_closure_layers
+        && nested_capture_bindings == &b.nested_capture_bindings
         && source_tail_transfers == &b.source_tail_transfers
         && structures.iter().eq(after_structures.nodes.iter())
         && secondary_map_preserved_for_test(carrier_applications, &after_structures.carrier_applications)

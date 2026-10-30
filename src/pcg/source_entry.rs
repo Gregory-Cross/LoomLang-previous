@@ -77,6 +77,19 @@ pub(crate) struct NestedClosureLayerV1<N, D> {
     pub(crate) helper: D,
 }
 
+/// The exact generated capture binding of one nested source lambda that uses an
+/// enclosing non-root recursive lambda as a value. This is a raw association:
+/// `helper` is the binding Curry's function, and the census separately checks
+/// that its root is that lambda's layer-0 construction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NestedCaptureBindingV1<N, D> {
+    pub(crate) source_owner: BoundId,
+    pub(crate) source: BoundId,
+    pub(crate) lambda_ordinal: u32,
+    pub(crate) construction: N,
+    pub(crate) helper: D,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceTailTransferV1<N> {
     pub(crate) source_owner: BoundId,

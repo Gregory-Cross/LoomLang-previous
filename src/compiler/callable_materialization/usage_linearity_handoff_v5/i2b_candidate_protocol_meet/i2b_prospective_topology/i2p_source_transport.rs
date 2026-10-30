@@ -599,6 +599,10 @@ pub(super) fn source_transport_record_census_observed(
         visit!();
         total = add(total, 1)?;
     }
+    for _ in &module.nested_capture_bindings {
+        visit!();
+        total = add(total, 1)?;
+    }
     for (_, origin) in module.source_definition_origins.iter() {
         visit!();
         if let Some(origin) = origin {

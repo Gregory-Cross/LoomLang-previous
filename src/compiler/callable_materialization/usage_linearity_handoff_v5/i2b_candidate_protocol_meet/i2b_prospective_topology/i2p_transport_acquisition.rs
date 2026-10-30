@@ -129,7 +129,8 @@ pub(super) fn query(
             || !module.source_applications.is_empty()
             || !module.generated_let_bindings.is_empty()
             || !module.source_tail_transfers.is_empty()
-            || !module.nested_closure_layers.is_empty(),
+            || !module.nested_closure_layers.is_empty()
+            || !module.nested_capture_bindings.is_empty(),
         definitions: module.definitions.len(),
         source_authority: module.has_source_declaration_authority(),
         layers: module.nested_closure_layers.len(),
@@ -445,6 +446,65 @@ mod c2_tests {
             assert_eq!(forward.census_lambdas, lambdas.len());
             assert_eq!(forward.census_lambda_layers, layers);
             assert_eq!(forward.occurrences, usize::from(selected));
+        }
+    }
+
+    /// Counts work and visits together and refuses the debit past `limit`.
+    fn capped(limit: usize) -> (AuthorityObservationV1, std::rc::Rc<std::cell::Cell<usize>>) {
+        let spent = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let seen = std::rc::Rc::clone(&spent);
+        let observer = AuthorityObservationV1::new(move |_, amount| {
+            let next = seen.get().checked_add(amount).unwrap();
+            if next > limit {
+                return Err(crate::compiler::callable_materialization::usage_linearity_handoff_v5::authority_observation::AuthorityObservationFailureV1::Limit {
+                    resource: "CP011 capture-only census",
+                    limit,
+                });
+            }
+            seen.set(next);
+            Ok(())
+        });
+        (observer, spent)
+    }
+
+    #[test]
+    fn c2_transport_capture_only_row_selects_the_census_exact_and_one_short_in_both_orders() {
+        use crate::pcg::ids::BoundId;
+        use crate::pcg::source_entry::NestedCaptureBindingV1;
+        let scratch = || Allowance {
+            scratch_bytes: 1024,
+        };
+        let mut module = source(0, &[]);
+        let (observer, plain) = capped(usize::MAX);
+        let unselected = query(&module, false, 0, scratch(), &observer).unwrap();
+        assert!(!unselected.selected);
+        assert_eq!(unselected.occurrences, 0);
+        // A malformed raw row the checker refuses: no Lambda census, no layer.
+        let root = module.definitions[DefId::new(0)].root;
+        module.nested_capture_bindings.push(NestedCaptureBindingV1 {
+            source_owner: BoundId::new(0),
+            source: BoundId::new(1),
+            lambda_ordinal: 0,
+            construction: root,
+            helper: DefId::new(0),
+        });
+        for reverse in [false, true] {
+            let (observer, spent) = capped(usize::MAX);
+            let selected = query(&module, reverse, 0, scratch(), &observer).unwrap();
+            // The row alone selects the dense census, as it selects the checker.
+            assert!(selected.selected);
+            assert_eq!(selected.occurrences, 1);
+            assert_eq!(selected.layers, 0);
+            let exact = spent.get();
+            assert!(exact > plain.get());
+            let (observer, _) = capped(exact);
+            assert_eq!(
+                query(&module, reverse, 0, scratch(), &observer),
+                Ok(selected)
+            );
+            let (observer, short) = capped(exact - 1);
+            assert!(query(&module, reverse, 0, scratch(), &observer).is_err());
+            assert!(short.get() < exact);
         }
     }
 

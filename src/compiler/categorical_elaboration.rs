@@ -6,7 +6,8 @@ use crate::pcg::ids::{BoundId, CatId};
 use crate::pcg::primitive::PrimitiveId;
 use crate::pcg::source_entry::{
     DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedFormCoordinateV1, GeneratedLetBindingV1,
-    NestedClosureLayerV1, SourceApplicationV1, SourceEntryRealizationV1, SourceTailTransferV1,
+    NestedCaptureBindingV1, NestedClosureLayerV1, SourceApplicationV1, SourceEntryRealizationV1,
+    SourceTailTransferV1,
 };
 use crate::pcg::types::Intrinsic;
 use cranelift_entity::SecondaryMap;
@@ -474,6 +475,41 @@ impl<'a> ElabCtx<'a> {
         Ok(())
     }
 
+    /// Records the exact capture-binding Curry created for a nested lambda that
+    /// captures an enclosing recursive callable. `helper` is that Curry's
+    /// function: the nested lambda's own elaborated result.
+    fn record_nested_capture_binding(
+        &mut self,
+        source: BoundId,
+        construction: CatId,
+        helper: CatId,
+    ) -> Result<(), ElaborationError> {
+        let Some(source_owner) = self.active_source_root else {
+            return Ok(());
+        };
+        if source == source_owner {
+            return Ok(());
+        }
+        let Some(GeneratedFormCoordinateV1::Lambda { ordinal }) =
+            self.src.generated_form_coordinates.get(&source)
+        else {
+            return Err(ElaborationError::InvalidGeneratedFormCoordinate {
+                source_owner,
+                node: source,
+            });
+        };
+        self.out
+            .nested_capture_bindings
+            .push(NestedCaptureBindingV1 {
+                source_owner,
+                source,
+                lambda_ordinal: *ordinal,
+                construction,
+                helper,
+            });
+        Ok(())
+    }
+
     fn add_cat(&mut self, node: CatNode, anchor: SourceAnchor) -> CatId {
         self.out.add_node(node, anchor)
     }
@@ -804,6 +840,7 @@ impl<'a> ElabCtx<'a> {
                     let result = (|| -> Result<CatId, ElaborationError> {
                         let binding =
                             ctx.add_curry(body, &env.order, env, false, anchor.clone())?;
+                        ctx.record_nested_capture_binding(node_id, binding, body)?;
                         return Ok(ctx.add_cat(
                             CatNode::Eval {
                                 closure: binding,

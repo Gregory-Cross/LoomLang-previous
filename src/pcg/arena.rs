@@ -196,6 +196,8 @@ pub struct CatGraph {
     pub(crate) generated_let_bindings: Vec<crate::pcg::source_entry::GeneratedLetBindingV1<CatId>>,
     pub(crate) nested_closure_layers:
         Vec<crate::pcg::source_entry::NestedClosureLayerV1<CatId, CatId>>,
+    pub(crate) nested_capture_bindings:
+        Vec<crate::pcg::source_entry::NestedCaptureBindingV1<CatId, CatId>>,
     pub(crate) source_tail_transfers: Vec<crate::pcg::source_entry::SourceTailTransferV1<CatId>>,
     /// Owner-relative lexical source ordinals for Curry captures. Raw BoundIds
     /// remain diagnostic only and never define canonical callable identity.
@@ -224,6 +226,7 @@ impl CatGraph {
             source_applications: Vec::new(),
             generated_let_bindings: Vec::new(),
             nested_closure_layers: Vec::new(),
+            nested_capture_bindings: Vec::new(),
             source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::new(),
@@ -248,6 +251,7 @@ impl CatGraph {
             source_applications: Vec::new(),
             generated_let_bindings: Vec::new(),
             nested_closure_layers: Vec::new(),
+            nested_capture_bindings: Vec::new(),
             source_tail_transfers: Vec::new(),
             capture_source_authorities: BTreeMap::new(),
             recursive_callable_sites: SecondaryMap::with_capacity(capacity),

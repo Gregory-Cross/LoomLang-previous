@@ -145,7 +145,8 @@ fn source_transport_peak_operands_observed(
             || !module.source_applications.is_empty()
             || !module.generated_let_bindings.is_empty()
             || !module.source_tail_transfers.is_empty()
-            || !module.nested_closure_layers.is_empty(),
+            || !module.nested_closure_layers.is_empty()
+            || !module.nested_capture_bindings.is_empty(),
         source_authority: module.has_source_declaration_authority(),
         layers: module.nested_closure_layers.len(),
         definitions: module.definitions.len(),
@@ -772,6 +773,115 @@ mod source_transport_peak_tests {
             })
         );
         assert_eq!(short.counters.peak_live_authority_records, 10);
+    }
+
+    #[test]
+    fn c2_transport_peak_capture_only_row_selects_the_dense_prefix() {
+        use crate::compiler::source_entry_transport::{TransportError, reconstruct};
+        use crate::pcg::source_entry::NestedCaptureBindingV1;
+        // Codex B's B383-R01 witness: the scalar fixture plus one malformed
+        // capture row, with no layer, Let or Lambda census and no Closure.
+        let mut module = shared_source_for_census();
+        module.generated_let_bindings.clear();
+        module
+            .source_root_binders
+            .insert(crate::pcg::ids::DefId::new(0), BoundId::new(0));
+        let root = module.definitions[crate::pcg::ids::DefId::new(0)].root;
+        module.nested_capture_bindings.push(NestedCaptureBindingV1 {
+            source_owner: BoundId::new(0),
+            source: BoundId::new(1),
+            lambda_ordinal: 0,
+            construction: root,
+            helper: crate::pcg::ids::DefId::new(0),
+        });
+        let module = with_generated_census(module, 0, &[]);
+        let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
+        let source = source_transport_peak_operands_observed(&module, 0, &mut meter).unwrap();
+        // The row selects the dense prefix here too, so the bound is no longer
+        // the roots-only [1, 1] and both evaluators still agree.
+        assert!(source.selected);
+        assert_eq!(
+            (
+                source.origins,
+                source.roots,
+                source.occurrences,
+                source.layers
+            ),
+            (1, 1, 3, 0)
+        );
+        let bound = source_transport_peak_bound(source).unwrap();
+        assert_eq!(
+            bound,
+            independently_count_transport_peak_bound(source).unwrap()
+        );
+        assert!(bound[0] >= 12, "the checker prefix is live: {bound:?}");
+        // The census cost is half the independent two-phase count.
+        let independent = independently_count_transport_peak_census(source).unwrap();
+        let exact = SourceTransportPeakCensusCostV1 {
+            source_records: independent.source_records / 2,
+            reconstruction_work: independent.reconstruction_work / 2,
+        };
+        assert_eq!(meter.source_transport_peak_census_cost, exact);
+        let mut limits = I2paLimitsV1::default();
+        limits.source_records = exact.source_records;
+        limits.reconstruction_work = exact.reconstruction_work;
+        let mut meter = I2paMeterV1::new(limits);
+        assert_eq!(
+            source_transport_peak_operands_observed(&module, 0, &mut meter),
+            Ok(source)
+        );
+        for (records, work, resource, limit) in [
+            (
+                exact.source_records - 1,
+                exact.reconstruction_work,
+                "I2-P-A source records",
+                exact.source_records - 1,
+            ),
+            (
+                exact.source_records,
+                exact.reconstruction_work - 1,
+                "I2-P-A reconstruction work",
+                exact.reconstruction_work - 1,
+            ),
+        ] {
+            let mut limits = I2paLimitsV1::default();
+            limits.source_records = records;
+            limits.reconstruction_work = work;
+            let mut meter = I2paMeterV1::new(limits);
+            assert_eq!(
+                source_transport_peak_operands_observed(&module, 0, &mut meter),
+                Err(I2paErrorV1::ResourceLimitExceeded { resource, limit })
+            );
+        }
+        // The checker refuses the row itself, after its dense prefix.
+        assert_eq!(
+            reconstruct(&module, &mut |_, _| Ok(())).err(),
+            Some(TransportError::Invalid("nested capture binding census"))
+        );
+    }
+
+    #[test]
+    fn c2_transport_peak_capture_row_without_source_context_refuses_before_dense_tables() {
+        use crate::compiler::source_entry_transport::{TransportError, reconstruct};
+        use crate::pcg::source_entry::NestedCaptureBindingV1;
+        let mut module = shared_source_for_census();
+        module.generated_let_bindings.clear();
+        let root = module.definitions[crate::pcg::ids::DefId::new(0)].root;
+        module.nested_capture_bindings.push(NestedCaptureBindingV1 {
+            source_owner: BoundId::new(0),
+            source: BoundId::new(1),
+            lambda_ordinal: 0,
+            construction: root,
+            helper: crate::pcg::ids::DefId::new(0),
+        });
+        assert!(module.source_identity_context.is_none());
+        // Completeness::prepare refuses before any dense census allocation.
+        assert_eq!(
+            reconstruct(&module, &mut |_, _| Ok(())).err(),
+            Some(TransportError::Invalid(
+                "generated form without source census"
+            ))
+        );
     }
 
     #[test]

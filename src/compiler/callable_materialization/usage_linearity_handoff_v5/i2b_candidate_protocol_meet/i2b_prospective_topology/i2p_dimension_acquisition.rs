@@ -438,6 +438,10 @@ fn query_source(
         operation(observer, 1)?;
         total = add(total, 1)?;
     }
+    for _ in &module.nested_capture_bindings {
+        operation(observer, 1)?;
+        total = add(total, 1)?;
+    }
     for (_, slot) in module.source_definition_origins.iter() {
         operation(observer, 1)?;
         if let Some(origin) = slot.as_ref() {

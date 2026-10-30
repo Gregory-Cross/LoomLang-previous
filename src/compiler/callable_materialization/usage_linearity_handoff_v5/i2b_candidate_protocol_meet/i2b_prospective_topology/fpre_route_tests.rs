@@ -362,6 +362,7 @@ fn fpre_real_acquisition_table_scan_exact_and_one_short() {
             + module.source_applications.len()
             + module.generated_let_bindings.len()
             + module.nested_closure_layers.len()
+            + module.nested_capture_bindings.len()
             + module.source_definition_origins.iter().count()
             + 4 * module
                 .source_definition_origins

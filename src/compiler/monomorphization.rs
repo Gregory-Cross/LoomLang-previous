@@ -6,8 +6,8 @@ use crate::pcg::module::{DefinitionKind, MonoCatDefinition, MonoCatModule};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
 use crate::pcg::source_entry::{
-    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, NestedClosureLayerV1,
-    SourceApplicationV1, SourceEntryRealizationV1, SourceTailTransferV1,
+    DeclaredSourceEntryV1, DeclaredSourceStageV1, GeneratedLetBindingV1, NestedCaptureBindingV1,
+    NestedClosureLayerV1, SourceApplicationV1, SourceEntryRealizationV1, SourceTailTransferV1,
 };
 use crate::pcg::source_identity::{SourceExecutableDefinitionOriginV1, SourceIdentityError};
 use crate::structure_graph::StructureGraph;
@@ -326,6 +326,47 @@ impl Monomorphizer {
                 lambda_ordinal: layer.lambda_ordinal,
                 layer_ordinal: layer.layer_ordinal,
                 realization: layer.realization,
+                construction,
+                helper,
+            });
+        }
+        for binding in &cat_graph.nested_capture_bindings {
+            if !matches!(
+                cat_graph.get_node(binding.construction),
+                Some(CatNode::Curry { func, .. }) if *func == binding.helper
+            ) {
+                return Err(anyhow!("nested capture binding is not its exact Cat Curry"));
+            }
+            let construction = node(binding.construction)?;
+            let Some(MonoCatNode::CatCurry { func, .. }) = module.graph.get_node(construction)
+            else {
+                return Err(anyhow!(
+                    "nested capture binding did not become MonoCat Curry"
+                ));
+            };
+            // Resolve the exact helper DefId from this transported Curry.
+            let helper = *func;
+            let definition = module
+                .definitions
+                .get(helper)
+                .ok_or_else(|| anyhow!("nested capture binding has no exact helper definition"))?;
+            if definition.kind != DefinitionKind::Closure
+                || definition.root != node(binding.helper)?
+            {
+                return Err(anyhow!(
+                    "nested capture binding helper changed during transport"
+                ));
+            }
+            // The binding Curry takes the one CurrentClosure argument.
+            if definition.user_parameter_count != 1 {
+                return Err(anyhow!(
+                    "nested capture binding changed its helper parameter count"
+                ));
+            }
+            module.nested_capture_bindings.push(NestedCaptureBindingV1 {
+                source_owner: binding.source_owner,
+                source: binding.source,
+                lambda_ordinal: binding.lambda_ordinal,
                 construction,
                 helper,
             });

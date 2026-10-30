@@ -1,6 +1,10 @@
 //! C2 source-census reconciliation. All classification is transaction-local.
 
 #[cfg(test)]
+mod cp011_f01_row_tests;
+#[cfg(test)]
+mod cp011_f01_tests;
+#[cfg(test)]
 mod tests;
 
 use super::*;
@@ -254,12 +258,15 @@ impl Completeness {
             source_closure |= source_scope && data.kind == DefinitionKind::Closure;
         }
         require(
-            source_scope || module.nested_closure_layers.is_empty(),
+            source_scope
+                || (module.nested_closure_layers.is_empty()
+                    && module.nested_capture_bindings.is_empty()),
             "generated form without source census",
         )?;
         let selected = !module.source_entries.is_empty()
             || !module.generated_let_bindings.is_empty()
             || !module.nested_closure_layers.is_empty()
+            || !module.nested_capture_bindings.is_empty()
             || let_count != 0
             || lambda_count != 0
             || source_closure;
@@ -619,6 +626,52 @@ impl Completeness {
                     )?;
                 }
             }
+            self.claim(module, row.helper, row.construction, root, census, meter)?;
+        }
+        // A capture binding is classified through its nested lambda's checked
+        // layer 0: its helper's root is exactly that construction, owned once.
+        for row in &module.nested_capture_bindings {
+            meter.visit()?;
+            let root = self.row_root(row.source_owner, meter)?;
+            let facts = self.root_facts(root, meter)?;
+            let ordinal = usize::try_from(row.lambda_ordinal).map_err(|_| TransportError::Limit)?;
+            require(ordinal < facts.lambdas, "nested capture binding census")?;
+            meter.charge(TransportWork::Operation, 16)?;
+            let slot = *self
+                .lambdas
+                .get(add(facts.lambda_offset, ordinal)?)
+                .ok_or(TransportError::Limit)?;
+            require(
+                slot.source == Some(row.source) && slot.parameters != 0,
+                "nested capture binding association",
+            )?;
+            meter.charge(TransportWork::Operation, 16)?;
+            let first = self
+                .layers
+                .get(slot.layer_offset)
+                .and_then(|index| *index)
+                .ok_or(TransportError::Invalid("missing nested closure layer"))?;
+            meter.charge(TransportWork::Operation, 16)?;
+            let first = module
+                .nested_closure_layers
+                .get(first)
+                .ok_or(TransportError::Limit)?;
+            meter.charge(TransportWork::Operation, 16)?;
+            let helper = module
+                .definitions
+                .get(row.helper)
+                .ok_or(TransportError::Invalid("nested capture binding helper"))?;
+            // The binding Curry takes the one CurrentClosure argument.
+            require(
+                helper.user_parameter_count == 1,
+                "nested capture binding helper convention",
+            )?;
+            require(
+                first.layer_ordinal == 0
+                    && helper.root == first.construction
+                    && census.occurrence(first.construction, meter)? == Some((Some(row.helper), 1)),
+                "nested capture binding spine",
+            )?;
             self.claim(module, row.helper, row.construction, root, census, meter)?;
         }
         for (helper, data) in module.definitions.iter() {
