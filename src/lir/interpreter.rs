@@ -847,11 +847,13 @@ impl<'a> Interpreter<'a> {
                 args,
                 "args",
             )?;
+            self.validate_ordinary_consumed_roots(function, args)?;
         }
         if self.call_depth >= self.limits.max_call_depth {
             #[cfg(target_pointer_width = "64")]
             if self.p0_s2_prepared.is_some() {
-                self.p0_s2_first_failure.get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterDepth);
+                self.p0_s2_first_failure
+                    .get_or_insert(crate::lir::types::p0_s2::P0S2Failure::InterpreterDepth);
                 return Err(String::new());
             }
             return Err(format!(
@@ -860,13 +862,34 @@ impl<'a> Interpreter<'a> {
             ));
         }
         let is_root_call = self.call_depth == 0;
-        self.call_depth = self
+        let next_depth = self
             .call_depth
             .checked_add(1)
             .ok_or_else(|| "InterpreterRecursionLimit: call depth overflow".to_string())?;
+        if ordinary_host_call {
+            // The complete batch and depth admission have succeeded. Retire
+            // exactly one token per Consumed argument, before the callee binds
+            // its owned parameters. Internal SSA/private-store calls do not
+            // participate in this host-token transfer.
+            let function = &self.module.functions[func_id];
+            for (parameter, argument) in function.abi_signature.params.iter().zip(args) {
+                if parameter.ty == crate::lir::types::LirType::EnvironmentRef
+                    && parameter.ownership == crate::lir::types::ParameterOwnership::Consumed
+                    && let RuntimeValue::Environment(handle) = argument
+                {
+                    let position = self
+                        .live_root_tokens
+                        .iter()
+                        .position(|candidate| candidate == handle)
+                        .expect("consumed root batch was validated before transfer");
+                    self.live_root_tokens.remove(position);
+                }
+            }
+        }
+        self.call_depth = next_depth;
         #[cfg(all(test, target_pointer_width = "64"))]
-        if self.p0_s2_prepared.is_some() && self.p0_s2_source_trace.helper==Some(func_id) {
-            self.p0_s2_source_trace.helper_calls+=1;
+        if self.p0_s2_prepared.is_some() && self.p0_s2_source_trace.helper == Some(func_id) {
+            self.p0_s2_source_trace.helper_calls += 1;
         }
         let result = self.call_frame(func_id, args);
         self.call_depth -= 1;
@@ -903,6 +926,50 @@ impl<'a> Interpreter<'a> {
             }
         }
         result
+    }
+
+    fn validate_ordinary_consumed_roots(
+        &self,
+        function: &LirFunction,
+        args: &[RuntimeValue],
+    ) -> Result<(), String> {
+        use crate::lir::types::{LirType, ParameterOwnership};
+        for (index, (parameter, argument)) in
+            function.abi_signature.params.iter().zip(args).enumerate()
+        {
+            if parameter.ty != LirType::EnvironmentRef
+                || parameter.ownership != ParameterOwnership::Consumed
+            {
+                continue;
+            }
+            let RuntimeValue::Environment(handle) = argument else {
+                return Err(format!(
+                    "InterpreterConsumedRoot: argument {index} is not an environment"
+                ));
+            };
+            let environment = self.heap.environments.get(*handle).ok_or_else(|| {
+                format!("InterpreterConsumedRoot: argument {index} has an invalid handle")
+            })?;
+            if !environment.alive || environment.strong_count == 0 {
+                return Err(format!("InterpreterConsumedRoot: argument {index} is dead"));
+            }
+            if !self.live_root_tokens.contains(handle) {
+                return Err(format!(
+                    "InterpreterConsumedRoot: argument {index} is not a live root token"
+                ));
+            }
+            // A consumed root cannot also be passed as a borrowed or consumed
+            // alias. Check every argument before retiring any caller token.
+            if args.iter().enumerate().any(|(other, value)| {
+                other != index
+                    && matches!(value, RuntimeValue::Environment(candidate) if candidate == handle)
+            }) {
+                return Err(format!(
+                    "InterpreterConsumedRoot: argument {index} repeats or aliases its consumed handle"
+                ));
+            }
+        }
+        Ok(())
     }
 
     // The live return vector holds the actual callee's Produced obligations.
@@ -2555,6 +2622,66 @@ impl<'a> Interpreter<'a> {
         Ok(self.ownership_summary())
     }
 
+    fn environment_capture_index(
+        &self,
+        environment: &EnvironmentObject,
+        logical_capture: u16,
+    ) -> Result<usize, String> {
+        if logical_capture == 0 || self.module.private_p0_s1.is_some() {
+            // Private executable LIR has no ordinary ClosurePlanning records:
+            // its source-admitted runtime_fields already name material slots.
+            // Keep that route; the caller still uses checked vector access.
+            return Ok(usize::from(logical_capture));
+        }
+        let planning = &self.module.closure_planning;
+        let mut plans = planning
+            .plans
+            .iter()
+            .filter(|(_, plan)| plan.site == environment.site && plan.layout == environment.layout);
+        let (plan_id, plan) = plans
+            .next()
+            .ok_or_else(|| "environment capture has no construction plan".to_string())?;
+        if plans.next().is_some() {
+            return Err("environment capture has ambiguous construction plans".into());
+        }
+        let schema = planning
+            .schema_by_plan
+            .get(plan_id)
+            .copied()
+            .flatten()
+            .and_then(|schema| planning.environment_schemas.get(schema))
+            .ok_or_else(|| "environment capture has no helper schema".to_string())?;
+        let mut resolved = None;
+        for field in schema
+            .fields
+            .iter()
+            .filter(|field| field.logical_capture == logical_capture)
+        {
+            let position = plan
+                .captures
+                .iter()
+                .filter(|capture| !capture.components.is_empty())
+                .position(|capture| {
+                    capture.binder == field.binder
+                        && capture.components.iter().any(|component| {
+                            component.field == field.field
+                                && component.source_component == field.source_component
+                        })
+                })
+                .map(|position| position + 1)
+                .ok_or_else(|| {
+                    format!("logical capture {logical_capture} has no material plan position")
+                })?;
+            if resolved.is_some_and(|previous| previous != position) {
+                return Err(format!(
+                    "logical capture {logical_capture} maps to multiple material positions"
+                ));
+            }
+            resolved = Some(position);
+        }
+        resolved.ok_or_else(|| format!("logical capture {logical_capture} is elided or unmapped"))
+    }
+
     fn release_handle(&mut self, handle: EnvironmentHandle) -> Result<(), String> {
         if let Some(source) = &self.module.private_p0_s1 {
             let environment = self
@@ -2619,11 +2746,14 @@ impl<'a> Interpreter<'a> {
             }
             return Ok(());
         }
-        let (layout, captures, reached_zero) = {
+        // Resolve the complete direct drop replay while the parent is still
+        // live. A missing logical capture or invalid material slot cannot leave
+        // a half-destroyed parent or cause an indexing panic.
+        let (reached_zero, releases) = {
             let environment = self
                 .heap
                 .environments
-                .get_mut(handle)
+                .get(handle)
                 .ok_or_else(|| "Invalid EnvironmentHandle".to_string())?;
             match environment.storage {
                 EnvironmentStorage::Static => return Ok(()),
@@ -2633,71 +2763,87 @@ impl<'a> Interpreter<'a> {
                 EnvironmentStorage::RcHeap => {}
             }
             if !environment.alive || environment.strong_count == 0 {
-                return Err("Environment released after destruction".to_string());
+                return Err("Environment released after destruction".into());
             }
-            environment.strong_count -= 1;
-            Self::push_ownership_event(
-                &mut self.ownership_events,
-                OwnershipEvent::Released { object: handle },
-                self.module.private_p0_s1.is_some(),
-            )?;
-            let reached_zero = environment.strong_count == 0;
+            let reached_zero = environment.strong_count == 1;
+            let mut releases = Vec::new();
             if reached_zero {
-                environment.alive = false;
+                if let Some(plan) = self.module.closure_planning.drop_plan(environment.layout) {
+                    for action in &plan.actions {
+                        match action {
+                            crate::lir::types::DropAction::ReleaseField { field } => {
+                                let planning = &self.module.closure_planning;
+                                let logical = planning
+                                    .plans
+                                    .iter()
+                                    .find(|(_, plan)| {
+                                        plan.site == environment.site
+                                            && plan.layout == environment.layout
+                                    })
+                                    .and_then(|(id, _)| {
+                                        planning.schema_by_plan.get(id).copied().flatten()
+                                    })
+                                    .and_then(|id| planning.environment_schemas.get(id))
+                                    .and_then(|schema| {
+                                        schema.fields.iter().find(|entry| entry.field == *field)
+                                    })
+                                    .map(|entry| entry.logical_capture)
+                                    .ok_or_else(|| {
+                                        format!(
+                                            "drop field {} has no logical capture",
+                                            field.as_u32()
+                                        )
+                                    })?;
+                                let runtime_index =
+                                    self.environment_capture_index(environment, logical)?;
+                                let value = environment
+                                    .captures
+                                    .get(runtime_index)
+                                    .ok_or_else(|| format!(
+                                        "drop plan field {} is absent from environment {handle:?}",
+                                        field.as_u32()
+                                    ))?;
+                                let RuntimeValue::Environment(child) = value else {
+                                    return Err(format!(
+                                        "drop plan field {} is not a managed environment",
+                                        field.as_u32()
+                                    ));
+                                };
+                                releases.push((*field, *child));
+                            }
+                        }
+                    }
+                }
             }
-            (
-                environment.layout,
-                environment.captures.clone(),
-                reached_zero,
-            )
+            (reached_zero, releases)
         };
-
+        let environment = &mut self.heap.environments[handle];
+        environment.strong_count -= 1;
+        if reached_zero {
+            environment.alive = false;
+        }
+        Self::push_ownership_event(
+            &mut self.ownership_events,
+            OwnershipEvent::Released { object: handle },
+            self.module.private_p0_s1.is_some(),
+        )?;
         if reached_zero {
             Self::push_ownership_event(
                 &mut self.ownership_events,
                 OwnershipEvent::DropBegin { object: handle },
                 self.module.private_p0_s1.is_some(),
             )?;
-            let actions = self
-                .module
-                .closure_planning
-                .drop_plan(layout)
-                .map(|plan| plan.actions.clone())
-                .unwrap_or_default();
-            for action in actions {
-                match action {
-                    crate::lir::types::DropAction::ReleaseField { field } => {
-                        let runtime_index = self
-                            .module
-                            .closure_planning
-                            .logical_capture_for_field(layout, field)
-                            .ok_or_else(|| {
-                                format!("drop field {} has no logical capture", field.as_u32())
-                            })? as usize;
-                        let value = captures.get(runtime_index).ok_or_else(|| {
-                            format!(
-                                "drop plan field {} is absent from environment {handle:?}",
-                                field.as_u32()
-                            )
-                        })?;
-                        let RuntimeValue::Environment(captured) = value else {
-                            return Err(format!(
-                                "drop plan field {} is not a managed environment",
-                                field.as_u32()
-                            ));
-                        };
-                        Self::push_ownership_event(
-                            &mut self.ownership_events,
-                            OwnershipEvent::ReleaseField {
-                                parent: handle,
-                                field,
-                                child: *captured,
-                            },
-                            self.module.private_p0_s1.is_some(),
-                        )?;
-                        self.release_handle(*captured)?;
-                    }
-                }
+            for (field, child) in releases {
+                Self::push_ownership_event(
+                    &mut self.ownership_events,
+                    OwnershipEvent::ReleaseField {
+                        parent: handle,
+                        field,
+                        child,
+                    },
+                    self.module.private_p0_s1.is_some(),
+                )?;
+                self.release_handle(child)?;
             }
             Self::push_ownership_event(
                 &mut self.ownership_events,
@@ -5076,8 +5222,11 @@ impl<'a> Interpreter<'a> {
                     if !env_obj.alive {
                         return Err("Environment reference outlived its stack frame".to_string());
                     }
-                    frame.values[inst_data.results[0]] =
-                        Some(env_obj.captures[*capture as usize].clone());
+                    let runtime_index = self.environment_capture_index(env_obj, *capture)?;
+                    let value = env_obj.captures.get(runtime_index).ok_or_else(|| {
+                        format!("logical capture {capture} is absent from environment {handle:?}")
+                    })?;
+                    frame.values[inst_data.results[0]] = Some(value.clone());
                 } else {
                     return Err("Environment is not a RuntimeValue::Environment".to_string());
                 }
@@ -5325,6 +5474,7 @@ impl<'a> Interpreter<'a> {
 
 #[cfg(test)]
 mod tests {
+    mod codex_i_cp005_tests;
     use super::*;
     use crate::lir::function::{LirBlock, LirFunction, ValueData, ValueDefinition};
     use crate::lir::ids::{BlockId, LirFunctionId};
@@ -7377,8 +7527,9 @@ mod tests {
     }
     #[test]
     fn ordinary_indirect_pre_handoff_error_precedes_cleanup_error() {
-        // Deliberately invalid handle is a secondary-diagnostic fault control,
-        // not the valid-handle F01 witness or an invalid-heap qualification.
+        // CP005 R1: reject this Consumed host argument before frame entry.
+        // The legacy indirect-handoff and cleanup diagnostics are not reached
+        // for an invalid consumed handle.
         for execute in [false, true] {
             let (module, producer, root, target) =
                 ordinary_r2_parameter_module(true, false, false, false, true);
@@ -7399,10 +7550,11 @@ mod tests {
                 interpreter.call(root, &args)
             }
             .unwrap_err();
-            assert!(error.starts_with(&format!(
-                "InterpreterAbiOwnershipMismatch: indirect parameters of {target}; interpreter pre-handoff cleanup failed: ")));
-            assert!(error.contains("Invalid EnvironmentHandle"));
-            assert_eq!(interpreter.next_frame - frames, 1);
+            assert_eq!(
+                error,
+                "InterpreterConsumedRoot: argument 2 has an invalid handle"
+            );
+            assert_eq!(interpreter.next_frame, frames);
             assert_eq!(interpreter.call_depth, 0);
             assert_eq!(interpreter.live_root_tokens, tokens);
             let after = interpreter.ownership_summary();

@@ -1305,6 +1305,34 @@ impl LirValidator {
             })?;
         }
         Self::validate_closure_metadata(module)?;
+        if module.private_p0_s1.is_none() {
+            for (_, function) in module.functions.iter() {
+                for (_, instruction) in function.instructions.iter() {
+                    if let crate::lir::inst::Instruction::LoadCapture { capture, .. } =
+                        &instruction.operation
+                    {
+                        // Capture zero is the code slot. Other numbers are semantic
+                        // schema identities, including gaps for elided captures.
+                        if *capture != 0 {
+                            let helper = function.source_def_id().ok_or_else(|| {
+                                anyhow!("LoadCapture in {} has no helper identity", function.name)
+                            })?;
+                            if module
+                                .closure_planning
+                                .resolve_helper_capture(helper, *capture)
+                                .is_none()
+                            {
+                                return Err(anyhow!(
+                                    "LoadCapture in {} names elided or unmapped logical capture {}",
+                                    function.name,
+                                    capture
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (_func_id, func) in module.functions.iter() {
             for (_, instruction) in func.instructions.iter() {
                 if let crate::lir::inst::Instruction::MakeEnvironment { plan, captures } =
