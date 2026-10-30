@@ -8,7 +8,7 @@ use crate::pcg::arena::{MonoCatGraph, SourceAnchor};
 use crate::pcg::module::MonoCatDefinition;
 
 fn product(a: SemanticType, b: SemanticType) -> SemanticType {
-    SemanticType::Product(vec![a, b])
+    SemanticType::Product(vec![a, b].into())
 }
 
 fn nested() -> SemanticType {
@@ -40,9 +40,11 @@ fn published(kind: DefinitionKind, parameters: Vec<SemanticType>) -> (MonoCatMod
     let (mut module, definition) = bare(kind, parameters.len().try_into().unwrap());
     let input = if kind == DefinitionKind::Closure {
         parameter_tuple(
-            std::iter::once(SemanticType::Environment(Box::new(SemanticType::Unit)))
-                .chain(parameters)
-                .collect(),
+            std::iter::once(SemanticType::Environment(SemanticBox::new(
+                SemanticType::Unit,
+            )))
+            .chain(parameters)
+            .collect(),
         )
     } else {
         parameter_tuple(parameters)
@@ -86,8 +88,8 @@ fn decoded(
         SemanticObject::Callable(id) => {
             let signature = table.semantic(*id).unwrap();
             SemanticType::Callable {
-                domain: Box::new(decoded(table, signature.domain)),
-                codomain: Box::new(decoded(table, signature.codomain)),
+                domain: SemanticBox::new(decoded(table, signature.domain)),
+                codomain: SemanticBox::new(decoded(table, signature.codomain)),
             }
         }
     }
@@ -140,13 +142,13 @@ fn projection_body_packing_preserves_whole_arguments_and_scalar_scaffold() {
 #[test]
 fn projection_body_nested_payload_keeps_the_lexical_projection_path() {
     let x = SemanticType::Callable {
-        domain: Box::new(SemanticType::I64),
-        codomain: Box::new(SemanticType::Bool),
+        domain: SemanticBox::new(SemanticType::I64),
+        codomain: SemanticBox::new(SemanticType::Bool),
     };
     let (mut module, owner) = bare(DefinitionKind::Closure, 1);
     let input = product(
-        SemanticType::Environment(Box::new(product(
-            SemanticType::Environment(Box::new(SemanticType::Unit)),
+        SemanticType::Environment(SemanticBox::new(product(
+            SemanticType::Environment(SemanticBox::new(SemanticType::Unit)),
             x.clone(),
         ))),
         SemanticType::I64,
@@ -240,7 +242,10 @@ fn projection_body_does_not_certify_indexed_capture_from_a_solved_result() {
         SourceAnchor::Synthetic,
     );
     module.definitions[owner].root = root;
-    let input = SemanticType::Environment(Box::new(product(SemanticType::I64, SemanticType::Bool)));
+    let input = SemanticType::Environment(SemanticBox::new(product(
+        SemanticType::I64,
+        SemanticType::Bool,
+    )));
     let nodes = [
         (
             root,
@@ -285,10 +290,10 @@ fn ei77_source_results_distinguish_solved_output_from_projection() {
         SourceAnchor::Synthetic,
     );
     module.definitions[owner].root = root;
-    let input = SemanticType::Environment(Box::new(SemanticType::Unit));
+    let input = SemanticType::Environment(SemanticBox::new(SemanticType::Unit));
     for output in [
         SemanticType::I64,
-        SemanticType::Environment(Box::new(SemanticType::I64)),
+        SemanticType::Environment(SemanticBox::new(SemanticType::I64)),
     ] {
         let nodes = [
             (
@@ -442,7 +447,7 @@ fn entry_review_multiple_whole_parameters_survive_both_boundaries() {
 
 #[test]
 fn entry_review_closure_spine_rejects_missing_or_wrong_environment() {
-    let env = SemanticType::Environment(Box::new(nested()));
+    let env = SemanticType::Environment(SemanticBox::new(nested()));
     let (captures, parameters) =
         closure_body_parameters(parameter_tuple(vec![env.clone(), nested()]), 1).unwrap();
     assert_eq!(*captures, nested());
@@ -452,7 +457,7 @@ fn entry_review_closure_spine_rejects_missing_or_wrong_environment() {
     assert!(closure_body_parameters(product(SemanticType::I64, nested()), 1).is_err());
     assert!(
         closure_body_parameters(
-            SemanticType::Product(vec![env, SemanticType::I64, SemanticType::Bool]),
+            SemanticType::Product(vec![env, SemanticType::I64, SemanticType::Bool].into()),
             1
         )
         .is_err()
@@ -510,7 +515,7 @@ fn entry_review_environment_removal_commutes_with_substitution() {
         .unify(unresolved.output.clone(), SemanticType::I64)
         .unwrap();
     let env = match &parts[0] {
-        SemanticType::Environment(captures) => *captures.clone(),
+        SemanticType::Environment(captures) => SemanticType::clone(captures),
         _ => panic!("environment"),
     };
     derivation.solver.unify(env, SemanticType::Unit).unwrap();
@@ -534,14 +539,14 @@ fn entry_review_environment_removal_commutes_with_substitution() {
         .semantic(table.by_definition[definition].unwrap())
         .unwrap();
     let after = SemanticType::Callable {
-        domain: Box::new(decoded(&table, entry.domain)),
-        codomain: Box::new(decoded(&table, entry.codomain)),
+        domain: SemanticBox::new(decoded(&table, entry.domain)),
+        codomain: SemanticBox::new(decoded(&table, entry.codomain)),
     };
     assert_eq!(
         resolved_before,
         SemanticType::Callable {
-            domain: Box::new(nested()),
-            codomain: Box::new(SemanticType::I64)
+            domain: SemanticBox::new(nested()),
+            codomain: SemanticBox::new(SemanticType::I64)
         }
     );
     assert_eq!(after, resolved_before);
@@ -753,8 +758,8 @@ fn initializer_entry_whole_callable_result_is_not_its_invocation_result() {
     let table = &source.module().callable_signatures;
     let entry = source.initializer_entry(initializer).unwrap();
     let expected = SemanticType::Callable {
-        domain: Box::new(SemanticType::Unit),
-        codomain: Box::new(SemanticType::I64),
+        domain: SemanticBox::new(SemanticType::Unit),
+        codomain: SemanticBox::new(SemanticType::I64),
     };
     assert_eq!(decoded(table, entry.input()), SemanticType::Unit);
     assert_eq!(decoded(table, entry.output()), expected);
@@ -1127,18 +1132,18 @@ fn initializer_entry_extra_callable_pair() -> (
     crate::pcg::ids::CallableEntrySignatureId,
 ) {
     let semantic = SemanticType::Callable {
-        domain: Box::new(product(
+        domain: SemanticBox::new(product(
             SemanticType::I64,
             SemanticType::Callable {
-                domain: Box::new(SemanticType::Unit),
-                codomain: Box::new(SemanticType::Bool),
+                domain: SemanticBox::new(SemanticType::Unit),
+                codomain: SemanticBox::new(SemanticType::Bool),
             },
         )),
-        codomain: Box::new(product(
+        codomain: SemanticBox::new(product(
             SemanticType::I64,
             SemanticType::Callable {
-                domain: Box::new(SemanticType::I64),
-                codomain: Box::new(SemanticType::Unit),
+                domain: SemanticBox::new(SemanticType::I64),
+                codomain: SemanticBox::new(SemanticType::Unit),
             },
         )),
     };

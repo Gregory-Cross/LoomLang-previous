@@ -156,7 +156,7 @@ fn cp008_s3_deep_definition_chain_derives_on_a_512_kib_stack() {
 fn nested(depth: usize, leaf: SemanticType, side: SemanticType) -> SemanticType {
     let mut ty = leaf;
     for _ in 0..depth {
-        ty = SemanticType::Product(vec![ty, side.clone()]);
+        ty = SemanticType::Product(vec![ty, side.clone()].into());
     }
     ty
 }
@@ -208,10 +208,10 @@ fn cp008_s3_solver_matches_the_recursive_solver() {
                 1 => SemanticType::I64,
                 2 => SemanticType::Bool,
                 3 => SemanticType::Unit,
-                4 => SemanticType::Environment(Box::new(term(&mut *next, depth - 1))),
+                4 => SemanticType::Environment(SemanticBox::new(term(&mut *next, depth - 1))),
                 5 => SemanticType::Callable {
-                    domain: Box::new(term(&mut *next, depth - 1)),
-                    codomain: Box::new(term(&mut *next, depth - 1)),
+                    domain: SemanticBox::new(term(&mut *next, depth - 1)),
+                    codomain: SemanticBox::new(term(&mut *next, depth - 1)),
                 },
                 6 | 7 => SemanticType::Product(
                     (0..next(4)).map(|_| term(&mut *next, depth - 1)).collect(),
@@ -515,11 +515,11 @@ impl ReferenceSolver {
                     .collect(),
             ),
             SemanticType::Environment(captures) => {
-                SemanticType::Environment(Box::new(self.resolve(*captures)))
+                SemanticType::Environment(SemanticBox::new(self.resolve(captures.into_inner())))
             }
             SemanticType::Callable { domain, codomain } => SemanticType::Callable {
-                domain: Box::new(self.resolve(*domain)),
-                codomain: Box::new(self.resolve(*codomain)),
+                domain: SemanticBox::new(self.resolve(domain.into_inner())),
+                codomain: SemanticBox::new(self.resolve(codomain.into_inner())),
             },
             concrete => concrete,
         }
@@ -536,7 +536,7 @@ impl ReferenceSolver {
             | (SemanticType::I64, SemanticType::I64)
             | (SemanticType::Bool, SemanticType::Bool) => Ok(()),
             (SemanticType::Environment(left), SemanticType::Environment(right)) => {
-                self.unify(*left, *right)
+                self.unify(left.into_inner(), right.into_inner())
             }
             (
                 SemanticType::Callable {
@@ -548,8 +548,8 @@ impl ReferenceSolver {
                     codomain: right_codomain,
                 },
             ) => {
-                self.unify(*left_domain, *right_domain)?;
-                self.unify(*left_codomain, *right_codomain)
+                self.unify(left_domain.into_inner(), right_domain.into_inner())?;
+                self.unify(left_codomain.into_inner(), right_codomain.into_inner())
             }
             (SemanticType::Product(left), SemanticType::Product(right))
             | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
@@ -586,9 +586,10 @@ impl ReferenceSolver {
             SemanticType::Product(fields) | SemanticType::Sum(fields) => {
                 fields.into_iter().any(|field| self.occurs(variable, field))
             }
-            SemanticType::Environment(captures) => self.occurs(variable, *captures),
+            SemanticType::Environment(captures) => self.occurs(variable, captures.into_inner()),
             SemanticType::Callable { domain, codomain } => {
-                self.occurs(variable, *domain) || self.occurs(variable, *codomain)
+                self.occurs(variable, domain.into_inner())
+                    || self.occurs(variable, codomain.into_inner())
             }
             SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => false,
         }
@@ -710,46 +711,53 @@ impl Derivation<'_> {
                 let argument = self.solver.fresh();
                 self.solver.unify(
                     exposed,
-                    SemanticType::Product(vec![environment, argument.clone()]),
+                    SemanticType::Product(vec![environment, argument.clone()].into()),
                 )?;
                 SemanticType::Callable {
-                    domain: Box::new(argument),
-                    codomain: Box::new(self.solver.fresh()),
+                    domain: SemanticBox::new(argument),
+                    codomain: SemanticBox::new(self.solver.fresh()),
                 }
             }
             MonoCatNode::CatCompose { outer, inner } => {
                 let intermediate = self.reference_infer_node(inner, input, stack)?;
                 self.reference_infer_node(outer, intermediate, stack)?
             }
-            MonoCatNode::CatFanout { left, right } => SemanticType::Product(vec![
-                self.reference_infer_node(left, input.clone(), stack)?,
-                self.reference_infer_node(right, input, stack)?,
-            ]),
+            MonoCatNode::CatFanout { left, right } => SemanticType::Product(
+                vec![
+                    self.reference_infer_node(left, input.clone(), stack)?,
+                    self.reference_infer_node(right, input, stack)?,
+                ]
+                .into(),
+            ),
             MonoCatNode::CatFst => {
                 let input = self.expose_environment(input);
                 let left = self.solver.fresh();
                 let right = self.solver.fresh();
-                self.solver
-                    .unify(input, SemanticType::Product(vec![left.clone(), right]))?;
+                self.solver.unify(
+                    input,
+                    SemanticType::Product(vec![left.clone(), right].into()),
+                )?;
                 left
             }
             MonoCatNode::CatSnd => {
                 let input = self.expose_environment(input);
                 let left = self.solver.fresh();
                 let right = self.solver.fresh();
-                self.solver
-                    .unify(input, SemanticType::Product(vec![left, right.clone()]))?;
+                self.solver.unify(
+                    input,
+                    SemanticType::Product(vec![left, right.clone()].into()),
+                )?;
                 right
             }
             MonoCatNode::CatUnit => SemanticType::Unit,
-            MonoCatNode::CatInl => SemanticType::Sum(vec![input, self.solver.fresh()]),
-            MonoCatNode::CatInr => SemanticType::Sum(vec![self.solver.fresh(), input]),
+            MonoCatNode::CatInl => SemanticType::Sum(vec![input, self.solver.fresh()].into()),
+            MonoCatNode::CatInr => SemanticType::Sum(vec![self.solver.fresh(), input].into()),
             MonoCatNode::CatCase { left, right } => {
                 let left_input = self.solver.fresh();
                 let right_input = self.solver.fresh();
                 self.solver.unify(
                     input,
-                    SemanticType::Sum(vec![left_input.clone(), right_input.clone()]),
+                    SemanticType::Sum(vec![left_input.clone(), right_input.clone()].into()),
                 )?;
                 let left_result = self.reference_infer_node(left, left_input, stack)?;
                 let right_result = self.reference_infer_node(right, right_input, stack)?;
@@ -827,8 +835,10 @@ impl Derivation<'_> {
                     );
                 }
                 let state = parameter_tuple(flattened_input[capture_count..].to_vec());
-                self.solver
-                    .unify(step_result, SemanticType::Sum(vec![result.clone(), state]))?;
+                self.solver.unify(
+                    step_result,
+                    SemanticType::Sum(vec![result.clone(), state].into()),
+                )?;
                 result
             }
             MonoCatNode::CatCaptureAccess { .. } => self.solver.fresh(),
@@ -883,8 +893,8 @@ impl Derivation<'_> {
             self.solver.unify(
                 current,
                 SemanticType::Callable {
-                    domain: Box::new(argument),
-                    codomain: Box::new(result.clone()),
+                    domain: SemanticBox::new(argument),
+                    codomain: SemanticBox::new(result.clone()),
                 },
             )?;
             current = result;

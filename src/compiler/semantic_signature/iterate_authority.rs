@@ -132,7 +132,7 @@ fn supported_iterate(
 
     // P5: closed types without any Environment can use the unchanged object
     // materializer. Never project an Environment out of the payload or state.
-    let payload = *payload;
+    let payload = payload.into_inner();
     let result = types.output.clone();
     if [&payload, &state, &result]
         .into_iter()
@@ -203,34 +203,40 @@ pub(super) fn publish(
     Ok(authorities)
 }
 
+/// Checks object and term pairs on a heap stack in the recursive order;
+/// the first mismatch answers false.
 fn object_matches_type(
     table: &CallableSignatureTable,
     object: SemanticObjectId,
     ty: &SemanticType,
 ) -> bool {
-    let Some(value) = table.objects.get(object) else {
-        return false;
-    };
-    match (value, ty) {
-        (SemanticObject::Unit, SemanticType::Unit)
-        | (SemanticObject::I64, SemanticType::I64)
-        | (SemanticObject::Bool, SemanticType::Bool) => true,
-        (SemanticObject::Product(objects), SemanticType::Product(types))
-        | (SemanticObject::Sum(objects), SemanticType::Sum(types)) => {
-            objects.len() == types.len()
-                && objects
-                    .iter()
-                    .zip(types)
-                    .all(|(object, ty)| object_matches_type(table, *object, ty))
+    let mut pending = vec![(object, ty)];
+    while let Some((object, ty)) = pending.pop() {
+        let Some(value) = table.objects.get(object) else {
+            return false;
+        };
+        match (value, ty) {
+            (SemanticObject::Unit, SemanticType::Unit)
+            | (SemanticObject::I64, SemanticType::I64)
+            | (SemanticObject::Bool, SemanticType::Bool) => {}
+            (SemanticObject::Product(objects), SemanticType::Product(types))
+            | (SemanticObject::Sum(objects), SemanticType::Sum(types)) => {
+                if objects.len() != types.len() {
+                    return false;
+                }
+                pending.extend(objects.iter().copied().zip(types.iter()).rev());
+            }
+            (SemanticObject::Callable(signature), SemanticType::Callable { domain, codomain }) => {
+                let Ok(signature) = table.semantic(*signature) else {
+                    return false;
+                };
+                pending.push((signature.codomain, &**codomain));
+                pending.push((signature.domain, &**domain));
+            }
+            _ => return false,
         }
-        (SemanticObject::Callable(signature), SemanticType::Callable { domain, codomain }) => {
-            table.semantic(*signature).is_ok_and(|signature| {
-                object_matches_type(table, signature.domain, domain)
-                    && object_matches_type(table, signature.codomain, codomain)
-            })
-        }
-        _ => false,
     }
+    true
 }
 
 fn validate_solved_publication(
@@ -383,6 +389,7 @@ pub(crate) fn tamper_iterate_authority_for_test(
 
 #[cfg(test)]
 mod tests {
+    use super::super::SemanticBox;
     use super::*;
     use crate::compiler::mono_cat_phase::{
         EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram,
@@ -431,7 +438,7 @@ mod tests {
             parameters.len().try_into().unwrap(),
         ));
         let input = parameter_tuple(
-            std::iter::once(SemanticType::Environment(Box::new(payload)))
+            std::iter::once(SemanticType::Environment(SemanticBox::new(payload)))
                 .chain(parameters)
                 .collect(),
         );
@@ -449,7 +456,7 @@ mod tests {
                 step,
                 DefinitionTypes {
                     input,
-                    output: SemanticType::Sum(vec![result, state]),
+                    output: SemanticType::Sum(vec![result, state].into()),
                 },
             ),
         ];
@@ -589,7 +596,7 @@ mod tests {
 
     #[test]
     fn declared_product_parameter_stays_one_logical_parameter() {
-        let parameter = SemanticType::Product(vec![SemanticType::I64, SemanticType::Bool]);
+        let parameter = SemanticType::Product(vec![SemanticType::I64, SemanticType::Bool].into());
         let (module, owner, iterate, _, nodes) = solved_fixture(
             SemanticType::Unit,
             vec![parameter.clone()],
@@ -614,8 +621,8 @@ mod tests {
 
     #[test]
     fn materialization_reuses_equal_arm_ids_and_counts_recursive_roots() {
-        let payload = SemanticType::Product(vec![SemanticType::I64, SemanticType::Bool]);
-        let result = SemanticType::Sum(vec![SemanticType::Unit, SemanticType::I64]);
+        let payload = SemanticType::Product(vec![SemanticType::I64, SemanticType::Bool].into());
+        let result = SemanticType::Sum(vec![SemanticType::Unit, SemanticType::I64].into());
         let (module, _, iterate, _, nodes) =
             solved_fixture(payload.clone(), vec![SemanticType::I64], result.clone());
         let mut table = CallableSignatureTable::new();
@@ -657,8 +664,8 @@ mod tests {
     #[test]
     fn callable_payload_allocation_accounts_for_interner_miss_and_hit() {
         let callable = SemanticType::Callable {
-            domain: Box::new(SemanticType::I64),
-            codomain: Box::new(SemanticType::Bool),
+            domain: SemanticBox::new(SemanticType::I64),
+            codomain: SemanticBox::new(SemanticType::Bool),
         };
         let (module, _, _, _, nodes) =
             solved_fixture(callable.clone(), vec![SemanticType::I64], SemanticType::I64);
@@ -693,8 +700,8 @@ mod tests {
         for (payload, result, delta) in [
             (SemanticType::Unit, SemanticType::I64, 3),
             (
-                SemanticType::Product(vec![SemanticType::I64, SemanticType::Bool]),
-                SemanticType::Sum(vec![SemanticType::Unit, SemanticType::I64]),
+                SemanticType::Product(vec![SemanticType::I64, SemanticType::Bool].into()),
+                SemanticType::Sum(vec![SemanticType::Unit, SemanticType::I64].into()),
                 7,
             ),
         ] {
@@ -747,13 +754,15 @@ mod tests {
         wrong_input[1].1.input = SemanticType::I64;
         variants.push(wrong_input);
         let mut wrong_exit = nodes.clone();
-        wrong_exit[1].1.output = SemanticType::Sum(vec![SemanticType::Bool, SemanticType::I64]);
+        wrong_exit[1].1.output =
+            SemanticType::Sum(vec![SemanticType::Bool, SemanticType::I64].into());
         variants.push(wrong_exit);
         let mut wrong_continue = nodes.clone();
-        wrong_continue[1].1.output = SemanticType::Sum(vec![SemanticType::I64, SemanticType::Bool]);
+        wrong_continue[1].1.output =
+            SemanticType::Sum(vec![SemanticType::I64, SemanticType::Bool].into());
         variants.push(wrong_continue);
         let mut wrong_arms = nodes.clone();
-        wrong_arms[1].1.output = SemanticType::Sum(vec![SemanticType::I64]);
+        wrong_arms[1].1.output = SemanticType::Sum(vec![SemanticType::I64].into());
         variants.push(wrong_arms);
         for malformed in variants {
             let (table, authorities) = issue(&module, &malformed);
@@ -761,7 +770,7 @@ mod tests {
             assert!(table.objects.is_empty());
         }
         for rejected in [
-            SemanticType::Environment(Box::new(SemanticType::Unit)),
+            SemanticType::Environment(SemanticBox::new(SemanticType::Unit)),
             SemanticType::Variable(0),
         ] {
             for (payload, parameter, result) in [

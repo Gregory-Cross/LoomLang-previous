@@ -12,7 +12,6 @@ use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
 use anyhow::{Result, anyhow, bail};
 use cranelift_entity::SecondaryMap;
-use smallvec::SmallVec;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 
@@ -28,6 +27,9 @@ mod entry_review_probes;
 
 #[cfg(test)]
 mod cp008_stage3_tests;
+
+#[cfg(test)]
+mod cp008_stage4_tests;
 
 /// Constructed only by this semantic producer and retained with the exact
 /// sealed/opened module. Projection interpretation and separately classified
@@ -685,21 +687,426 @@ fn validate_derived_postconditions(
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// A term's depth follows the source, so clone, equality, hashing, `Debug`
+/// and drop all walk it with heap stacks; each keeps the derived behavior.
 enum SemanticType {
     Variable(usize),
     Unit,
     I64,
     Bool,
     /// Captured semantic values stored behind one physical EnvironmentRef.
-    Environment(Box<SemanticType>),
+    Environment(SemanticBox),
     /// A callable protocol, independent of implementation and capture layout.
     Callable {
-        domain: Box<SemanticType>,
-        codomain: Box<SemanticType>,
+        domain: SemanticBox,
+        codomain: SemanticBox,
     },
-    Product(Vec<SemanticType>),
-    Sum(Vec<SemanticType>),
+    Product(SemanticList),
+    Sum(SemanticList),
+}
+
+/// One owned subterm; dropping it releases the whole subterm iteratively.
+struct SemanticBox(Box<SemanticType>);
+
+/// The owned subterms of a product or sum, released iteratively.
+struct SemanticList(Vec<SemanticType>);
+
+impl SemanticType {
+    fn has_subterms(&self) -> bool {
+        match self {
+            SemanticType::Environment(_) | SemanticType::Callable { .. } => true,
+            SemanticType::Product(fields) | SemanticType::Sum(fields) => !fields.is_empty(),
+            SemanticType::Variable(_)
+            | SemanticType::Unit
+            | SemanticType::I64
+            | SemanticType::Bool => false,
+        }
+    }
+}
+
+/// Drops terms with the heap stack `pending`: each composite's subterms move
+/// onto it first, so only a hollow shell is dropped in place.
+fn release(mut pending: Vec<SemanticType>) {
+    while let Some(term) = pending.pop() {
+        match term {
+            SemanticType::Environment(mut captures) => pending.push(captures.take()),
+            SemanticType::Callable {
+                mut domain,
+                mut codomain,
+            } => {
+                pending.push(domain.take());
+                pending.push(codomain.take());
+            }
+            SemanticType::Product(mut fields) | SemanticType::Sum(mut fields) => {
+                pending.append(&mut fields.0)
+            }
+            SemanticType::Variable(_)
+            | SemanticType::Unit
+            | SemanticType::I64
+            | SemanticType::Bool => {}
+        }
+    }
+}
+
+impl SemanticBox {
+    fn new(term: SemanticType) -> Self {
+        Self(Box::new(term))
+    }
+
+    fn take(&mut self) -> SemanticType {
+        std::mem::replace(&mut *self.0, SemanticType::Unit)
+    }
+
+    fn into_inner(mut self) -> SemanticType {
+        self.take()
+    }
+}
+
+impl std::ops::Deref for SemanticBox {
+    type Target = SemanticType;
+
+    fn deref(&self) -> &SemanticType {
+        &self.0
+    }
+}
+
+impl Clone for SemanticBox {
+    fn clone(&self) -> Self {
+        Self::new(SemanticType::clone(&self.0))
+    }
+}
+
+impl From<SemanticType> for SemanticBox {
+    fn from(term: SemanticType) -> Self {
+        Self::new(term)
+    }
+}
+
+impl Drop for SemanticBox {
+    fn drop(&mut self) {
+        if self.0.has_subterms() {
+            release(vec![self.take()]);
+        }
+    }
+}
+
+impl std::ops::Deref for SemanticList {
+    type Target = Vec<SemanticType>;
+
+    fn deref(&self) -> &Vec<SemanticType> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SemanticList {
+    fn deref_mut(&mut self) -> &mut Vec<SemanticType> {
+        &mut self.0
+    }
+}
+
+impl Clone for SemanticList {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl From<Vec<SemanticType>> for SemanticList {
+    fn from(terms: Vec<SemanticType>) -> Self {
+        Self(terms)
+    }
+}
+
+impl FromIterator<SemanticType> for SemanticList {
+    fn from_iter<I: IntoIterator<Item = SemanticType>>(terms: I) -> Self {
+        Self(terms.into_iter().collect())
+    }
+}
+
+impl IntoIterator for SemanticList {
+    type Item = SemanticType;
+    type IntoIter = std::vec::IntoIter<SemanticType>;
+
+    fn into_iter(mut self) -> Self::IntoIter {
+        std::mem::take(&mut self.0).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a SemanticList {
+    type Item = &'a SemanticType;
+    type IntoIter = std::slice::Iter<'a, SemanticType>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl Drop for SemanticList {
+    fn drop(&mut self) {
+        if self.0.iter().any(SemanticType::has_subterms) {
+            release(std::mem::take(&mut self.0));
+        }
+    }
+}
+
+impl Clone for SemanticType {
+    fn clone(&self) -> Self {
+        enum Step<'a> {
+            Enter(&'a SemanticType),
+            Environment,
+            Callable,
+            Product(usize),
+            Sum(usize),
+        }
+        let mut steps = vec![Step::Enter(self)];
+        let mut done = Vec::new();
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Enter(SemanticType::Variable(variable)) => {
+                    done.push(SemanticType::Variable(*variable))
+                }
+                Step::Enter(SemanticType::Unit) => done.push(SemanticType::Unit),
+                Step::Enter(SemanticType::I64) => done.push(SemanticType::I64),
+                Step::Enter(SemanticType::Bool) => done.push(SemanticType::Bool),
+                Step::Enter(SemanticType::Environment(captures)) => {
+                    steps.push(Step::Environment);
+                    steps.push(Step::Enter(&**captures));
+                }
+                Step::Enter(SemanticType::Callable { domain, codomain }) => {
+                    steps.push(Step::Callable);
+                    steps.push(Step::Enter(&**codomain));
+                    steps.push(Step::Enter(&**domain));
+                }
+                Step::Enter(SemanticType::Product(fields)) => {
+                    steps.push(Step::Product(fields.len()));
+                    steps.extend(fields.iter().rev().map(Step::Enter));
+                }
+                Step::Enter(SemanticType::Sum(variants)) => {
+                    steps.push(Step::Sum(variants.len()));
+                    steps.extend(variants.iter().rev().map(Step::Enter));
+                }
+                Step::Environment => {
+                    let captures = done.pop().expect("cloned captures");
+                    done.push(SemanticType::Environment(SemanticBox::new(captures)));
+                }
+                Step::Callable => {
+                    let codomain = done.pop().expect("cloned codomain");
+                    let domain = done.pop().expect("cloned domain");
+                    done.push(SemanticType::Callable {
+                        domain: SemanticBox::new(domain),
+                        codomain: SemanticBox::new(codomain),
+                    });
+                }
+                Step::Product(count) => {
+                    let fields = done.split_off(done.len() - count);
+                    done.push(SemanticType::Product(fields.into()));
+                }
+                Step::Sum(count) => {
+                    let variants = done.split_off(done.len() - count);
+                    done.push(SemanticType::Sum(variants.into()));
+                }
+            }
+        }
+        done.pop().expect("cloned term")
+    }
+}
+
+impl PartialEq for SemanticType {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some(pair) = pending.pop() {
+            match pair {
+                (SemanticType::Variable(left), SemanticType::Variable(right)) => {
+                    if left != right {
+                        return false;
+                    }
+                }
+                (SemanticType::Unit, SemanticType::Unit)
+                | (SemanticType::I64, SemanticType::I64)
+                | (SemanticType::Bool, SemanticType::Bool) => {}
+                (SemanticType::Environment(left), SemanticType::Environment(right)) => {
+                    pending.push((&**left, &**right));
+                }
+                (
+                    SemanticType::Callable {
+                        domain: left_domain,
+                        codomain: left_codomain,
+                    },
+                    SemanticType::Callable {
+                        domain: right_domain,
+                        codomain: right_codomain,
+                    },
+                ) => {
+                    pending.push((&**left_codomain, &**right_codomain));
+                    pending.push((&**left_domain, &**right_domain));
+                }
+                (SemanticType::Product(left), SemanticType::Product(right))
+                | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
+                    if left.len() != right.len() {
+                        return false;
+                    }
+                    pending.extend(left.iter().zip(right.iter()).rev());
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+impl Eq for SemanticType {}
+
+impl std::hash::Hash for SemanticType {
+    /// The derived write sequence in pre-order: each discriminant, then a
+    /// variable's index or a list's length prefix before its terms.
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let mut pending = vec![self];
+        while let Some(term) = pending.pop() {
+            std::mem::discriminant(term).hash(state);
+            match term {
+                SemanticType::Variable(variable) => variable.hash(state),
+                SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => {}
+                SemanticType::Environment(captures) => pending.push(captures),
+                SemanticType::Callable { domain, codomain } => {
+                    pending.push(codomain);
+                    pending.push(domain);
+                }
+                SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+                    // A slice of units writes only the slice's length prefix.
+                    vec![(); fields.len()].as_slice().hash(state);
+                    pending.extend(fields.iter().rev());
+                }
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for SemanticType {
+    /// The derived text in plain and alternate (`#`) modes. A variable's
+    /// index goes through the caller's formatter, so its flags still apply.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        enum Piece<'a> {
+            Term(&'a SemanticType, usize),
+            List(&'a [SemanticType], usize),
+            Index(usize),
+            Text(&'static str),
+            Indent(usize),
+        }
+        fn field<'a>(
+            f: &mut std::fmt::Formatter<'_>,
+            pending: &mut Vec<Piece<'a>>,
+            name: &'static str,
+            inner: Piece<'a>,
+            depth: usize,
+        ) -> std::fmt::Result {
+            f.write_str(name)?;
+            if f.alternate() {
+                f.write_str("(\n")?;
+                pending.extend([
+                    Piece::Text(")"),
+                    Piece::Indent(depth),
+                    Piece::Text(",\n"),
+                    inner,
+                    Piece::Indent(depth + 1),
+                ]);
+            } else {
+                f.write_str("(")?;
+                pending.extend([Piece::Text(")"), inner]);
+            }
+            Ok(())
+        }
+        const SPACES: &str = "                                                                ";
+        let pretty = f.alternate();
+        let mut pending = vec![Piece::Term(self, 0)];
+        while let Some(piece) = pending.pop() {
+            match piece {
+                Piece::Text(text) => f.write_str(text)?,
+                Piece::Index(index) => std::fmt::Debug::fmt(&index, f)?,
+                Piece::Indent(depth) => {
+                    let mut width = depth * 4;
+                    while width > 0 {
+                        let chunk = width.min(SPACES.len());
+                        f.write_str(&SPACES[..chunk])?;
+                        width -= chunk;
+                    }
+                }
+                Piece::Term(SemanticType::Variable(variable), depth) => {
+                    field(f, &mut pending, "Variable", Piece::Index(*variable), depth)?
+                }
+                Piece::Term(SemanticType::Unit, _) => f.write_str("Unit")?,
+                Piece::Term(SemanticType::I64, _) => f.write_str("I64")?,
+                Piece::Term(SemanticType::Bool, _) => f.write_str("Bool")?,
+                Piece::Term(SemanticType::Environment(captures), depth) => field(
+                    f,
+                    &mut pending,
+                    "Environment",
+                    Piece::Term(captures, depth + 1),
+                    depth,
+                )?,
+                Piece::Term(SemanticType::Callable { domain, codomain }, depth) => {
+                    if pretty {
+                        f.write_str("Callable {\n")?;
+                        pending.extend([
+                            Piece::Text("}"),
+                            Piece::Indent(depth),
+                            Piece::Text(",\n"),
+                            Piece::Term(codomain, depth + 1),
+                            Piece::Text("codomain: "),
+                            Piece::Indent(depth + 1),
+                            Piece::Text(",\n"),
+                            Piece::Term(domain, depth + 1),
+                            Piece::Text("domain: "),
+                            Piece::Indent(depth + 1),
+                        ]);
+                    } else {
+                        f.write_str("Callable { domain: ")?;
+                        pending.extend([
+                            Piece::Text(" }"),
+                            Piece::Term(codomain, depth),
+                            Piece::Text(", codomain: "),
+                            Piece::Term(domain, depth),
+                        ]);
+                    }
+                }
+                Piece::Term(SemanticType::Product(fields), depth) => field(
+                    f,
+                    &mut pending,
+                    "Product",
+                    Piece::List(fields, depth + 1),
+                    depth,
+                )?,
+                Piece::Term(SemanticType::Sum(variants), depth) => field(
+                    f,
+                    &mut pending,
+                    "Sum",
+                    Piece::List(variants, depth + 1),
+                    depth,
+                )?,
+                Piece::List([], _) => f.write_str("[]")?,
+                Piece::List(terms, depth) if pretty => {
+                    f.write_str("[\n")?;
+                    pending.extend([Piece::Text("]"), Piece::Indent(depth)]);
+                    for term in terms.iter().rev() {
+                        pending.extend([
+                            Piece::Text(",\n"),
+                            Piece::Term(term, depth + 1),
+                            Piece::Indent(depth + 1),
+                        ]);
+                    }
+                }
+                Piece::List(terms, depth) => {
+                    f.write_str("[")?;
+                    pending.push(Piece::Text("]"));
+                    for (index, term) in terms.iter().enumerate().rev() {
+                        pending.push(Piece::Term(term, depth));
+                        if index > 0 {
+                            pending.push(Piece::Text(", "));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -756,12 +1163,12 @@ impl TypeSolver {
                 }
                 Step::Enter(SemanticType::Environment(captures)) => {
                     steps.push(Step::Environment);
-                    steps.push(Step::Enter(*captures));
+                    steps.push(Step::Enter(captures.into_inner()));
                 }
                 Step::Enter(SemanticType::Callable { domain, codomain }) => {
                     steps.push(Step::Callable);
-                    steps.push(Step::Enter(*codomain));
-                    steps.push(Step::Enter(*domain));
+                    steps.push(Step::Enter(codomain.into_inner()));
+                    steps.push(Step::Enter(domain.into_inner()));
                 }
                 Step::Enter(concrete) => done.push(concrete),
                 Step::Compress(variable) => {
@@ -770,22 +1177,22 @@ impl TypeSolver {
                 }
                 Step::Product(count) => {
                     let fields = done.split_off(done.len() - count);
-                    done.push(SemanticType::Product(fields));
+                    done.push(SemanticType::Product(fields.into()));
                 }
                 Step::Sum(count) => {
                     let variants = done.split_off(done.len() - count);
-                    done.push(SemanticType::Sum(variants));
+                    done.push(SemanticType::Sum(variants.into()));
                 }
                 Step::Environment => {
                     let captures = done.pop().expect("resolved captures");
-                    done.push(SemanticType::Environment(Box::new(captures)));
+                    done.push(SemanticType::Environment(SemanticBox::new(captures)));
                 }
                 Step::Callable => {
                     let codomain = done.pop().expect("resolved codomain");
                     let domain = done.pop().expect("resolved domain");
                     done.push(SemanticType::Callable {
-                        domain: Box::new(domain),
-                        codomain: Box::new(codomain),
+                        domain: SemanticBox::new(domain),
+                        codomain: SemanticBox::new(codomain),
                     });
                 }
             }
@@ -809,7 +1216,7 @@ impl TypeSolver {
                 | (SemanticType::I64, SemanticType::I64)
                 | (SemanticType::Bool, SemanticType::Bool) => {}
                 (SemanticType::Environment(left), SemanticType::Environment(right)) => {
-                    pending.push((*left, *right));
+                    pending.push((left.into_inner(), right.into_inner()));
                 }
                 (
                     SemanticType::Callable {
@@ -821,8 +1228,8 @@ impl TypeSolver {
                         codomain: right_codomain,
                     },
                 ) => {
-                    pending.push((*left_codomain, *right_codomain));
-                    pending.push((*left_domain, *right_domain));
+                    pending.push((left_codomain.into_inner(), right_codomain.into_inner()));
+                    pending.push((left_domain.into_inner(), right_domain.into_inner()));
                 }
                 (SemanticType::Product(left), SemanticType::Product(right))
                 | (SemanticType::Sum(left), SemanticType::Sum(right)) => {
@@ -1514,7 +1921,7 @@ impl<'a> Derivation<'a> {
                 DefinitionKind::Closure => {
                     let mut parameters =
                         Vec::with_capacity(usize::from(data.user_parameter_count) + 1);
-                    parameters.push(SemanticType::Environment(Box::new(
+                    parameters.push(SemanticType::Environment(SemanticBox::new(
                         derivation.solver.fresh(),
                     )));
                     parameters
@@ -1756,7 +2163,7 @@ impl<'a> Derivation<'a> {
             InferStep::Fanout => {
                 let right = values.pop().expect("fanout right result");
                 let left = values.pop().expect("fanout left result");
-                values.push(SemanticType::Product(vec![left, right]));
+                values.push(SemanticType::Product(vec![left, right].into()));
             }
             InferStep::CaseJoin => {
                 let right_result = values.pop().expect("case right result");
@@ -1797,8 +2204,8 @@ impl<'a> Derivation<'a> {
                     self.solver.unify(
                         current,
                         SemanticType::Callable {
-                            domain: Box::new(argument),
-                            codomain: Box::new(result.clone()),
+                            domain: SemanticBox::new(argument),
+                            codomain: SemanticBox::new(result.clone()),
                         },
                     )?;
                     current = result;
@@ -1826,8 +2233,10 @@ impl<'a> Derivation<'a> {
                     );
                 }
                 let state = parameter_tuple(flattened_input[capture_count..].to_vec());
-                self.solver
-                    .unify(step_result, SemanticType::Sum(vec![result.clone(), state]))?;
+                self.solver.unify(
+                    step_result,
+                    SemanticType::Sum(vec![result.clone(), state].into()),
+                )?;
                 values.push(result);
             }
             InferStep::DiscardAsUnit => {
@@ -1872,11 +2281,11 @@ impl<'a> Derivation<'a> {
                 let argument = self.solver.fresh();
                 self.solver.unify(
                     exposed,
-                    SemanticType::Product(vec![environment, argument.clone()]),
+                    SemanticType::Product(vec![environment, argument.clone()].into()),
                 )?;
                 SemanticType::Callable {
-                    domain: Box::new(argument),
-                    codomain: Box::new(self.solver.fresh()),
+                    domain: SemanticBox::new(argument),
+                    codomain: SemanticBox::new(self.solver.fresh()),
                 }
             }
             MonoCatNode::CatCompose { outer, inner } => {
@@ -1897,27 +2306,31 @@ impl<'a> Derivation<'a> {
                 let input = self.expose_environment(input);
                 let left = self.solver.fresh();
                 let right = self.solver.fresh();
-                self.solver
-                    .unify(input, SemanticType::Product(vec![left.clone(), right]))?;
+                self.solver.unify(
+                    input,
+                    SemanticType::Product(vec![left.clone(), right].into()),
+                )?;
                 left
             }
             MonoCatNode::CatSnd => {
                 let input = self.expose_environment(input);
                 let left = self.solver.fresh();
                 let right = self.solver.fresh();
-                self.solver
-                    .unify(input, SemanticType::Product(vec![left, right.clone()]))?;
+                self.solver.unify(
+                    input,
+                    SemanticType::Product(vec![left, right.clone()].into()),
+                )?;
                 right
             }
             MonoCatNode::CatUnit => SemanticType::Unit,
-            MonoCatNode::CatInl => SemanticType::Sum(vec![input, self.solver.fresh()]),
-            MonoCatNode::CatInr => SemanticType::Sum(vec![self.solver.fresh(), input]),
+            MonoCatNode::CatInl => SemanticType::Sum(vec![input, self.solver.fresh()].into()),
+            MonoCatNode::CatInr => SemanticType::Sum(vec![self.solver.fresh(), input].into()),
             MonoCatNode::CatCase { left, right } => {
                 let left_input = self.solver.fresh();
                 let right_input = self.solver.fresh();
                 self.solver.unify(
                     input,
-                    SemanticType::Sum(vec![left_input.clone(), right_input.clone()]),
+                    SemanticType::Sum(vec![left_input.clone(), right_input.clone()].into()),
                 )?;
                 steps.push(InferStep::CaseJoin);
                 steps.push(InferStep::Node {
@@ -2045,7 +2458,7 @@ impl<'a> Derivation<'a> {
 
     fn expose_environment(&mut self, input: SemanticType) -> SemanticType {
         match self.solver.resolve(input) {
-            SemanticType::Environment(captures) => *captures,
+            SemanticType::Environment(captures) => captures.into_inner(),
             other => other,
         }
     }
@@ -2056,7 +2469,7 @@ impl<'a> Derivation<'a> {
             input,
             usize::from(self.module.definitions[definition].user_parameter_count),
         )?;
-        Ok(*captures)
+        Ok(captures.into_inner())
     }
 
     fn callable_type(&self, definition: DefId) -> Result<SemanticType> {
@@ -2070,8 +2483,8 @@ impl<'a> Derivation<'a> {
             types.input
         };
         Ok(SemanticType::Callable {
-            domain: Box::new(domain),
-            codomain: Box::new(types.output),
+            domain: SemanticBox::new(domain),
+            codomain: SemanticBox::new(types.output),
         })
     }
 
@@ -2143,15 +2556,17 @@ impl<'a> Derivation<'a> {
     }
 }
 
-fn parameter_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
-    match parameters.len() {
-        0 => SemanticType::Unit,
-        1 => parameters.pop().unwrap(),
-        _ => {
-            let last = parameters.pop().unwrap();
-            SemanticType::Product(vec![parameter_tuple(parameters), last])
-        }
+/// Packs parameters left-associated, `((p0, p1), p2)`: one fold step per
+/// parameter instead of one native frame.
+fn parameter_tuple(parameters: Vec<SemanticType>) -> SemanticType {
+    let mut parameters = parameters.into_iter();
+    let Some(mut tuple) = parameters.next() else {
+        return SemanticType::Unit;
+    };
+    for parameter in parameters {
+        tuple = SemanticType::Product(vec![tuple, parameter].into());
     }
+    tuple
 }
 
 /// Invert only the declaration's left-associated parameter-packing spine.
@@ -2159,7 +2574,7 @@ fn parameter_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
 fn closure_body_parameters(
     input: SemanticType,
     user_parameter_count: usize,
-) -> Result<(Box<SemanticType>, Vec<SemanticType>)> {
+) -> Result<(SemanticBox, Vec<SemanticType>)> {
     let mut head = input;
     let mut parameters = Vec::new();
     for _ in 0..user_parameter_count {
@@ -2179,15 +2594,16 @@ fn closure_body_parameters(
     Ok((captures, parameters))
 }
 
-fn right_associated_tuple(mut parameters: Vec<SemanticType>) -> SemanticType {
-    match parameters.len() {
-        0 => SemanticType::Unit,
-        1 => parameters.pop().unwrap(),
-        _ => {
-            let first = parameters.remove(0);
-            SemanticType::Product(vec![first, right_associated_tuple(parameters)])
-        }
+/// Packs `[p0, p1, p2]` as `(p0, (p1, p2))`, folding from the right.
+fn right_associated_tuple(parameters: Vec<SemanticType>) -> SemanticType {
+    let mut parameters = parameters.into_iter().rev();
+    let Some(mut tuple) = parameters.next() else {
+        return SemanticType::Unit;
+    };
+    for parameter in parameters {
+        tuple = SemanticType::Product(vec![parameter, tuple].into());
     }
+    tuple
 }
 
 fn flatten_product(semantic: SemanticType) -> Vec<SemanticType> {
@@ -2237,32 +2653,44 @@ fn checked_static_definition(
     Ok(Some((definition, data.kind)))
 }
 
+/// Walks each compose's outer and each evaluation's closure down to the
+/// callable leaf, the only place an error can arise. Every evaluation then
+/// applied one return step per argument, all the same function, so their
+/// count is the whole stack.
 fn resolve_callable_definition(
     module: &MonoCatModule,
     morphism: MonoCatId,
 ) -> Result<Option<DefId>> {
-    let Some(node) = module.graph.get_node(morphism) else {
-        return Ok(None);
-    };
-    Ok(match node {
-        MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
-        MonoCatNode::CatConstant(_) => {
-            checked_static_definition(module, morphism)?.and_then(|(definition, kind)| match kind {
-                DefinitionKind::GlobalInitializer => callable_return_target(module, definition),
-                DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
-            })
-        }
-        MonoCatNode::CatCompose { outer, .. } => resolve_callable_definition(module, *outer)?,
-        MonoCatNode::CatEval { closure, arguments } => {
-            let mut callable = resolve_callable_definition(module, *closure)?;
-            for _ in arguments {
-                callable =
-                    callable.and_then(|definition| callable_return_target(module, definition));
+    let mut morphism = morphism;
+    let mut returns = 0usize;
+    let mut callable = loop {
+        let Some(node) = module.graph.get_node(morphism) else {
+            break None;
+        };
+        match node {
+            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => break Some(*func),
+            MonoCatNode::CatConstant(_) => {
+                break checked_static_definition(module, morphism)?.and_then(
+                    |(definition, kind)| match kind {
+                        DefinitionKind::GlobalInitializer => {
+                            callable_return_target(module, definition)
+                        }
+                        DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
+                    },
+                );
             }
-            callable
+            MonoCatNode::CatCompose { outer, .. } => morphism = *outer,
+            MonoCatNode::CatEval { closure, arguments } => {
+                returns += arguments.len();
+                morphism = *closure;
+            }
+            _ => break None,
         }
-        _ => None,
-    })
+    };
+    for _ in 0..returns {
+        callable = callable.and_then(|definition| callable_return_target(module, definition));
+    }
+    Ok(callable)
 }
 
 fn build_callable_signatures(
@@ -2301,8 +2729,8 @@ fn build_callable_signatures(
             input.clone()
         };
         let callable = SemanticType::Callable {
-            domain: Box::new(domain_type),
-            codomain: Box::new(output.clone()),
+            domain: SemanticBox::new(domain_type),
+            codomain: SemanticBox::new(output.clone()),
         };
         let object = materialize_semantic_object(&mut table, callable, &mut callable_interner)?;
         let SemanticObject::Callable(signature) = table.objects[object] else {
@@ -2411,149 +2839,225 @@ fn build_callable_signatures(
     Ok((table, node_signatures, bodies, iterate_authorities))
 }
 
+/// Replaces every environment outside a callable by its payload, building
+/// bottom-up on a heap stack.
 fn projection_type(semantic: SemanticType) -> SemanticType {
-    match semantic {
-        SemanticType::Environment(payload) => projection_type(*payload),
-        SemanticType::Product(fields) => {
-            SemanticType::Product(fields.into_iter().map(projection_type).collect())
-        }
-        SemanticType::Sum(fields) => {
-            SemanticType::Sum(fields.into_iter().map(projection_type).collect())
-        }
-        // Never erase an environment inside a callable's invocation protocol.
-        other => other,
+    enum Step {
+        Enter(SemanticType),
+        Product(usize),
+        Sum(usize),
     }
+    let mut steps = vec![Step::Enter(semantic)];
+    let mut done = Vec::new();
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Enter(SemanticType::Environment(payload)) => {
+                steps.push(Step::Enter(payload.into_inner()))
+            }
+            Step::Enter(SemanticType::Product(fields)) => {
+                steps.push(Step::Product(fields.len()));
+                steps.extend(fields.into_iter().rev().map(Step::Enter));
+            }
+            Step::Enter(SemanticType::Sum(fields)) => {
+                steps.push(Step::Sum(fields.len()));
+                steps.extend(fields.into_iter().rev().map(Step::Enter));
+            }
+            // Never erase an environment inside a callable's invocation protocol.
+            Step::Enter(other) => done.push(other),
+            Step::Product(count) => {
+                let fields = done.split_off(done.len() - count);
+                done.push(SemanticType::Product(fields.into()));
+            }
+            Step::Sum(count) => {
+                let fields = done.split_off(done.len() - count);
+                done.push(SemanticType::Sum(fields.into()));
+            }
+        }
+    }
+    done.pop().expect("projected term")
 }
 
 fn contains_environment(semantic: &SemanticType) -> bool {
-    match semantic {
-        SemanticType::Environment(_) => true,
-        SemanticType::Callable { domain, codomain } => {
-            contains_environment(domain) || contains_environment(codomain)
-        }
-        SemanticType::Product(fields) | SemanticType::Sum(fields) => {
-            fields.iter().any(contains_environment)
-        }
-        SemanticType::Variable(_) | SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => {
-            false
+    let mut pending = vec![semantic];
+    while let Some(semantic) = pending.pop() {
+        match semantic {
+            SemanticType::Environment(_) => return true,
+            SemanticType::Callable { domain, codomain } => {
+                pending.push(codomain);
+                pending.push(domain);
+            }
+            SemanticType::Product(fields) | SemanticType::Sum(fields) => {
+                pending.extend(fields.iter().rev());
+            }
+            SemanticType::Variable(_)
+            | SemanticType::Unit
+            | SemanticType::I64
+            | SemanticType::Bool => {}
         }
     }
+    false
 }
 
+/// A heap stack in the recursive form's order: a callable reserves its
+/// identity on entry and is declared after its domain and codomain, every
+/// object is pushed after its children, and the first error stops the walk.
 fn materialize_semantic_object(
     table: &mut CallableSignatureTable,
     semantic: SemanticType,
     callable_interner: &mut HashMap<SemanticType, crate::pcg::ids::CallableEntrySignatureId>,
 ) -> Result<crate::pcg::ids::SemanticObjectId> {
-    let object = match semantic {
-        SemanticType::Variable(variable) => {
-            bail!("unresolved semantic variable {variable} entered callable identity")
-        }
-        SemanticType::Unit => SemanticObject::Unit,
-        SemanticType::I64 => SemanticObject::I64,
-        SemanticType::Bool => SemanticObject::Bool,
-        SemanticType::Environment(_) => {
-            bail!("hidden environment entered a source-visible callable object")
-        }
-        SemanticType::Callable { domain, codomain } => {
-            let callable = SemanticType::Callable {
-                domain: domain.clone(),
-                codomain: codomain.clone(),
-            };
-            if let Some(signature) = callable_interner.get(&callable).copied() {
-                return Ok(table.objects.push(SemanticObject::Callable(signature)));
+    enum Step {
+        Enter(SemanticType),
+        Callable(crate::pcg::ids::CallableEntrySignatureId),
+        Product(usize),
+        Sum(usize),
+    }
+    let mut steps = vec![Step::Enter(semantic)];
+    let mut done = Vec::new();
+    while let Some(step) = steps.pop() {
+        let object = match step {
+            Step::Enter(SemanticType::Variable(variable)) => {
+                bail!("unresolved semantic variable {variable} entered callable identity")
             }
-            // Reserve the identity before descending into higher-order domain
-            // and codomain objects. Recursive protocols can therefore refer to
-            // this stable ID once recursive semantic types are admitted.
-            let signature = table.reserve_anonymous();
-            callable_interner.insert(callable, signature);
-            let domain = materialize_semantic_object(table, *domain, callable_interner)?;
-            let codomain = materialize_semantic_object(table, *codomain, callable_interner)?;
-            let parameter_ownership = if semantic_contains_callable(table, domain) {
-                OwnershipConvention::Consumed
-            } else {
-                OwnershipConvention::Trivial
-            };
-            let result_ownership = if semantic_contains_callable(table, codomain) {
-                OwnershipConvention::Produced
-            } else {
-                OwnershipConvention::Trivial
-            };
-            let effects = table.pure_effects;
-            table.declare_reserved(
-                signature,
-                CallableEntrySignature {
-                    domain,
-                    codomain,
-                    parameter_ownership,
-                    result_ownership,
-                    effects,
-                },
-            )?;
-            SemanticObject::Callable(signature)
-        }
-        SemanticType::Product(fields) => SemanticObject::Product(
-            fields
-                .into_iter()
-                .map(|field| materialize_semantic_object(table, field, callable_interner))
-                .collect::<Result<SmallVec<_>>>()?,
-        ),
-        SemanticType::Sum(variants) => SemanticObject::Sum(
-            variants
-                .into_iter()
-                .map(|variant| materialize_semantic_object(table, variant, callable_interner))
-                .collect::<Result<SmallVec<_>>>()?,
-        ),
-    };
-    Ok(table.objects.push(object))
+            Step::Enter(SemanticType::Unit) => SemanticObject::Unit,
+            Step::Enter(SemanticType::I64) => SemanticObject::I64,
+            Step::Enter(SemanticType::Bool) => SemanticObject::Bool,
+            Step::Enter(SemanticType::Environment(_)) => {
+                bail!("hidden environment entered a source-visible callable object")
+            }
+            Step::Enter(SemanticType::Callable { domain, codomain }) => {
+                let callable = SemanticType::Callable {
+                    domain: domain.clone(),
+                    codomain: codomain.clone(),
+                };
+                if let Some(signature) = callable_interner.get(&callable).copied() {
+                    SemanticObject::Callable(signature)
+                } else {
+                    // Reserve the identity before descending into higher-order domain
+                    // and codomain objects. Recursive protocols can therefore refer to
+                    // this stable ID once recursive semantic types are admitted.
+                    let signature = table.reserve_anonymous();
+                    callable_interner.insert(callable, signature);
+                    steps.push(Step::Callable(signature));
+                    steps.push(Step::Enter(codomain.into_inner()));
+                    steps.push(Step::Enter(domain.into_inner()));
+                    continue;
+                }
+            }
+            Step::Enter(SemanticType::Product(fields)) => {
+                steps.push(Step::Product(fields.len()));
+                steps.extend(fields.into_iter().rev().map(Step::Enter));
+                continue;
+            }
+            Step::Enter(SemanticType::Sum(variants)) => {
+                steps.push(Step::Sum(variants.len()));
+                steps.extend(variants.into_iter().rev().map(Step::Enter));
+                continue;
+            }
+            Step::Callable(signature) => {
+                let codomain = done.pop().expect("materialized codomain");
+                let domain = done.pop().expect("materialized domain");
+                let parameter_ownership = if semantic_contains_callable(table, domain) {
+                    OwnershipConvention::Consumed
+                } else {
+                    OwnershipConvention::Trivial
+                };
+                let result_ownership = if semantic_contains_callable(table, codomain) {
+                    OwnershipConvention::Produced
+                } else {
+                    OwnershipConvention::Trivial
+                };
+                let effects = table.pure_effects;
+                table.declare_reserved(
+                    signature,
+                    CallableEntrySignature {
+                        domain,
+                        codomain,
+                        parameter_ownership,
+                        result_ownership,
+                        effects,
+                    },
+                )?;
+                SemanticObject::Callable(signature)
+            }
+            Step::Product(count) => {
+                SemanticObject::Product(done.drain(done.len() - count..).collect())
+            }
+            Step::Sum(count) => SemanticObject::Sum(done.drain(done.len() - count..).collect()),
+        };
+        done.push(table.objects.push(object));
+    }
+    Ok(done.pop().expect("materialized object"))
 }
 
 fn semantic_contains_callable(
     table: &CallableSignatureTable,
     object: crate::pcg::ids::SemanticObjectId,
 ) -> bool {
-    match &table.objects[object] {
-        SemanticObject::Callable(_) => true,
-        SemanticObject::Product(fields) | SemanticObject::Sum(fields) => fields
-            .iter()
-            .any(|field| semantic_contains_callable(table, *field)),
-        SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool => false,
+    let mut pending = vec![object];
+    while let Some(object) = pending.pop() {
+        match &table.objects[object] {
+            SemanticObject::Callable(_) => return true,
+            SemanticObject::Product(fields) | SemanticObject::Sum(fields) => {
+                pending.extend(fields.iter().rev().copied());
+            }
+            SemanticObject::Unit | SemanticObject::I64 | SemanticObject::Bool => {}
+        }
     }
+    false
 }
 
+/// Children are pushed left to right before their product or sum, as the
+/// recursive form did, with a heap stack in place of native frames.
 fn materialize_structure(structures: &mut StructureGraph, semantic: SemanticType) -> StructureId {
-    let structure = match semantic {
-        SemanticType::Variable(variable) => {
-            unreachable!("unresolved semantic variable {variable} passed validation")
-        }
-        SemanticType::Unit => ConcreteStructure::Unit,
-        SemanticType::I64 => ConcreteStructure::Scalar(ScalarStructure::I64),
-        SemanticType::Bool => ConcreteStructure::Scalar(ScalarStructure::Bool),
-        SemanticType::Environment(_) | SemanticType::Callable { .. } => ConcreteStructure::Closure,
-        SemanticType::Product(fields) => ConcreteStructure::Product {
-            fields: fields
-                .into_iter()
-                .map(|field| materialize_structure(structures, field))
-                .collect::<SmallVec<[StructureId; 4]>>(),
-        },
-        SemanticType::Sum(variants) => ConcreteStructure::Sum {
-            variants: variants
-                .into_iter()
-                .map(|variant| materialize_structure(structures, variant))
-                .collect::<SmallVec<[StructureId; 4]>>(),
-        },
-    };
-    if matches!(structure, ConcreteStructure::Closure)
-        && let Some(existing) = structures
-            .nodes
-            .iter()
-            .find_map(|(id, node)| matches!(node, ConcreteStructure::Closure).then_some(id))
-    {
-        existing
-    } else {
-        structures.nodes.push(structure)
+    enum Step {
+        Enter(SemanticType),
+        Product(usize),
+        Sum(usize),
     }
+    let mut steps = vec![Step::Enter(semantic)];
+    let mut done = Vec::new();
+    while let Some(step) = steps.pop() {
+        let structure = match step {
+            Step::Enter(SemanticType::Variable(variable)) => {
+                unreachable!("unresolved semantic variable {variable} passed validation")
+            }
+            Step::Enter(SemanticType::Unit) => ConcreteStructure::Unit,
+            Step::Enter(SemanticType::I64) => ConcreteStructure::Scalar(ScalarStructure::I64),
+            Step::Enter(SemanticType::Bool) => ConcreteStructure::Scalar(ScalarStructure::Bool),
+            Step::Enter(SemanticType::Environment(_) | SemanticType::Callable { .. }) => {
+                ConcreteStructure::Closure
+            }
+            Step::Enter(SemanticType::Product(fields)) => {
+                steps.push(Step::Product(fields.len()));
+                steps.extend(fields.into_iter().rev().map(Step::Enter));
+                continue;
+            }
+            Step::Enter(SemanticType::Sum(variants)) => {
+                steps.push(Step::Sum(variants.len()));
+                steps.extend(variants.into_iter().rev().map(Step::Enter));
+                continue;
+            }
+            Step::Product(count) => ConcreteStructure::Product {
+                fields: done.drain(done.len() - count..).collect(),
+            },
+            Step::Sum(count) => ConcreteStructure::Sum {
+                variants: done.drain(done.len() - count..).collect(),
+            },
+        };
+        let id = if matches!(structure, ConcreteStructure::Closure)
+            && let Some(existing) = structures
+                .nodes
+                .iter()
+                .find_map(|(id, node)| matches!(node, ConcreteStructure::Closure).then_some(id))
+        {
+            existing
+        } else {
+            structures.nodes.push(structure)
+        };
+        done.push(id);
+    }
+    done.pop().expect("materialized structure")
 }
 
 #[cfg(test)]
