@@ -259,52 +259,137 @@ fn edge<'a>(term: &'a Terminator, ordinal: u16) -> Option<(BlockId, &'a [ValueId
         _ => None,
     }
 }
+/// The owner on entry to `block`: its one owned parameter, or the one owner
+/// every predecessor edge delivers after that predecessor's instructions.
+///
+/// Depth first on explicit heap frames, each block once per call. The parent
+/// recursed once per edge under a `remaining` budget. It reads only `function`
+/// and every refusal is `Err(4)`, so its result is kept exactly: a refusal at
+/// any block it would explore refuses; a cycle among blocks without an owned
+/// parameter (which it unrolled until the budget ran out) refuses; otherwise
+/// the call refuses when `remaining` does not exceed the predecessor tree's
+/// height, the deepest nesting the parent's calls reached.
 fn entry_owner(
     function: &LirFunction,
     block: BlockId,
     remaining: usize,
 ) -> Result<OwnershipAtomId, u8> {
-    if remaining == 0 {
-        return Err(4);
+    use std::collections::HashMap;
+    enum Slot {
+        Open,
+        Done(OwnershipAtomId, usize),
     }
-    let data = function.blocks.get(block).ok_or(4u8)?;
-    let mut own = None;
-    for &value in &data.params {
-        if matches!(
-            function.values.get(value).ok_or(4u8)?.ownership,
-            ValueOwnership::Owned { .. }
-        ) {
-            if own
-                .replace(owned_atom(function, value).map_err(|_| 4u8)?)
-                .is_some()
-            {
-                return Err(4);
-            }
+    struct Frame {
+        block: BlockId,
+        next: usize,
+        incoming: Option<OwnershipAtomId>,
+        height: usize,
+    }
+    /// A memo hit, a refusal, a cycle, or the block's own owned parameter;
+    /// otherwise the block is opened and its predecessors come next.
+    fn begin(
+        function: &LirFunction,
+        block: BlockId,
+        slots: &mut HashMap<BlockId, Slot>,
+    ) -> Result<Option<(OwnershipAtomId, usize)>, u8> {
+        match slots.get(&block) {
+            Some(Slot::Done(owner, height)) => return Ok(Some((*owner, *height))),
+            Some(Slot::Open) => return Err(4),
+            None => {}
         }
-    }
-    if let Some(own) = own {
-        return Ok(own);
-    }
-    let mut incoming = None;
-    for (pred, data) in function.blocks.iter() {
-        let term = &data.terminator.as_ref().ok_or(4u8)?.operation;
-        for ordinal in 0..2 {
-            if let Some((target, _)) = edge(term, ordinal) {
-                if target != block {
-                    continue;
-                }
-                let mut owner = entry_owner(function, pred, remaining - 1)?;
-                for &id in &data.instructions {
-                    owner = instruction_owner(function, id, owner)?;
-                }
-                if incoming.is_some_and(|old| old != owner) {
+        let data = function.blocks.get(block).ok_or(4u8)?;
+        let mut own = None;
+        for &value in &data.params {
+            if matches!(
+                function.values.get(value).ok_or(4u8)?.ownership,
+                ValueOwnership::Owned { .. }
+            ) {
+                if own
+                    .replace(owned_atom(function, value).map_err(|_| 4u8)?)
+                    .is_some()
+                {
                     return Err(4);
                 }
-                incoming = Some(owner);
             }
         }
+        if let Some(own) = own {
+            slots.insert(block, Slot::Done(own, 0));
+            return Ok(Some((own, 0)));
+        }
+        slots.insert(block, Slot::Open);
+        Ok(None)
     }
-    incoming.ok_or(4)
+    /// Every edge into each target, in the parent's scan order (block, then
+    /// successor ordinal); a block without a terminator refuses, as the
+    /// parent's scan did at its first block without an owned parameter.
+    fn predecessor_index(function: &LirFunction) -> Result<HashMap<BlockId, Vec<BlockId>>, u8> {
+        let mut predecessors: HashMap<BlockId, Vec<BlockId>> = HashMap::new();
+        for (pred, data) in function.blocks.iter() {
+            let term = &data.terminator.as_ref().ok_or(4u8)?.operation;
+            for ordinal in 0..2 {
+                if let Some((target, _)) = edge(term, ordinal) {
+                    predecessors.entry(target).or_default().push(pred);
+                }
+            }
+        }
+        Ok(predecessors)
+    }
+    let mut slots = HashMap::new();
+    let mut predecessors: Option<HashMap<BlockId, Vec<BlockId>>> = None;
+    let mut frames = Vec::new();
+    let mut returned = begin(function, block, &mut slots)?;
+    if returned.is_none() {
+        predecessors = Some(predecessor_index(function)?);
+        frames.push(Frame {
+            block,
+            next: 0,
+            incoming: None,
+            height: 0,
+        });
+    }
+    while let Some(frame) = frames.last_mut() {
+        let current = frame.block;
+        let preds = predecessors
+            .as_ref()
+            .and_then(|predecessors| predecessors.get(&current))
+            .map_or(&[][..], Vec::as_slice);
+        if let Some((owner, height)) = returned.take() {
+            let data = &function.blocks[preds[frame.next - 1]];
+            let mut owner = owner;
+            for &id in &data.instructions {
+                owner = instruction_owner(function, id, owner)?;
+            }
+            if frame.incoming.is_some_and(|old| old != owner) {
+                return Err(4);
+            }
+            frame.incoming = Some(owner);
+            frame.height = frame.height.max(height + 1);
+        }
+        let Some(&pred) = preds.get(frame.next) else {
+            let owner = frame.incoming.ok_or(4u8)?;
+            let (finished, height) = (frame.block, frame.height);
+            frames.pop();
+            slots.insert(finished, Slot::Done(owner, height));
+            returned = Some((owner, height));
+            continue;
+        };
+        frame.next += 1;
+        if let Some(done) = begin(function, pred, &mut slots)? {
+            returned = Some(done);
+        } else {
+            frames.push(Frame {
+                block: pred,
+                next: 0,
+                incoming: None,
+                height: 0,
+            });
+        }
+    }
+    let (owner, height) = returned.expect("the entry block's owner");
+    if remaining <= height {
+        return Err(4);
+    }
+    Ok(owner)
 }
 fn check_edge(
     function: &LirFunction,
@@ -1672,3 +1757,6 @@ impl EnvironmentCleanupView {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod cp008_stage9a_tests;

@@ -1012,6 +1012,10 @@ pub fn validate_environment_schema(
     Ok(())
 }
 
+/// Claims `node`, and every node it reaches through unclaimed nodes, for
+/// `definition`. Pre-order on an explicit stack of child lists, children left
+/// to right as `child_uses` lists them, so nodes are claimed in the recursive
+/// form's order and a deep expression needs no native frame per level.
 fn assign_owner(
     module: &MonoCatModule,
     node: MonoCatId,
@@ -1022,9 +1026,21 @@ fn assign_owner(
         return;
     }
     owners[node] = Some(definition);
+    let mut pending = Vec::new();
     if let Some(data) = module.graph.get_node(node) {
-        for (child, _) in child_uses(data) {
-            assign_owner(module, child, definition, owners);
+        pending.push(child_uses(data).into_iter());
+    }
+    while let Some(children) = pending.last_mut() {
+        let Some((child, _)) = children.next() else {
+            pending.pop();
+            continue;
+        };
+        if owners[child].is_some() {
+            continue;
+        }
+        owners[child] = Some(definition);
+        if let Some(data) = module.graph.get_node(child) {
+            pending.push(child_uses(data).into_iter());
         }
     }
 }
@@ -1075,6 +1091,9 @@ fn child_uses(node: &MonoCatNode) -> Vec<(MonoCatId, UseKind)> {
         | CatTailRec { .. } => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod cp008_stage9a_tests;
 
 #[cfg(test)]
 mod tests {
