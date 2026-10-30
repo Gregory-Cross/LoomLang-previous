@@ -1009,6 +1009,11 @@ impl RepresentationClassifier {
         })
     }
 
+    /// Classifies with an explicit frame stack in the recursive form's order:
+    /// a memo hit returns at once, a sum checks its tag and arity on entry,
+    /// fields and variants are classified left to right (each variant's
+    /// representation read just after it), and every object is recorded only
+    /// after its children, so representations are pushed in the same order.
     fn classify_semantic_object(
         &mut self,
         object: SemanticObjectId,
@@ -1017,21 +1022,186 @@ impl RepresentationClassifier {
         representations: &mut RepresentationTable,
         target: &TargetDataLayout,
     ) -> Result<Vec<(LirType, RepresentationId)>, ClassificationError> {
-        if let Some(components) = self.semantic_components[object].clone() {
-            return Ok(components);
+        enum Frame {
+            Product {
+                object: SemanticObjectId,
+                next: usize,
+                components: Vec<(LirType, RepresentationId)>,
+            },
+            Sum {
+                object: SemanticObjectId,
+                next: usize,
+                components: SmallVec<[Vec<(LirType, RepresentationId)>; 2]>,
+                representations: SmallVec<[RepresentationId; 2]>,
+            },
         }
-        let (components, representation, sum) = match &module.callable_signatures.objects[object] {
-            SemanticObject::Unit => (Vec::new(), representations.builtins.zero_sized, None),
+        let mut frames = Vec::new();
+        let mut enter = Some(object);
+        let mut returned = None;
+        loop {
+            if let Some(object) = enter.take() {
+                if let Some(components) = self.semantic_components[object].clone() {
+                    returned = Some(components);
+                } else {
+                    match &module.callable_signatures.objects[object] {
+                        SemanticObject::Product(_) => frames.push(Frame::Product {
+                            object,
+                            next: 0,
+                            components: Vec::new(),
+                        }),
+                        SemanticObject::Sum(variants) => {
+                            representations.ensure_sum_tag(target)?;
+                            if variants.len() != 2 {
+                                return Err(ClassificationError::UnsupportedSumArity(
+                                    variants.len(),
+                                ));
+                            }
+                            frames.push(Frame::Sum {
+                                object,
+                                next: 0,
+                                components: SmallVec::new(),
+                                representations: SmallVec::new(),
+                            });
+                        }
+                        leaf => {
+                            let (components, representation) = self.classify_semantic_leaf(
+                                leaf,
+                                structures,
+                                representations,
+                                target,
+                            )?;
+                            returned = Some(self.record_semantic_object(
+                                object,
+                                components,
+                                representation,
+                                None,
+                            ));
+                        }
+                    }
+                }
+            }
+            let Some(frame) = frames.last_mut() else {
+                return Ok(returned.expect("classified semantic object"));
+            };
+            match frame {
+                Frame::Product {
+                    object,
+                    next,
+                    components,
+                } => {
+                    let SemanticObject::Product(fields) =
+                        &module.callable_signatures.objects[*object]
+                    else {
+                        unreachable!("product frame over a non-product object")
+                    };
+                    if let Some(field) = returned.take() {
+                        components.extend(field);
+                        *next += 1;
+                    }
+                    if let Some(field) = fields.get(*next) {
+                        enter = Some(*field);
+                        continue;
+                    }
+                    let object = *object;
+                    let components = std::mem::take(components);
+                    frames.pop();
+                    let representation = self.semantic_product_representation(
+                        object,
+                        fields,
+                        &components,
+                        representations,
+                        target,
+                    )?;
+                    returned =
+                        Some(self.record_semantic_object(object, components, representation, None));
+                }
+                Frame::Sum {
+                    object,
+                    next,
+                    components,
+                    representations: variant_representations,
+                } => {
+                    let SemanticObject::Sum(variants) =
+                        &module.callable_signatures.objects[*object]
+                    else {
+                        unreachable!("sum frame over a non-sum object")
+                    };
+                    if let Some(variant) = returned.take() {
+                        components.push(variant);
+                        let id = variants[*next];
+                        variant_representations.push(
+                            self.semantic_representations[id]
+                                .ok_or(ClassificationError::MissingSemanticObject(id))?,
+                        );
+                        *next += 1;
+                    }
+                    if let Some(variant) = variants.get(*next) {
+                        enter = Some(*variant);
+                        continue;
+                    }
+                    let object = *object;
+                    let variant_components = std::mem::take(components);
+                    let variant_representations = std::mem::take(variant_representations);
+                    frames.pop();
+                    let key = (variant_representations[0], variant_representations[1]);
+                    let (components, representation, layout) =
+                        if let Some(layout) = self.semantic_sum_by_variants.get(&key).cloned() {
+                            let mut components = vec![(LirType::I8, layout.tag.representation)];
+                            for variant in &variant_components {
+                                components.extend(variant.iter().copied());
+                            }
+                            (components, layout.representation, layout)
+                        } else {
+                            let result = push_materialized_sum_layout(
+                                representations,
+                                target,
+                                &variant_components,
+                                &variant_representations,
+                            )?;
+                            self.semantic_sum_by_variants.insert(key, result.2.clone());
+                            result
+                        };
+                    returned = Some(self.record_semantic_object(
+                        object,
+                        components,
+                        representation,
+                        Some(layout),
+                    ));
+                }
+            }
+        }
+    }
+
+    fn record_semantic_object(
+        &mut self,
+        object: SemanticObjectId,
+        components: Vec<(LirType, RepresentationId)>,
+        representation: RepresentationId,
+        sum: Option<MaterializedSumLayout>,
+    ) -> Vec<(LirType, RepresentationId)> {
+        self.semantic_components[object] = Some(components.clone());
+        self.semantic_representations[object] = Some(representation);
+        self.semantic_sums[object] = sum;
+        components
+    }
+
+    fn classify_semantic_leaf(
+        &mut self,
+        leaf: &SemanticObject,
+        structures: &StructureGraph,
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<(Vec<(LirType, RepresentationId)>, RepresentationId), ClassificationError> {
+        Ok(match leaf {
+            SemanticObject::Unit => (Vec::new(), representations.builtins.zero_sized),
             SemanticObject::I64 => (
                 vec![(LirType::I64, representations.builtins.machine_i64)],
                 representations.builtins.machine_i64,
-                None,
             ),
 
             SemanticObject::Bool => (
                 vec![(LirType::Bool, representations.builtins.boolean)],
                 representations.builtins.boolean,
-                None,
             ),
             SemanticObject::Callable(signature) => {
                 let closure_structure = structures
@@ -1056,122 +1226,73 @@ impl RepresentationClassifier {
                 (
                     vec![(LirType::EnvironmentRef, representation)],
                     representation,
-                    None,
                 )
             }
-            SemanticObject::Product(fields) => {
-                let mut components = Vec::new();
-                for field in fields {
-                    components.extend(self.classify_semantic_object(
-                        *field,
-                        module,
-                        structures,
-                        representations,
-                        target,
-                    )?);
-                }
-                let logical_fields = self.p0_logical_products.contains(&object);
-                let component_representations = if logical_fields {
-                    fields
-                        .iter()
-                        .map(|field| {
-                            self.semantic_representations[*field]
-                                .ok_or(ClassificationError::MissingSemanticObject(*field))
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
-                } else {
-                    components
-                        .iter()
-                        .map(|(_, representation)| *representation)
-                        .collect::<Vec<_>>()
-                };
-                let representation = if component_representations.is_empty() {
-                    representations.builtins.zero_sized
-                } else if let Some(existing) =
-                    representations
-                        .entries
-                        .iter()
-                        .find_map(|(id, representation)| {
-                            representation
-                                .aggregate
-                                .as_ref()
-                                .is_some_and(|aggregate| {
-                                    aggregate.fields.as_slice()
-                                        == component_representations.as_slice()
-                                        && aggregate.logical_field_ranges.is_some()
-                                            == logical_fields
-                                })
-                                .then_some(id)
-                        })
-                {
-                    existing
-                } else {
-                    let ownership =
-                        aggregate_ownership(&component_representations, representations);
-                    if logical_fields {
-                        representations.push_p0_logical_aggregate(
-                            components.iter().map(|(ty, _)| *ty).collect(),
-                            &component_representations,
-                            ownership,
-                            target,
-                        )?
-                    } else {
-                        representations.push_aggregate(
-                            components.iter().map(|(ty, _)| *ty).collect(),
-                            &component_representations,
-                            ownership,
-                            target,
-                        )?
-                    }
-                };
-                (components, representation, None)
+            SemanticObject::Product(_) | SemanticObject::Sum(_) => {
+                unreachable!("composite semantic objects are classified by frames")
             }
-            SemanticObject::Sum(variants) => {
-                representations.ensure_sum_tag(target)?;
-                if variants.len() != 2 {
-                    return Err(ClassificationError::UnsupportedSumArity(variants.len()));
-                }
-                let mut variant_components =
-                    SmallVec::<[Vec<(LirType, RepresentationId)>; 2]>::new();
-                let mut variant_representations = SmallVec::<[RepresentationId; 2]>::new();
-                for variant in variants {
-                    variant_components.push(self.classify_semantic_object(
-                        *variant,
-                        module,
-                        structures,
-                        representations,
-                        target,
-                    )?);
-                    variant_representations.push(
-                        self.semantic_representations[*variant]
-                            .ok_or(ClassificationError::MissingSemanticObject(*variant))?,
-                    );
-                }
-                let key = (variant_representations[0], variant_representations[1]);
-                let (components, representation, layout) =
-                    if let Some(layout) = self.semantic_sum_by_variants.get(&key).cloned() {
-                        let mut components = vec![(LirType::I8, layout.tag.representation)];
-                        for variant in &variant_components {
-                            components.extend(variant.iter().copied());
-                        }
-                        (components, layout.representation, layout)
-                    } else {
-                        let result = push_materialized_sum_layout(
-                            representations,
-                            target,
-                            &variant_components,
-                            &variant_representations,
-                        )?;
-                        self.semantic_sum_by_variants.insert(key, result.2.clone());
-                        result
-                    };
-                (components, representation, Some(layout))
-            }
+        })
+    }
+
+    fn semantic_product_representation(
+        &mut self,
+        object: SemanticObjectId,
+        fields: &[SemanticObjectId],
+        components: &[(LirType, RepresentationId)],
+        representations: &mut RepresentationTable,
+        target: &TargetDataLayout,
+    ) -> Result<RepresentationId, ClassificationError> {
+        let logical_fields = self.p0_logical_products.contains(&object);
+        let component_representations = if logical_fields {
+            fields
+                .iter()
+                .map(|field| {
+                    self.semantic_representations[*field]
+                        .ok_or(ClassificationError::MissingSemanticObject(*field))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            components
+                .iter()
+                .map(|(_, representation)| *representation)
+                .collect::<Vec<_>>()
         };
-        self.semantic_components[object] = Some(components.clone());
-        self.semantic_representations[object] = Some(representation);
-        self.semantic_sums[object] = sum;
-        Ok(components)
+        Ok(if component_representations.is_empty() {
+            representations.builtins.zero_sized
+        } else if let Some(existing) =
+            representations
+                .entries
+                .iter()
+                .find_map(|(id, representation)| {
+                    representation
+                        .aggregate
+                        .as_ref()
+                        .is_some_and(|aggregate| {
+                            aggregate.fields.as_slice() == component_representations.as_slice()
+                                && aggregate.logical_field_ranges.is_some() == logical_fields
+                        })
+                        .then_some(id)
+                })
+        {
+            existing
+        } else {
+            let ownership = aggregate_ownership(&component_representations, representations);
+            if logical_fields {
+                representations.push_p0_logical_aggregate(
+                    components.iter().map(|(ty, _)| *ty).collect(),
+                    &component_representations,
+                    ownership,
+                    target,
+                )?
+            } else {
+                representations.push_aggregate(
+                    components.iter().map(|(ty, _)| *ty).collect(),
+                    &component_representations,
+                    ownership,
+                    target,
+                )?
+            }
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1595,6 +1716,9 @@ fn sum_ownership_profile(regions: &[VariantRegionLayout]) -> SumOwnershipProfile
         },
     }
 }
+
+#[cfg(test)]
+mod cp008_stage5_tests;
 
 #[cfg(test)]
 mod sum_layout_tests {

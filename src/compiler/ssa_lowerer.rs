@@ -1433,6 +1433,60 @@ fn materialize_sum_drop_glue(
     Ok(())
 }
 
+fn callable_return_target(
+    module: &crate::pcg::module::MonoCatModule,
+    definition: DefId,
+) -> Option<DefId> {
+    let root = module.definitions.get(definition)?.root;
+    match module.graph.get_node(root)? {
+        MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
+        _ => None,
+    }
+}
+
+/// Walks each compose's outer and each evaluation's closure down to the
+/// callable leaf. Every evaluation then applied one return step per
+/// argument, all the same function, so their count is the whole stack.
+fn resolve_callable_definition(
+    module: &crate::pcg::module::MonoCatModule,
+    current: DefId,
+    morphism: MonoCatId,
+) -> Option<DefId> {
+    let mut morphism = morphism;
+    let mut returns = 0usize;
+    let mut callable = loop {
+        let Some(node) = module.graph.get_node(morphism) else {
+            break None;
+        };
+        match node {
+            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => break Some(*func),
+            MonoCatNode::CatCurrentClosure => break Some(current),
+            MonoCatNode::CatConstant(_) => {
+                break module
+                    .static_definition_targets
+                    .get(morphism)
+                    .and_then(|target| *target)
+                    .and_then(|definition| match module.definitions[definition].kind {
+                        DefinitionKind::GlobalInitializer => {
+                            callable_return_target(module, definition)
+                        }
+                        DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
+                    });
+            }
+            MonoCatNode::CatCompose { outer, .. } => morphism = *outer,
+            MonoCatNode::CatEval { closure, arguments } => {
+                returns += arguments.len();
+                morphism = *closure;
+            }
+            _ => break None,
+        }
+    };
+    for _ in 0..returns {
+        callable = callable.and_then(|definition| callable_return_target(module, definition));
+    }
+    callable
+}
+
 struct FunctionLoweringContext<'a, 'm> {
     mono: &'a SsaLoweringInput,
     definition: DefId,
@@ -3444,43 +3498,8 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
             })
     }
 
-    fn callable_return_target(&self, definition: DefId) -> Option<DefId> {
-        let root = self.mono.module.definitions.get(definition)?.root;
-        match self.mono.module.graph.get_node(root)? {
-            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
-            _ => None,
-        }
-    }
-
     fn resolve_callable_definition(&self, morphism: MonoCatId) -> Option<DefId> {
-        match self.mono.module.graph.get_node(morphism)? {
-            MonoCatNode::CatCurry { func, .. } | MonoCatNode::CatFix { func } => Some(*func),
-            MonoCatNode::CatCurrentClosure => Some(self.definition),
-            MonoCatNode::CatConstant(_) => self
-                .mono
-                .module
-                .static_definition_targets
-                .get(morphism)
-                .and_then(|target| *target)
-                .and_then(
-                    |definition| match self.mono.module.definitions[definition].kind {
-                        DefinitionKind::GlobalInitializer => {
-                            self.callable_return_target(definition)
-                        }
-                        DefinitionKind::Function | DefinitionKind::Closure => Some(definition),
-                    },
-                ),
-            MonoCatNode::CatCompose { outer, .. } => self.resolve_callable_definition(*outer),
-            MonoCatNode::CatEval { closure, arguments } => {
-                let mut callable = self.resolve_callable_definition(*closure);
-                for _ in arguments {
-                    callable =
-                        callable.and_then(|definition| self.callable_return_target(definition));
-                }
-                callable
-            }
-            _ => None,
-        }
+        resolve_callable_definition(&self.mono.module, self.definition, morphism)
     }
 
     pub fn lower_morphism(
@@ -5387,6 +5406,9 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         Ok(marshalled)
     }
 }
+
+#[cfg(test)]
+mod cp008_stage5_tests;
 
 #[cfg(test)]
 mod tests {
