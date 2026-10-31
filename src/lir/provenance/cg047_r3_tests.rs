@@ -885,3 +885,6 @@ fn cg047_r7_same_atom_discriminating_controls() {
         println!("CG047_R7_R2 same_atom mutation={mutation} first_error={error}");
     }
 }
+
+mod p3_legacy_phi_tests;
+mod p3_same_variant_phi_tests;

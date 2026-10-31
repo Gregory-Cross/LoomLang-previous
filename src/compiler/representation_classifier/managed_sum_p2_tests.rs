@@ -604,3 +604,78 @@ mod r_a {
         refused_at_the_tag(sum(Shape::F, Shape::F), "F+F");
     }
 }
+
+#[path = "managed_sum_p2_tests/p3b_entry_guard_tests.rs"]
+mod p3b_entry_guard_tests;
+#[path = "managed_sum_p2_tests/p3b_raw_parent_controls.rs"]
+mod p3b_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2_raw_parent_controls.rs"]
+mod p3b2_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2_result_guard_tests.rs"]
+mod p3b2_result_guard_tests;
+
+#[path = "managed_sum_p2_tests/p3b2b_raw_parent_controls.rs"]
+mod p3b2b_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2b_rename_tests.rs"]
+mod p3b2b_rename_tests;
+
+#[path = "managed_sum_p2_tests/p3b2b2_guard_tests.rs"]
+mod p3b2b2_guard_tests;
+#[path = "managed_sum_p2_tests/p3b2b2_raw_parent_controls.rs"]
+mod p3b2b2_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b3_mixed_tests.rs"]
+mod p3b2b3_mixed_tests;
+#[path = "managed_sum_p2_tests/p3b2b3_raw_parent_controls.rs"]
+mod p3b2b3_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b4_carrier_tests.rs"]
+mod p3b2b4_carrier_tests;
+#[path = "managed_sum_p2_tests/p3b2b4_raw_parent_controls.rs"]
+mod p3b2b4_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b5_raw_parent_controls.rs"]
+mod p3b2b5_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2b5_semantic_edge_tests.rs"]
+mod p3b2b5_semantic_edge_tests;
+
+#[path = "managed_sum_p2_tests/p3b2b6_frame_tests.rs"]
+mod p3b2b6_frame_tests;
+#[path = "managed_sum_p2_tests/p3b2b6_raw_parent_controls.rs"]
+mod p3b2b6_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b7_owner_frame_tests.rs"]
+mod p3b2b7_owner_frame_tests;
+#[path = "managed_sum_p2_tests/p3b2b7_raw_parent_controls.rs"]
+mod p3b2b7_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b8_birth_tests.rs"]
+mod p3b2b8_birth_tests;
+#[path = "managed_sum_p2_tests/p3b2b8_raw_parent_controls.rs"]
+mod p3b2b8_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b9_partition_tests.rs"]
+mod p3b2b9_partition_tests;
+#[path = "managed_sum_p2_tests/p3b2b9_raw_parent_controls.rs"]
+mod p3b2b9_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b10_marker_tests.rs"]
+mod p3b2b10_marker_tests;
+#[path = "managed_sum_p2_tests/p3b2b10_raw_parent_controls.rs"]
+mod p3b2b10_raw_parent_controls;
+
+#[path = "managed_sum_p2_tests/p3b2b11_raw_parent_controls.rs"]
+mod p3b2b11_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2b11_stationary_tests.rs"]
+mod p3b2b11_stationary_tests;
+
+#[path = "managed_sum_p2_tests/p3b2b12_raw_parent_controls.rs"]
+mod p3b2b12_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2b12_scalar_tests.rs"]
+mod p3b2b12_scalar_tests;
+
+#[path = "managed_sum_p2_tests/p3b2b13_prelude_tests.rs"]
+mod p3b2b13_prelude_tests;
+#[path = "managed_sum_p2_tests/p3b2b13_raw_parent_controls.rs"]
+mod p3b2b13_raw_parent_controls;

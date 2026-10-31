@@ -1,5 +1,5 @@
 //! G107-F01: the local-sum group proof on an explicit stack. The reference
-//! below is the base's recursive proof (3c01b6c `local_sum_cleanup_in`), only
+//! below is P3-A's recursive proof (2043977 + P3-A `local_sum_cleanup_in`), only
 //! renamed, so the explicit form is compared with the parent's own code on the
 //! same chains: the same answers, memo groups, visits and membership work, or
 //! the same first error.
@@ -171,7 +171,7 @@ fn g107_f01_deep_same_atom_chain_is_proved_on_a_512_kib_stack() {
     println!("G107_F01 deep depth={DEPTH} groups={groups} work={work}");
 }
 
-/// The base's recursive proof (3c01b6c), only renamed.
+/// P3-A's recursive proof (2043977 + P3-A, the merge's parent), only renamed.
 /// Resolve a local sum parent's complete SSA group. Only construction lineage
 /// and correlated same-variant phis supply this authority, never tag shape.
 /// Callers share one memo across every tag of one function.
@@ -234,7 +234,7 @@ fn recursive_local_sum_cleanup_in(
             .materialized_sum_layouts
             .get(layout)
             .ok_or("local sum cleanup layout missing")?;
-        let candidates = memo.bundles_for(p, atom).to_vec();
+        let candidates = memo.bundles_for(p, atom, tag);
         memo.visit(candidates.len());
         let mut matches = candidates
             .iter()
@@ -334,14 +334,14 @@ fn recursive_local_sum_cleanup_in(
                             _ => None,
                         })
                         .collect::<Vec<_>>();
-                    let edges = memo.predecessors_of(f, block).to_vec();
+                    let edges = memo.predecessors_of(f, block);
                     if edges.is_empty() {
                         return Err("same-atom sum tag has no predecessor".into());
                     }
                     memo.visit(
                         edges.len() + edges.iter().map(|(_, args)| args.len()).sum::<usize>(),
                     );
-                    for (_, args) in edges {
+                    for (_, args) in edges.iter() {
                         let values = bundle
                             .values
                             .iter()

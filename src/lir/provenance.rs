@@ -221,6 +221,23 @@ pub struct CfgEdgeId {
     pub successor_ordinal: u16,
 }
 
+/// A staged, explicit map for an existing S0 same-variant group transport.
+/// It grants no payload-read authority, custody transfer or cleanup admission.
+/// No lowerer emits these declarations; the ownership validator checks any
+/// supplied declaration after its existing frame and edge validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SameVariantSumPhi {
+    pub bundle: ValueBundleId,
+    pub incoming: Box<[SameVariantSumPhiIncoming]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SameVariantSumPhiIncoming {
+    pub edge: CfgEdgeId,
+    pub bundle: ValueBundleId,
+    pub variant: crate::lir::inst::SumVariant,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OwnershipPhiIncoming {
     /// The original semantic edge. If physical lowering inserts an ownership
@@ -375,6 +392,7 @@ pub struct OwnershipProvenance {
     pub tokens: PrimaryMap<OwnershipTokenId, OwnershipToken>,
     pub regions: PrimaryMap<BorrowRegionId, BorrowRegion>,
     pub phis: PrimaryMap<OwnershipPhiId, OwnershipPhi>,
+    pub same_variant_sum_phis: Vec<SameVariantSumPhi>,
     pub aggregate_consumes: PrimaryMap<AggregateConsumeId, AggregateConsumeRecord>,
     pub sum_consumes: PrimaryMap<SumConsumeId, SumConsumeRecord>,
     pub edge_plans: Vec<ProvenanceEdgePlan>,
@@ -396,6 +414,7 @@ impl OwnershipProvenance {
             tokens: PrimaryMap::new(),
             regions: PrimaryMap::new(),
             phis: PrimaryMap::new(),
+            same_variant_sum_phis: Vec::new(),
             aggregate_consumes: PrimaryMap::new(),
             sum_consumes: PrimaryMap::new(),
             edge_plans: Vec::new(),
@@ -1799,6 +1818,9 @@ mod tests {
     }
 }
 
+type LocalSumBundleIds = std::rc::Rc<[ValueBundleId]>;
+type LocalSumPredecessorEdges = std::rc::Rc<[(CfgEdgeId, Box<[ValueId]>)]>;
+
 type LocalSumLineage = Option<(
     crate::lir::ids::MaterializedSumLayoutId,
     crate::lir::inst::SumVariant,
@@ -1830,9 +1852,9 @@ pub(crate) struct LocalSumCleanupMemo {
     function: Option<*const crate::lir::function::LirFunction>,
     lineage: std::collections::HashMap<OwnershipAtomId, LocalSumLineageState>,
     groups: std::collections::HashMap<(ValueId, OwnershipAtomId), LocalSumGroup>,
-    bundles: Option<std::collections::HashMap<OwnershipAtomId, Vec<ValueBundleId>>>,
+    bundles: Option<std::collections::HashMap<(OwnershipAtomId, ValueId), LocalSumBundleIds>>,
     /// Each block's incoming edges with their arguments, copied once.
-    predecessors: Option<std::collections::HashMap<BlockId, Vec<(CfgEdgeId, Box<[ValueId]>)>>>,
+    predecessors: Option<std::collections::HashMap<BlockId, LocalSumPredecessorEdges>>,
     // One byte per value, allocated once in this function's immutable epoch.
     // The header is moved out during recursion and restored without cloning.
     group_active: Vec<std::cell::Cell<bool>>,
@@ -1853,22 +1875,35 @@ impl LocalSumCleanupMemo {
         self.visits
     }
 
-    fn bundles_for(&mut self, p: &OwnershipProvenance, atom: OwnershipAtomId) -> &[ValueBundleId] {
+    fn bundles_for(
+        &mut self,
+        p: &OwnershipProvenance,
+        atom: OwnershipAtomId,
+        tag: ValueId,
+    ) -> LocalSumBundleIds {
         if self.bundles.is_none() {
             let mut index = std::collections::HashMap::<_, Vec<_>>::new();
             for (id, bundle) in p.bundles.iter() {
-                if let Some(owner) = bundle.ownership_atom.expand() {
-                    index.entry(owner).or_default().push(id);
+                if let (Some(owner), Some(first)) = (
+                    bundle.ownership_atom.expand(),
+                    bundle.values.first().copied(),
+                ) {
+                    index.entry((owner, first)).or_default().push(id);
                 }
             }
             self.visit(p.bundles.len());
-            self.bundles = Some(index);
+            self.bundles = Some(
+                index
+                    .into_iter()
+                    .map(|(key, bundles)| (key, LocalSumBundleIds::from(bundles)))
+                    .collect(),
+            );
         }
         self.bundles
             .as_ref()
-            .and_then(|index| index.get(&atom))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+            .and_then(|index| index.get(&(atom, tag)))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Every CFG edge into `block` with its arguments, from one index built per
@@ -1878,7 +1913,7 @@ impl LocalSumCleanupMemo {
         &mut self,
         f: &crate::lir::function::LirFunction,
         block: BlockId,
-    ) -> &[(CfgEdgeId, Box<[ValueId]>)] {
+    ) -> LocalSumPredecessorEdges {
         if self.predecessors.is_none() {
             let mut index = std::collections::HashMap::<_, Vec<_>>::new();
             let (mut edges, mut arguments) = (0, 0);
@@ -1905,13 +1940,18 @@ impl LocalSumCleanupMemo {
                 }
             }
             self.visit(f.blocks.len() + edges + arguments);
-            self.predecessors = Some(index);
+            self.predecessors = Some(
+                index
+                    .into_iter()
+                    .map(|(block, edges)| (block, LocalSumPredecessorEdges::from(edges)))
+                    .collect(),
+            );
         }
         self.predecessors
             .as_ref()
             .and_then(|index| index.get(&block))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -2047,7 +2087,7 @@ pub(crate) fn local_sum_cleanup_in(
         /// and every incoming edge's arguments.
         SameAtom {
             lanes: Vec<Option<usize>>,
-            edges: Vec<(CfgEdgeId, Box<[ValueId]>)>,
+            edges: LocalSumPredecessorEdges,
         },
         /// An owned phi's incoming edges, at the group's parameter indices.
         Phi {
@@ -2159,7 +2199,7 @@ pub(crate) fn local_sum_cleanup_in(
             .materialized_sum_layouts
             .get(layout)
             .ok_or("local sum cleanup layout missing")?;
-        let candidates = memo.bundles_for(p, atom).to_vec();
+        let candidates = memo.bundles_for(p, atom, tag);
         memo.visit(candidates.len());
         let mut matches = candidates
             .iter()
@@ -2249,7 +2289,7 @@ pub(crate) fn local_sum_cleanup_in(
                             _ => None,
                         })
                         .collect::<Vec<_>>();
-                    let edges = memo.predecessors_of(f, block).to_vec();
+                    let edges = memo.predecessors_of(f, block);
                     if edges.is_empty() {
                         return Err("same-atom sum tag has no predecessor".into());
                     }
@@ -2474,6 +2514,9 @@ pub(crate) fn local_sum_cleanup_in(
     memo.group_active = active;
     answer
 }
+
+mod same_variant_sum_phi;
+pub(crate) use same_variant_sum_phi::validate_same_variant_sum_phis;
 
 #[cfg(test)]
 mod cg047_r1_tests;

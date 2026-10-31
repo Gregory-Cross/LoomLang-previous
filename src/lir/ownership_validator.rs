@@ -2611,7 +2611,9 @@ impl OwnershipValidator {
                 }
             }
         }
-        Self::validate_cfg_ownership(module, function_id, function, authority)
+        let report = Self::validate_cfg_ownership(module, function_id, function, authority)?;
+        crate::lir::provenance::validate_same_variant_sum_phis(module, function)?;
+        Ok(report)
     }
 
     fn validate_interprocedural_contracts(
@@ -10244,3 +10246,116 @@ mod cg043_f01_tests;
 #[cfg(test)]
 #[path = "ownership_validator/ost1_tests.rs"]
 mod ost1_tests;
+
+// PROPOSED: staged direct-entry diagnostics; not a validated-LIR capability.
+mod entry_tag_guard;
+mod operand_uses;
+pub use entry_tag_guard::{
+    DeferredEntryUse, EntryGroupIdentity, EntryGuardIssue, EntryGuardSite, EntryTagGuardAnalysis,
+    EntryTagState, analyze_entry_tag_guards,
+};
+pub use operand_uses::{
+    OperandRole, visit_instruction as for_each_instruction_operand_use,
+    visit_terminator as for_each_terminator_operand_use,
+};
+
+mod call_result_guard;
+pub use call_result_guard::{
+    CallResultAlias, CallResultAliasKind, CallResultDeferredReason, CallResultGroupIdentity,
+    CallResultGuardIssue, CallResultTagGuardAnalysis, CallResultTagState, DeferredCallResultUse,
+    analyze_call_result_tag_guards,
+};
+
+mod sum_group_renames;
+pub use sum_group_renames::{
+    PotentialSumGroup, SumGroupPotentialRenames, SumGroupRenameDefinition, SumGroupRenameEdge,
+    SumGroupRenameOccurrence, SumGroupRenameOrigin, UncoveredSumGroupIncoming,
+    analyze_sum_group_potential_renames,
+};
+
+mod renamed_group_guard;
+pub use renamed_group_guard::{
+    CheckedRenameCandidate, DeferredRenamedUse, RenameAliasStep, RenameCoordinate,
+    RenameIncomingEdge, RenameIncomingMap, RenameLineageBlocker, RenameMappingProblem,
+    RenameOperandSource, RenamedTagGuardAnalysis, RenamedTagGuardIssue, RenamedUseDeferredReason,
+    analyze_renamed_tag_guards,
+};
+
+mod mixed_origin_guard;
+pub use mixed_origin_guard::{
+    ConditionalOwnerAlternative, DeferredMixedUse, MixedAlternativeProblem, MixedDeferredReason,
+    MixedSumAlternative, MixedSumBlocker, MixedSumLocation, MixedSumNode, MixedTagGuardAnalysis,
+    MixedTagGuardIssue, OwnerAlternativeStatus, OwnerBundleInput, OwnerInputProblem,
+    RecordedOwnerInput, RootVariantOwnerInputs, analyze_mixed_tag_guards,
+};
+
+mod sum_carrier_guard;
+pub use sum_carrier_guard::{
+    CarrierGuardMode, CarrierPending, CarrierViewStatus, CarrierViewStep, SumCarrierCheck,
+    SumCarrierGuardAnalysis, SumCarrierGuardIssue, SumCarrierKind, SumCarrierOperation,
+    analyze_sum_carrier_guards,
+};
+
+mod semantic_carrier_edges;
+pub use semantic_carrier_edges::{
+    PhysicalCarrierLeg, SemanticCarrierEdge, SemanticCarrierEdgesAnalysis,
+    SemanticCarrierFrameState, SemanticCarrierGap, SemanticCarrierLegRole, SemanticCarrierPath,
+    analyze_semantic_carrier_edges,
+};
+
+mod canonical_carrier_frames;
+pub use canonical_carrier_frames::{
+    CanonicalCarrierEdgeFrame, CanonicalCarrierFrameStatus, CanonicalCarrierFramesAnalysis,
+    CarrierPhysicalFrameCheck, analyze_canonical_carrier_frames,
+};
+
+mod conditional_owner_frames;
+pub use conditional_owner_frames::{
+    ConditionalOwnerFramePair, ConditionalOwnerFramePath, ConditionalOwnerFramesAnalysis,
+    OwnerAtomFrameObservation, OwnerCandidateFrameObservation, OwnerFrameProblem, OwnerFrameSide,
+    OwnerResidualRelation, OwnerSlotRelation, analyze_conditional_owner_frames,
+};
+
+mod source_birth_acquisitions;
+pub use source_birth_acquisitions::{
+    SourceAcquisitionState, SourceAtomAcquisition, SourceBirthAcquisitionsAnalysis, SourceBirthKey,
+    SourceBirthSite, SourceBirthSnapshot, SourceGroupBirth, SourceOwnerAcquisition,
+    analyze_source_birth_acquisitions,
+};
+
+mod source_owner_partitions;
+pub use source_owner_partitions::{
+    SourceGroupPartition, SourceGroupPartitionState, SourceOwnerPartitionsAnalysis,
+    SourceOwnerRelation, SourcePartitionCandidate, SourcePartitionCandidateState,
+    SourcePartitionComparison, SourcePartitionOwner, SourcePublicationPartition,
+    SourcePublicationPartitionState, SourceSelectionRelation, SourceSharedReference,
+    analyze_source_owner_partitions,
+};
+
+mod initial_empty_markers;
+pub use initial_empty_markers::{
+    InitialEmptyBirthCut, InitialEmptyMarkerAttempt, InitialEmptyMarkersAnalysis,
+    InitialEmptyTransportMarker, analyze_initial_empty_markers,
+};
+
+mod stationary_empty_markers;
+pub use stationary_empty_markers::{
+    StationaryEmptyAttempt, StationaryEmptyBirthProof, StationaryEmptyMarker,
+    StationaryEmptyMarkersAnalysis, StationaryIncomingProof, StationaryMarkerReference,
+    StationaryMarkerStep, StationaryMarkerStepKind, StationaryMarkerTrace,
+    analyze_stationary_empty_markers,
+};
+
+mod scalar_empty_markers;
+pub use scalar_empty_markers::{
+    ScalarEmptyAttempt, ScalarEmptyBirthProof, ScalarEmptyMarker, ScalarEmptyMarkersAnalysis,
+    ScalarIncomingProof, ScalarMarkerReference, ScalarMarkerStep, ScalarMarkerStepKind,
+    ScalarMarkerTrace, analyze_scalar_empty_markers,
+};
+
+mod prelude_empty_markers;
+pub use prelude_empty_markers::{
+    PreludeEmptyAttempt, PreludeEmptyBirthProof, PreludeEmptyMarker, PreludeEmptyMarkersAnalysis,
+    PreludeIncomingProof, PreludeMarkerReference, PreludeMarkerStep, PreludeMarkerStepKind,
+    PreludeMarkerTrace, analyze_prelude_empty_markers,
+};
