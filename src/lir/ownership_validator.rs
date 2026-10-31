@@ -10359,3 +10359,10 @@ pub use prelude_empty_markers::{
     PreludeIncomingProof, PreludeMarkerReference, PreludeMarkerStep, PreludeMarkerStepKind,
     PreludeMarkerTrace, analyze_prelude_empty_markers,
 };
+mod comparison_empty_markers;
+pub use comparison_empty_markers::{
+    ComparisonEmptyAttempt, ComparisonEmptyBirthProof, ComparisonEmptyMarker,
+    ComparisonEmptyMarkersAnalysis, ComparisonIncomingProof, ComparisonMarkerReference,
+    ComparisonMarkerStep, ComparisonMarkerStepKind, ComparisonMarkerTrace,
+    analyze_comparison_empty_markers,
+};

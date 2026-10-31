@@ -679,3 +679,7 @@ mod p3b2b12_scalar_tests;
 mod p3b2b13_prelude_tests;
 #[path = "managed_sum_p2_tests/p3b2b13_raw_parent_controls.rs"]
 mod p3b2b13_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2b14_comparison_tests.rs"]
+mod p3b2b14_comparison_tests;
+#[path = "managed_sum_p2_tests/p3b2b14_raw_parent_controls.rs"]
+mod p3b2b14_raw_parent_controls;
