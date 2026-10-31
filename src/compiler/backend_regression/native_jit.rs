@@ -6124,7 +6124,11 @@ fn jit_propagates_trap_status_through_call_static() {
     assert_eq!(instruction, actual);
     function.blocks[block].instructions.insert(0, instruction);
 
-    assert_stale_native_cleanup_authority_rejected(legal);
+    assert!(matches!(
+        native_jit::compile(legal),
+        Err(native_jit::NativeJitError::UnsupportedValueShape(ref detail))
+            if detail == "native callable helper environment differs from trusted storage result"
+    ));
 }
 
 #[test]
@@ -6219,7 +6223,11 @@ fn jit_propagates_trap_status_through_recursive_call_static() {
         else_args: smallvec::smallvec![],
     });
     refresh_backend_provenance(&mut legal).unwrap();
-    assert_stale_native_cleanup_authority_rejected(legal);
+    assert!(matches!(
+        native_jit::compile(legal),
+        Err(native_jit::NativeJitError::UnsupportedValueShape(ref detail))
+            if detail == "native callable helper environment differs from trusted storage result"
+    ));
 }
 
 #[test]
