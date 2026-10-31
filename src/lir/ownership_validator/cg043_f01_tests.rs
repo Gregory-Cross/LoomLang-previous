@@ -288,10 +288,22 @@ fn assert_native_release_then_status(exit: Exit, split: bool) {
     assert_ne!(STATUS_UNREACHABLE, STATUS_USER_BASE + 1);
     let artifact = native_jit::compile(legal).unwrap();
     artifact.validate_retained_authority().unwrap();
-    let root = match artifact
-        .create_closure(factory, &[NativeScalar::I64(7)])
-        .unwrap()
-    {
+    // CP001-F01: the factory helper uses its hidden environment, so it has no
+    // flat host export; reach it through the Source initializer's callable.
+    assert!(matches!(
+        artifact.create_closure(factory, &[NativeScalar::I64(7)]),
+        Err(native_jit::NativeJitError::InvalidInvocation(ref message))
+            if message.contains("no host export wrapper")
+    ));
+    let make_adder = match artifact.create_closure(initializer, &[]).unwrap() {
+        NativeClosureOutcome::Returned(callable) => callable,
+        NativeClosureOutcome::Trapped(code) => panic!("fixture initializer trapped: {code:?}"),
+    };
+    assert_eq!(
+        make_adder.disposition(),
+        NativeRootDisposition::ImmortalStatic
+    );
+    let root = match make_adder.invoke_closure(&[NativeScalar::I64(7)]).unwrap() {
         NativeClosureOutcome::Returned(root) => root,
         NativeClosureOutcome::Trapped(code) => panic!("fixture factory trapped: {code:?}"),
     };

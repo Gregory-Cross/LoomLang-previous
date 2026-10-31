@@ -4020,6 +4020,31 @@ fn family_c_sha256(bytes: &[u8]) -> String {
     h.iter().map(|word| format!("{word:08x}")).collect()
 }
 
+/// A pinned source window located by content, so moving earlier code cannot
+/// break it: `anchor` occurs exactly once and the window starts `lead` bytes
+/// before it. Each failure names its step; the caller then checks the digest.
+fn family_c_window<'a>(
+    source: &'a [u8],
+    anchor: &[u8],
+    lead: usize,
+    len: usize,
+    file: &str,
+) -> &'a [u8] {
+    let hits = source
+        .windows(anchor.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == anchor)
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    assert_eq!(hits.len(), 1, "{file}: start anchor count");
+    let start = hits[0]
+        .checked_sub(lead)
+        .unwrap_or_else(|| panic!("{file}: window starts before the file"));
+    source
+        .get(start..start + len)
+        .unwrap_or_else(|| panic!("{file}: window length {len} runs past the end"))
+}
+
 /// An independently linked source module, never authority taken from FAMILY_C.
 fn family_c_r3_source_module(text: &str) -> anyhow::Result<LirModule> {
     use std::io::Write;
@@ -4177,13 +4202,27 @@ fn scan_owner_r3_other_scan_populations_stay_held() {
     }
     const CLASSIFIER: &[u8] = include_bytes!("../../compiler/private_p0_s1/scan_preparation.rs");
     assert_eq!(
-        family_c_sha256(&CLASSIFIER[43452..47840]),
-        "9fb1bd25778fb0be7735a5033117ceda37beaf61c586a8777e9a83dfcde20da1"
+        family_c_sha256(family_c_window(
+            CLASSIFIER,
+            b"pub(super) fn scan_single_leg_site(",
+            0,
+            4388,
+            "scan_preparation.rs",
+        )),
+        "9fb1bd25778fb0be7735a5033117ceda37beaf61c586a8777e9a83dfcde20da1",
+        "scan_preparation.rs: window digest"
     );
     const INTERPRETER: &[u8] = include_bytes!("../interpreter.rs");
     assert_eq!(
-        family_c_sha256(&INTERPRETER[50490..51031]),
-        "d5705123e2f3b0f6de87acfeaf8aeec009adb6cd7a8286f7a5557787d45aa121"
+        family_c_sha256(family_c_window(
+            INTERPRETER,
+            b"if [i64::try_from(tasks[0].len())",
+            12,
+            541,
+            "interpreter.rs",
+        )),
+        "d5705123e2f3b0f6de87acfeaf8aeec009adb6cd7a8286f7a5557787d45aa121",
+        "interpreter.rs: window digest"
     );
     assert_eq!(scan_owner::ADMITTED_LENGTHS, [4, 1, 4]);
     let module = family_c_r3_source_module(include_str!(
