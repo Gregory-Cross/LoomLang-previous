@@ -364,12 +364,15 @@ fn cg044_f01_owned_tag_still_refuses_at_call_argument_zero() {
         Some(crate::lir::ownership_validator::LirOwnershipContractError::CallArgumentOwnershipMismatch { index: 0, .. })), "{error:#}");
 }
 
+/// Managed-sum P2 (CG043-F02 (a)): the all-trivial sum's inactive lane at call
+/// argument 2 is a member of the callee's verified complete group, so the call
+/// now validates; the managed counterpart keeps refusing at the tag (cg044_f01).
 #[test]
-fn cg043_f02_inactive_trivial_lane_still_refuses_at_call_argument_two() {
+fn cg043_f02_inactive_trivial_lane_crosses_the_call_in_its_verified_group() {
     let module = refusal_fixture(false, false).unwrap();
-    let error = crate::lir::ownership_validator::OwnershipValidator::validate(&module).unwrap_err();
-    assert!(matches!(error.chain().find_map(|source| source.downcast_ref::<crate::lir::ownership_validator::LirOwnershipContractError>()),
-        Some(crate::lir::ownership_validator::LirOwnershipContractError::CallArgumentOwnershipMismatch { index: 2, .. })), "{error:#}");
+    if let Err(error) = crate::lir::ownership_validator::OwnershipValidator::validate(&module) {
+        panic!("P2 admits the all-trivial group's inactive lane: {error:#}");
+    }
 }
 
 #[test]

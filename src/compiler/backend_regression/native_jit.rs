@@ -13963,6 +13963,10 @@ mod native_l1_r0 {
 }
 
 #[cfg(test)]
+#[path = "managed_sum_p2_engine_tests.rs"]
+mod managed_sum_p2_engine_tests;
+
+#[cfg(test)]
 #[path = "codex_h_s0001_f01_preservation.rs"]
 mod s0001_f01_preservation;
 

@@ -2911,6 +2911,7 @@ impl OwnershipValidator {
 
         let mut consumed_roots = HashMap::new();
         let mut borrowed_roots = Vec::new();
+        let group_abi = call_sum_group_abi(module, function, instruction);
         for (index, (&value, parameter)) in arguments.iter().zip(parameters).enumerate() {
             let data = function
                 .values
@@ -2920,8 +2921,18 @@ impl OwnershipValidator {
                 ParameterOwnership::Trivial => {
                     if data.ownership == ValueOwnership::Static {
                         require_static_value(module, function, value)?;
-                    } else if data.ownership != ValueOwnership::Trivial
-                        || data.ownership_atom.is_some()
+                    } else if (data.ownership != ValueOwnership::Trivial
+                        || data.ownership_atom.is_some())
+                        && !group_abi.is_some_and(|authority| {
+                            all_trivial_group_lane(
+                                module,
+                                function,
+                                authority,
+                                crate::lir::types::SumGroupBoundary::Parameter,
+                                arguments,
+                                index,
+                            )
+                        })
                     {
                         return Err(LirOwnershipContractError::CallArgumentOwnershipMismatch {
                             instruction,
@@ -3152,8 +3163,16 @@ impl OwnershipValidator {
                 ResultOwnership::Trivial => {
                     if data.ownership == ValueOwnership::Static {
                         require_static_value(module, function, value)?;
-                    } else if data.ownership != ValueOwnership::Trivial
-                        || data.ownership_atom.is_some()
+                    } else if (data.ownership != ValueOwnership::Trivial
+                        || data.ownership_atom.is_some())
+                        && !all_trivial_group_lane(
+                            module,
+                            function,
+                            SumGroupAbi::Function(function),
+                            crate::lir::types::SumGroupBoundary::Result,
+                            values,
+                            index,
+                        )
                     {
                         return Err(LirOwnershipContractError::ReturnOwnershipMismatch {
                             block,
@@ -4594,6 +4613,187 @@ fn owned_sum_tag_carrier(
             })
 }
 
+/// Whose ABI a managed-sum P2 group lane is checked against: a function's own
+/// (its results at Return; a static callee's parameters) or an indirect call's.
+#[derive(Clone, Copy)]
+enum SumGroupAbi<'a> {
+    Function(&'a LirFunction),
+    Signature(crate::lir::ids::AbiSignatureId),
+}
+
+/// Managed-sum P2 (CG043-F02 (a), Claude A's card 0091 Q2): the ABI's sum-group
+/// descriptors, verified exactly as `LirValidator` verifies them, before any
+/// lane is admitted under them; `None` when they do not verify.
+fn verified_sum_group_abi<'a>(
+    module: &'a LirModule,
+    authority: SumGroupAbi<'a>,
+) -> Option<&'a crate::lir::types::AbiSignature> {
+    use crate::lir::types::SumGroupBoundary;
+    use crate::pcg::callable_signature::CallableSignatureState;
+    match authority {
+        SumGroupAbi::Function(function) => {
+            let protocol = function.source_def_id().and_then(|definition| {
+                module
+                    .callable_signatures
+                    .by_definition
+                    .get(definition)
+                    .copied()
+                    .flatten()
+            });
+            let roots = protocol.and_then(|protocol| {
+                module
+                    .callable_signatures
+                    .semantic(protocol)
+                    .ok()
+                    .map(|semantic| (semantic.domain, semantic.codomain))
+            });
+            let output = match function.source_def_id().map(|definition| {
+                crate::lir::module::sum_group_result_root(&module.callable_signatures, definition)
+            }) {
+                Some(Ok(output)) => output,
+                Some(Err(_)) => return None,
+                None => None,
+            };
+            module
+                .validate_sum_group_roots(&function.abi_signature, roots.map(|r| r.0), output)
+                .ok()?;
+            if let Some(protocol) = protocol
+                && !function.abi_signature.sum_groups.is_empty()
+            {
+                let id = module.callable_signatures.abi(protocol).ok()?;
+                if module.abi_signatures.get(id) != Some(&function.abi_signature) {
+                    return None;
+                }
+            }
+            Some(&function.abi_signature)
+        }
+        SumGroupAbi::Signature(id) => {
+            let abi = module.abi_signatures.get(id)?;
+            let mut associated = false;
+            for (_, state) in module.callable_signatures.entries.iter() {
+                if let CallableSignatureState::Resolved {
+                    semantic,
+                    abi: resolved,
+                } = state
+                    && *resolved == id
+                {
+                    associated = true;
+                    module
+                        .validate_sum_group_signature(
+                            abi,
+                            Some((semantic.domain, semantic.codomain)),
+                        )
+                        .ok()?;
+                }
+            }
+            if !associated {
+                let root = |boundary: SumGroupBoundary| {
+                    abi.sum_groups
+                        .iter()
+                        .find(|group| group.boundary == boundary)
+                        .map(|group| group.semantic_root)
+                };
+                module
+                    .validate_sum_group_roots(
+                        abi,
+                        root(SumGroupBoundary::Parameter),
+                        root(SumGroupBoundary::Result),
+                    )
+                    .ok()?;
+            }
+            Some(abi)
+        }
+    }
+}
+
+/// The sum-group authority of a call instruction's arguments.
+fn call_sum_group_abi<'a>(
+    module: &'a LirModule,
+    function: &'a LirFunction,
+    instruction: InstId,
+) -> Option<SumGroupAbi<'a>> {
+    match &function.instructions.get(instruction)?.operation {
+        Instruction::CallStatic {
+            function: callee, ..
+        } => Some(SumGroupAbi::Function(module.functions.get(*callee)?)),
+        Instruction::CallIndirect { signature, .. } => Some(SumGroupAbi::Signature(*signature)),
+        _ => None,
+    }
+}
+
+/// Managed-sum P2 (CG043-F02 (a), Claude A's card 0091 Q1): `values[index]` is
+/// a Consumed inactive lane of a verified complete group of an all-trivial
+/// materialized sum, and nothing else. The slot is a lane position of one
+/// verified descriptor whose layout has no managed component in either
+/// variant; the values at the group's logical range are exactly one recorded
+/// bundle of the layout's representation; every Consumed value there lies in
+/// one variant's range (the inactive one); the tag is a Trivial `I8` of the
+/// layout's tag representation.
+fn all_trivial_group_lane(
+    module: &LirModule,
+    function: &LirFunction,
+    authority: SumGroupAbi<'_>,
+    boundary: crate::lir::types::SumGroupBoundary,
+    values: &[ValueId],
+    index: usize,
+) -> bool {
+    let consumed = |value: &ValueId| {
+        function
+            .values
+            .get(*value)
+            .is_some_and(|data| data.ownership == ValueOwnership::Consumed)
+    };
+    if !values.get(index).is_some_and(consumed) {
+        return false;
+    }
+    let Some(abi) = verified_sum_group_abi(module, authority) else {
+        return false;
+    };
+    let Some(group) = abi
+        .sum_groups
+        .iter()
+        .find(|group| group.boundary == boundary && group.logical_range.contains(&index))
+    else {
+        return false;
+    };
+    if index == group.tag_position
+        || !group.layout.ownership.left.managed_components.is_empty()
+        || !group.layout.ownership.right.managed_components.is_empty()
+    {
+        return false;
+    }
+    let Some(members) = values.get(group.logical_range.clone()) else {
+        return false;
+    };
+    let recorded = function
+        .ownership_provenance
+        .bundles
+        .values()
+        .any(|bundle| {
+            bundle.representation == group.layout.representation
+                && bundle.values.as_slice() == members
+        });
+    let tag = function.values.get(members[0]).is_some_and(|tag| {
+        tag.ownership == ValueOwnership::Trivial
+            && tag.ownership_atom.is_none()
+            && tag.lir_type == crate::lir::types::LirType::I8
+            && tag.representation == group.layout.tag.representation
+    });
+    let inactive = members
+        .iter()
+        .enumerate()
+        .filter(|(_, value)| consumed(*value))
+        .map(|(relative, _)| relative)
+        .collect::<Vec<_>>();
+    recorded
+        && tag
+        && group.layout.variant_regions.iter().any(|region| {
+            inactive
+                .iter()
+                .all(|relative| region.component_range.contains(relative))
+        })
+}
+
 fn entry_ownership_frame(function: &LirFunction, entry: BlockId) -> Result<CfgOwnershipFrame> {
     let block = function
         .blocks
@@ -4774,13 +4974,47 @@ fn validate_operand_in_frame(
         ValueOwnership::Static => require_static_value(module, function, value)?,
         ValueOwnership::Trivial => {}
         ValueOwnership::Consumed => {
-            return Err(
-                LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
-                    block,
-                    instruction,
-                }
-                .into(),
-            );
+            // Managed-sum P2 (card 0091 Q3): a call argument only, and only as
+            // a verified all-trivial group lane at every position it occupies.
+            let arguments = match function
+                .instructions
+                .get(instruction)
+                .map(|data| &data.operation)
+            {
+                Some(Instruction::CallStatic { args, .. }) => Some(args.as_slice()),
+                Some(Instruction::CallIndirect { arguments, .. }) => Some(arguments.as_slice()),
+                _ => None,
+            };
+            let admitted = arguments.is_some_and(|arguments| {
+                let positions = arguments
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, argument)| **argument == value)
+                    .map(|(index, _)| index)
+                    .collect::<Vec<_>>();
+                !positions.is_empty()
+                    && call_sum_group_abi(module, function, instruction).is_some_and(|authority| {
+                        positions.iter().all(|index| {
+                            all_trivial_group_lane(
+                                module,
+                                function,
+                                authority,
+                                crate::lir::types::SumGroupBoundary::Parameter,
+                                arguments,
+                                *index,
+                            )
+                        })
+                    })
+            });
+            if !admitted {
+                return Err(
+                    LirOwnershipContractError::InstructionOwnershipTransitionMismatch {
+                        block,
+                        instruction,
+                    }
+                    .into(),
+                );
+            }
         }
     }
     Ok(())
@@ -6674,7 +6908,19 @@ fn validate_canonical_cfg_ownership(
         }
         match &terminator.operation {
             Terminator::Return { values } => {
-                for &value in values {
+                for (index, &value) in values.iter().enumerate() {
+                    // Managed-sum P2 (card 0091): a returned Consumed lane of a
+                    // verified all-trivial group is not data at the terminator.
+                    if all_trivial_group_lane(
+                        module,
+                        function,
+                        SumGroupAbi::Function(function),
+                        crate::lir::types::SumGroupBoundary::Result,
+                        values,
+                        index,
+                    ) {
+                        continue;
+                    }
                     validate_authority_at_terminator(module, function, value, &frame)?;
                 }
                 discharge_returned_ownership(function, block_id, values, &frame)?;
