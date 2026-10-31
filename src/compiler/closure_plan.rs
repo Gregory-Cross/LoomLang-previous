@@ -383,6 +383,16 @@ impl ClosurePlanning {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClosurePlanError {
+    #[error(
+        "ManagedSumCaptureUnsupported: closure at {node:?} in {owner:?} captures managed sum {representation:?}; R-I remains held"
+    )]
+    ManagedSumCaptureUnsupported {
+        owner: DefId,
+        node: MonoCatId,
+        representation: RepresentationId,
+    },
+    #[error("closure capture at {node:?} in {owner:?} lacks its semantic source")]
+    MissingCaptureSemanticSource { owner: DefId, node: MonoCatId },
     #[error("closure construction {node:?} is not owned by a monomorphic definition")]
     MissingOwner { node: MonoCatId },
 
@@ -435,6 +445,130 @@ struct ClosureUse {
 pub struct ClosurePlanner;
 
 impl ClosurePlanner {
+    /// R-I: a new capture profile is not authorized by whole-sum boundary custody.
+    /// Inspect the complete semantic input of Curry before flattening can hide
+    /// its tag predicate. This includes leading lexical-context components.
+    pub(crate) fn validate_sum_capture_hold(
+        module: &MonoCatModule,
+        preliminary: &PreliminaryClosurePlanning,
+        structures: &crate::structure_graph::StructureGraph,
+        concrete_sums: &SecondaryMap<
+            crate::pcg::ids::StructureId,
+            Option<crate::compiler::representation_classifier::MaterializedSumLayout>,
+        >,
+        sums: &SecondaryMap<
+            crate::pcg::ids::SemanticObjectId,
+            Option<crate::compiler::representation_classifier::MaterializedSumLayout>,
+        >,
+    ) -> Result<(), ClosurePlanError> {
+        use crate::pcg::callable_signature::SemanticObject;
+        for (_, plan) in preliminary.plans.iter() {
+            if plan.binders.is_empty() {
+                continue;
+            }
+            let node = preliminary.sites[plan.site];
+            let check =
+                |layout: &crate::compiler::representation_classifier::MaterializedSumLayout| {
+                    if !layout.ownership.left.managed_components.is_empty()
+                        || !layout.ownership.right.managed_components.is_empty()
+                    {
+                        return Err(ClosurePlanError::ManagedSumCaptureUnsupported {
+                            owner: plan.owner,
+                            node,
+                            representation: layout.representation,
+                        });
+                    }
+                    Ok(())
+                };
+            if let Some(signature) = module
+                .node_semantic_signatures
+                .get(node)
+                .and_then(Option::as_ref)
+            {
+                let mut pending = vec![signature.source];
+                let mut visited = HashSet::new();
+                while let Some(object) = pending.pop() {
+                    if !visited.insert(object) {
+                        continue;
+                    }
+                    match module.callable_signatures.objects.get(object) {
+                        Some(SemanticObject::Sum(_)) => {
+                            let layout = sums.get(object).and_then(Option::as_ref).ok_or(
+                                ClosurePlanError::MissingCaptureSemanticSource {
+                                    owner: plan.owner,
+                                    node,
+                                },
+                            )?;
+                            check(layout)?;
+                        }
+                        Some(SemanticObject::Product(fields)) => {
+                            pending.extend(fields.iter().rev().copied())
+                        }
+                        Some(_) => {}
+                        None => {
+                            return Err(ClosurePlanError::MissingCaptureSemanticSource {
+                                owner: plan.owner,
+                                node,
+                            });
+                        }
+                    }
+                }
+            } else {
+                // Semantic publication deliberately omits inputs containing an
+                // opaque hidden environment (semantic_signature.rs). Its exact
+                // concrete source remains available; inspect actual Sum nodes,
+                // not a guessed register/tag pattern, on that path as well.
+                let signature = module
+                    .node_signatures
+                    .get(node)
+                    .and_then(Option::as_ref)
+                    // Legacy fixture nodes can omit their concrete signature.
+                    // Finalize captures the owner's source components, so its
+                    // exact declared input is the matching fallback authority.
+                    .or_else(|| {
+                        module
+                            .definitions
+                            .get(plan.owner)
+                            .and_then(|owner| owner.signature.as_ref())
+                    })
+                    .ok_or(ClosurePlanError::MissingCaptureSemanticSource {
+                        owner: plan.owner,
+                        node,
+                    })?;
+                let mut pending = vec![signature.source];
+                let mut visited = HashSet::new();
+                while let Some(structure) = pending.pop() {
+                    if !visited.insert(structure) {
+                        continue;
+                    }
+                    match structures.nodes.get(structure) {
+                        Some(crate::structure_graph::ConcreteStructure::Sum { .. }) => {
+                            let layout = concrete_sums
+                                .get(structure)
+                                .and_then(Option::as_ref)
+                                .ok_or(ClosurePlanError::MissingCaptureSemanticSource {
+                                    owner: plan.owner,
+                                    node,
+                                })?;
+                            check(layout)?;
+                        }
+                        Some(crate::structure_graph::ConcreteStructure::Product { fields }) => {
+                            pending.extend(fields.iter().rev().copied())
+                        }
+                        Some(_) => {}
+                        None => {
+                            return Err(ClosurePlanError::MissingCaptureSemanticSource {
+                                owner: plan.owner,
+                                node,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Performs only use/escape classification. No physical representation or
     /// byte offset is fabricated at this stage.
     pub fn analyze(module: &MonoCatModule) -> Result<PreliminaryClosurePlanning, ClosurePlanError> {

@@ -5507,6 +5507,7 @@ mod tests {
         let helper_abi = AbiSignature {
             params: smallvec![],
             returns: smallvec![],
+            sum_groups: Vec::new(),
         };
         let helper_signature = module.abi_signatures.push(helper_abi.clone());
         let mut helper = LirFunction::new_declared(
@@ -5673,6 +5674,7 @@ mod tests {
                     ownership: ResultOwnership::Produced,
                 }
             ],
+            sum_groups: Vec::new(),
         };
         let mut main = LirFunction::new_declared(
             main_def,
@@ -5850,6 +5852,7 @@ mod tests {
                 representation: scalar_repr,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         };
         let signature = module.abi_signatures.push(selected_abi.clone());
         let domain = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -5983,6 +5986,7 @@ mod tests {
                 }
             ],
             returns,
+            sum_groups: Vec::new(),
         };
         let mut root = LirFunction::new_declared(
             DefId::from_u32(102),
@@ -6297,6 +6301,7 @@ mod tests {
                         }
                     ],
                     returns: smallvec![result],
+                    sum_groups: Vec::new(),
                 };
                 let mut target = LirFunction::new_declared(
                     DefId::from_u32(200),
@@ -6570,6 +6575,7 @@ mod tests {
                     representation,
                     ownership: ResultOwnership::Trivial,
                 }],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -6698,6 +6704,7 @@ mod tests {
                     representation: cranelift_entity::EntityRef::new(0),
                     ownership: crate::lir::types::ResultOwnership::Trivial,
                 }],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -6902,6 +6909,7 @@ mod tests {
                     representation,
                     ownership: ResultOwnership::Trivial,
                 }],
+                sum_groups: Vec::new(),
             },
             provenance.clone(),
         );
@@ -6972,6 +6980,7 @@ mod tests {
                     representation,
                     ownership: ResultOwnership::Trivial,
                 }],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -7159,6 +7168,7 @@ mod tests {
                 representation: scalar,
                 ownership: ResultOwnership::Trivial
             }],
+            sum_groups: Vec::new(),
         };
         let signature = module.abi_signatures.push(selected.clone());
         let domain = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -7303,6 +7313,7 @@ mod tests {
             AbiSignature {
                 params: root_params,
                 returns: selected.returns.clone(),
+                sum_groups: selected.sum_groups.clone(),
             },
             SourceAnchor::default(),
         );

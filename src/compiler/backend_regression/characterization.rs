@@ -246,6 +246,7 @@ fn same_block_use_before_definition_is_rejected_at_public_lir_boundary() {
         AbiSignature {
             params: smallvec::SmallVec::new(),
             returns: smallvec::SmallVec::new(),
+            sum_groups: Vec::new(),
         },
         SourceAnchor::default(),
     );
@@ -354,6 +355,7 @@ fn malformed_return_contract_is_rejected_without_panicking_at_public_lir_boundar
                 representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         SourceAnchor::default(),
     );

@@ -127,6 +127,14 @@ pub enum LirStructuralError {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum LirCallContractError {
     #[error(
+        "indirect call {instruction:?} selects ABI {signature:?} with a different complete sum contract from target {target:?}"
+    )]
+    IndirectSumGroupTargetMismatch {
+        instruction: InstId,
+        target: LirFunctionId,
+        signature: AbiSignatureId,
+    },
+    #[error(
         "entry block {entry:?} has {actual} parameters, but the function ABI requires {expected}"
     )]
     EntryParameterCountMismatch {
@@ -879,6 +887,156 @@ struct FunctionValidationError {
 pub struct LirValidator;
 
 impl LirValidator {
+    /// Metadata is checked before any ownership-state validation or commit.
+    fn validate_sum_group_metadata(module: &LirModule) -> Result<()> {
+        use crate::pcg::callable_signature::CallableSignatureState;
+        let mut roots_by_abi = HashMap::<AbiSignatureId, HashSet<_>>::new();
+        for (_, state) in module.callable_signatures.entries.iter() {
+            if let CallableSignatureState::Resolved { semantic, abi } = state {
+                let roots = (semantic.domain, semantic.codomain);
+                let entries = roots_by_abi.entry(*abi).or_default();
+                entries.insert(roots);
+            }
+        }
+        for (id, abi) in module.abi_signatures.iter() {
+            if let Some(roots) = roots_by_abi.get(&id) {
+                for pair in roots {
+                    module.validate_sum_group_signature(abi, Some(*pair))?;
+                }
+            } else {
+                // Unassociated entries have no callable authority. Check their
+                // self-described metadata structurally; every real source body
+                // and every resolved protocol is independently checked below.
+                let domain = abi
+                    .sum_groups
+                    .iter()
+                    .find(|g| g.boundary == crate::lir::types::SumGroupBoundary::Parameter)
+                    .map(|g| g.semantic_root);
+                let codomain = abi
+                    .sum_groups
+                    .iter()
+                    .find(|g| g.boundary == crate::lir::types::SumGroupBoundary::Result)
+                    .map(|g| g.semantic_root);
+                module.validate_sum_group_roots(abi, domain, codomain)?;
+            }
+        }
+        for (_, function) in module.functions.iter() {
+            let protocol = function.source_def_id().and_then(|definition| {
+                module
+                    .callable_signatures
+                    .by_definition
+                    .get(definition)
+                    .copied()
+                    .flatten()
+            });
+            let roots = protocol.and_then(|protocol| {
+                module
+                    .callable_signatures
+                    .semantic(protocol)
+                    .ok()
+                    .map(|semantic| (semantic.domain, semantic.codomain))
+            });
+            let output = function
+                .source_def_id()
+                .map(|definition| {
+                    crate::lir::module::sum_group_result_root(
+                        &module.callable_signatures,
+                        definition,
+                    )
+                })
+                .transpose()?
+                .flatten();
+            module.validate_sum_group_roots(&function.abi_signature, roots.map(|r| r.0), output)?;
+            if let Some(protocol) = protocol
+                && !function.abi_signature.sum_groups.is_empty()
+            {
+                let id = module.callable_signatures.abi(protocol)?;
+                if module.abi_signatures.get(id) != Some(&function.abi_signature) {
+                    return Err(anyhow!(
+                        "P1SumGroupDescriptor: target signature differs from callable identity"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn validate_p1_sum_groups_for_test(module: &LirModule) -> Result<()> {
+        Self::validate_sum_group_metadata(module)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn validate_p1_function_ref_for_test(
+        module: &LirModule,
+        function: &LirFunction,
+        instruction: InstId,
+    ) -> Result<()> {
+        let data = &function.instructions[instruction];
+        let crate::lir::inst::Instruction::FunctionRef { function: target } = data.operation else {
+            return Err(anyhow!("P1 diagnostic expects FunctionRef"));
+        };
+        Self::validate_function_ref(module, function, instruction, data, target)
+    }
+
+    fn validate_indirect_sum_target(
+        module: &LirModule,
+        function: &LirFunction,
+        instruction: InstId,
+        callee: ValueId,
+        signature: AbiSignatureId,
+    ) -> Result<()> {
+        let Some(value) = function.values.get(callee) else {
+            return Ok(());
+        };
+        let crate::lir::function::ValueDefinition::InstructionResult {
+            instruction: origin,
+            index: 0,
+        } = value.definition
+        else {
+            return Ok(());
+        };
+        let Some(origin) = function.instructions.get(origin) else {
+            return Ok(());
+        };
+        let crate::lir::inst::Instruction::FunctionRef { function: target } = origin.operation
+        else {
+            return Ok(());
+        };
+        let Some(target_function) = module.functions.get(target) else {
+            return Ok(());
+        };
+        let Some(expected) = module.abi_signatures.get(signature) else {
+            return Ok(());
+        };
+        if (!expected.sum_groups.is_empty() || !target_function.abi_signature.sum_groups.is_empty())
+            && &target_function.abi_signature != expected
+        {
+            return Err(LirCallContractError::IndirectSumGroupTargetMismatch {
+                instruction,
+                target,
+                signature,
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn validate_p1_indirect_target_for_test(
+        module: &LirModule,
+        function: &LirFunction,
+        instruction: InstId,
+    ) -> Result<()> {
+        let crate::lir::inst::Instruction::CallIndirect {
+            callee, signature, ..
+        } = function.instructions[instruction].operation
+        else {
+            return Err(anyhow!("P1 diagnostic expects CallIndirect"));
+        };
+        Self::validate_indirect_sum_target(module, function, instruction, callee, signature)
+    }
+
     fn validate_exact_slots(
         func: &LirFunction,
         actual_values: &[ValueId],
@@ -1281,6 +1439,7 @@ impl LirValidator {
         Self::validate_aggregate_representations(module)?;
         Self::validate_callable_representations(module)?;
         Self::validate_dictionary_representations(module)?;
+        Self::validate_sum_group_metadata(module)?;
         validate_dictionary_payload_geometry(
             &module.dictionary_layouts,
             module.static_dictionaries.entries.values(),
@@ -2856,6 +3015,13 @@ impl LirValidator {
                     },
                 )?;
                 Self::exact_callable_protocol(module, *signature)?;
+                Self::validate_indirect_sum_target(
+                    module,
+                    func,
+                    instruction_id,
+                    *callee,
+                    *signature,
+                )?;
                 let hidden = abi
                     .params
                     .iter()
@@ -3023,6 +3189,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::SmallVec::new(),
                 returns: smallvec::SmallVec::new(),
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         )
@@ -3241,6 +3408,7 @@ mod tests {
                 representation: i64_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         });
         let domain = module.callable_signatures.objects.push(SemanticObject::I64);
         let codomain = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -3366,6 +3534,7 @@ mod tests {
                 representation: i64_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         };
         let mut callee = LirFunction::new_declared(
             DefId::from_u32(0),
@@ -5157,6 +5326,7 @@ mod tests {
         let abi = module.abi_signatures.push(AbiSignature {
             params: smallvec::SmallVec::new(),
             returns: smallvec::SmallVec::new(),
+            sum_groups: Vec::new(),
         });
         let domain = module
             .callable_signatures

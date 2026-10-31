@@ -689,6 +689,7 @@ fn compile_exact_integer_instruction(
                 representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -3149,6 +3150,7 @@ fn w0d_integer_module(
                 representation,
                 ownership: ResultOwnership::Trivial
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -6492,6 +6494,7 @@ fn runtime_equality_dictionary_module() -> (
             representation: bool_representation,
             ownership: ResultOwnership::Trivial,
         }],
+        sum_groups: Vec::new(),
     };
     let equality_abi_id = module.abi_signatures.push(equality_abi.clone());
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -6661,6 +6664,7 @@ fn runtime_equality_dictionary_module() -> (
             representation: bool_representation,
             ownership: ResultOwnership::Trivial,
         }],
+        sum_groups: Vec::new(),
     };
     let mut caller = LirFunction::new_declared(
         DefId::from_u32(1),
@@ -6765,6 +6769,7 @@ fn runtime_equality_dictionary_module() -> (
         AbiSignature {
             params: caller_abi.params[1..].iter().cloned().collect(),
             returns: caller_abi.returns.clone(),
+            sum_groups: caller_abi.sum_groups.clone(),
         },
         provenance.clone(),
     );
@@ -6869,6 +6874,7 @@ fn append_dictionary_join(
                 ownership: ParameterOwnership::Borrowed,
             }],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -7065,6 +7071,7 @@ fn append_mismatched_dictionary_publication(module: &mut LirModule, heap: bool) 
         AbiSignature {
             params: smallvec::smallvec![],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -7181,6 +7188,7 @@ fn dictionary_borrow_retain_fixture(mismatch_borrow: bool, mismatch_retain: bool
                 ownership: ParameterOwnership::Borrowed,
             }],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -7401,6 +7409,7 @@ fn stack_dictionary_is_published_dispatched_destroyed_and_ended_once() {
                 representation: bool_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -7685,6 +7694,7 @@ fn heap_dictionary_uses_descriptor_publication_drop_glue_and_oom_firewall() {
                 representation: bool_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -7939,6 +7949,7 @@ fn stack_dictionary_releases_owned_method_environment_and_reuses_slot() {
                 representation: i64_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -8540,6 +8551,7 @@ fn promoted_method_and_shared_environment_survive_two_heap_dictionaries() {
                 representation: bool_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -8998,6 +9010,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
             representation: i64_representation,
             ownership: ResultOwnership::Trivial,
         }],
+        sum_groups: Vec::new(),
     };
     let method_abi_id = module.abi_signatures.push(method_abi.clone());
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -9169,6 +9182,7 @@ fn runtime_monoid_choice_module() -> (LirModule, Loom::lir::ids::LirFunctionId) 
                 representation: i64_representation,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );

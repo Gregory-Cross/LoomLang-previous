@@ -60,6 +60,7 @@ fn fixture(child_count: usize) -> Fixture {
         AbiSignature {
             params: smallvec::smallvec![parameter.clone(), parameter.clone(), parameter],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         },
         SourceAnchor::default(),
     );

@@ -315,6 +315,30 @@ impl RepresentationClassifier {
                             .ok_or(ClassificationError::MissingSemanticObject(*variant))?,
                     );
                 }
+                let mut pending = variants.to_vec();
+                let mut visited = std::collections::HashSet::new();
+                while let Some(object) = pending.pop() {
+                    if !visited.insert(object) {
+                        continue;
+                    }
+                    match &module.callable_signatures.objects[object] {
+                        SemanticObject::Sum(_) => {
+                            let layout = self.semantic_sums[object]
+                                .as_ref()
+                                .ok_or(ClassificationError::MissingSemanticObject(object))?;
+                            if !layout.ownership.left.managed_components.is_empty()
+                                || !layout.ownership.right.managed_components.is_empty()
+                            {
+                                return Err(LayoutError::InvalidAggregateLayout(
+                                    "P1UnsupportedNestedMaterializedSum".into(),
+                                )
+                                .into());
+                            }
+                        }
+                        SemanticObject::Product(fields) => pending.extend(fields.iter().copied()),
+                        _ => {}
+                    }
+                }
                 let key = (variant_representations[0], variant_representations[1]);
                 let (components, representation, layout) =
                     if let Some(layout) = self.semantic_sum_by_variants.get(&key).cloned() {

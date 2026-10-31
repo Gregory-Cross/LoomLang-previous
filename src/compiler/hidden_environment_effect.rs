@@ -215,6 +215,7 @@ mod tests {
                     ownership: ParameterOwnership::Borrowed,
                 }],
                 returns: smallvec::SmallVec::new(),
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );

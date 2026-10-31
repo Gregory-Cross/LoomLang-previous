@@ -681,6 +681,53 @@ pub struct AbiResult {
 pub struct AbiSignature {
     pub params: SmallVec<[AbiParameter; 4]>,
     pub returns: SmallVec<[AbiResult; 2]>,
+    /// Complete semantic sum groups; part of callable and indirect ABI identity.
+    pub sum_groups: Vec<SumGroupDescriptor>,
+}
+
+/// Metadata only: this version does not authorize group custody or payload use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SumGroupBoundary {
+    Parameter,
+    Result,
+}
+
+/// One logical ABI lane can expand into several physical fields (a callable
+/// remains one logical EnvironmentRef but has code and environment fields).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SumGroupLogicalComponent {
+    pub position: usize,
+    pub ty: LirType,
+    pub representation: RepresentationId,
+    pub physical_range: std::ops::Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SumGroupPhysicalComponent {
+    pub logical_position: usize,
+    pub subcomponent: usize,
+    pub memory: crate::lir::module::RepresentationMemoryComponent,
+}
+
+/// Exact semantic and physical identity of one materialized sum occurrence.
+/// Layout memory paths, component ranges, and per-variant managed sets remain
+/// distinct from absolute logical ABI positions. Unit contributes no lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SumGroupDescriptor {
+    pub version: u16,
+    pub boundary: SumGroupBoundary,
+    pub semantic_root: crate::pcg::ids::SemanticObjectId,
+    pub semantic_sum: crate::pcg::ids::SemanticObjectId,
+    pub path: Box<[usize]>,
+    pub tag_position: usize,
+    pub logical_range: std::ops::Range<usize>,
+    pub logical: Vec<SumGroupLogicalComponent>,
+    pub physical: Vec<SumGroupPhysicalComponent>,
+    pub layout: crate::compiler::representation_classifier::MaterializedSumLayout,
+}
+
+impl SumGroupDescriptor {
+    pub const VERSION: u16 = 1;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

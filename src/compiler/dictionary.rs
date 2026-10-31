@@ -1379,6 +1379,7 @@ mod tests {
                 representation: module.representations.builtins.boolean,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         });
         let equality_signature = module.callable_signatures.declare(CallableEntrySignature {
             domain: pair,

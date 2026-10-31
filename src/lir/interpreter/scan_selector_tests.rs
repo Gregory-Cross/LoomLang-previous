@@ -140,6 +140,7 @@ fn fixture(switch: bool) -> Fixture {
                     ownership: ResultOwnership::Produced
                 }
             ],
+            sum_groups: Vec::new(),
         },
         SourceAnchor::Synthetic,
     );

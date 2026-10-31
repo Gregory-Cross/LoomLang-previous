@@ -162,7 +162,11 @@ fn fixture() -> Fixture {
     }
     let mut function = LirFunction::new_runtime_shim(
         "r2-return-component".into(),
-        AbiSignature { params, returns },
+        AbiSignature {
+            params,
+            returns,
+            sum_groups: Vec::new(),
+        },
         SourceAnchor::Synthetic,
     );
     function.calling_convention = crate::lir::function::LirCallingConvention::RuntimeCallback;
@@ -1817,6 +1821,7 @@ fn scan_step_fixture() -> ScanStepFixture {
                 },
             })
             .collect(),
+        sum_groups: Vec::new(),
     };
     let mut function = LirFunction::new_runtime_shim(
         "r2-single-scan-step".into(),

@@ -84,6 +84,7 @@ fn fixture(whole: bool, boolean: bool, field: u16) -> Fixture {
         AbiSignature {
             params: SmallVec::new(),
             returns: SmallVec::new(),
+            sum_groups: Vec::new(),
         },
         SourceAnchor::Synthetic,
     );

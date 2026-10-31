@@ -1282,6 +1282,7 @@ pub fn materialize_drop_glue(module: &mut LirModule) -> Result<(), LoweringError
                 ownership: ParameterOwnership::Borrowed,
             }],
             returns: smallvec::SmallVec::new(),
+            sum_groups: Vec::new(),
         };
         let function = LirFunction::new_drop_glue(
             drop_plan_id,
@@ -1429,6 +1430,7 @@ fn materialize_dictionary_drop_glue(module: &mut LirModule) -> Result<(), Loweri
                 ownership: ParameterOwnership::Borrowed,
             }],
             returns: SmallVec::new(),
+            sum_groups: Vec::new(),
         };
         let function = LirFunction::new_dictionary_drop_glue(
             plan.schema,
@@ -1555,6 +1557,7 @@ fn materialize_sum_drop_glue(
             ownership: ParameterOwnership::Borrowed,
         }],
         returns: SmallVec::new(),
+        sum_groups: Vec::new(),
     };
     let function = LirFunction::new_sum_drop_glue(
         layout_id,
@@ -7057,6 +7060,7 @@ mod tests {
                 representation: lir.representations.builtins.machine_i64,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         });
         lir.callable_signatures
             .resolve(callable_signature, callable_abi)
@@ -7406,6 +7410,7 @@ mod tests {
                 representation: lir.representations.builtins.machine_i64,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         });
         lir.callable_signatures
             .resolve(callable, callable_abi)

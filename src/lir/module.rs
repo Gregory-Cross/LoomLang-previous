@@ -1874,3 +1874,463 @@ mod callable_representation_tests {
         assert!(cyclic.freeze().is_err());
     }
 }
+
+/// Select only the semantic identity recorded in result-group metadata.
+/// The callable contract is authoritative when present; a non-callable body
+/// can use its published output. This does not select or rewrite flat returns.
+pub(crate) fn sum_group_result_root(
+    signatures: &crate::pcg::callable_signature::CallableSignatureTable,
+    definition: crate::pcg::ids::DefId,
+) -> Result<
+    Option<crate::pcg::ids::SemanticObjectId>,
+    crate::pcg::callable_signature::CallableSignatureError,
+> {
+    if let Some(protocol) = signatures.by_definition.get(definition).copied().flatten() {
+        return Ok(Some(signatures.semantic(protocol)?.codomain));
+    }
+    Ok(signatures
+        .outputs_by_definition
+        .get(definition)
+        .copied()
+        .flatten())
+}
+
+/// Reconstruct descriptors from semantic identity and classifier-owned layouts.
+/// The supplied slots are observed, never rewritten, and grant no ownership.
+pub(crate) fn sum_group_descriptors<'a>(
+    root: crate::pcg::ids::SemanticObjectId,
+    boundary: crate::lir::types::SumGroupBoundary,
+    start: usize,
+    slots: &[(LirType, RepresentationId)],
+    signatures: &crate::pcg::callable_signature::CallableSignatureTable,
+    representations: &RepresentationTable,
+    layout_for: impl Fn(
+        crate::pcg::ids::SemanticObjectId,
+    )
+        -> Option<&'a crate::compiler::representation_classifier::MaterializedSumLayout>,
+) -> Result<Vec<crate::lir::types::SumGroupDescriptor>, LayoutError> {
+    use crate::lir::types::{
+        SumGroupDescriptor, SumGroupLogicalComponent, SumGroupPhysicalComponent,
+    };
+    use crate::pcg::callable_signature::SemanticObject;
+    use crate::pcg::ids::SemanticObjectId;
+    use std::collections::{HashMap, HashSet};
+
+    fn invalid(message: &str) -> LayoutError {
+        LayoutError::InvalidAggregateLayout(format!("P1SumGroupDescriptor: {message}"))
+    }
+    fn width(
+        root: SemanticObjectId,
+        signatures: &crate::pcg::callable_signature::CallableSignatureTable,
+        cache: &mut HashMap<SemanticObjectId, usize>,
+        active: &mut HashSet<SemanticObjectId>,
+    ) -> Result<usize, LayoutError> {
+        let mut events = vec![(root, false)];
+        while let Some((object, expanded)) = events.pop() {
+            if cache.contains_key(&object) {
+                continue;
+            }
+            let value = signatures
+                .objects
+                .get(object)
+                .ok_or_else(|| invalid("missing semantic boundary"))?;
+            if !expanded {
+                if !active.insert(object) {
+                    return Err(invalid("cyclic semantic boundary"));
+                }
+                events.push((object, true));
+                if let SemanticObject::Product(fields) | SemanticObject::Sum(fields) = value {
+                    events.extend(fields.iter().rev().map(|field| (*field, false)));
+                }
+            } else {
+                let count = match value {
+                    SemanticObject::Unit => 0,
+                    SemanticObject::I64 | SemanticObject::Bool | SemanticObject::Callable(_) => 1,
+                    SemanticObject::Product(fields) | SemanticObject::Sum(fields) => {
+                        let mut count = usize::from(matches!(value, SemanticObject::Sum(_)));
+                        for field in fields {
+                            count = count
+                                .checked_add(
+                                    *cache
+                                        .get(field)
+                                        .ok_or_else(|| invalid("cyclic semantic boundary"))?,
+                                )
+                                .ok_or(LayoutError::SizeOverflow)?;
+                        }
+                        count
+                    }
+                };
+                active.remove(&object);
+                cache.insert(object, count);
+            }
+        }
+        Ok(cache[&root])
+    }
+
+    fn variant_types(
+        root: SemanticObjectId,
+        signatures: &crate::pcg::callable_signature::CallableSignatureTable,
+        widths: &HashMap<SemanticObjectId, usize>,
+    ) -> Result<Vec<(LirType, Option<crate::pcg::ids::CallableEntrySignatureId>)>, LayoutError>
+    {
+        let mut pending = vec![root];
+        let mut result = Vec::new();
+        while let Some(object) = pending.pop() {
+            if widths[&object] == 0 {
+                continue;
+            }
+            match signatures
+                .objects
+                .get(object)
+                .ok_or_else(|| invalid("missing semantic variant"))?
+            {
+                SemanticObject::Unit => {}
+                SemanticObject::I64 => result.push((LirType::I64, None)),
+                SemanticObject::Bool => result.push((LirType::Bool, None)),
+                SemanticObject::Callable(protocol) => {
+                    result.push((LirType::EnvironmentRef, Some(*protocol)))
+                }
+                SemanticObject::Product(fields) => pending.extend(fields.iter().rev().copied()),
+                SemanticObject::Sum(_) => {
+                    return Err(invalid("P1UnsupportedNestedMaterializedSum"));
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    let mut widths = HashMap::new();
+    let total_width = width(root, signatures, &mut widths, &mut HashSet::new())?;
+    if !widths
+        .keys()
+        .any(|object| matches!(signatures.objects[*object], SemanticObject::Sum(_)))
+    {
+        return Ok(Vec::new());
+    }
+    // Refuse a malformed boundary before expanding semantic occurrences. A
+    // small DAG can describe an exponentially wider product than its ABI.
+    if start
+        .checked_add(total_width)
+        .ok_or(LayoutError::SizeOverflow)?
+        != slots.len()
+    {
+        return Err(invalid("group boundary has missing or extra logical lanes"));
+    }
+    let mut pending = vec![(root, Vec::<usize>::new(), start)];
+    let mut groups = Vec::new();
+    while let Some((object, path, position)) = pending.pop() {
+        // Unit-only DAGs have no slots or groups; do not unfold their paths.
+        if widths[&object] == 0 {
+            continue;
+        }
+        match &signatures.objects[object] {
+            SemanticObject::Product(fields) => {
+                let mut offset = position;
+                let mut children = Vec::new();
+                for (ordinal, field) in fields.iter().enumerate() {
+                    let mut child_path = path.clone();
+                    child_path.push(ordinal);
+                    children.push((*field, child_path, offset));
+                    offset = offset
+                        .checked_add(widths[field])
+                        .ok_or(LayoutError::SizeOverflow)?;
+                }
+                pending.extend(children.into_iter().rev());
+            }
+            SemanticObject::Sum(variants) => {
+                let layout =
+                    layout_for(object).ok_or_else(|| invalid("missing exact sum layout"))?;
+                layout.validate(&representations.entries, &representations.target_layout)?;
+                if layout.tag.representation != representations.builtins.sum_tag {
+                    return Err(invalid(
+                        "sum tag is not the classifier's exact tag representation",
+                    ));
+                }
+                let end = position
+                    .checked_add(widths[&object])
+                    .ok_or(LayoutError::SizeOverflow)?;
+                let lane_slots = slots
+                    .get(position..end)
+                    .ok_or_else(|| invalid("partial group"))?;
+                let carrier = &representations.entries[layout.representation];
+                if lane_slots.len() != carrier.components.len() {
+                    return Err(invalid("semantic and layout group widths differ"));
+                }
+                if variants.len() != layout.variant_regions.len()
+                    || layout.tag.left != 0
+                    || layout.tag.right != 1
+                {
+                    return Err(invalid(
+                        "variant arity or tag values differ from classifier convention",
+                    ));
+                }
+                for (variant, region) in variants.iter().zip(&layout.variant_regions) {
+                    let expected = variant_types(*variant, signatures, &widths)?;
+                    let actual = lane_slots
+                        .get(region.component_range.clone())
+                        .ok_or_else(|| invalid("invalid variant range"))?;
+                    if expected.len() != actual.len() {
+                        return Err(invalid("semantic variant width differs"));
+                    }
+                    for ((ty, protocol), (actual_ty, representation)) in expected.iter().zip(actual)
+                    {
+                        let metadata = representations
+                            .get(*representation)
+                            .ok_or_else(|| invalid("missing logical representation"))?;
+                        if ty != actual_ty || metadata.kind.callable_signature() != *protocol {
+                            return Err(invalid(
+                                "semantic variant type or callable protocol differs",
+                            ));
+                        }
+                    }
+                }
+                let mut logical = Vec::new();
+                let mut physical = Vec::new();
+                let tag_memory = RepresentationMemoryComponent {
+                    path: SmallVec::new(),
+                    representation: layout.tag.representation,
+                    ty: layout.tag.ty,
+                    offset: layout.tag.offset,
+                    alignment: representations.entries[layout.tag.representation].alignment,
+                };
+                let mut lane_memory = vec![vec![tag_memory]];
+                let mut lane_representations = vec![layout.tag.representation];
+                for region in &layout.variant_regions {
+                    let metadata = &representations.entries[region.representation];
+                    let components = if let Some(aggregate) = &metadata.aggregate {
+                        aggregate.fields.to_vec()
+                    } else if metadata.is_zero_sized() {
+                        Vec::new()
+                    } else {
+                        vec![region.representation]
+                    };
+                    if components.len() != region.component_range.len() {
+                        return Err(invalid("P1UnsupportedNestedMaterializedSum"));
+                    }
+                    let mut expected_managed = Vec::new();
+                    for (index, representation) in components.iter().enumerate() {
+                        if representations.entries[*representation].ownership
+                            == OwnershipClass::Managed
+                        {
+                            expected_managed.push(u16::try_from(index).map_err(|_| {
+                                invalid("managed index exceeds layout representation")
+                            })?);
+                        }
+                    }
+                    if expected_managed.as_slice() != region.owned_components.as_ref() {
+                        return Err(invalid("incomplete variant managed set"));
+                    }
+                    let mut memory = region.memory.clone();
+                    memory.sort_by_key(|field| field.path.clone());
+                    let mut fields = memory.into_iter();
+                    for representation in components {
+                        let mut component_memory = Vec::new();
+                        for ty in &representations.entries[representation].components {
+                            let field = fields
+                                .next()
+                                .ok_or_else(|| invalid("missing physical field"))?;
+                            let scalar = representations
+                                .get(field.representation)
+                                .ok_or_else(|| invalid("missing physical field representation"))?;
+                            if scalar.components.as_slice() != [field.ty]
+                                || scalar.aggregate.is_some()
+                                || !scalar.kind.is_plain()
+                            {
+                                return Err(invalid(
+                                    "physical field representation differs from its type",
+                                ));
+                            }
+                            if representations.entries[representation]
+                                .kind
+                                .callable_signature()
+                                .is_some()
+                                && field.representation
+                                    != match field.ty {
+                                        LirType::FunctionRef => {
+                                            representations.builtins.function_ref
+                                        }
+                                        LirType::EnvironmentRef => {
+                                            representations.builtins.managed_environment
+                                        }
+                                        _ => {
+                                            return Err(invalid(
+                                                "invalid physical callable component",
+                                            ));
+                                        }
+                                    }
+                            {
+                                return Err(invalid(
+                                    "physical callable field is not the classifier's exact scalar",
+                                ));
+                            }
+                            if field.ty != *ty {
+                                return Err(invalid("physical field type or order differs"));
+                            }
+                            component_memory.push(field);
+                        }
+                        lane_memory.push(component_memory);
+                        lane_representations.push(representation);
+                    }
+                    if fields.next().is_some() {
+                        return Err(invalid("extra physical field"));
+                    }
+                }
+                if lane_memory.len() != lane_slots.len() {
+                    return Err(invalid("incomplete logical component map"));
+                }
+                for (relative, ((ty, representation), memory)) in
+                    lane_slots.iter().zip(lane_memory).enumerate()
+                {
+                    let storage = &representations.entries[lane_representations[relative]];
+                    let actual = representations
+                        .get(*representation)
+                        .ok_or_else(|| invalid("missing logical lane representation"))?;
+                    let exact_borrowed_view = *ty == LirType::EnvironmentRef
+                        && actual.ownership == OwnershipClass::BorrowableReference
+                        && storage.ownership == OwnershipClass::Managed
+                        && storage.kind.callable_signature().is_some()
+                        && storage.kind.callable_signature() == actual.kind.callable_signature()
+                        && storage.components == actual.components
+                        && storage.size == actual.size
+                        && storage.alignment == actual.alignment;
+                    if *ty != carrier.components[relative]
+                        || (*representation != lane_representations[relative]
+                            && !exact_borrowed_view)
+                    {
+                        return Err(invalid("logical lane does not match the exact layout"));
+                    }
+                    let physical_start = physical.len();
+                    for (subcomponent, memory) in memory.into_iter().enumerate() {
+                        physical.push(SumGroupPhysicalComponent {
+                            logical_position: position + relative,
+                            subcomponent,
+                            memory,
+                        });
+                    }
+                    logical.push(SumGroupLogicalComponent {
+                        position: position + relative,
+                        ty: *ty,
+                        representation: *representation,
+                        physical_range: physical_start..physical.len(),
+                    });
+                }
+                groups.push(SumGroupDescriptor {
+                    version: SumGroupDescriptor::VERSION,
+                    boundary,
+                    semantic_root: root,
+                    semantic_sum: object,
+                    path: path.into_boxed_slice(),
+                    tag_position: position,
+                    logical_range: position..end,
+                    logical,
+                    physical,
+                    layout: layout.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(groups)
+}
+
+impl LirModule {
+    pub(crate) fn validate_sum_group_signature(
+        &self,
+        abi: &AbiSignature,
+        roots: Option<(
+            crate::pcg::ids::SemanticObjectId,
+            crate::pcg::ids::SemanticObjectId,
+        )>,
+    ) -> Result<(), LayoutError> {
+        self.validate_sum_group_roots(abi, roots.map(|r| r.0), roots.map(|r| r.1))
+    }
+
+    pub(crate) fn validate_sum_group_roots(
+        &self,
+        abi: &AbiSignature,
+        domain: Option<crate::pcg::ids::SemanticObjectId>,
+        codomain: Option<crate::pcg::ids::SemanticObjectId>,
+    ) -> Result<(), LayoutError> {
+        use crate::lir::types::{AbiParameterRole, SumGroupBoundary};
+        if abi.sum_groups.is_empty() {
+            let mut pending = domain.into_iter().chain(codomain).collect::<Vec<_>>();
+            let mut visited = std::collections::HashSet::new();
+            let mut contains_sum = false;
+            while let Some(object) = pending.pop() {
+                if !visited.insert(object) {
+                    continue;
+                }
+                match self.callable_signatures.objects.get(object) {
+                    Some(crate::pcg::callable_signature::SemanticObject::Sum(_)) => {
+                        contains_sum = true;
+                        break;
+                    }
+                    Some(crate::pcg::callable_signature::SemanticObject::Product(fields)) => {
+                        pending.extend(fields.iter().copied())
+                    }
+                    _ => {}
+                }
+            }
+            // This pass adds no new diagnostic for an ABI without sums. Existing
+            // non-sum protocol and ownership guards keep their first sites.
+            if !contains_sum {
+                return Ok(());
+            }
+        }
+        self.representations
+            .validate_target(self.target_data_layout())?;
+        let mut expected = Vec::new();
+        if domain.is_some() || codomain.is_some() {
+            let parameter_slots = abi
+                .params
+                .iter()
+                .map(|p| (p.ty, p.representation))
+                .collect::<Vec<_>>();
+            let result_slots = abi
+                .returns
+                .iter()
+                .map(|p| (p.ty, p.representation))
+                .collect::<Vec<_>>();
+            let hidden = usize::from(
+                abi.params
+                    .first()
+                    .is_some_and(|p| p.role == AbiParameterRole::HiddenEnvironment),
+            );
+            for (root, boundary, offset, slots) in [
+                (
+                    domain,
+                    SumGroupBoundary::Parameter,
+                    hidden,
+                    &parameter_slots,
+                ),
+                (codomain, SumGroupBoundary::Result, 0, &result_slots),
+            ] {
+                let Some(root) = root else {
+                    continue;
+                };
+                expected.extend(sum_group_descriptors(
+                    root,
+                    boundary,
+                    offset,
+                    slots,
+                    &self.callable_signatures,
+                    &self.representations,
+                    |object| {
+                        self.sum_layout_by_semantic
+                            .get(object)
+                            .copied()
+                            .flatten()
+                            .and_then(|id| self.materialized_sum_layouts.get(id))
+                    },
+                )?);
+            }
+        }
+        if abi.sum_groups != expected {
+            return Err(LayoutError::InvalidAggregateLayout(
+                "P1SumGroupDescriptor: incomplete, overlapping, stale, or foreign signature group"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}

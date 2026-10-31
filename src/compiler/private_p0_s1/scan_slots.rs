@@ -228,22 +228,61 @@ mod tests {
     // executes no function and grants no SCAN source/runtime positive.
     fn fixture() -> (LirFunction, PrivateScanPhysicalSlots) {
         let module = LirModule::new();
-        let reps = [module.representations.builtins.borrowed_environment,
-            module.representations.builtins.managed_environment, module.representations.builtins.machine_i64];
-        let signature = AbiSignature { params: smallvec![AbiParameter { ty: LirType::EnvironmentRef,
-            representation: reps[0], role: AbiParameterRole::User, ownership: ParameterOwnership::Borrowed }], returns: SmallVec::new() };
+        let reps = [
+            module.representations.builtins.borrowed_environment,
+            module.representations.builtins.managed_environment,
+            module.representations.builtins.machine_i64,
+        ];
+        let signature = AbiSignature {
+            params: smallvec![AbiParameter {
+                ty: LirType::EnvironmentRef,
+                representation: reps[0],
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Borrowed
+            }],
+            returns: SmallVec::new(),
+            sum_groups: Vec::new(),
+        };
         let definition = PrivateP0MonoDefId::from_u32(0);
-        let mut function = LirFunction::new_private_p0_s1(definition, "scan-slot-component".into(), signature, SourceAnchor::Synthetic, false);
+        let mut function = LirFunction::new_private_p0_s1(
+            definition,
+            "scan-slot-component".into(),
+            signature,
+            SourceAnchor::Synthetic,
+            false,
+        );
         let mut builder = LirFunctionBuilder::new(&mut function);
-        let entry = builder.create_block(); let header = builder.create_block(); let commit = builder.create_block();
+        let entry = builder.create_block();
+        let header = builder.create_block();
+        let commit = builder.create_block();
         builder.set_entry_block(entry).unwrap();
-        let task = builder.append_block_parameter(entry, reps[0], LirType::EnvironmentRef, SourceAnchor::Synthetic);
-        builder.annotate_declared_borrowed_entry_parameter(entry, 0).unwrap();
-        let arena = builder.append_block_parameter(header, reps[1], LirType::EnvironmentRef, SourceAnchor::Synthetic);
+        let task = builder.append_block_parameter(
+            entry,
+            reps[0],
+            LirType::EnvironmentRef,
+            SourceAnchor::Synthetic,
+        );
+        builder
+            .annotate_declared_borrowed_entry_parameter(entry, 0)
+            .unwrap();
+        let arena = builder.append_block_parameter(
+            header,
+            reps[1],
+            LirType::EnvironmentRef,
+            SourceAnchor::Synthetic,
+        );
         owner(builder.function_mut(), arena);
         let mut header_values = [task, arena, task, task, task];
-        for id in &mut header_values[2..] { *id = builder.append_block_parameter(header, reps[2], LirType::I64, SourceAnchor::Synthetic); }
-        let mut saved = [task; 6]; let mut critical = [InstId::from_u32(0); 9];
+        for id in &mut header_values[2..] {
+            *id = builder.append_block_parameter(
+                header,
+                reps[2],
+                LirType::I64,
+                SourceAnchor::Synthetic,
+            );
+        }
+        let mut saved = [task; 6];
+        let mut critical = [InstId::from_u32(0); 9];
         let read_inputs = [[task, header_values[2]]; 2];
         let mut calculation_inputs = [[task; 2]; 4];
         for index in 0..6 {

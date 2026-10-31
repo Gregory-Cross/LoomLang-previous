@@ -127,6 +127,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::Synthetic,
         ));

@@ -46,6 +46,7 @@ pub(crate) fn dictionary_module(size: u32) -> LirModule {
         AbiSignature {
             params: smallvec::smallvec![],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         },
         SourceAnchor::default(),
     );

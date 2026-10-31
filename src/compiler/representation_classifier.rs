@@ -886,12 +886,14 @@ impl RepresentationClassifier {
             function_abis[def_id] = Some(AbiSignature {
                 params: params_abi,
                 returns: returns_abi,
+                sum_groups: Vec::new(),
             });
         }
 
-        // Internal sums may exist only between Inl/Inr and Case and therefore
-        // never appear in a function boundary. Classify every exact node
-        // semantic object so lowering still has callable-preserving layouts.
+        // Internal sum parameters/results carry checked group metadata. This
+        // metadata alone does not admit group custody across a boundary; P1
+        // preserves the existing ownership refusals. Local node objects still
+        // need their exact callable-preserving layouts.
         for (_, signature) in module.node_semantic_signatures.iter() {
             let Some(signature) = signature else {
                 continue;
@@ -937,6 +939,106 @@ impl RepresentationClassifier {
             )?;
         }
 
+        // All flat ABIs are complete before metadata can classify an additional
+        // semantic root. Descriptor emission observes these lanes and never
+        // normalizes a legacy concrete result into a different callable ABI.
+        for (def_id, _) in module.definitions.iter() {
+            use crate::lir::types::SumGroupBoundary;
+            let domain = module.callable_signatures.by_definition[def_id]
+                .map(|protocol| {
+                    module
+                        .callable_signatures
+                        .semantic(protocol)
+                        .map(|entry| entry.domain)
+                })
+                .transpose()?;
+            let codomain =
+                crate::lir::module::sum_group_result_root(&module.callable_signatures, def_id)?;
+            if let Some(root) = codomain
+                && classifier.semantic_components[root].is_none()
+            {
+                let mut pending = vec![root];
+                let mut visited = std::collections::HashSet::new();
+                let mut contains_sum = false;
+                while let Some(object) = pending.pop() {
+                    if !visited.insert(object) {
+                        continue;
+                    }
+                    match module.callable_signatures.objects.get(object) {
+                        Some(SemanticObject::Sum(_)) => {
+                            contains_sum = true;
+                            break;
+                        }
+                        Some(SemanticObject::Product(fields)) => {
+                            pending.extend(fields.iter().copied())
+                        }
+                        _ => {}
+                    }
+                }
+                if contains_sum {
+                    classifier.classify_semantic_object(
+                        root,
+                        &module,
+                        &structures,
+                        &mut representations,
+                        target_data_layout,
+                    )?;
+                }
+            }
+            let abi = function_abis[def_id]
+                .as_mut()
+                .ok_or(ClassificationError::MissingSignature(def_id))?;
+            let parameter_slots = abi
+                .params
+                .iter()
+                .map(|p| (p.ty, p.representation))
+                .collect::<Vec<_>>();
+            let result_slots = abi
+                .returns
+                .iter()
+                .map(|p| (p.ty, p.representation))
+                .collect::<Vec<_>>();
+            let hidden = usize::from(
+                abi.params
+                    .first()
+                    .is_some_and(|p| p.role == AbiParameterRole::HiddenEnvironment),
+            );
+            for (root, boundary, offset, slots) in [
+                (
+                    domain,
+                    SumGroupBoundary::Parameter,
+                    hidden,
+                    &parameter_slots,
+                ),
+                (codomain, SumGroupBoundary::Result, 0, &result_slots),
+            ] {
+                if let Some(root) = root {
+                    abi.sum_groups
+                        .extend(crate::lir::module::sum_group_descriptors(
+                            root,
+                            boundary,
+                            offset,
+                            slots,
+                            &module.callable_signatures,
+                            &representations,
+                            |object| {
+                                classifier
+                                    .semantic_sums
+                                    .get(object)
+                                    .and_then(Option::as_ref)
+                            },
+                        )?);
+                }
+            }
+        }
+
+        ClosurePlanner::validate_sum_capture_hold(
+            &module,
+            &preliminary_closure_planning,
+            &structures,
+            &sums,
+            &classifier.semantic_sums,
+        )?;
         let (closure_planning, binder_representations) = ClosurePlanner::finalize(
             preliminary_closure_planning,
             &source_components,
@@ -1143,6 +1245,32 @@ impl RepresentationClassifier {
                     let variant_components = std::mem::take(components);
                     let variant_representations = std::mem::take(variant_representations);
                     frames.pop();
+                    let mut pending = variants.to_vec();
+                    let mut visited = std::collections::HashSet::new();
+                    while let Some(object) = pending.pop() {
+                        if !visited.insert(object) {
+                            continue;
+                        }
+                        match &module.callable_signatures.objects[object] {
+                            SemanticObject::Sum(_) => {
+                                let layout = self.semantic_sums[object]
+                                    .as_ref()
+                                    .ok_or(ClassificationError::MissingSemanticObject(object))?;
+                                if !layout.ownership.left.managed_components.is_empty()
+                                    || !layout.ownership.right.managed_components.is_empty()
+                                {
+                                    return Err(LayoutError::InvalidAggregateLayout(
+                                        "P1UnsupportedNestedMaterializedSum".into(),
+                                    )
+                                    .into());
+                                }
+                            }
+                            SemanticObject::Product(fields) => {
+                                pending.extend(fields.iter().copied())
+                            }
+                            _ => {}
+                        }
+                    }
                     let key = (variant_representations[0], variant_representations[1]);
                     let (components, representation, layout) =
                         if let Some(layout) = self.semantic_sum_by_variants.get(&key).cloned() {
@@ -1413,6 +1541,7 @@ impl RepresentationClassifier {
                     frames.pop();
                     let (components, representation) = Self::structure_sum_layout(
                         id,
+                        structures,
                         classified_variants,
                         variant_representations,
                         representations,
@@ -1562,12 +1691,40 @@ impl RepresentationClassifier {
     /// A sum's materialized layout over its classified variants, after them.
     fn structure_sum_layout(
         id: StructureId,
+        structures: &StructureGraph,
         classified_variants: SmallVec<[Vec<(LirType, RepresentationId)>; 2]>,
         variant_representations: SmallVec<[RepresentationId; 2]>,
         representations: &mut RepresentationTable,
         target: &TargetDataLayout,
         sums: &mut SecondaryMap<StructureId, Option<SumRepresentation>>,
     ) -> Result<(Vec<(LirType, RepresentationId)>, RepresentationId), ClassificationError> {
+        let ConcreteStructure::Sum { variants } = &structures.nodes[id] else {
+            unreachable!("sum layout over a non-sum structure")
+        };
+        let mut pending = variants.to_vec();
+        let mut visited = std::collections::HashSet::new();
+        while let Some(structure) = pending.pop() {
+            if !visited.insert(structure) {
+                continue;
+            }
+            match &structures.nodes[structure] {
+                ConcreteStructure::Sum { .. } => {
+                    let layout = sums[structure]
+                        .as_ref()
+                        .ok_or(ClassificationError::MissingStructure(structure))?;
+                    if !layout.ownership.left.managed_components.is_empty()
+                        || !layout.ownership.right.managed_components.is_empty()
+                    {
+                        return Err(LayoutError::InvalidAggregateLayout(
+                            "P1UnsupportedNestedMaterializedSum".into(),
+                        )
+                        .into());
+                    }
+                }
+                ConcreteStructure::Product { fields } => pending.extend(fields.iter().copied()),
+                _ => {}
+            }
+        }
         let mut components = vec![(LirType::I8, representations.builtins.sum_tag)];
         let mut component_ranges = SmallVec::<[std::ops::Range<usize>; 2]>::new();
         for variant in &classified_variants {
@@ -2143,3 +2300,15 @@ mod sum_layout_tests {
         assert!(layout.ownership.right.managed_components.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "representation_classifier/managed_sum_p1_tests.rs"]
+mod managed_sum_p1_tests;
+
+#[cfg(test)]
+#[path = "representation_classifier/managed_sum_p1_capture_tests.rs"]
+mod managed_sum_p1_capture_tests;
+
+#[cfg(test)]
+#[path = "representation_classifier/managed_sum_p1_refusal_tests.rs"]
+mod managed_sum_p1_refusal_tests;

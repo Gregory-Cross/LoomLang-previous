@@ -140,6 +140,7 @@ fn owned_sum() -> Fixture {
                 ownership: ParameterOwnership::Consumed
             }],
             returns: smallvec![],
+            sum_groups: Vec::new(),
         },
         SourceAnchor::default(),
     );

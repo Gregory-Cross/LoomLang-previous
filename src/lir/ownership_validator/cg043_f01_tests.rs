@@ -98,6 +98,7 @@ fn append_consumer(
                 representation: scalar,
                 ownership: ResultOwnership::Trivial,
             }],
+            sum_groups: Vec::new(),
         },
         SourceAnchor::default(),
     );

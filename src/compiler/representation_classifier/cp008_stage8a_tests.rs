@@ -323,6 +323,32 @@ impl RepresentationClassifier {
                     );
                     classified_variants.push(variant_components);
                 }
+                let mut pending = variants.to_vec();
+                let mut visited = std::collections::HashSet::new();
+                while let Some(structure) = pending.pop() {
+                    if !visited.insert(structure) {
+                        continue;
+                    }
+                    match &structures.nodes[structure] {
+                        ConcreteStructure::Sum { .. } => {
+                            let layout = sums[structure]
+                                .as_ref()
+                                .ok_or(ClassificationError::MissingStructure(structure))?;
+                            if !layout.ownership.left.managed_components.is_empty()
+                                || !layout.ownership.right.managed_components.is_empty()
+                            {
+                                return Err(LayoutError::InvalidAggregateLayout(
+                                    "P1UnsupportedNestedMaterializedSum".into(),
+                                )
+                                .into());
+                            }
+                        }
+                        ConcreteStructure::Product { fields } => {
+                            pending.extend(fields.iter().copied())
+                        }
+                        _ => {}
+                    }
+                }
                 let mut components = vec![(LirType::I8, representations.builtins.sum_tag)];
                 let mut component_ranges = SmallVec::<[std::ops::Range<usize>; 2]>::new();
                 for variant in &classified_variants {

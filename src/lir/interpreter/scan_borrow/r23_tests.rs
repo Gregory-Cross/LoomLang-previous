@@ -110,6 +110,7 @@ fn fixture(imported: bool, field: u16) -> Fixture {
             parameter(LirType::I64, scalar_repr, ParameterOwnership::Trivial)
         ],
         returns: SmallVec::new(),
+        sum_groups: Vec::new(),
     };
     let mut function = LirFunction::new_runtime_shim(
         "task-borrow-component".into(),

@@ -149,31 +149,70 @@ mod tests {
     fn fixture() -> Fixture {
         let module = LirModule::new();
         let repr = module.representations.builtins.managed_environment;
-        let mut function = LirFunction::new_runtime_shim("write-publication-component".into(),
-            AbiSignature { params: SmallVec::new(), returns: SmallVec::new() }, SourceAnchor::Synthetic);
+        let mut function = LirFunction::new_runtime_shim(
+            "write-publication-component".into(),
+            AbiSignature {
+                params: SmallVec::new(),
+                returns: SmallVec::new(),
+                sum_groups: Vec::new(),
+            },
+            SourceAnchor::Synthetic,
+        );
         let (source, index, result, instruction) = {
             let mut b = LirFunctionBuilder::new(&mut function);
             let block = b.create_block();
             b.set_entry_block(block).unwrap();
-            let source = b.append_block_parameter(block, repr, LirType::EnvironmentRef, SourceAnchor::Synthetic);
-            let index = b.append_block_parameter(block, repr, LirType::I64, SourceAnchor::Synthetic);
-            let value = b.append_block_parameter(block, repr, LirType::I64, SourceAnchor::Synthetic);
-            let result = b.append_instruction(block, Instruction::P0S2 {
-                operation: P0S2Operation::Write, operands: smallvec::smallvec![source, index, value],
-            }, &[repr], &[LirType::EnvironmentRef], SourceAnchor::Synthetic)[0];
-            let ValueDefinition::InstructionResult { instruction, .. } = b.function().values[result].definition
-                else { panic!("component result"); };
+            let source = b.append_block_parameter(
+                block,
+                repr,
+                LirType::EnvironmentRef,
+                SourceAnchor::Synthetic,
+            );
+            let index =
+                b.append_block_parameter(block, repr, LirType::I64, SourceAnchor::Synthetic);
+            let value =
+                b.append_block_parameter(block, repr, LirType::I64, SourceAnchor::Synthetic);
+            let result = b.append_instruction(
+                block,
+                Instruction::P0S2 {
+                    operation: P0S2Operation::Write,
+                    operands: smallvec::smallvec![source, index, value],
+                },
+                &[repr],
+                &[LirType::EnvironmentRef],
+                SourceAnchor::Synthetic,
+            )[0];
+            let ValueDefinition::InstructionResult { instruction, .. } =
+                b.function().values[result].definition
+            else {
+                panic!("component result");
+            };
             (source, index, result, instruction)
         };
-        let source_atom = function.ownership_provenance.create_owned_atom(repr, OwnershipAtomSource::Parameter(0));
-        let result_atom = function.ownership_provenance.create_owned_atom(repr, OwnershipAtomSource::CallResult);
-        function.values[source].ownership = ValueOwnership::Owned { origin: OwnedOrigin::Parameter(0) };
+        let source_atom = function
+            .ownership_provenance
+            .create_owned_atom(repr, OwnershipAtomSource::Parameter(0));
+        let result_atom = function
+            .ownership_provenance
+            .create_owned_atom(repr, OwnershipAtomSource::CallResult);
+        function.values[source].ownership = ValueOwnership::Owned {
+            origin: OwnedOrigin::Parameter(0),
+        };
         function.values[source].ownership_atom = Some(source_atom).into();
-        function.values[result].ownership = ValueOwnership::Owned { origin: OwnedOrigin::CallResult };
+        function.values[result].ownership = ValueOwnership::Owned {
+            origin: OwnedOrigin::CallResult,
+        };
         function.values[result].ownership_atom = Some(result_atom).into();
-        let profile = P0S1Profile { root_records: 1, setup_request_bytes: P0S1Profile::setup_request(1).unwrap()+8,
-            payload_request_bytes: 16, initialization_words: 2, terminal_records: 1 };
-        let mut store = P0S2PreparedBacking::prepare(profile, &[P0S2BackingSpec::arena(2)]).ok().unwrap();
+        let profile = P0S1Profile {
+            root_records: 1,
+            setup_request_bytes: P0S1Profile::setup_request(1).unwrap() + 8,
+            payload_request_bytes: 16,
+            initialization_words: 2,
+            terminal_records: 1,
+        };
+        let mut store = P0S2PreparedBacking::prepare(profile, &[P0S2BackingSpec::arena(2)])
+            .ok()
+            .unwrap();
         let token = store.source_new_zero(2).unwrap();
         let mut frame = InterpreterFrame::new(FrameId::from_u32(0), LirFunctionId::from_u32(0));
         frame.values = SecondaryMap::from(vec![None; function.values.len()]);

@@ -11,10 +11,28 @@ fn module(arguments: usize, returns: usize) -> LirModule {
     let mut module = LirModule::new();
     let representation = module.representations.builtins.managed_environment;
     let signature = AbiSignature {
-        params: (0..arguments).map(|_| AbiParameter { ty:LirType::I64,representation,role:AbiParameterRole::User,ownership:ParameterOwnership::Trivial }).collect(),
-        returns: (0..returns).map(|_| AbiResult { ty:LirType::I64,representation,ownership:ResultOwnership::Trivial }).collect(),
+        params: (0..arguments)
+            .map(|_| AbiParameter {
+                ty: LirType::I64,
+                representation,
+                role: AbiParameterRole::User,
+                ownership: ParameterOwnership::Trivial,
+            })
+            .collect(),
+        returns: (0..returns)
+            .map(|_| AbiResult {
+                ty: LirType::I64,
+                representation,
+                ownership: ResultOwnership::Trivial,
+            })
+            .collect(),
+        sum_groups: Vec::new(),
     };
-    module.functions.push(LirFunction::new_runtime_shim("storage-component".into(),signature,SourceAnchor::Synthetic));
+    module.functions.push(LirFunction::new_runtime_shim(
+        "storage-component".into(),
+        signature,
+        SourceAnchor::Synthetic,
+    ));
     module
 }
 fn pool(module: &LirModule, depth: usize) -> PreparedFramePool {
@@ -88,37 +106,70 @@ fn scan_r12_buffer_extent_depth_and_reconstructed_population_reject_corruption()
 }
 #[test]
 fn scan_r12_inline_call_return_storage_stays_inline_and_empty_after_recycle() {
-    let module=module(3,2);let mut acquired=pool(&module,2);
-    let mut arguments=acquired.take_arguments(1,3).unwrap();assert!(!arguments.spilled());
-    for i in 0..3 {arguments.push(RuntimeValue::I64(i));}
-    acquired.recycle_arguments(1,arguments).unwrap();
-    let arguments=acquired.take_arguments(1,3).unwrap();assert!(arguments.is_empty() && !arguments.spilled());
-    let returned=acquired.take_returns(2,2).unwrap();assert!(!returned.spilled());
-    acquired.recycle_returns(2,returned).unwrap();
+    let module = module(3, 2);
+    let mut acquired = pool(&module, 2);
+    let mut arguments = acquired.take_arguments(1, 3).unwrap();
+    assert!(!arguments.spilled());
+    for i in 0..3 {
+        arguments.push(RuntimeValue::I64(i));
+    }
+    acquired.recycle_arguments(1, arguments).unwrap();
+    let arguments = acquired.take_arguments(1, 3).unwrap();
+    assert!(arguments.is_empty() && !arguments.spilled());
+    let returned = acquired.take_returns(2, 2).unwrap();
+    assert!(!returned.spilled());
+    acquired.recycle_returns(2, returned).unwrap();
 }
-fn owner_component() -> (LirFunction,InterpreterFrame,ValueId,crate::lir::types::P0S2Token) {
-    let module=module(0,0);let mut function=LirFunction::new_runtime_shim("owner-component".into(),AbiSignature{params:SmallVec::new(),returns:SmallVec::new()},SourceAnchor::Synthetic);
-    let atom=OwnershipAtomId::from_u32(0);
-    let owner=function.values.push(ValueData {
-        representation:module.representations.builtins.managed_environment,lir_type:LirType::EnvironmentRef,
-        ownership:ValueOwnership::Owned{origin:OwnedOrigin::Parameter(0)},ownership_atom:atom.into(),
-        environment_origin:None,definition:ValueDefinition::BlockParameter{block:BlockId::from_u32(0),index:0},provenance:SourceAnchor::Synthetic,
+fn owner_component() -> (
+    LirFunction,
+    InterpreterFrame,
+    ValueId,
+    crate::lir::types::P0S2Token,
+) {
+    let module = module(0, 0);
+    let mut function = LirFunction::new_runtime_shim(
+        "owner-component".into(),
+        AbiSignature {
+            params: SmallVec::new(),
+            returns: SmallVec::new(),
+            sum_groups: Vec::new(),
+        },
+        SourceAnchor::Synthetic,
+    );
+    let atom = OwnershipAtomId::from_u32(0);
+    let owner = function.values.push(ValueData {
+        representation: module.representations.builtins.managed_environment,
+        lir_type: LirType::EnvironmentRef,
+        ownership: ValueOwnership::Owned {
+            origin: OwnedOrigin::Parameter(0),
+        },
+        ownership_atom: atom.into(),
+        environment_origin: None,
+        definition: ValueDefinition::BlockParameter {
+            block: BlockId::from_u32(0),
+            index: 0,
+        },
+        provenance: SourceAnchor::Synthetic,
     });
-    let token=crate::lir::types::P0S2Token::new(2,5);
-    let mut frame=InterpreterFrame::new(FrameId::from_u32(0),LirFunctionId::from_u32(0));
-    frame.values[owner]=Some(RuntimeValue::P0S2Owner(token));frame.owned_values[atom]=Some(owner);
-    (function,frame,owner,token)
+    let token = crate::lir::types::P0S2Token::new(2, 5);
+    let mut frame = InterpreterFrame::new(FrameId::from_u32(0), LirFunctionId::from_u32(0));
+    frame.values[owner] = Some(RuntimeValue::P0S2Owner(token));
+    frame.owned_values[atom] = Some(owner);
+    (function, frame, owner, token)
 }
 #[test]
 fn scan_r12_write_requires_exact_live_ssa_atom_and_runtime_generation_binding() {
-    let (function,mut frame,owner,token)=owner_component();
-    Interpreter::scan_write_owner_binding(&function,owner,token,&frame).unwrap();
-    let original=frame.values[owner].clone();
-    let stale=crate::lir::types::P0S2Token::new(token.ordinal(),token.generation()-1);
-    assert_eq!(Interpreter::scan_write_owner_binding(&function,owner,stale,&frame).unwrap_err(),crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass);
-    assert_eq!(frame.values[owner],original);
-    frame.owned_values[OwnershipAtomId::from_u32(0)]=None;
-    assert!(Interpreter::scan_write_owner_binding(&function,owner,token,&frame).is_err());
+    let (function, mut frame, owner, token) = owner_component();
+    Interpreter::scan_write_owner_binding(&function, owner, token, &frame).unwrap();
+    let original = frame.values[owner].clone();
+    let stale = crate::lir::types::P0S2Token::new(token.ordinal(), token.generation() - 1);
+    assert_eq!(
+        Interpreter::scan_write_owner_binding(&function, owner, stale, &frame).unwrap_err(),
+        crate::lir::types::p0_s2::P0S2Failure::InterpreterPlanNonpass
+    );
+    assert_eq!(frame.values[owner], original);
+    frame.owned_values[OwnershipAtomId::from_u32(0)] = None;
+    assert!(Interpreter::scan_write_owner_binding(&function, owner, token, &frame).is_err());
 }
 #[test]
 fn scan_r12_write_rejects_second_live_binding_of_same_root_and_preserves_first_status() {

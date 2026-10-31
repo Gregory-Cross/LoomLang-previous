@@ -291,6 +291,7 @@ fn derive_requirements(
         let mut abi = AbiSignature {
             params: smallvec::SmallVec::new(),
             returns: smallvec::SmallVec::new(),
+            sum_groups: Vec::new(),
         };
         let mut parameters = Vec::new();
         for (ordinal, parameter) in contract.parameters.iter().enumerate() {

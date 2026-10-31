@@ -6986,6 +6986,7 @@ mod tests {
         AbiSignature {
             params,
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         }
     }
 
@@ -7405,6 +7406,7 @@ mod tests {
                 }
             ],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         };
         let mut function = LirFunction::new_declared(
             DefId::from_u32(0),
@@ -7644,6 +7646,7 @@ mod tests {
             } else {
                 smallvec::smallvec![]
             },
+            sum_groups: Vec::new(),
         };
         let plan = matches!(misuse, StackMisuse::HeapStore)
             .then(|| single_field_plan(&mut module, owner, borrowed, FieldOwnership::Borrowed));
@@ -7785,6 +7788,7 @@ mod tests {
                 }
             ],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         };
         let mut function = LirFunction::new_declared(
             DefId::from_u32(0),
@@ -7895,6 +7899,7 @@ mod tests {
                 },
             ],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         };
         let mut callee = LirFunction::new_runtime_shim(
             "consume_and_borrow".into(),
@@ -7940,6 +7945,7 @@ mod tests {
                 ownership: ParameterOwnership::Consumed,
             }],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         };
         let mut caller = LirFunction::new_runtime_shim(
             "aliasing_caller".into(),
@@ -8040,6 +8046,7 @@ mod tests {
         let callee_abi = AbiSignature {
             params: smallvec::smallvec![borrowed_parameter_abi.clone()],
             returns: smallvec::smallvec![borrowed_result.clone(), borrowed_result],
+            sum_groups: Vec::new(),
         };
         let mut callee = LirFunction::new_runtime_shim(
             "return_two_borrows".into(),
@@ -8072,6 +8079,7 @@ mod tests {
         let caller_abi = AbiSignature {
             params: smallvec::smallvec![borrowed_parameter_abi],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         };
         let mut caller = LirFunction::new_runtime_shim(
             "borrow_result_caller".into(),
@@ -8184,6 +8192,7 @@ mod tests {
                 AbiSignature {
                     params: smallvec::smallvec![parameter.clone()],
                     returns: smallvec::smallvec![],
+                    sum_groups: Vec::new(),
                 },
                 SourceAnchor::default(),
             );
@@ -8243,6 +8252,7 @@ mod tests {
                 AbiSignature {
                     params: smallvec::smallvec![parameter.clone()],
                     returns: smallvec::smallvec![],
+                    sum_groups: Vec::new(),
                 },
                 SourceAnchor::default(),
             );
@@ -8353,6 +8363,7 @@ mod tests {
                     representation: borrowed,
                     ownership: ResultOwnership::BorrowedFrom(BorrowSource::Parameter(0)),
                 }],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -8523,6 +8534,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -8638,6 +8650,7 @@ mod tests {
                     representation: managed,
                     ownership: ResultOwnership::Produced,
                 }],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -8718,6 +8731,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![parameter.clone(), parameter],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -8775,6 +8789,7 @@ mod tests {
                 ownership: ParameterOwnership::Trivial,
             }],
             returns: smallvec::smallvec![],
+            sum_groups: Vec::new(),
         };
         let mut function = LirFunction::new_runtime_shim(
             "contradictory_static".into(),
@@ -8823,6 +8838,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -9049,6 +9065,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -9083,6 +9100,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -9109,6 +9127,7 @@ mod tests {
             AbiSignature {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -9204,6 +9223,7 @@ mod tests {
                     ownership: ParameterOwnership::Consumed,
                 }],
                 returns: smallvec::smallvec![],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         );
@@ -9486,6 +9506,7 @@ mod tests {
                     representation: managed,
                     ownership: ResultOwnership::Produced,
                 }],
+                sum_groups: Vec::new(),
             },
             SourceAnchor::default(),
         ));

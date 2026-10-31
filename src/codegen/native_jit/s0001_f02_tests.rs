@@ -126,6 +126,7 @@ fn fixture(
                 representation: i64_representation,
                 ownership: ResultOwnership::Trivial
             }],
+            sum_groups: Vec::new(),
         },
         provenance.clone(),
     );
@@ -571,6 +572,7 @@ fn sum_drop_fixture() -> (BackendLegalLirModule, LirFunctionId) {
             representation: lir.representations.builtins.machine_i64,
             ownership: ResultOwnership::Trivial,
         }],
+        sum_groups: Vec::new(),
     });
     lir.callable_signatures
         .resolve(callable, callable_abi)
