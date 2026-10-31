@@ -1065,6 +1065,33 @@ pub(crate) unsafe extern "C" fn release_dictionary_field(
     }
 }
 
+// Compiler-checked local group; the stack array contains only selected owned
+// environment components, in the materialized variant's declared order.
+pub(crate) unsafe extern "C" fn release_local_sum(
+    invocation: *mut NativeInvocationContext,
+    tag: u32,
+    expected_tag: u32,
+    layout: u32,
+    environments: *const *mut u8,
+    count: usize,
+) {
+    if expected_tag > 1 || tag != expected_tag {
+        unsafe { abort_invalid_sum_tag(invocation, layout, tag) };
+        invariant_failure();
+    }
+    if invocation.is_null() || (count != 0 && environments.is_null()) {
+        invariant_failure();
+    }
+    for index in 0..count {
+        if unsafe { *environments.add(index) }.is_null() {
+            invariant_failure();
+        }
+    }
+    for index in 0..count {
+        unsafe { release(invocation, *environments.add(index)) };
+    }
+}
+
 pub(crate) unsafe extern "C" fn release(
     invocation: *mut NativeInvocationContext,
     environment: *mut u8,

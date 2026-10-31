@@ -48,6 +48,7 @@ struct PendingJitModule {
 }
 
 struct NativeValueState {
+    local_sum_cleanups: HashMap<BackendValueId, crate::lir::backend_legal::NativeLocalSumCleanup>,
     native_values: SecondaryMap<BackendValueId, Option<NativeValueBundle>>,
     environment_origins: SecondaryMap<BackendValueId, Option<NativeEnvironmentOrigin>>,
     environment_states: SecondaryMap<BackendValueId, Option<NativeEnvironmentState>>,
@@ -105,6 +106,12 @@ struct NativeFrameState {
 
 #[derive(Clone)]
 enum NativeCleanupActionPlan {
+    ReleaseOwnedSum {
+        tag_parameter: usize,
+        parameters: Box<[usize]>,
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+    },
     ReleaseOwnedEnvironment {
         parameter: usize,
     },
@@ -297,6 +304,81 @@ impl CleanupLandingPads {
                     0,
                 );
                 let realization = match action {
+                    NativeCleanupActionPlan::ReleaseOwnedSum {
+                        tag_parameter,
+                        parameters: fields,
+                        layout,
+                        variant,
+                    } => {
+                        // Fixed native frame storage, with no recoverably fallible
+                        // allocation while a primary failure is being propagated.
+                        let bytes = u32::try_from(fields.len().max(1))
+                            .ok()
+                            .and_then(|count| count.checked_mul(pointer.bytes()))
+                            .ok_or_else(|| {
+                                NativeJitError::UnsupportedValueShape(
+                                    "sum cleanup stack array overflow".into(),
+                                )
+                            })?;
+                        let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                            StackSlotKind::ExplicitSlot,
+                            bytes,
+                            pointer.bytes().trailing_zeros() as u8,
+                        ));
+                        let address = builder.ins().stack_addr(pointer, slot, 0);
+                        for (index, parameter) in fields.iter().enumerate() {
+                            builder.ins().store(
+                                MemFlagsData::trusted(),
+                                parameters[*parameter + 1],
+                                address,
+                                i32::try_from(index * pointer.bytes() as usize).map_err(|_| {
+                                    NativeJitError::UnsupportedValueShape(
+                                        "sum cleanup offset overflow".into(),
+                                    )
+                                })?,
+                            );
+                        }
+                        let tag = builder
+                            .ins()
+                            .uextend(types::I32, parameters[*tag_parameter + 1]);
+                        let expected = builder.ins().iconst(types::I32, i64::from(variant.tag()));
+                        let layout_value =
+                            builder.ins().iconst(types::I32, i64::from(layout.as_u32()));
+                        let count = builder.ins().iconst(pointer, fields.len() as i64);
+                        let helper = declare_local_sum_release(module)?;
+                        let helper = module.declare_func_in_func(helper, builder.func);
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_ENTERED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            1,
+                        );
+                        builder.ins().call(
+                            helper,
+                            &[runtime_context, tag, expected, layout_value, address, count],
+                        );
+                        emit_observer_event_const(
+                            builder,
+                            module,
+                            declarations,
+                            observation_mode,
+                            runtime_context,
+                            EVENT_CLEANUP_CALL_COMPLETED,
+                            function_id,
+                            pad_index as u32,
+                            index as u32,
+                            1,
+                        );
+                        audit.cleanup_releases += fields.len();
+                        NativeRuntimeCleanupCall::ReleaseOwnedSum
+                    }
+
                     NativeCleanupActionPlan::ReleaseOwnedEnvironment { parameter } => {
                         emit_observer_event_const(
                             builder,
@@ -489,6 +571,23 @@ impl CleanupLandingPads {
     }
 }
 
+fn declare_local_sum_release(module: &mut JITModule) -> NativeJitResult<cranelift_module::FuncId> {
+    let pointer = module.target_config().pointer_type();
+    let mut signature = module.make_signature();
+    signature.params.extend(
+        [
+            pointer,
+            types::I32,
+            types::I32,
+            types::I32,
+            pointer,
+            pointer,
+        ]
+        .map(cranelift_codegen::ir::AbiParam::new),
+    );
+    Ok(module.declare_function("loom_rc_release_local_sum", Linkage::Import, &signature)?)
+}
+
 fn resolve_cleanup_actions(
     function: &BackendLegalFunction,
     values: &NativeValueState,
@@ -497,72 +596,115 @@ fn resolve_cleanup_actions(
     let mut arguments = Vec::new();
     let mut actions = Vec::with_capacity(binding.actions.len());
     for action in binding.actions.iter() {
-        let plan = match &action.physical {
+        let group = match action.physical {
             BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => {
+                values.local_sum_cleanups.get(&operand)
+            }
+            _ => None,
+        };
+        let plan = if let Some(group) = group {
+            let tag = &group.tag;
+            let payload = &group.payload;
+            let layout = &group.layout;
+            let variant = &group.variant;
+            let components = values.native_values[*tag]
+                .as_ref()
+                .ok_or_else(|| {
+                    NativeJitError::NativeEmissionValidation("sum cleanup tag unavailable".into())
+                })?
+                .components()?;
+            let [tag] = components else {
+                return Err(NativeJitError::NativeEmissionValidation(
+                    "sum cleanup tag is not scalar".into(),
+                ));
+            };
+            let tag_parameter = arguments.len();
+            arguments.push(*tag);
+            let mut parameters = Vec::with_capacity(payload.len());
+            for operand in payload {
                 let environment = native_environment_component(function, values, *operand)?
                     .ok_or_else(|| {
-                        NativeJitError::NativeEmissionValidation(format!(
-                            "release operand {} has no native environment component",
-                            operand.as_u32()
-                        ))
+                        NativeJitError::NativeEmissionValidation(
+                            "sum cleanup selected field has no environment component".into(),
+                        )
                     })?;
-                let parameter = arguments.len();
+                parameters.push(arguments.len());
                 arguments.push(environment);
-                NativeCleanupActionPlan::ReleaseOwnedEnvironment { parameter }
             }
-            BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. } => {
-                let mut candidates = Vec::new();
-                for (value, state) in values.environment_states.iter() {
-                    if matches!(state, Some(NativeEnvironmentState::RawHeap))
-                        && let Some(environment) =
-                            native_environment_component(function, values, value)?
-                    {
-                        candidates.push(environment);
-                    }
+            NativeCleanupActionPlan::ReleaseOwnedSum {
+                tag_parameter,
+                parameters: parameters.into_boxed_slice(),
+                layout: *layout,
+                variant: *variant,
+            }
+        } else {
+            match &action.physical {
+                BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => {
+                    let environment = native_environment_component(function, values, *operand)?
+                        .ok_or_else(|| {
+                            NativeJitError::NativeEmissionValidation(format!(
+                                "release operand {} has no native environment component",
+                                operand.as_u32()
+                            ))
+                        })?;
+                    let parameter = arguments.len();
+                    arguments.push(environment);
+                    NativeCleanupActionPlan::ReleaseOwnedEnvironment { parameter }
                 }
-                let [environment] = candidates.as_slice() else {
-                    return Err(NativeJitError::NativeEmissionValidation(
+                BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. } => {
+                    let mut candidates = Vec::new();
+                    for (value, state) in values.environment_states.iter() {
+                        if matches!(state, Some(NativeEnvironmentState::RawHeap))
+                            && let Some(environment) =
+                                native_environment_component(function, values, value)?
+                        {
+                            candidates.push(environment);
+                        }
+                    }
+                    let [environment] = candidates.as_slice() else {
+                        return Err(NativeJitError::NativeEmissionValidation(
                         "raw-environment cleanup does not resolve to exactly one live raw value"
                             .into(),
                     ));
-                };
-                let parameter = arguments.len();
-                arguments.push(*environment);
-                NativeCleanupActionPlan::DestroyRawEnvironment { parameter }
-            }
-            BackendCleanupDisposition::EmittedRawDictionaryDestruction {
-                backend_allocation,
-                cleanup,
-                ..
-            } => {
-                let raw = function
-                    .instructions
-                    .get(*backend_allocation)
-                    .and_then(|instruction| instruction.results.first())
-                    .copied()
-                    .ok_or_else(|| {
-                        NativeJitError::NativeEmissionValidation(
-                            "raw-dictionary cleanup allocation has no backend result".into(),
-                        )
-                    })?;
-                let parameter = arguments.len();
-                arguments.push(scalar(values, raw)?);
-                NativeCleanupActionPlan::DestroyRawDictionary {
-                    parameter,
-                    cleanup: *cleanup,
+                    };
+                    let parameter = arguments.len();
+                    arguments.push(*environment);
+                    NativeCleanupActionPlan::DestroyRawEnvironment { parameter }
                 }
-            }
-            BackendCleanupDisposition::EmittedStackDictionaryDestruction { slot, cleanup } => {
-                NativeCleanupActionPlan::DestroyStackDictionary {
-                    slot: *slot,
-                    cleanup: *cleanup,
+                BackendCleanupDisposition::EmittedRawDictionaryDestruction {
+                    backend_allocation,
+                    cleanup,
+                    ..
+                } => {
+                    let raw = function
+                        .instructions
+                        .get(*backend_allocation)
+                        .and_then(|instruction| instruction.results.first())
+                        .copied()
+                        .ok_or_else(|| {
+                            NativeJitError::NativeEmissionValidation(
+                                "raw-dictionary cleanup allocation has no backend result".into(),
+                            )
+                        })?;
+                    let parameter = arguments.len();
+                    arguments.push(scalar(values, raw)?);
+                    NativeCleanupActionPlan::DestroyRawDictionary {
+                        parameter,
+                        cleanup: *cleanup,
+                    }
                 }
-            }
-            BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { .. } => {
-                NativeCleanupActionPlan::EndStackEnvironmentLifetime
-            }
-            BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { .. } => {
-                NativeCleanupActionPlan::EndStackDictionaryLifetime
+                BackendCleanupDisposition::EmittedStackDictionaryDestruction { slot, cleanup } => {
+                    NativeCleanupActionPlan::DestroyStackDictionary {
+                        slot: *slot,
+                        cleanup: *cleanup,
+                    }
+                }
+                BackendCleanupDisposition::ValidatedStackEnvironmentLifetimeEnd { .. } => {
+                    NativeCleanupActionPlan::EndStackEnvironmentLifetime
+                }
+                BackendCleanupDisposition::ValidatedStackDictionaryLifetimeEnd { .. } => {
+                    NativeCleanupActionPlan::EndStackDictionaryLifetime
+                }
             }
         };
         actions.push(plan);
@@ -680,6 +822,7 @@ impl NativeValueState {
             };
         }
         Self {
+            local_sum_cleanups: HashMap::new(),
             native_values: SecondaryMap::new(),
             environment_origins,
             environment_states,
@@ -779,6 +922,10 @@ fn compile_with_hooks(
     jit_builder.symbol("loom_rc_publish", runtime::publish as *const u8);
     jit_builder.symbol("loom_rc_retain", runtime::retain as *const u8);
     jit_builder.symbol("loom_rc_release", runtime::release as *const u8);
+    jit_builder.symbol(
+        "loom_rc_release_local_sum",
+        runtime::release_local_sum as *const u8,
+    );
     jit_builder.symbol(
         "loom_rc_release_dictionary_field",
         runtime::release_dictionary_field as *const u8,
@@ -1067,6 +1214,11 @@ fn emit_function(
         source.cleanup_validation_report(),
         function_id,
     )?;
+    let local_sum_import = if source.local_sum_cleanups(function_id).is_some() {
+        Some(declare_local_sum_release(module)?)
+    } else {
+        None
+    };
     let mut context = module.make_context();
     context.func = Function::with_name_signature(
         UserFuncName::user(0, declared.as_u32()),
@@ -1492,14 +1644,32 @@ fn emit_function(
         context
             .verify(module.isa())
             .map_err(|error| NativeJitError::Cranelift(error.to_string()))?;
-        let report = super::emission_validation::validate_function(
-            &context.func,
-            function,
-            cleanup_authority,
-            &witness,
-            declarations.p0_s2_call,
-            module.target_config().pointer_type(),
-        )?;
+        let report = if let Some(groups) = source.local_sum_cleanups(function_id) {
+            super::emission_validation::validate_function_with_local_sums(
+                &context.func,
+                function,
+                cleanup_authority,
+                &witness,
+                declarations.p0_s2_call,
+                module.target_config().pointer_type(),
+                Some(groups),
+                local_sum_import.map(
+                    |release| super::emission_validation::NativeLocalSumImports {
+                        release,
+                        observer: Some(declarations.cleanup_observe),
+                    },
+                ),
+            )
+        } else {
+            super::emission_validation::validate_function(
+                &context.func,
+                function,
+                cleanup_authority,
+                &witness,
+                declarations.p0_s2_call,
+                module.target_config().pointer_type(),
+            )
+        }?;
         audit.verified = true;
         let text = context.func.display().to_string();
         module.define_function(declared, &mut context)?;
@@ -2163,6 +2333,10 @@ fn declare_blocks(
     }
 
     let mut values = NativeValueState::from_function(function_id, function);
+    values.local_sum_cleanups = source
+        .local_sum_cleanups(function_id)
+        .cloned()
+        .unwrap_or_default();
     for (block_id, block) in function.blocks.iter() {
         let native = block_for(&blocks, block_id)?;
         let native_parameters = builder.block_params(native).to_vec();

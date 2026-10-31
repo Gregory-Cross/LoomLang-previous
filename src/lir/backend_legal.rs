@@ -70,6 +70,16 @@ pub struct BackendLegalLirModule {
     private_p0_s1_backend: Option<PrivateP0S1BackendBody>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NativeLocalSumCleanup {
+    pub(crate) atom: OwnershipAtomId,
+    pub(crate) tag: BackendValueId,
+    pub(crate) bundle: crate::lir::ids::ValueBundleId,
+    pub(crate) layout: MaterializedSumLayoutId,
+    pub(crate) variant: SumVariant,
+    pub(crate) payload: Box<[BackendValueId]>,
+}
+
 /// Native callable identity and its storage contract are published together.
 /// Only storage legalization can construct the publication capability. Public
 /// backend tables cannot rewrite this retained copy after legalization.
@@ -81,6 +91,12 @@ struct NativeCallableAuthority {
     physical_abi_signatures: Vec<(AbiSignatureId, BackendAbiSignature)>,
     target: TargetLayoutFingerprint,
     builtin_representations: [RepresentationId; 3],
+    local_sum_cleanups: HashMap<LirFunctionId, HashMap<BackendValueId, NativeLocalSumCleanup>>,
+    local_sum_bodies: Vec<(LirFunctionId, PrivateP0S1BackendFunction)>,
+    local_sum_layouts: Vec<(
+        MaterializedSumLayoutId,
+        crate::compiler::representation_classifier::MaterializedSumLayout,
+    )>,
 }
 
 #[derive(Clone)]
@@ -157,7 +173,117 @@ impl BackendLegalLirModule {
                 result,
             });
         }
+        let mut local_sum_cleanups = HashMap::new();
+        let mut sum_layouts = HashSet::new();
+        for (id, original) in source.functions.iter() {
+            let report = self.cleanup_validation_report().functions[id]
+                .as_ref()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("local sum cleanup lacks storage origin authority")
+                })?;
+            let live_tags = report
+                .recoverable_instructions
+                .iter()
+                .filter_map(|site| site.cleanup.as_ref())
+                .chain(
+                    report
+                        .exceptional_terminals
+                        .iter()
+                        .filter_map(|site| site.cleanup.as_ref()),
+                )
+                .flat_map(|binding| binding.actions.iter())
+                .filter_map(|action| match action.physical {
+                    BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => {
+                        Some(operand)
+                    }
+                    _ => None,
+                })
+                .collect::<HashSet<_>>();
+            let mut groups = HashMap::new();
+            let mut memo = crate::lir::provenance::LocalSumCleanupMemo::default();
+            for (tag, value) in original.values.iter() {
+                if value.lir_type != LirType::I8
+                    || !matches!(value.ownership, ValueOwnership::Owned { .. })
+                {
+                    continue;
+                }
+                let Some(atom) = value.ownership_atom.expand() else {
+                    continue;
+                };
+                let Some(backend_tag) = report.origin.values[tag] else {
+                    continue;
+                };
+                if !live_tags.contains(&backend_tag) {
+                    continue;
+                }
+                if let Some((bundle, layout, variant)) =
+                    crate::lir::provenance::local_sum_cleanup_in(
+                        source, original, tag, atom, &mut memo,
+                    )
+                    .map_err(anyhow::Error::msg)?
+                {
+                    let record = &original.ownership_provenance.bundles[bundle];
+                    let region =
+                        &source.materialized_sum_layouts[layout].variant_regions[variant.ordinal()];
+                    let payload = region
+                        .owned_components
+                        .iter()
+                        .map(|component| {
+                            report.origin.values[record.values
+                                [region.component_range.start + usize::from(*component)]]
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("local sum payload lacks exact storage origin")
+                            })
+                        })
+                        .collect::<anyhow::Result<Vec<_>>>()?;
+                    let group = NativeLocalSumCleanup {
+                        atom,
+                        tag: backend_tag,
+                        bundle,
+                        layout,
+                        variant,
+                        payload: payload.into_boxed_slice(),
+                    };
+                    if let Some(previous) = groups.insert(backend_tag, group.clone()) {
+                        anyhow::ensure!(
+                            previous == group,
+                            "local sum storage origins alias different groups"
+                        );
+                    }
+                    sum_layouts.insert(layout);
+                }
+            }
+            // Every scalar release carrier must have a retained semantic
+            // group. An origin gap is a refused lineage, never env fallback.
+            for tag in &live_tags {
+                if matches!(
+                    self.functions[id].values[*tag].kind,
+                    BackendValueKind::Scalar(LirType::I8)
+                ) && !groups.contains_key(tag)
+                {
+                    anyhow::bail!(
+                        "CG047UnsupportedLocalSumLineage: storage release lacks complete group origin"
+                    );
+                }
+            }
+            if !groups.is_empty() {
+                local_sum_cleanups.insert(id, groups);
+            }
+        }
         self.native_callable_authority = Some(NativeCallableAuthority {
+            local_sum_bodies: self
+                .functions
+                .iter()
+                .filter(|(id, _)| local_sum_cleanups.contains_key(id))
+                .map(|(id, body)| (id, PrivateP0S1BackendFunction::capture(body)))
+                .collect(),
+            local_sum_layouts: self
+                .materialized_sum_layouts
+                .iter()
+                .filter(|(id, _)| sum_layouts.contains(id))
+                .map(|(id, layout)| (id, layout.clone()))
+                .collect(),
+            local_sum_cleanups,
             functions,
             function_count: self.functions.len(),
             representations: self
@@ -227,6 +353,46 @@ impl BackendLegalLirModule {
                 );
             }
         }
+        for (id, body) in &retained.local_sum_bodies {
+            anyhow::ensure!(
+                self.functions
+                    .get(*id)
+                    .is_some_and(|current| body.matches(current)),
+                "local sum cleanup body differs from trusted storage result"
+            );
+        }
+        for (id, layout) in &retained.local_sum_layouts {
+            anyhow::ensure!(
+                self.materialized_sum_layouts.get(*id) == Some(layout),
+                "local sum cleanup layout differs from trusted storage result"
+            );
+        }
+        for (id, groups) in &retained.local_sum_cleanups {
+            let function = &self.functions[*id];
+            for (tag, group) in groups {
+                anyhow::ensure!(
+                    group.tag == *tag
+                        && function.values.get(*tag).is_some_and(|value| value
+                            .ownership_atom
+                            .expand()
+                            == Some(group.atom)
+                            && matches!(value.kind, BackendValueKind::Scalar(LirType::I8)))
+                        && self
+                            .materialized_sum_layouts
+                            .get(group.layout)
+                            .is_some_and(|layout| layout.variant_regions[group.variant.ordinal()]
+                                .owned_components
+                                .len()
+                                == group.payload.len())
+                        && group
+                            .payload
+                            .iter()
+                            .all(|value| function.values.get(*value).is_some()),
+                    "local sum cleanup descriptor differs for logical bundle {:?}",
+                    group.bundle
+                );
+            }
+        }
         for (id, original) in &retained.representations {
             let current = self.representations.get(*id).ok_or_else(|| {
                 anyhow::anyhow!("native callable retained representation is absent")
@@ -275,6 +441,16 @@ impl BackendLegalLirModule {
                 .functions
                 .get(function)
                 .is_some_and(hidden_environment_unused)
+    }
+
+    pub(crate) fn local_sum_cleanups(
+        &self,
+        function: LirFunctionId,
+    ) -> Option<&HashMap<BackendValueId, NativeLocalSumCleanup>> {
+        self.native_callable_authority
+            .as_ref()?
+            .local_sum_cleanups
+            .get(&function)
     }
 
     pub(crate) fn callable_parameters(

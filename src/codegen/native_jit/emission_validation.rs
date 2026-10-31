@@ -56,6 +56,7 @@ pub(super) struct NativeFailureExitWitness {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NativeRuntimeCleanupCall {
+    ReleaseOwnedSum,
     ReleaseOwnedEnvironment,
     DestroyRawEnvironment,
     DestroyRawDictionary,
@@ -281,6 +282,194 @@ pub(super) fn function_authority<'a>(
         })
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct NativeLocalSumImports {
+    pub(super) release: cranelift_module::FuncId,
+    pub(super) observer: Option<cranelift_module::FuncId>,
+}
+
+fn imported_identity(
+    native: &Function,
+    reference: cranelift_codegen::ir::FuncRef,
+    expected: cranelift_module::FuncId,
+) -> bool {
+    let Some(external) = native.dfg.ext_funcs.get(reference) else {
+        return false;
+    };
+    let cranelift_codegen::ir::ExternalName::User(name) = &external.name else {
+        return false;
+    };
+    native
+        .params
+        .user_named_funcs()
+        .get(*name)
+        .is_some_and(|name| name.namespace == 0 && name.index == expected.as_u32())
+}
+
+fn sum_iconst(native: &Function, value: Value, ty: Type, expected: i64) -> bool {
+    if native.dfg.value_type(value) != ty {
+        return false;
+    }
+    let ValueDef::Result(instruction, 0) = native.dfg.value_def(native.dfg.resolve_aliases(value))
+    else {
+        return false;
+    };
+    matches!(native.dfg.insts[instruction], InstructionData::UnaryImm {
+        opcode: Opcode::Iconst, imm } if imm.bits() == expected)
+}
+
+// This checks IR entities and the trusted group's size/order. It does not infer
+// resource identity from pointer bits or from a cleanup-action kind label.
+fn validate_local_sum_realization(
+    native: &Function,
+    instructions: &[Inst],
+    parameters: &[Value],
+    start: usize,
+    group: &crate::lir::backend_legal::NativeLocalSumCleanup,
+    imports: NativeLocalSumImports,
+    context: Value,
+    pointer: Type,
+    used_slots: &mut HashSet<cranelift_codegen::ir::StackSlot>,
+) -> NativeJitResult<()> {
+    let count = group.payload.len();
+    let Some(selected) = parameters.get(start..start.saturating_add(count).saturating_add(1))
+    else {
+        return invalid("local sum realization lacks exact tag/selected parameter schema");
+    };
+    if native.dfg.value_type(selected[0]) != types::I8
+        || selected[1..]
+            .iter()
+            .any(|value| native.dfg.value_type(*value) != pointer)
+    {
+        return invalid("local sum realization has wrong tag/selected parameter types");
+    }
+    let mut calls = Vec::new();
+    let mut stores = Vec::new();
+    let mut addresses = Vec::new();
+    for (position, instruction) in instructions.iter().enumerate() {
+        require_inst(native, *instruction, "local sum realization")?;
+        match native.dfg.insts[*instruction].opcode() {
+            Opcode::Call => {
+                let InstructionData::Call { func_ref, .. } = native.dfg.insts[*instruction] else {
+                    unreachable!()
+                };
+                if imported_identity(native, func_ref, imports.release) {
+                    calls.push((position, *instruction, func_ref));
+                } else if !imports
+                    .observer
+                    .is_some_and(|observer| imported_identity(native, func_ref, observer))
+                {
+                    return invalid("local sum realization calls an unapproved helper");
+                }
+            }
+            Opcode::Store => stores.push((position, *instruction)),
+            Opcode::StackAddr => addresses.push(*instruction),
+            Opcode::Iconst | Opcode::Uextend => {}
+            _ => {
+                return invalid(
+                    "local sum realization contains an extra read/control/effect operation",
+                );
+            }
+        }
+    }
+    let [(call_position, call, callee)] = calls.as_slice() else {
+        return invalid("local sum realization must call its declared helper exactly once");
+    };
+    let external = &native.dfg.ext_funcs[*callee];
+    let signature = &native.dfg.signatures[external.signature];
+    let expected = [
+        pointer,
+        types::I32,
+        types::I32,
+        types::I32,
+        pointer,
+        pointer,
+    ]
+    .map(cranelift_codegen::ir::AbiParam::new);
+    if signature.call_conv != native.signature.call_conv
+        || signature.params.as_slice() != expected
+        || !signature.returns.is_empty()
+    {
+        return invalid("local sum realization helper signature differs");
+    }
+    let args = native.dfg.inst_args(*call);
+    let same = |a: Value, b: Value| native.dfg.resolve_aliases(a) == native.dfg.resolve_aliases(b);
+    if args.len() != 6
+        || !same(args[0], context)
+        || native.dfg.value_type(context) != pointer
+        || !sum_iconst(native, args[2], types::I32, i64::from(group.variant.tag()))
+        || !sum_iconst(
+            native,
+            args[3],
+            types::I32,
+            i64::from(group.layout.as_u32()),
+        )
+        || !sum_iconst(native, args[5], pointer, count as i64)
+    {
+        return invalid("local sum realization context/tag/layout/count arguments differ");
+    }
+    let ValueDef::Result(tag, 0) = native.dfg.value_def(args[1]) else {
+        return invalid("local sum realization tag is not an exact unsigned extension");
+    };
+    if native.dfg.value_type(args[1]) != types::I32
+        || !matches!(native.dfg.insts[tag],InstructionData::Unary { opcode:Opcode::Uextend,arg }
+            if same(arg,selected[0]))
+    {
+        return invalid("local sum realization tag source differs from its parameter");
+    }
+    let ValueDef::Result(address, 0) = native.dfg.value_def(args[4]) else {
+        return invalid("local sum realization array address is not stack-backed");
+    };
+    let InstructionData::StackLoad {
+        opcode: Opcode::StackAddr,
+        stack_slot,
+        offset,
+    } = native.dfg.insts[address]
+    else {
+        return invalid("local sum realization array is not an exact stack address");
+    };
+    let bytes = u32::try_from(count.max(1))
+        .ok()
+        .and_then(|n| n.checked_mul(pointer.bytes()))
+        .ok_or_else(|| {
+            NativeJitError::NativeEmissionValidation("local sum realization size overflow".into())
+        })?;
+    let slot = native.sized_stack_slots.get(stack_slot).ok_or_else(|| {
+        NativeJitError::NativeEmissionValidation("local sum realization slot is absent".into())
+    })?;
+    if i32::from(offset) != 0
+        || native.dfg.value_type(args[4]) != pointer
+        || slot.kind != cranelift_codegen::ir::StackSlotKind::ExplicitSlot
+        || slot.size != bytes
+        || slot.align_shift != pointer.bytes().trailing_zeros() as u8
+        || addresses.as_slice() != [address]
+        || !used_slots.insert(stack_slot)
+    {
+        return invalid("local sum realization scratch shape/identity differs");
+    }
+    if stores.len() != count {
+        return invalid("local sum realization selected store count differs");
+    }
+    for (index, (position, instruction)) in stores.iter().enumerate() {
+        let InstructionData::Store { offset, .. } = native.dfg.insts[*instruction] else {
+            unreachable!()
+        };
+        let operands = native.dfg.inst_args(*instruction);
+        let offset_expected = i32::try_from(index * pointer.bytes() as usize).map_err(|_| {
+            NativeJitError::NativeEmissionValidation("local sum realization offset overflow".into())
+        })?;
+        if position >= call_position
+            || operands.len() != 2
+            || i32::from(offset) != offset_expected
+            || !same(operands[0], selected[index + 1])
+            || !same(operands[1], args[4])
+        {
+            return invalid("local sum realization selected store order/value/address differs");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_function(
     native: &Function,
     backend: &BackendLegalFunction,
@@ -288,6 +477,26 @@ pub(super) fn validate_function(
     witness: &NativeEmissionWitness,
     s2_import: Option<cranelift_module::FuncId>,
     pointer: Type,
+) -> NativeJitResult<NativeFunctionCleanupEmissionReport> {
+    validate_function_with_local_sums(
+        native, backend, authority, witness, s2_import, pointer, None, None,
+    )
+}
+
+pub(super) fn validate_function_with_local_sums(
+    native: &Function,
+    backend: &BackendLegalFunction,
+    authority: &BackendFunctionCleanupValidationReport,
+    witness: &NativeEmissionWitness,
+    s2_import: Option<cranelift_module::FuncId>,
+    pointer: Type,
+    local_sums: Option<
+        &std::collections::HashMap<
+            crate::lir::ids::BackendValueId,
+            crate::lir::backend_legal::NativeLocalSumCleanup,
+        >,
+    >,
+    sum_imports: Option<NativeLocalSumImports>,
 ) -> NativeJitResult<NativeFunctionCleanupEmissionReport> {
     #[cfg(all(test, target_pointer_width = "64"))]
     s2q_w18_tests::observe(native, backend, authority, witness, s2_import, pointer);
@@ -567,6 +776,7 @@ pub(super) fn validate_function(
         return invalid("backend failure authority lacks a native realization");
     }
 
+    let mut used_sum_slots = HashSet::new();
     let mut cleanup_reports = Vec::new();
     let mut witnessed_bindings = Vec::new();
     for pad in &witness.cleanup_pads {
@@ -592,6 +802,7 @@ pub(super) fn validate_function(
         if pad.actions.len() != pad.binding.actions.len() {
             return invalid("cleanup pad action count does not match its exact binding");
         }
+        let mut dynamic_cursor = 1usize;
         let mut emitted_instructions = Vec::new();
         let mut runtime = 0u16;
         let mut proof = 0u16;
@@ -618,9 +829,13 @@ pub(super) fn validate_function(
             }
             let disposition = &pad.binding.actions[usize::from(index)].physical;
             let expected_kind = match disposition {
-                BackendCleanupDisposition::EmittedRuntimeRelease { .. } => {
-                    Some(NativeRuntimeCleanupCall::ReleaseOwnedEnvironment)
-                }
+                BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => Some(
+                    if local_sums.is_some_and(|groups| groups.contains_key(operand)) {
+                        NativeRuntimeCleanupCall::ReleaseOwnedSum
+                    } else {
+                        NativeRuntimeCleanupCall::ReleaseOwnedEnvironment
+                    },
+                ),
                 BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. } => {
                     Some(NativeRuntimeCleanupCall::DestroyRawEnvironment)
                 }
@@ -636,6 +851,48 @@ pub(super) fn validate_function(
             if runtime_kind != expected_kind {
                 return invalid("cleanup action runtime kind disagrees with backend disposition");
             }
+            if let BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } = disposition {
+                if let Some(group) = local_sums.and_then(|groups| groups.get(operand)) {
+                    let imports = sum_imports.ok_or_else(|| {
+                        NativeJitError::NativeEmissionValidation(
+                            "local sum realization lacks trusted runtime import identity".into(),
+                        )
+                    })?;
+                    let entry = backend
+                        .entry_block
+                        .and_then(|block| witness.backend_blocks[block])
+                        .ok_or_else(|| {
+                            NativeJitError::NativeEmissionValidation(
+                                "local sum realization has no native entry".into(),
+                            )
+                        })?;
+                    let context = *native.dfg.block_params(entry).get(1).ok_or_else(|| {
+                        NativeJitError::NativeEmissionValidation(
+                            "local sum realization context is absent".into(),
+                        )
+                    })?;
+                    validate_local_sum_realization(
+                        native,
+                        runtime_instructions.unwrap_or(&[]),
+                        params,
+                        dynamic_cursor,
+                        group,
+                        imports,
+                        context,
+                        pointer,
+                        &mut used_sum_slots,
+                    )?;
+                    dynamic_cursor += 1 + group.payload.len();
+                } else {
+                    dynamic_cursor += 1;
+                }
+            } else if matches!(
+                disposition,
+                BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. }
+                    | BackendCleanupDisposition::EmittedRawDictionaryDestruction { .. }
+            ) {
+                dynamic_cursor += 1;
+            }
             match runtime_instructions {
                 None => {}
                 Some(instructions) => {
@@ -648,6 +905,9 @@ pub(super) fn validate_function(
                     emitted_instructions.extend_from_slice(instructions);
                 }
             }
+        }
+        if local_sums.is_some() && dynamic_cursor != params.len() {
+            return invalid("local sum cleanup dynamic schema includes an unaccounted operand");
         }
         require_inst(native, pad.final_jump, "cleanup propagation jump")?;
         if native.dfg.insts[pad.final_jump].opcode() != Opcode::Jump {
@@ -840,6 +1100,9 @@ fn require_inst(function: &Function, instruction: Inst, role: &str) -> NativeJit
 fn invalid<T>(message: impl Into<String>) -> NativeJitResult<T> {
     Err(NativeJitError::NativeEmissionValidation(message.into()))
 }
+
+#[cfg(test)]
+mod cg047_r1_tests;
 
 #[cfg(test)]
 mod tests {

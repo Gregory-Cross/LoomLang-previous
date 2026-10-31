@@ -665,6 +665,14 @@ impl P0L1LoopWordTrace {
 pub struct Interpreter<'a> {
     module: &'a LirModule,
     ownership_report: OwnershipValidationReport,
+    local_sum_cleanups: std::collections::HashMap<
+        (LirFunctionId, ValueId),
+        (
+            crate::lir::ids::OwnershipAtomId,
+            crate::lir::inst::SumVariant,
+            Box<[ValueId]>,
+        ),
+    >,
     pub heap: InterpreterHeap,
     pub ownership_events: Vec<OwnershipEvent>,
     static_environments: SecondaryMap<ClosurePlanId, Option<EnvironmentHandle>>,
@@ -747,7 +755,74 @@ impl<'a> Interpreter<'a> {
         if limits.max_call_depth == 0 || limits.max_steps == 0 {
             return Err("interpreter limits must be nonzero".into());
         }
+        let mut local_sum_cleanups = std::collections::HashMap::new();
+        for (id, function) in module.functions.iter() {
+            // Prove only tags some cleanup row can release, as storage
+            // publication does for its cleanup bindings: recoverable
+            // instructions, exceptional terminals, and the pre-handoff and
+            // fuel pre-execution sites. An unreleased owned tag needs no group.
+            let Some(report) = ownership_report.function(id) else {
+                continue;
+            };
+            let released = report
+                .failure_sites()
+                .iter()
+                .flat_map(|row| row.actions())
+                .chain(
+                    report
+                        .exceptional_terminals()
+                        .iter()
+                        .flat_map(|row| row.actions()),
+                )
+                .chain(
+                    report
+                        .pre_execution_sites()
+                        .iter()
+                        .flat_map(|row| row.actions.iter()),
+                )
+                .filter_map(|action| match action {
+                    CleanupAction::ReleaseAtom(atom) => Some(*atom),
+                    _ => None,
+                })
+                .collect::<std::collections::HashSet<_>>();
+            let mut memo = crate::lir::provenance::LocalSumCleanupMemo::default();
+            for (value, metadata) in function.values.iter() {
+                if metadata.lir_type != crate::lir::types::LirType::I8
+                    || !matches!(
+                        metadata.ownership,
+                        crate::lir::function::ValueOwnership::Owned { .. }
+                    )
+                {
+                    continue;
+                }
+                let Some(atom) = metadata.ownership_atom.expand() else {
+                    continue;
+                };
+                if !released.contains(&atom) {
+                    continue;
+                }
+                if let Some((bundle, layout, variant)) =
+                    crate::lir::provenance::local_sum_cleanup_in(
+                        module, function, value, atom, &mut memo,
+                    )?
+                {
+                    let bundle = &function.ownership_provenance.bundles[bundle];
+                    let region =
+                        &module.materialized_sum_layouts[layout].variant_regions[variant.ordinal()];
+                    let payload = region
+                        .owned_components
+                        .iter()
+                        .map(|component| {
+                            bundle.values[region.component_range.start + usize::from(*component)]
+                        })
+                        .collect::<Vec<_>>();
+                    local_sum_cleanups
+                        .insert((id, value), (atom, variant, payload.into_boxed_slice()));
+                }
+            }
+        }
         Ok(Self {
+            local_sum_cleanups,
             module,
             ownership_report,
             heap: InterpreterHeap::new(),
@@ -3834,15 +3909,85 @@ impl<'a> Interpreter<'a> {
                     {
                         return Err(format!("cleanup atom {atom:?} disagrees with {value:?}"));
                     }
+                    let sum_key = (frame.function, value);
+                    if let Some((group_atom, variant, payload)) =
+                        self.local_sum_cleanups.get(&sum_key)
+                    {
+                        if *group_atom != atom {
+                            return Err("sum cleanup atom binding differs".into());
+                        }
+                        if !matches!(frame.values[value], Some(RuntimeValue::I64(tag)) if tag == i64::from(variant.tag()))
+                        {
+                            return Err("invalid internal sum tag during cleanup".into());
+                        }
+                        // Validate the complete selected batch without reading
+                        // an inactive lane or changing any owner first. Other
+                        // managed runtime kinds keep their explicit setup hold.
+                        for selected in payload {
+                            let Some(RuntimeValue::Environment(handle)) =
+                                frame.values[*selected].as_ref()
+                            else {
+                                return Err("CG047UnsupportedLocalSumManagedKind: selected value is not an environment".into());
+                            };
+                            let environment =
+                                self.heap.environments.get(*handle).ok_or(
+                                    "CG047LocalSumIdentity: selected environment is absent",
+                                )?;
+                            if !environment.alive
+                                || environment.strong_count == 0
+                                || matches!(environment.storage, EnvironmentStorage::Stack { .. })
+                            {
+                                return Err(
+                                    "CG047LocalSumIdentity: selected environment is not releasable"
+                                        .into(),
+                                );
+                            }
+                        }
+                        let count = payload.len();
+                        for index in 0..count {
+                            let selected = self.local_sum_cleanups[&sum_key].2[index];
+                            match frame.values[selected].clone() {
+                                Some(RuntimeValue::Environment(handle)) => {
+                                    self.release_handle(handle)?
+                                }
+                                _ => {
+                                    return Err(
+                                        "sum cleanup selected component is not an environment"
+                                            .into(),
+                                    );
+                                }
+                            }
+                            frame.values[selected] = None;
+                        }
+                        frame.values[value] = None;
+                        frame.owned_values[atom] = None;
+                        continue;
+                    }
+                    if function.values[value].lir_type == crate::lir::types::LirType::I8 {
+                        return Err(
+                            "CG047UnsupportedLocalSumLineage: no retained group for scalar owner"
+                                .into(),
+                        );
+                    }
                     match frame.values[value].clone() {
-                        #[cfg(all(test,target_pointer_width="64"))]
-                Some(RuntimeValue::Environment(handle)) if self.p0_s2_prepared.is_some() => self.p0_s2_release_environment_observed_for_test(handle)?,
-                Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
+                        #[cfg(all(test, target_pointer_width = "64"))]
+                        Some(RuntimeValue::Environment(handle))
+                            if self.p0_s2_prepared.is_some() =>
+                        {
+                            self.p0_s2_release_environment_observed_for_test(handle)?
+                        }
+                        Some(RuntimeValue::Environment(handle)) => self.release_handle(handle)?,
                         #[cfg(target_pointer_width = "64")]
                         Some(RuntimeValue::P0S2Owner(token)) => self
-                            .p0_s2_prepared.as_mut()
+                            .p0_s2_prepared
+                            .as_mut()
                             .ok_or_else(|| "P0-S2 cleanup has no prepared arena".to_string())?
-                            .source_release_recorded(token, #[cfg(test)] &mut self.p0_s2_source_trace.prefix).map_err(|e| e.to_string())?,
+                            .source_release_recorded(
+                                token,
+                                #[cfg(test)]
+                                &mut self.p0_s2_source_trace.prefix,
+                            )
+                            .map_err(|e| e.to_string())?,
                         Some(RuntimeValue::P0Sequence(handle)) => self
                             .p0_s1
                             .as_mut()
@@ -4293,7 +4438,40 @@ impl<'a> Interpreter<'a> {
                     current_block = *target;
                 }
                 Terminator::Trap { code } => {
-                    return Err(format!("Trap {}", code));
+                    let first_error = format!("Trap {}", code);
+                    if self.module.private_p0_s1.is_none() && !self.private_store_active() {
+                        // The primary status is selected first. Reuse the exact
+                        // admitted terminal row, including unrelated owners in
+                        // canonical order; do not invent a physical-glue route.
+                        let cleanup: Result<(), String> = (|| {
+                            let report = self
+                                .ownership_report
+                                .function(frame.function)
+                                .ok_or("ordinary terminal cleanup lacks ownership report")?;
+                            let site = FailureSite::Terminator {
+                                block: current_block,
+                            };
+                            let row = report
+                                .exceptional_terminals()
+                                .iter()
+                                .find(|row| row.site() == site)
+                                .ok_or("ordinary terminal cleanup lacks exact terminal row")?;
+                            if row.policy() != crate::lir::ownership_validator::ExceptionalTerminalPolicy::RecoverableStatus
+                                || row.terminal() != (crate::lir::ownership_validator::ExceptionalTerminalKind::Trap { code: *code })
+                            {
+                                return Err("ordinary terminal cleanup policy/status differs".into());
+                            }
+                            let actions = row.actions().to_vec();
+                            self.execute_validated_cleanup_actions(function, actions, frame)?;
+                            Ok(())
+                        })();
+                        if let Err(cleanup) = cleanup {
+                            return Err(format!(
+                                "{first_error}; interpreter cleanup failed: {cleanup}"
+                            ));
+                        }
+                    }
+                    return Err(first_error);
                 }
                 Terminator::AbortInvalidSumTag {
                     layout,

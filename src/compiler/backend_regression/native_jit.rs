@@ -13969,3 +13969,6 @@ mod s0001_f01_preservation;
 #[cfg(test)]
 #[path = "ost1_n1_case_tests.rs"]
 mod ost1_n1_case_tests;
+
+#[path = "codex_i_cg047_f01_tests.rs"]
+mod codex_i_cg047_f01_tests;
