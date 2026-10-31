@@ -2316,3 +2316,7 @@ mod managed_sum_p1_refusal_tests;
 #[cfg(test)]
 #[path = "representation_classifier/managed_sum_p2_tests.rs"]
 mod managed_sum_p2_tests;
+
+#[cfg(test)]
+#[path = "representation_classifier/managed_sum_h0137_f01_tests.rs"]
+mod managed_sum_h0137_f01_tests;

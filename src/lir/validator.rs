@@ -986,38 +986,95 @@ impl LirValidator {
         callee: ValueId,
         signature: AbiSignatureId,
     ) -> Result<()> {
-        let Some(value) = function.values.get(callee) else {
-            return Ok(());
-        };
-        let crate::lir::function::ValueDefinition::InstructionResult {
-            instruction: origin,
-            index: 0,
-        } = value.definition
-        else {
-            return Ok(());
-        };
-        let Some(origin) = function.instructions.get(origin) else {
-            return Ok(());
-        };
-        let crate::lir::inst::Instruction::FunctionRef { function: target } = origin.operation
-        else {
-            return Ok(());
-        };
-        let Some(target_function) = module.functions.get(target) else {
-            return Ok(());
-        };
         let Some(expected) = module.abi_signatures.get(signature) else {
             return Ok(());
         };
-        if (!expected.sum_groups.is_empty() || !target_function.abi_signature.sum_groups.is_empty())
-            && &target_function.abi_signature != expected
-        {
-            return Err(LirCallContractError::IndirectSumGroupTargetMismatch {
-                instruction,
-                target,
-                signature,
+        // H0137-F01: a block parameter is followed back through every CFG edge
+        // argument, so a FunctionRef forwarded by Jump, Branch or Switch meets
+        // the same complete check as a direct one. Other origins are unchanged.
+        let mut pending = vec![callee];
+        let mut visited = HashSet::new();
+        while let Some(value) = pending.pop() {
+            // Only existing values are recorded, so `visited` stays within the
+            // function's values even on a malformed edge (H-R02).
+            let Some(data) = function.values.get(value) else {
+                continue;
+            };
+            if !visited.insert(value) {
+                continue;
             }
-            .into());
+            match data.definition {
+                ValueDefinition::BlockParameter { block, index } => {
+                    let index = usize::from(index);
+                    let mut forward = |target: BlockId, args: &[ValueId]| {
+                        if target == block
+                            && let Some(&argument) = args.get(index)
+                        {
+                            pending.push(argument);
+                        }
+                    };
+                    for (_, predecessor) in function.blocks.iter() {
+                        let Some(terminator) = &predecessor.terminator else {
+                            continue;
+                        };
+                        match &terminator.operation {
+                            crate::lir::inst::Terminator::Jump { target, args } => {
+                                forward(*target, args.as_slice())
+                            }
+                            crate::lir::inst::Terminator::Branch {
+                                then_target,
+                                then_args,
+                                else_target,
+                                else_args,
+                                ..
+                            } => {
+                                forward(*then_target, then_args.as_slice());
+                                forward(*else_target, else_args.as_slice());
+                            }
+                            crate::lir::inst::Terminator::Switch {
+                                arms,
+                                default_target,
+                                default_args,
+                                ..
+                            } => {
+                                for arm in arms {
+                                    forward(arm.target, arm.args.as_slice());
+                                }
+                                forward(*default_target, default_args.as_slice());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                ValueDefinition::InstructionResult {
+                    instruction: origin,
+                    index: 0,
+                } => {
+                    let Some(origin) = function.instructions.get(origin) else {
+                        continue;
+                    };
+                    let crate::lir::inst::Instruction::FunctionRef { function: target } =
+                        origin.operation
+                    else {
+                        continue;
+                    };
+                    let Some(target_function) = module.functions.get(target) else {
+                        continue;
+                    };
+                    if (!expected.sum_groups.is_empty()
+                        || !target_function.abi_signature.sum_groups.is_empty())
+                        && &target_function.abi_signature != expected
+                    {
+                        return Err(LirCallContractError::IndirectSumGroupTargetMismatch {
+                            instruction,
+                            target,
+                            signature,
+                        }
+                        .into());
+                    }
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
