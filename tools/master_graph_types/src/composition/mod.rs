@@ -17,6 +17,7 @@ pub mod meter;
 pub mod pool;
 pub mod reconstruct;
 pub mod snapshot;
+pub mod snapshot_candidate;
 mod storage;
 pub mod syntax;
 pub mod synthetic;
