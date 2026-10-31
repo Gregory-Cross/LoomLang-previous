@@ -129,6 +129,8 @@ pub(super) fn source_insert(
         )?;
         match v[at].digest.cmp(&digest) {
             std::cmp::Ordering::Equal => {
+                // The digest probe paid only the digest; fund the stored byte-view descriptor.
+                b1b::read(a, Event::SnapshotRead, size_of::<Vec<u8>>())?;
                 if wire::same_bytes(a, Event::SnapshotCompare, &v[at].bytes, bytes)? {
                     return Ok(());
                 }
@@ -1621,5 +1623,193 @@ mod tests {
             size_of::<(Domain, Key)>(),
             size_of::<Result<Key, CompositionError>>()
         );
+    }
+
+    fn o007_f01_counters(a: &Account) -> [u64; 8] {
+        [
+            CounterId::Work,
+            CounterId::Read,
+            CounterId::Compare,
+            CounterId::Output,
+            CounterId::Hashed,
+            CounterId::Allowance,
+            CounterId::Live,
+            CounterId::Candidates,
+        ]
+        .map(|counter| a.spent(counter))
+    }
+
+    fn o007_f01_source_insert_boundary(short: bool) {
+        let source = b"O007 duplicate source";
+        let n = source.len() as u64;
+        let descriptor = size_of::<Vec<u8>>() as u64;
+        let mut a = Account::open(fixtures::ample()).expect("boundary account");
+        let baseline = a.live();
+        let result = b1b::owned(&mut a, |a| {
+            let mut rows = b1b::vector(a, Event::SnapshotReserve, 2)?;
+            source_insert(&mut rows, source, a)?;
+            let before = o007_f01_counters(a);
+            let live = a.live();
+            meter::watch_at(Event::SnapshotCompare);
+            meter::cut_at(
+                Event::SnapshotCompare,
+                CounterId::Read,
+                32 + descriptor - u64::from(short),
+            );
+            let inserted = source_insert(&mut rows, source, a);
+            meter::clear_cut();
+            let comparisons = meter::take_watch().expect("duplicate digest scan").0;
+            assert_eq!(
+                comparisons,
+                if short { 1 } else { 2 },
+                "O007-F01 descriptor denial must precede the byte comparison"
+            );
+            let mut expected = before;
+            expected[0] += if short { 2 } else { 4 };
+            expected[1] += n + 32 + if short { 0 } else { descriptor };
+            expected[2] += 64 + if short { 0 } else { 2 * n };
+            expected[4] += n;
+            assert_eq!(o007_f01_counters(a), expected, "complete boundary debit");
+            assert_eq!(a.live(), live, "deduplication allocates no new owner");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].bytes, source);
+            if short {
+                let r = refusal(inserted);
+                assert_eq!(r.event_code(), Event::SnapshotRead.code());
+                assert_eq!(r.counter(), CounterId::Read.code());
+                assert_eq!(r.accepted(), before[1] + n + 32);
+                assert_eq!(r.denied(), descriptor);
+                assert_eq!(r.ceiling(), r.accepted() + descriptor - 1);
+                assert_eq!(a.refusal(), Some(r));
+                assert_eq!(a.charge(Event::SnapshotSourceWrite, Debit::NONE), Err(r));
+                assert_eq!(o007_f01_counters(a), expected, "first status is sticky");
+                Err(CompositionError::Resource(r))
+            } else {
+                inserted.expect("exact descriptor grant completes duplicate insertion");
+                assert!(a.refusal().is_none());
+                Ok(rows)
+            }
+        });
+        if short {
+            assert!(matches!(result, Err(CompositionError::Resource(_))));
+        } else {
+            result.expect("exact table owner").release(&mut a);
+        }
+        assert_eq!(a.live(), baseline, "all temporary ownership released");
+        println!("O007-F01 direct short={short} descriptor={descriptor} source={n}");
+    }
+
+    #[test]
+    fn o007_f01_source_descriptor_one_short() {
+        o007_f01_source_insert_boundary(true);
+    }
+
+    #[test]
+    fn o007_f01_source_descriptor_exact() {
+        o007_f01_source_insert_boundary(false);
+    }
+
+    #[test]
+    fn o007_f01_prepare_duplicate_source_preserves_owner_and_bytes() {
+        let f = fixture(Some(AnchorKind::SyntheticFixture), fixtures::MONOID_SOURCE);
+        let inputs = staged(&f);
+        let source = f.source.as_deref().expect("used source");
+        let duplicate = [
+            SourceObject { bytes: source },
+            SourceObject { bytes: source },
+        ];
+        let mut creator = Account::open(fixtures::ample()).expect("creator");
+        let original = raw(&f, &mut creator);
+        let creator_live = creator.live();
+        let mut a = Account::open(fixtures::ample()).expect("receiver");
+        let predecessor = raw(&f, &mut a);
+        let baseline = a.live();
+        let descriptor = size_of::<Vec<u8>>() as u64;
+        meter::watch_at(Event::SnapshotCompare);
+        meter::cut_at(Event::SnapshotCompare, CounterId::Read, 32 + descriptor - 1);
+        let denied = prepare_candidate(&inputs, &duplicate, &mut a);
+        meter::clear_cut();
+        let comparisons = meter::take_watch().expect("public duplicate scan").0;
+        assert_eq!(comparisons, 1, "descriptor denied before second comparison");
+        let r = refusal(denied);
+        assert_eq!(r.event_code(), Event::SnapshotRead.code());
+        assert_eq!(r.counter(), CounterId::Read.code());
+        assert_eq!(r.denied(), descriptor);
+        assert_eq!(r.ceiling(), r.accepted() + descriptor - 1);
+        assert_eq!(a.refusal(), Some(r));
+        assert_eq!(
+            a.live(),
+            baseline,
+            "failed preparation preserves predecessor"
+        );
+        assert_eq!(
+            predecessor.value().artifact.bytes(),
+            original.value().artifact.bytes()
+        );
+        assert_eq!(
+            creator.live(),
+            creator_live,
+            "borrowed creator is untouched"
+        );
+        predecessor.release(&mut a);
+        assert_eq!(a.live(), 27);
+
+        let mut exact = Account::open(fixtures::ample()).expect("public exact receiver");
+        meter::watch_at(Event::SnapshotCompare);
+        meter::cut_at(Event::SnapshotCompare, CounterId::Read, 32 + descriptor);
+        let result = prepare_candidate(&inputs, &duplicate, &mut exact);
+        meter::clear_cut();
+        assert_eq!(meter::take_watch().expect("exact duplicate scan").0, 2);
+        let r = refusal(result);
+        assert_eq!(r.counter(), CounterId::Read.code());
+        assert_eq!(
+            r.ceiling(),
+            r.accepted(),
+            "descriptor used the exact remainder"
+        );
+        assert_eq!(r.event_code(), Event::SnapshotInventoryRead.code());
+        assert_eq!(r.denied(), ContentPool::entry_bytes());
+        assert_eq!(exact.refusal(), Some(r));
+        assert_eq!(exact.live(), 27);
+
+        let mut positive = Account::open(fixtures::ample()).expect("ample receiver");
+        let candidate = prepare_candidate(&inputs, &duplicate, &mut positive)
+            .expect("two identical used source inputs deduplicate successfully");
+        assert_eq!(
+            candidate
+                .value()
+                .source_count(&mut positive)
+                .expect("count"),
+            1
+        );
+        assert_eq!(
+            candidate.value().artifact.bytes(),
+            original.value().artifact.bytes()
+        );
+        assert_eq!(
+            candidate.value().publication.bytes(),
+            original.value().publication.bytes()
+        );
+        let mut slot = None;
+        assert!(
+            snapshot::publish(&mut slot, &inputs, &duplicate, &mut positive)
+                .expect("legacy synthetic duplicate sources still publish")
+                .is_none()
+        );
+        let published = slot.take().expect("published owner");
+        assert_eq!(
+            published.value().artifact(),
+            original.value().artifact.bytes()
+        );
+        assert_eq!(
+            published.value().publication(),
+            original.value().publication.bytes()
+        );
+        published.release(&mut positive);
+        candidate.release(&mut positive);
+        assert_eq!(positive.live(), 27);
+        original.release(&mut creator);
+        assert_eq!(creator.live(), 27);
+        println!("O007-F01 public short/exact/ample descriptor={descriptor}");
     }
 }
