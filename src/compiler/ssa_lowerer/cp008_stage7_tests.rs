@@ -21,6 +21,32 @@ fn has_iterate(path: &std::path::Path) -> Option<usize> {
     (count > 0).then_some(count)
 }
 
+// At least one iterate-bearing fixture must successfully pass SSA lowering.
+const MIN_SUCCESSFUL_ITERATE_COMPARISONS: usize = 1;
+
+fn require_iterate_corpus_coverage(files: usize, lowered: usize) {
+    assert!(
+        files > 0,
+        "the corpus contains iterate candidates (successful comparisons={lowered})"
+    );
+    assert!(
+        lowered >= MIN_SUCCESSFUL_ITERATE_COMPARISONS,
+        "the corpus must successfully compare at least 1 iterate fixture; found {lowered}"
+    );
+}
+
+#[test]
+fn d0381_f02_iterate_corpus_guard_accepts_the_positive_minimum() {
+    require_iterate_corpus_coverage(1, MIN_SUCCESSFUL_ITERATE_COMPARISONS);
+}
+
+#[test]
+#[should_panic(expected = "the corpus must successfully compare at least 1 iterate fixture")]
+fn d0381_f02_iterate_corpus_guard_rejects_zero_successes() {
+    // Simulate equal early refusals for every iterate-bearing candidate.
+    require_iterate_corpus_coverage(1, 0);
+}
+
 #[test]
 fn cp008_s7_sum_lowering_matches_the_recursive_form_on_iterate_fixtures() {
     on_stack(256 << 20, || {
@@ -41,7 +67,7 @@ fn cp008_s7_sum_lowering_matches_the_recursive_form_on_iterate_fixtures() {
         println!(
             "CP008_S7_ITERATE_CORPUS files_with_iterate={files} iterate_nodes={iterates} lowered_equal={lowered}"
         );
-        assert!(files > 0, "the corpus reaches sum lowering");
+        require_iterate_corpus_coverage(files, lowered);
     });
 }
 
