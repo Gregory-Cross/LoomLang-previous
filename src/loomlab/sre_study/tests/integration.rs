@@ -62,7 +62,7 @@ const REVIEWED: &[(&[u8], &str)] = &[
     ),
     (
         include_bytes!("../deployment.rs"),
-        "383b9bd2d261c05d4da1acc92e4559fa2ada57e5447ca27cadbb211badb94f3a",
+        "e8a429fa3eac4d04ff35b48d41c67c8b7bfd80ca09a5e3576d8e5dcfd4a98e2e",
     ),
     (
         include_bytes!("../../sre_study_checks.rs"),

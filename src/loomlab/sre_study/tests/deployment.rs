@@ -818,3 +818,6 @@ fn g08_13_r1_rejected_phase_entry_is_timed() {
 
 #[path = "g09_05.rs"]
 mod g09_05;
+
+#[path = "k50_r01.rs"]
+mod k50_r01;

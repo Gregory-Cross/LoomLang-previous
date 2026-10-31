@@ -450,10 +450,20 @@ fn run<C: TimeSource, S: Supervisor, W: InitialWorker>(
                 cause: cause.clone(),
             });
         }
+        // K50-R01: the captured binding is immutable Admission metadata too, so
+        // a known invalid one is quarantined even when the entry is rejected
+        // locally. A wrong frozen artifact keeps precedence over it.
+        let bound = bind(&binding, request.track);
+        if frozen.is_ok() && !bound {
+            integrity = Some(Incident {
+                phase: Phase::Admission,
+                cause: Cause::SupervisorBinding,
+            });
+        }
         let mark = take!(entry);
         let admitted = if let Err(cause) = frozen {
             Err(cause)
-        } else if !bind(&binding, request.track) {
+        } else if !bound {
             Err(Cause::SupervisorBinding)
         } else {
             let n = request.rows.len();
