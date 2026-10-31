@@ -49,7 +49,7 @@ impl ContentPool {
     /// Immutable logical input bound: the complete private table capacity plus retained object
     /// bodies and the fixed pool record. Only priced admission/insertion maintains this aggregate;
     /// allocator overhead beyond the declared fixed regions is not part of this logical profile.
-    pub(crate) fn input_footprint(&self, account: &mut Account) -> Result<u64, CompositionError> {
+    pub fn input_footprint(&self, account: &mut Account) -> Result<u64, CompositionError> {
         account.charge(
             Event::ExactPoolRead,
             Debit {
@@ -182,6 +182,39 @@ impl ContentPool {
         account.release(self.footprint);
     }
 
+    /// A bounds-safe immutable inventory observation, not a source certificate or a lease.
+    /// The caller funds input custody independently. Header/result grants precede the bounds
+    /// read; an occupied entry has its own grant. Bodies are compared/read by the caller.
+    pub fn inspect_entry<'p>(
+        &'p self,
+        index: usize,
+        account: &mut Account,
+    ) -> Result<Option<(Key, &'p [u8])>, CompositionError> {
+        let result = size_of::<Result<Option<(Key, &[u8])>, CompositionError>>() as u64;
+        account.charge(
+            Event::SnapshotInventoryRead,
+            Debit {
+                work: 1,
+                read: size_of::<ContentPool>() as u64 + result,
+                output: result,
+                ..Debit::NONE
+            },
+        )?;
+        if index >= self.entries.len() {
+            return Ok(None);
+        }
+        account.charge(
+            Event::SnapshotInventoryRead,
+            Debit {
+                work: 1,
+                read: size_of::<Entry>() as u64,
+                ..Debit::NONE
+            },
+        )?;
+        let entry = &self.entries[index];
+        Ok(Some((entry.key, &entry.bytes)))
+    }
+
     /// Successor snapshot inventory only. Each retained key/table record is an authority read.
     pub(crate) fn entry_at<'a>(
         &'a self,
@@ -221,5 +254,91 @@ impl ContentPool {
     #[cfg(test)]
     pub(crate) fn entry_bytes() -> u64 {
         size_of::<Entry>() as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::composition::fixtures::ample;
+    use crate::composition::{CounterId, SortTemplate, Template, Universe, intern_template};
+
+    fn ten(capacity: usize, creator: &mut Account) -> ContentPool {
+        let mut pool = ContentPool::with_capacity(creator, capacity).expect("table");
+        for index in 0..10 {
+            intern_template(
+                &mut pool,
+                &Template::Sort(SortTemplate {
+                    universe_parameters: 1,
+                    universe: (0..index).fold(Universe::Param(0), |universe, _| {
+                        Universe::Succ(Box::new(universe))
+                    }),
+                }),
+                creator,
+            )
+            .expect("distinct admitted body");
+        }
+        assert_eq!(pool.len(), 10);
+        pool
+    }
+
+    #[test]
+    fn nf_pool_spare_capacity_exact_and_one_short() {
+        let mut creator = Account::open(ample()).expect("creator");
+        let small = ten(10, &mut creator);
+        let large = ten(1024, &mut creator);
+        for index in 0..10 {
+            assert_eq!(small.entries[index].key, large.entries[index].key);
+            assert_eq!(small.entries[index].bytes, large.entries[index].bytes);
+        }
+        let creator_live = creator.live();
+        let bodies = small
+            .entries
+            .iter()
+            .map(|e| e.bytes.len() as u64)
+            .sum::<u64>();
+        let f10 = 10 * size_of::<Entry>() as u64 + bodies + size_of::<ContentPool>() as u64;
+        let f1024 = 1024 * size_of::<Entry>() as u64 + bodies + size_of::<ContentPool>() as u64;
+        assert_eq!(f1024 - f10, 1014 * size_of::<Entry>() as u64);
+        for (pool, f) in [(&small, f10), (&large, f1024)] {
+            for cut in [
+                None,
+                Some(CounterId::Work),
+                Some(CounterId::Allowance),
+                Some(CounterId::Live),
+            ] {
+                let mut limits = ample();
+                // SOURCE operands: open W2/A54/L27; metadata W1; retain W2/A2F/LF.
+                limits.work = 5;
+                limits.allowance = 54 + 2 * f;
+                limits.live = 27 + f;
+                match cut {
+                    Some(CounterId::Work) => limits.work -= 1,
+                    Some(CounterId::Allowance) => limits.allowance -= 1,
+                    Some(CounterId::Live) => limits.live -= 1,
+                    _ => {}
+                }
+                let mut active = Account::open(limits).expect("active");
+                assert_eq!(pool.input_footprint(&mut active).expect("header"), f);
+                let result = active.reserve(Event::ExactPoolRetain, f);
+                if let Some(counter) = cut {
+                    let refusal = result.expect_err("one short");
+                    assert_eq!(refusal.event_code(), Event::ExactPoolRetain.code());
+                    assert_eq!(refusal.counter(), counter.code());
+                    assert_eq!(active.live(), 27);
+                    assert_eq!(active.spent(CounterId::Work), 3);
+                    assert_eq!(active.spent(CounterId::Allowance), 54);
+                } else {
+                    result.expect("exact full lease");
+                    assert_eq!(active.live(), 27 + f);
+                    active.release(f);
+                    assert_eq!(active.live(), 27);
+                }
+                assert_eq!(creator.live(), creator_live);
+            }
+        }
+        small.release(&mut creator);
+        large.release(&mut creator);
+        assert_eq!(creator.live(), 27);
     }
 }

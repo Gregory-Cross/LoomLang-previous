@@ -14,6 +14,10 @@ pub mod m2c;
 pub mod m3;
 pub mod m4;
 pub mod m5;
+// M1 is private until the separately reviewed trusted native entrances are joined in M2.
+#[allow(dead_code)]
+mod native_foreign;
+
 pub mod ndjson;
 pub mod normalized;
 pub mod pa;

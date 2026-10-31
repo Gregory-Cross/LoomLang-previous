@@ -3355,3 +3355,55 @@ fn g3_preserves_the_extraction_registry_for_its_diagnostics() {
     hasher.update(&canonical);
     assert_eq!(hasher.finish(), G3_EXTRACT_EVENT_REGISTRY_ID);
 }
+
+#[test]
+fn nf_pool_inspection_bounds_and_precharge() {
+    let mut creator = ample_account();
+    let mut pool = ContentPool::with_capacity(&mut creator, 1).expect("table");
+    let (_, _, bytes) = vector("Sort");
+    let key = pool.admit(&bytes, &mut creator).expect("body");
+    let baseline = creator.live();
+    let result = size_of::<Result<Option<(Key, &[u8])>, CompositionError>>() as u64;
+    let header = size_of::<ContentPool>() as u64;
+    let entry = ContentPool::entry_bytes();
+    for index in [0, 1, usize::MAX] {
+        let occupied = index == 0;
+        let mut limits = ample();
+        limits.work = 3 + u64::from(occupied);
+        limits.read = header + result + if occupied { entry } else { 0 };
+        limits.output = result;
+        let mut active = open(limits);
+        let found = pool
+            .inspect_entry(index, &mut active)
+            .expect("exact observation");
+        assert_eq!(
+            found,
+            if occupied {
+                Some((key, bytes.as_slice()))
+            } else {
+                None
+            }
+        );
+        assert_eq!(active.live(), 27);
+        assert_eq!(active.spent(CounterId::Read), limits.read);
+        assert_eq!(active.spent(CounterId::Output), result);
+        for counter in [CounterId::Work, CounterId::Read, CounterId::Output] {
+            let mut short = limits;
+            match counter {
+                CounterId::Work => short.work -= 1,
+                CounterId::Read => short.read -= 1,
+                CounterId::Output => short.output -= 1,
+                _ => unreachable!(),
+            }
+            let mut active = open(short);
+            let refusal = refused(pool.inspect_entry(index, &mut active));
+            assert_eq!(refusal.event_code(), Event::SnapshotInventoryRead.code());
+            assert_eq!(refusal.counter(), counter.code());
+            assert_eq!(active.live(), 27);
+            assert_eq!(active.spent(CounterId::Hashed), 0);
+        }
+    }
+    assert_eq!(creator.live(), baseline);
+    pool.release(&mut creator);
+    assert_eq!(creator.live(), 27);
+}
