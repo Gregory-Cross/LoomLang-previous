@@ -2790,6 +2790,36 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
         ))
     }
 
+    /// D30-OST1 N1 (i-A): a Case target's parameter for one lane of an owned
+    /// sum group, with the source's ownership and the same atom (the tag's is
+    /// the group's whole-sum atom), so the Switch edge transfers it.
+    fn case_group_parameter(
+        &mut self,
+        block: BlockId,
+        source: ValueId,
+        provenance: SourceAnchor,
+    ) -> ValueId {
+        let atom = self.builder.function().values[source].ownership_atom;
+        let parameter = self.append_block_parameter_like(block, source, provenance);
+        self.builder.function_mut().values[parameter].ownership_atom = atom;
+        parameter
+    }
+
+    /// Records a Case target's own sum bundle (lane 0 its tag parameter,
+    /// `field_atoms[0]` the group's whole-sum atom) and makes it the input's.
+    fn record_case_group_bundle(&mut self, input: &mut ValueBundle) {
+        input.id = self
+            .builder
+            .function_mut()
+            .ownership_provenance
+            .record_bundle_with_field_atoms(
+                input.values.clone(),
+                input.representation,
+                input.ownership_atom.expand(),
+                input.field_atoms.clone(),
+            );
+    }
+
     fn new_bundle_with_atom(
         &mut self,
         values: SmallVec<[ValueId; 4]>,
@@ -4024,8 +4054,18 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                 // explicit trivial arm parameter so the impossible arm never
                 // reads the Consumed source directly. The exact Switch edge is
                 // the sole bounded Consumed-to-trivial transport authority.
+                // D30-OST1 N1 (i-A): an owned sum group crosses each Switch
+                // edge explicitly. Its tag (lane 0, carrying the whole-sum
+                // atom) and the arm's active lanes become parameters with the
+                // same atoms, and each target records its own bundle, so the
+                // parent is transferred, then consumed in the arm.
                 let mut left_input = input.clone();
                 let mut left_args = SmallVec::new();
+                if consume_parent {
+                    left_input.values[0] =
+                        self.case_group_parameter(left_block, tag_val, provenance.clone());
+                    left_args.push(tag_val);
+                }
                 for index in layout.variant_regions[SumVariant::Left.ordinal()]
                     .component_range
                     .clone()
@@ -4043,10 +4083,19 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         left_input.values[index] = parameter;
                         left_input.field_atoms[index] = None.into();
                         left_args.push(source);
+                    } else if consume_parent {
+                        left_input.values[index] =
+                            self.case_group_parameter(left_block, source, provenance.clone());
+                        left_args.push(source);
                     }
                 }
                 let mut right_input = input.clone();
                 let mut right_args = SmallVec::new();
+                if consume_parent {
+                    right_input.values[0] =
+                        self.case_group_parameter(right_block, tag_val, provenance.clone());
+                    right_args.push(tag_val);
+                }
                 for index in layout.variant_regions[SumVariant::Right.ordinal()]
                     .component_range
                     .clone()
@@ -4064,7 +4113,23 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         right_input.values[index] = parameter;
                         right_input.field_atoms[index] = None.into();
                         right_args.push(source);
+                    } else if consume_parent {
+                        right_input.values[index] =
+                            self.case_group_parameter(right_block, source, provenance.clone());
+                        right_args.push(source);
                     }
+                }
+                let mut corrupted_args = SmallVec::new();
+                let mut observed_tag = tag_val;
+                if consume_parent {
+                    let mut corrupted_input = input.clone();
+                    observed_tag =
+                        self.case_group_parameter(corrupted_block, tag_val, provenance.clone());
+                    corrupted_input.values[0] = observed_tag;
+                    corrupted_args.push(tag_val);
+                    self.record_case_group_bundle(&mut corrupted_input);
+                    self.record_case_group_bundle(&mut left_input);
+                    self.record_case_group_bundle(&mut right_input);
                 }
 
                 self.builder
@@ -4085,7 +4150,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                                 },
                             ],
                             default_target: corrupted_block,
-                            default_args: SmallVec::new(),
+                            default_args: corrupted_args,
                         },
                         provenance.clone(),
                     )
@@ -4097,7 +4162,7 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                         corrupted_block,
                         crate::lir::inst::Terminator::AbortInvalidSumTag {
                             layout: layout_id,
-                            observed_tag: tag_val,
+                            observed_tag,
                         },
                         provenance.clone(),
                     )

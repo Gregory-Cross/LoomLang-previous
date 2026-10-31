@@ -1224,8 +1224,18 @@ impl FunctionLoweringContext<'_, '_> {
                 // explicit trivial arm parameter so the impossible arm never
                 // reads the Consumed source directly. The exact Switch edge is
                 // the sole bounded Consumed-to-trivial transport authority.
+                // D30-OST1 N1 (i-A): an owned sum group crosses each Switch
+                // edge explicitly. Its tag (lane 0, carrying the whole-sum
+                // atom) and the arm's active lanes become parameters with the
+                // same atoms, and each target records its own bundle, so the
+                // parent is transferred, then consumed in the arm.
                 let mut left_input = input.clone();
                 let mut left_args = SmallVec::new();
+                if consume_parent {
+                    left_input.values[0] =
+                        self.case_group_parameter(left_block, tag_val, provenance.clone());
+                    left_args.push(tag_val);
+                }
                 for index in layout.variant_regions[SumVariant::Left.ordinal()]
                     .component_range
                     .clone()
@@ -1243,10 +1253,19 @@ impl FunctionLoweringContext<'_, '_> {
                         left_input.values[index] = parameter;
                         left_input.field_atoms[index] = None.into();
                         left_args.push(source);
+                    } else if consume_parent {
+                        left_input.values[index] =
+                            self.case_group_parameter(left_block, source, provenance.clone());
+                        left_args.push(source);
                     }
                 }
                 let mut right_input = input.clone();
                 let mut right_args = SmallVec::new();
+                if consume_parent {
+                    right_input.values[0] =
+                        self.case_group_parameter(right_block, tag_val, provenance.clone());
+                    right_args.push(tag_val);
+                }
                 for index in layout.variant_regions[SumVariant::Right.ordinal()]
                     .component_range
                     .clone()
@@ -1264,7 +1283,23 @@ impl FunctionLoweringContext<'_, '_> {
                         right_input.values[index] = parameter;
                         right_input.field_atoms[index] = None.into();
                         right_args.push(source);
+                    } else if consume_parent {
+                        right_input.values[index] =
+                            self.case_group_parameter(right_block, source, provenance.clone());
+                        right_args.push(source);
                     }
+                }
+                let mut corrupted_args = SmallVec::new();
+                let mut observed_tag = tag_val;
+                if consume_parent {
+                    let mut corrupted_input = input.clone();
+                    observed_tag =
+                        self.case_group_parameter(corrupted_block, tag_val, provenance.clone());
+                    corrupted_input.values[0] = observed_tag;
+                    corrupted_args.push(tag_val);
+                    self.record_case_group_bundle(&mut corrupted_input);
+                    self.record_case_group_bundle(&mut left_input);
+                    self.record_case_group_bundle(&mut right_input);
                 }
 
                 self.builder
@@ -1285,7 +1320,7 @@ impl FunctionLoweringContext<'_, '_> {
                                 },
                             ],
                             default_target: corrupted_block,
-                            default_args: SmallVec::new(),
+                            default_args: corrupted_args,
                         },
                         provenance.clone(),
                     )
@@ -1297,7 +1332,7 @@ impl FunctionLoweringContext<'_, '_> {
                         corrupted_block,
                         crate::lir::inst::Terminator::AbortInvalidSumTag {
                             layout: layout_id,
-                            observed_tag: tag_val,
+                            observed_tag,
                         },
                         provenance.clone(),
                     )

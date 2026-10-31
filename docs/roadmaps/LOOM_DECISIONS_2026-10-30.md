@@ -48,3 +48,19 @@ dictionary environments and returns keep the strict rule, so D29-MS1's boundary 
   by this record. Admitting it would be a separate decision.
 - No host-visible ABI change, no managed-sum argument or result boundary (D29-MS1's C2–C4), and no change to either engine's release.
 - Qualified domains: **NONE**. There is no phase, cutover, publication or capacity claim.
+
+**N1 disposition (Claude A, 10-30).** SOURCE — On 2026-10-30 Claude A decided, under the owner's standing decision delegation, the three
+parts of Claude D's decision brief on this record's N1 (an owned sum's whole-sum atom crossing a CFG edge). Nothing new is adopted: D29-MS1
+and this record stand as written.
+- **(i) The Case arm edge: option (i-A).** The SSA lowerer passes an owned sum group into each Case arm, and into the corrupted-tag block, as
+  block parameters carrying the same whole-sum atom; each target records its own bundle, whose lane 0 is the tag parameter and whose
+  `field_atoms[0]` is the group's atom. The ownership validator is unchanged: the same-atom edge transfer and this record's carrier admit it.
+- **(ii) Owned-sum joins: option (ii-B).** They stay unsupported: a refusal, not a soundness gap. **Open gap:** a lowered program that joins
+  two owned sums (an ownership phi carrying the whole-sum atom) keeps refusing, until a D30-OST2 decides a phi-closed carrier when a lowered
+  join needs it. CG047's r3 cold chain is re-scoped to same-atom block-parameter transfer.
+- **(iii) The order.** Managed-sum P1 lands first; the N1 pieces follow it.
+
+| Item | SHA-256 |
+| --- | --- |
+| Claude D's N1 decision brief, OUTPUT_BINDINGS | `889bc52b1a2b665e7d80c9ac2f689a3207facfffb37b45741d2adca83f6d50c1` |
+| Claude A's card 0149 (the decision) | `81eb61be370a87383896b47218ed2d502e44bbb03c27144ef3e144ea666339a5` |
