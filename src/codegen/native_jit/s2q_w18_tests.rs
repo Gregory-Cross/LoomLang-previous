@@ -52,6 +52,7 @@ fn copy_witness(w: &NativeEmissionWitness) -> NativeEmissionWitness {
         failure_exits: w.failure_exits.clone(),
         s2_operand_values: w.s2_operand_values.clone(),
         cleanup_pads: w.cleanup_pads.clone(),
+        local_sum_edges: w.local_sum_edges.clone(),
         fatal_exits: w.fatal_exits.clone(),
         result_status_writes: w.result_status_writes.clone(),
         ordinary_recursion_leaves: w.ordinary_recursion_leaves.clone(),

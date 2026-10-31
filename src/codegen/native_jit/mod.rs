@@ -37,6 +37,8 @@ pub use artifact::{
     NativeScalar, NativeTrapCode,
 };
 pub(crate) use emission_validation::NativeCleanupEmissionReport;
+#[cfg(all(test, target_pointer_width = "64"))]
+pub(crate) use emission_validation::g107_f02_probe;
 #[cfg(feature = "heap-vector-pilot")]
 pub use managed_vector_map_kernel::{
     FactoryEnvironmentLowering, LogicalFunctionIdentity, NativeManagedMapCallable,

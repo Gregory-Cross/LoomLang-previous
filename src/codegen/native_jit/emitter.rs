@@ -200,6 +200,7 @@ fn emit_observer_event_const(
 #[derive(Default)]
 struct CleanupLandingPads {
     ordered: Vec<NativeCleanupPad>,
+    local_sum_edges: Vec<super::emission_validation::NativeLocalSumEdgeWitness>,
 }
 
 impl CleanupLandingPads {
@@ -216,6 +217,7 @@ impl CleanupLandingPads {
             return Ok((trap_exit, smallvec::smallvec![BlockArg::Value(status)]));
         };
         let (dynamic_arguments, actions) = resolve_cleanup_actions(function, values, binding)?;
+        let owners = local_sum_edge_owners(function, values, binding)?;
         let parameter_types: Box<[_]> = dynamic_arguments
             .iter()
             .map(|value| builder.func.dfg.value_type(*value))
@@ -242,6 +244,14 @@ impl CleanupLandingPads {
             });
             block
         };
+        if !owners.is_empty() {
+            self.local_sum_edges
+                .push(super::emission_validation::NativeLocalSumEdgeWitness {
+                    status_value: status,
+                    pad: block,
+                    owners: owners.into_boxed_slice(),
+                });
+        }
         let mut arguments = smallvec::smallvec![BlockArg::Value(status)];
         arguments.extend(dynamic_arguments.into_iter().map(BlockArg::Value));
         Ok((block, arguments))
@@ -263,6 +273,9 @@ impl CleanupLandingPads {
         function_id: LirFunctionId,
         #[cfg(all(test, target_pointer_width="64"))] bind_l1_status: bool,
     ) -> NativeJitResult<()> {
+        witness
+            .local_sum_edges
+            .extend(self.local_sum_edges.iter().cloned());
         if self.ordered.is_empty() {
             return Ok(());
         }
@@ -586,6 +599,47 @@ fn declare_local_sum_release(module: &mut JITModule) -> NativeJitResult<cranelif
         .map(cranelift_codegen::ir::AbiParam::new),
     );
     Ok(module.declare_function("loom_rc_release_local_sum", Linkage::Import, &signature)?)
+}
+
+// G107-F02: each retained owner's native value on this failure edge, keyed by
+// its backend identity, so the emission gate can bind the pad's arguments.
+fn local_sum_edge_owners(
+    function: &BackendLegalFunction,
+    values: &NativeValueState,
+    binding: &BackendCleanupBinding,
+) -> NativeJitResult<Vec<(BackendValueId, Value)>> {
+    let mut owners = Vec::new();
+    for action in binding.actions.iter() {
+        let BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } = action.physical
+        else {
+            continue;
+        };
+        let Some(group) = values.local_sum_cleanups.get(&operand) else {
+            continue;
+        };
+        let components = values.native_values[group.tag]
+            .as_ref()
+            .ok_or_else(|| {
+                NativeJitError::NativeEmissionValidation("sum cleanup tag unavailable".into())
+            })?
+            .components()?;
+        let [tag] = components else {
+            return Err(NativeJitError::NativeEmissionValidation(
+                "sum cleanup tag is not scalar".into(),
+            ));
+        };
+        owners.push((group.tag, *tag));
+        for owner in &group.payload {
+            let environment =
+                native_environment_component(function, values, *owner)?.ok_or_else(|| {
+                    NativeJitError::NativeEmissionValidation(
+                        "sum cleanup selected field has no environment component".into(),
+                    )
+                })?;
+            owners.push((*owner, environment));
+        }
+    }
+    Ok(owners)
 }
 
 fn resolve_cleanup_actions(

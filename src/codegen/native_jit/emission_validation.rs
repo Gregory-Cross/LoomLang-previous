@@ -54,6 +54,17 @@ pub(super) struct NativeFailureExitWitness {
     pub(super) cleanup_block: Option<Block>,
 }
 
+/// G107-F02: the native value each retained owner of a local sum held where a
+/// failure edge entered its cleanup pad, keyed by backend identity: the group's
+/// tag and every selected payload owner. The gate orders them by the trusted
+/// group, never by the pad's parameter positions.
+#[derive(Clone, Debug)]
+pub(super) struct NativeLocalSumEdgeWitness {
+    pub(super) status_value: Value,
+    pub(super) pad: Block,
+    pub(super) owners: Box<[(crate::lir::ids::BackendValueId, Value)]>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NativeRuntimeCleanupCall {
     ReleaseOwnedSum,
@@ -132,6 +143,7 @@ pub(super) struct NativeEmissionWitness {
     /// before the helper emitter wires the physical call.
     pub(super) s2_operand_values: SecondaryMap<BackendInstId,Option<Box<[Value]>>>,
     pub(super) cleanup_pads: Vec<NativeCleanupPadWitness>,
+    pub(super) local_sum_edges: Vec<NativeLocalSumEdgeWitness>,
     pub(super) fatal_exits: Vec<NativeFatalExitWitness>,
     pub(super) result_status_writes: Vec<NativeStatusWriteWitness>,
     pub(super) ordinary_recursion_leaves: Vec<Inst>,
@@ -151,6 +163,7 @@ impl NativeEmissionWitness {
             failure_exits: Vec::new(),
             s2_operand_values: SecondaryMap::new(),
             cleanup_pads: Vec::new(),
+            local_sum_edges: Vec::new(),
             fatal_exits: Vec::new(),
             result_status_writes: Vec::new(),
             ordinary_recursion_leaves: Vec::new(),
@@ -470,6 +483,110 @@ fn validate_local_sum_realization(
     Ok(())
 }
 
+// The pad's dynamic schema in position order, as the pad check counts it:
+// `Some(owner)` for a local sum's tag and each selected payload owner, `None`
+// for any other dynamic operand.
+fn local_sum_edge_schema(
+    binding: &BackendCleanupBinding,
+    groups: &HashMap<
+        crate::lir::ids::BackendValueId,
+        crate::lir::backend_legal::NativeLocalSumCleanup,
+    >,
+    mut position: impl FnMut(Option<crate::lir::ids::BackendValueId>) -> NativeJitResult<()>,
+) -> NativeJitResult<()> {
+    for action in binding.actions.iter() {
+        match &action.physical {
+            BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. } => {
+                if let Some(group) = groups.get(operand) {
+                    position(Some(group.tag))?;
+                    for owner in group.payload.iter() {
+                        position(Some(*owner))?;
+                    }
+                } else {
+                    position(None)?;
+                }
+            }
+            BackendCleanupDisposition::EmittedRawEnvironmentDestruction { .. }
+            | BackendCleanupDisposition::EmittedRawDictionaryDestruction { .. } => position(None)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+// G107-F02: a failure edge into a local-sum cleanup pad passes each retained
+// owner itself. Its arguments, in the pad's dynamic schema, must be the native
+// values the emitter recorded for the trusted group's tag and payload owners.
+fn validate_local_sum_failure_edge(
+    native: &Function,
+    witness: &NativeEmissionWitness,
+    exit: &NativeFailureExitWitness,
+    binding: &BackendCleanupBinding,
+    groups: &HashMap<
+        crate::lir::ids::BackendValueId,
+        crate::lir::backend_legal::NativeLocalSumCleanup,
+    >,
+    destination: &cranelift_codegen::ir::BlockCall,
+) -> NativeJitResult<()> {
+    // G-R01: the schema is streamed against the edge's arguments, so nothing is
+    // expanded or retained before the record, pad and argument checks.
+    // D0384-F01: as in 0102, the whole edge's arity is checked before any owner.
+    let local_sum = |action: &BackendCleanupActionBinding| {
+        matches!(
+            &action.physical,
+            BackendCleanupDisposition::EmittedRuntimeRelease { operand, .. }
+                if groups.contains_key(operand)
+        )
+    };
+    if !binding.actions.iter().any(local_sum) {
+        return Ok(());
+    }
+    let mut records = witness
+        .local_sum_edges
+        .iter()
+        .filter(|edge| edge.status_value == exit.status_value && edge.pad == exit.failure_block);
+    let (Some(record), None) = (records.next(), records.next()) else {
+        return invalid("local sum failure edge lacks exactly one owner witness");
+    };
+    if !witness
+        .cleanup_pads
+        .iter()
+        .any(|pad| pad.block == exit.failure_block && pad.binding == *binding)
+    {
+        return invalid("local sum failure edge reaches a pad of another cleanup binding");
+    }
+    // A count-only pass: one argument per schema position, then none left over.
+    let mut count = destination.args(&native.dfg.value_lists).skip(1);
+    local_sum_edge_schema(binding, groups, |_| match count.next() {
+        Some(_) => Ok(()),
+        None => invalid("local sum failure edge has an unaccounted operand"),
+    })?;
+    if count.next().is_some() {
+        return invalid("local sum failure edge has an unaccounted operand");
+    }
+    // Then each owner position, in order, against the record.
+    let mut arguments = destination.args(&native.dfg.value_lists).skip(1);
+    local_sum_edge_schema(binding, groups, |owner| {
+        let Some(argument) = arguments.next() else {
+            return invalid("local sum failure edge has an unaccounted operand");
+        };
+        let Some(owner) = owner else {
+            return Ok(());
+        };
+        let Some(&(_, value)) = record.owners.iter().find(|(id, _)| *id == owner) else {
+            return invalid("local sum failure edge owner witness lacks a retained owner");
+        };
+        let resolved = native.dfg.resolve_aliases(value);
+        if !argument
+            .as_value()
+            .is_some_and(|argument| native.dfg.resolve_aliases(argument) == resolved)
+        {
+            return invalid("local sum failure edge passes a value other than its retained owner");
+        }
+        Ok(())
+    })
+}
+
 pub(super) fn validate_function(
     native: &Function,
     backend: &BackendLegalFunction,
@@ -500,6 +617,17 @@ pub(super) fn validate_function_with_local_sums(
 ) -> NativeJitResult<NativeFunctionCleanupEmissionReport> {
     #[cfg(all(test, target_pointer_width = "64"))]
     s2q_w18_tests::observe(native, backend, authority, witness, s2_import, pointer);
+    #[cfg(all(test, target_pointer_width = "64"))]
+    g107_f02_probe::observe(
+        native,
+        backend,
+        authority,
+        witness,
+        s2_import,
+        pointer,
+        local_sums,
+        sum_imports,
+    );
     if witness.function != authority.backend_function
         || witness.function != authority.logical_function
     {
@@ -765,6 +893,9 @@ pub(super) fn validate_function_with_local_sums(
         let expected_cleanup_block = cleanup.is_some();
         if exit.cleanup_block.is_some() != expected_cleanup_block {
             return invalid("native failure exit cleanup route disagrees with backend authority");
+        }
+        if let (Some(groups), Some(binding)) = (local_sums, *cleanup) {
+            validate_local_sum_failure_edge(native, witness, exit, binding, groups, destination)?;
         }
         reports.push(NativeFailureExitReport {
             backend_site: exit.backend_site,
@@ -1103,6 +1234,9 @@ fn invalid<T>(message: impl Into<String>) -> NativeJitResult<T> {
 
 #[cfg(test)]
 mod cg047_r1_tests;
+
+#[cfg(all(test, target_pointer_width = "64"))]
+pub(crate) mod g107_f02_probe;
 
 #[cfg(test)]
 mod tests {

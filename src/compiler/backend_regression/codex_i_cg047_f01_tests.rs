@@ -542,6 +542,10 @@ fn cg047_mutated_local_sum_body_is_refused_before_emission() {
 #[path = "codex_i_cg047_f01_tests/cg058_r1_controls.rs"]
 mod cg058_r1_controls;
 
+#[cfg(target_pointer_width = "64")]
+#[path = "codex_i_cg047_f01_tests/g107_f02_controls.rs"]
+mod g107_f02_controls;
+
 fn assert_interp_single_owner(events: &[OwnershipEvent]) {
     let allocated = events
         .iter()
