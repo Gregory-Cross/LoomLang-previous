@@ -1,29 +1,35 @@
-//! SOURCE: M1's closed source gate. M2 native construction/publication is a separate change.
+//! SOURCE: Closed original-source admission and typed foreign snapshot entries.
 //!
 //! The request is an observation, never a receipt or producer-selected member vector. The only
 //! selection constructor is the concrete fresh source check in `check`; its result owns no pool
-//! view or borrowed lease. This private module has no public acceptance or conversion API.
+//! view or borrowed lease. Trusted snapshot constructors always repeat that gate; no raw conversion exists.
 
 mod check;
+mod snapshot;
+
+pub use snapshot::{
+    CheckedForeignSnapshot, ForeignSnapshotSlot, SourceView, create_foreign, load_foreign,
+    publish_foreign,
+};
 
 use master_graph_types::composition::{Account, CompositionError, Key, Refusal, SourceAnchor};
 
 use crate::g3::{G3Error, G3Limits};
 
 /// Independently pinned caller context. CORE-1 fixes the two output views and structured names.
-pub(crate) struct ExpectedLeanSubject<'a> {
+pub struct ExpectedLeanSubject<'a> {
     pub(crate) source: SourceAnchor,
     pub(crate) profile: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PoolSide {
+pub enum PoolSide {
     Expected,
     Offered,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ForeignError {
+pub enum ForeignError {
     Composition(CompositionError),
     Source(G3Error),
     ContextKind,
@@ -100,3 +106,16 @@ pub(crate) fn verify_foreign_selection(
 
 #[cfg(test)]
 mod tests;
+
+impl<'a> ExpectedLeanSubject<'a> {
+    /// Caller-pinned context, never authority inferred from a presented artifact.
+    pub fn new(source: SourceAnchor, profile: &'a str) -> Self {
+        Self { source, profile }
+    }
+}
+impl std::fmt::Display for ForeignError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for ForeignError {}

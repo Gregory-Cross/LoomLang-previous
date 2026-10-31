@@ -14,9 +14,9 @@ pub mod m2c;
 pub mod m3;
 pub mod m4;
 pub mod m5;
-// M1 is private until the separately reviewed trusted native entrances are joined in M2.
+// The original scoped M1 dead-code allowance is retained; M2 exports only typed trusted entries.
 #[allow(dead_code)]
-mod native_foreign;
+pub mod native_foreign;
 
 pub mod ndjson;
 pub mod normalized;
