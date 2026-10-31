@@ -2023,6 +2023,67 @@ pub(crate) fn local_sum_cleanup_in(
 ) -> LocalSumGroup {
     use crate::lir::function::ValueDefinition;
     use crate::lir::inst::{Instruction, Terminator};
+    // G107-F01: `group` and `prove` run on an explicit heap stack, not by native
+    // recursion, so the depth of a chain of predecessor groups no longer grows
+    // the host stack; `local_sum_lineage`'s owned-phi recursion is unchanged. A
+    // proof frame suspends exactly where the recursive form called `group` for a
+    // predecessor, and resumes with that group's answer: every result, memo
+    // insert and error is the recursive form's, in its order, and so are the
+    // diagnostic `visits` and `group_membership_work` counts, which fund nothing.
+    struct Frame {
+        tag: ValueId,
+        atom: OwnershipAtomId,
+        id: ValueBundleId,
+        layout: crate::lir::ids::MaterializedSumLayoutId,
+        variant: crate::lir::inst::SumVariant,
+        edges: Edges,
+        /// The predecessor edge being proved, and its group components.
+        next: usize,
+        values: Vec<ValueId>,
+    }
+    /// The predecessor edges one proof walks, in the recursive form's order.
+    enum Edges {
+        /// D30-OST1's same-atom branch: each bundle value's lane in the block,
+        /// and every incoming edge's arguments.
+        SameAtom {
+            lanes: Vec<Option<usize>>,
+            edges: Vec<(CfgEdgeId, Box<[ValueId]>)>,
+        },
+        /// An owned phi's incoming edges, at the group's parameter indices.
+        Phi {
+            block: BlockId,
+            phi: OwnershipPhiId,
+            indices: Vec<usize>,
+        },
+    }
+    enum Step {
+        /// The proof is complete.
+        Done(
+            Option<(
+                ValueBundleId,
+                crate::lir::ids::MaterializedSumLayoutId,
+                crate::lir::inst::SumVariant,
+            )>,
+        ),
+        /// Prove this `(tag, atom)` group, then resume the frame with it.
+        Call(Frame, (ValueId, OwnershipAtomId)),
+    }
+    struct ActiveEntry<'a>(&'a std::cell::Cell<bool>);
+    impl Drop for ActiveEntry<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+    fn outside(f: &crate::lir::function::LirFunction, value: ValueId) -> &'static str {
+        if matches!(
+            f.values[value].definition,
+            ValueDefinition::BlockParameter { .. }
+        ) {
+            "same-atom sum group crosses blocks"
+        } else {
+            "same-atom sum payload is not a block parameter"
+        }
+    }
     fn group(
         module: &crate::lir::module::LirModule,
         f: &crate::lir::function::LirFunction,
@@ -2031,22 +2092,53 @@ pub(crate) fn local_sum_cleanup_in(
         active: &[std::cell::Cell<bool>],
         memo: &mut LocalSumCleanupMemo,
     ) -> LocalSumGroup {
-        if let Some(known) = memo.groups.get(&(tag, atom)) {
-            return known.clone();
+        let mut stack = Vec::<Frame>::new();
+        let mut call = (tag, atom);
+        'call: loop {
+            let mut answer = if let Some(known) = memo.groups.get(&call) {
+                known.clone()
+            } else {
+                memo.visit(1);
+                let answer = match start(module, f, call.0, call.1, active, memo) {
+                    Ok(Step::Call(frame, next)) => {
+                        stack.push(frame);
+                        call = next;
+                        continue 'call;
+                    }
+                    Ok(Step::Done(proved)) => Ok(proved),
+                    Err(error) => Err(error),
+                };
+                memo.groups.insert(call, answer.clone());
+                answer
+            };
+            // Deliver the answer to the suspended proofs until one calls again.
+            while let Some(frame) = stack.pop() {
+                let key = (frame.tag, frame.atom);
+                let cell = &active[frame.tag.as_u32() as usize];
+                answer = match advance(f, frame, Some(answer)) {
+                    Ok(Step::Call(frame, next)) => {
+                        stack.push(frame);
+                        call = next;
+                        continue 'call;
+                    }
+                    Ok(Step::Done(proved)) => Ok(proved),
+                    Err(error) => Err(error),
+                };
+                cell.set(false);
+                memo.groups.insert(key, answer.clone());
+            }
+            return answer;
         }
-        memo.visit(1);
-        let answer = prove(module, f, tag, atom, active, memo);
-        memo.groups.insert((tag, atom), answer.clone());
-        answer
     }
-    fn prove(
+    /// The recursive `prove` up to its first predecessor `group` call.
+    fn start(
         module: &crate::lir::module::LirModule,
         f: &crate::lir::function::LirFunction,
         tag: ValueId,
         atom: OwnershipAtomId,
         active: &[std::cell::Cell<bool>],
         memo: &mut LocalSumCleanupMemo,
-    ) -> LocalSumGroup {
+    ) -> Result<Step, String> {
         let p = &f.ownership_provenance;
         let Some((layout, variant)) = local_sum_lineage(p, atom, memo) else {
             return Err("CG047UnsupportedLocalSumLineage: missing, cyclic, mixed-variant or non-construction ownership lineage".into());
@@ -2061,14 +2153,8 @@ pub(crate) fn local_sum_cleanup_in(
         if cell.get() {
             return Err("cyclic local sum cleanup group".into());
         }
-        struct ActiveEntry<'a>(&'a std::cell::Cell<bool>);
-        impl Drop for ActiveEntry<'_> {
-            fn drop(&mut self) {
-                self.0.set(false);
-            }
-        }
         cell.set(true);
-        let _active_entry = ActiveEntry(cell);
+        let active_entry = ActiveEntry(cell);
         let schema = module
             .materialized_sum_layouts
             .get(layout)
@@ -2130,7 +2216,7 @@ pub(crate) fn local_sum_cleanup_in(
                 return Err("CG047UnsupportedLocalSumManagedKind: only ordinary environment leaves are supported".into());
             }
         }
-        match p.atoms[atom].origin {
+        let edges = match p.atoms[atom].origin {
             OwnershipAtomOrigin::Owned {
                 source: OwnershipAtomSource::SumConstruction { .. },
                 ..
@@ -2152,16 +2238,6 @@ pub(crate) fn local_sum_cleanup_in(
                     if f.entry_block == Some(block) {
                         return Err("same-atom sum tag is an entry parameter".into());
                     }
-                    let outside = |value: ValueId| {
-                        if matches!(
-                            f.values[value].definition,
-                            ValueDefinition::BlockParameter { .. }
-                        ) {
-                            "same-atom sum group crosses blocks"
-                        } else {
-                            "same-atom sum payload is not a block parameter"
-                        }
-                    };
                     let lanes = bundle
                         .values
                         .iter()
@@ -2180,66 +2256,32 @@ pub(crate) fn local_sum_cleanup_in(
                     memo.visit(
                         edges.len() + edges.iter().map(|(_, args)| args.len()).sum::<usize>(),
                     );
-                    for (_, args) in edges {
-                        let values = bundle
-                            .values
-                            .iter()
-                            .zip(&lanes)
-                            .map(|(value, lane)| match lane {
-                                Some(i) => args
-                                    .get(*i)
-                                    .copied()
-                                    .ok_or("same-atom sum edge lacks a group component"),
-                                None if args.contains(value) => Err(outside(*value)),
-                                None => Ok(*value),
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let Some((other, other_layout, other_variant)) =
-                            group(module, f, values[0], atom, active, memo)?
-                        else {
-                            return Err(
-                                "same-atom sum predecessor lacks local construction lineage".into(),
-                            );
-                        };
-                        let expected = &p.bundles[other].values;
-                        if other_layout != layout
-                            || other_variant != variant
-                            || expected.len() != values.len()
-                        {
-                            return Err("same-atom sum tag/payload correlation differs".into());
-                        }
-                        for ((value, lane), wanted) in values.iter().zip(&lanes).zip(expected) {
-                            if value != wanted {
-                                return Err(match lane {
-                                    Some(_) => "same-atom sum tag/payload correlation differs",
-                                    None => outside(*value),
-                                }
-                                .into());
-                            }
-                        }
+                    Edges::SameAtom { lanes, edges }
+                } else {
+                    let ValueDefinition::InstructionResult {
+                        instruction,
+                        index: 0,
+                    } = f.values[tag].definition
+                    else {
+                        return Err(
+                            "local sum construction tag lacks exact instruction origin".into()
+                        );
+                    };
+                    let data = &f.instructions[instruction];
+                    if data.operation
+                        != (Instruction::ConstructSum {
+                            layout,
+                            variant,
+                            payload: match &data.operation {
+                                Instruction::ConstructSum { payload, .. } => payload.clone(),
+                                _ => return Err("local sum origin is not ConstructSum".into()),
+                            },
+                        })
+                        || data.results.as_slice() != bundle.values.as_slice()
+                    {
+                        return Err("local sum construction group differs from origin".into());
                     }
-                    return Ok(Some((id, layout, variant)));
-                }
-                let ValueDefinition::InstructionResult {
-                    instruction,
-                    index: 0,
-                } = f.values[tag].definition
-                else {
-                    return Err("local sum construction tag lacks exact instruction origin".into());
-                };
-                let data = &f.instructions[instruction];
-                if data.operation
-                    != (Instruction::ConstructSum {
-                        layout,
-                        variant,
-                        payload: match &data.operation {
-                            Instruction::ConstructSum { payload, .. } => payload.clone(),
-                            _ => return Err("local sum origin is not ConstructSum".into()),
-                        },
-                    })
-                    || data.results.as_slice() != bundle.values.as_slice()
-                {
-                    return Err("local sum construction group differs from origin".into());
+                    return Ok(Step::Done(Some((id, layout, variant))));
                 }
             }
             OwnershipAtomOrigin::Owned {
@@ -2263,77 +2305,164 @@ pub(crate) fn local_sum_cleanup_in(
                     }
                     indices.push(usize::from(index));
                 }
-                for incoming in &p.phis[phi].incoming {
-                    let terminal = &f.blocks[incoming.edge.source]
-                        .terminator
-                        .as_ref()
-                        .ok_or("sum phi predecessor missing terminal")?
-                        .operation;
-                    let (target, args) = match terminal {
-                        Terminator::Jump { target, args }
-                            if incoming.edge.successor_ordinal == 0 =>
-                        {
-                            (*target, args.as_slice())
-                        }
-                        Terminator::Branch {
-                            then_target,
-                            then_args,
-                            ..
-                        } if incoming.edge.successor_ordinal == 0 => {
-                            (*then_target, then_args.as_slice())
-                        }
-                        Terminator::Branch {
-                            else_target,
-                            else_args,
-                            ..
-                        } if incoming.edge.successor_ordinal == 1 => {
-                            (*else_target, else_args.as_slice())
-                        }
-                        Terminator::Switch {
-                            arms,
-                            default_target,
-                            default_args,
-                            ..
-                        } => {
-                            if let Some(arm) =
-                                arms.get(usize::from(incoming.edge.successor_ordinal))
-                            {
-                                (arm.target, arm.args.as_slice())
-                            } else if usize::from(incoming.edge.successor_ordinal) == arms.len() {
-                                (*default_target, default_args.as_slice())
-                            } else {
-                                return Err("sum phi successor ordinal invalid".into());
-                            }
-                        }
-                        _ => return Err("sum phi edge is not an exact successor".into()),
-                    };
-                    if target != block {
-                        return Err("sum phi edge has wrong destination".into());
+                Edges::Phi {
+                    block,
+                    phi,
+                    indices,
+                }
+            }
+            _ => unreachable!(),
+        };
+        let frame = Frame {
+            tag,
+            atom,
+            id,
+            layout,
+            variant,
+            edges,
+            next: 0,
+            values: Vec::new(),
+        };
+        let step = advance(f, frame, None)?;
+        if matches!(step, Step::Call(..)) {
+            // The suspended frame keeps its group active until it resumes.
+            std::mem::forget(active_entry);
+        }
+        Ok(step)
+    }
+    /// Check a resumed edge's predecessor `group` answer as the recursive form
+    /// did, then ask for the next edge's predecessor group, or finish.
+    fn advance(
+        f: &crate::lir::function::LirFunction,
+        mut frame: Frame,
+        answer: Option<LocalSumGroup>,
+    ) -> Result<Step, String> {
+        let p = &f.ownership_provenance;
+        if let Some(answer) = answer {
+            let same_atom = matches!(frame.edges, Edges::SameAtom { .. });
+            let Some((other, other_layout, other_variant)) = answer? else {
+                return Err(if same_atom {
+                    "same-atom sum predecessor lacks local construction lineage"
+                } else {
+                    "sum phi predecessor lacks local construction lineage"
+                }
+                .into());
+            };
+            match &frame.edges {
+                Edges::SameAtom { lanes, .. } => {
+                    let expected = &p.bundles[other].values;
+                    if other_layout != frame.layout
+                        || other_variant != frame.variant
+                        || expected.len() != frame.values.len()
+                    {
+                        return Err("same-atom sum tag/payload correlation differs".into());
                     }
-                    let values = indices
-                        .iter()
-                        .map(|i| {
-                            args.get(*i)
-                                .copied()
-                                .ok_or("sum phi edge lacks a group component")
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let Some((other, other_layout, other_variant)) =
-                        group(module, f, values[0], incoming.atom, active, memo)?
-                    else {
-                        return Err("sum phi predecessor lacks local construction lineage".into());
-                    };
-                    if other_layout != layout
-                        || other_variant != variant
-                        || p.bundles[other].values.as_slice() != values.as_slice()
+                    for ((value, lane), wanted) in frame.values.iter().zip(lanes).zip(expected) {
+                        if value != wanted {
+                            return Err(match lane {
+                                Some(_) => "same-atom sum tag/payload correlation differs",
+                                None => outside(f, *value),
+                            }
+                            .into());
+                        }
+                    }
+                }
+                Edges::Phi { .. } => {
+                    if other_layout != frame.layout
+                        || other_variant != frame.variant
+                        || p.bundles[other].values.as_slice() != frame.values.as_slice()
                     {
                         return Err("sum phi tag/payload correlation differs".into());
                     }
                 }
             }
-            _ => unreachable!(),
+            frame.next += 1;
         }
-        Ok(Some((id, layout, variant)))
+        let done = Step::Done(Some((frame.id, frame.layout, frame.variant)));
+        let (values, atom) = match &frame.edges {
+            Edges::SameAtom { lanes, edges } => {
+                let Some((_, args)) = edges.get(frame.next) else {
+                    return Ok(done);
+                };
+                let values = p.bundles[frame.id]
+                    .values
+                    .iter()
+                    .zip(lanes)
+                    .map(|(value, lane)| match lane {
+                        Some(i) => args
+                            .get(*i)
+                            .copied()
+                            .ok_or("same-atom sum edge lacks a group component"),
+                        None if args.contains(value) => Err(outside(f, *value)),
+                        None => Ok(*value),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (values, frame.atom)
+            }
+            Edges::Phi {
+                block,
+                phi,
+                indices,
+            } => {
+                let Some(incoming) = p.phis[*phi].incoming.get(frame.next) else {
+                    return Ok(done);
+                };
+                let terminal = &f.blocks[incoming.edge.source]
+                    .terminator
+                    .as_ref()
+                    .ok_or("sum phi predecessor missing terminal")?
+                    .operation;
+                let (target, args) = match terminal {
+                    Terminator::Jump { target, args } if incoming.edge.successor_ordinal == 0 => {
+                        (*target, args.as_slice())
+                    }
+                    Terminator::Branch {
+                        then_target,
+                        then_args,
+                        ..
+                    } if incoming.edge.successor_ordinal == 0 => {
+                        (*then_target, then_args.as_slice())
+                    }
+                    Terminator::Branch {
+                        else_target,
+                        else_args,
+                        ..
+                    } if incoming.edge.successor_ordinal == 1 => {
+                        (*else_target, else_args.as_slice())
+                    }
+                    Terminator::Switch {
+                        arms,
+                        default_target,
+                        default_args,
+                        ..
+                    } => {
+                        if let Some(arm) = arms.get(usize::from(incoming.edge.successor_ordinal)) {
+                            (arm.target, arm.args.as_slice())
+                        } else if usize::from(incoming.edge.successor_ordinal) == arms.len() {
+                            (*default_target, default_args.as_slice())
+                        } else {
+                            return Err("sum phi successor ordinal invalid".into());
+                        }
+                    }
+                    _ => return Err("sum phi edge is not an exact successor".into()),
+                };
+                if target != *block {
+                    return Err("sum phi edge has wrong destination".into());
+                }
+                let values = indices
+                    .iter()
+                    .map(|i| {
+                        args.get(*i)
+                            .copied()
+                            .ok_or("sum phi edge lacks a group component")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (values, incoming.atom)
+            }
+        };
+        let call = (values[0], atom);
+        frame.values = values;
+        Ok(Step::Call(frame, call))
     }
     let owner = function as *const crate::lir::function::LirFunction;
     if *memo.function.get_or_insert(owner) != owner {

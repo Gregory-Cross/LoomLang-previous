@@ -40,6 +40,8 @@ fn same_atom_chain(n: usize) -> Chain {
     chain_with(n, true)
 }
 
+mod g107_f01_stack_tests;
+
 fn chain_with(n: usize, same_atom: bool) -> Chain {
     let mut module = LirModule::new();
     let target = module.selected_target.layout();
