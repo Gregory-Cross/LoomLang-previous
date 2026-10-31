@@ -774,3 +774,312 @@ fn pa_fixed_probes_delegate_to_public_queries() {
     release_retained(r, &mut a);
     assert_eq!(a.live(), REFUSAL_BYTES as u64);
 }
+
+/// PROPOSED: P23-F01 own controls; NOT RUN unless bound native receipts say so.
+mod p23_entry {
+    use super::*;
+    use lean_transpiler::pa::{PaCensus, RetainedPaCorpus};
+    use master_graph_types::composition::meter::Event;
+
+    const COUNTERS: [CounterId; 8] = [
+        CounterId::Work,
+        CounterId::Read,
+        CounterId::Compare,
+        CounterId::Output,
+        CounterId::Hashed,
+        CounterId::Allowance,
+        CounterId::Live,
+        CounterId::Candidates,
+    ];
+
+    #[derive(Clone, Copy, Debug)]
+    enum Mismatch {
+        Pa,
+        G3,
+    }
+
+    fn snapshot(a: &Account) -> [u64; 8] {
+        COUNTERS.map(|id| a.spent(id))
+    }
+
+    fn prefix(
+        raw: &[u8],
+        mismatch: Mismatch,
+        a: &mut Account,
+    ) -> (RetainedPaCorpus, RetainedPaCorpus, PaCensus) {
+        let r1 = retain_pa(raw, &limits(), &gl(), a).unwrap();
+        let mut p2 = limits();
+        let mut g2 = gl();
+        match mismatch {
+            Mismatch::Pa => p2.query_nodes += 1,
+            Mismatch::G3 => g2.memo_result_bytes -= 1,
+        }
+        let r2 = retain_pa(raw, &p2, &g2, a).unwrap();
+        let c2 = collect_census(&r2, &[], None, a).unwrap();
+        assert_eq!(a.refusal(), None);
+        (r1, r2, c2)
+    }
+
+    fn release(r1: RetainedPaCorpus, r2: RetainedPaCorpus, c2: PaCensus, a: &mut Account) {
+        c2.release(a);
+        release_retained(r2, a);
+        release_retained(r1, a);
+        assert_eq!(a.live(), REFUSAL_BYTES as u64);
+    }
+
+    fn measured(raw: &[u8], mismatch: Mismatch) -> ([u64; 8], [u64; 8]) {
+        let mut a = Account::open(budget()).unwrap();
+        let (r1, r2, c2) = prefix(raw, mismatch, &mut a);
+        let before = snapshot(&a);
+        assert_eq!(
+            open_session(&r1, &c2, &mut a).unwrap_err(),
+            PaError::Context
+        );
+        assert_eq!(a.refusal(), None);
+        assert_eq!(a.live(), before[6]);
+        let after = snapshot(&a);
+        let delta = std::array::from_fn(|i| after[i] - before[i]);
+        eprintln!("P23_ENTRY {mismatch:?} prefix={before:?} debit={delta:?}");
+        release(r1, r2, c2, &mut a);
+        (before, delta)
+    }
+
+    fn ceiling(l: &mut Limits, counter: CounterId, n: u64) {
+        match counter {
+            CounterId::Work => l.work = n,
+            CounterId::Read => l.read = n,
+            CounterId::Compare => l.compare = n,
+            CounterId::Output => l.output = n,
+            _ => panic!("unsupported cumulative cut"),
+        }
+    }
+
+    fn denied_entry(
+        raw: &[u8],
+        mismatch: Mismatch,
+        measured: ([u64; 8], [u64; 8]),
+        counter: CounterId,
+        remaining: u64,
+    ) {
+        let (expected_prefix, full) = measured;
+        let index = counter.code() as usize;
+        let mut l = budget();
+        ceiling(&mut l, counter, expected_prefix[index] + remaining);
+        let mut a = Account::open(l).unwrap();
+        let (r1, r2, c2) = prefix(raw, mismatch, &mut a);
+        assert_eq!(
+            snapshot(&a),
+            expected_prefix,
+            "deterministic same-account prefix"
+        );
+        let error = open_session(&r1, &c2, &mut a).unwrap_err();
+        let first = match error {
+            PaError::Refused(first) => first,
+            other => panic!("P23 missing precharge: expected {counter:?}, got {other:?}"),
+        };
+        assert_eq!(first.counter(), counter.code());
+        assert_eq!(first.event_code(), Event::PaQueryRead.code());
+        let reserved_work = 2;
+        let accepted = expected_prefix[index]
+            + if counter == CounterId::Work {
+                reserved_work
+            } else {
+                0
+            };
+        let denied = full[index]
+            - if counter == CounterId::Work {
+                reserved_work
+            } else {
+                0
+            };
+        assert_eq!(first.accepted(), accepted);
+        assert_eq!(first.denied(), denied);
+        assert_eq!(first.ceiling(), expected_prefix[index] + remaining);
+        assert_eq!(a.refusal(), Some(first));
+        let after = snapshot(&a);
+        let mut expected_after = expected_prefix;
+        expected_after[0] += reserved_work;
+        expected_after[5] += full[5];
+        assert_eq!(
+            after, expected_after,
+            "failed debit is atomic, storage live restored"
+        );
+        assert_eq!(
+            open_session(&r2, &c2, &mut a).unwrap_err(),
+            PaError::Refused(first)
+        );
+        assert_eq!(
+            snapshot(&a),
+            after,
+            "sticky first record; retry changes no counters"
+        );
+        release(r1, r2, c2, &mut a);
+        assert_eq!(a.refusal(), Some(first));
+        eprintln!("P23_CUT {mismatch:?} {counter:?} remaining={remaining} first={first:?}");
+    }
+
+    #[test]
+    fn pa_p23_entry_read_precedes_context() {
+        let raw = fs::read(fixture("monoid_a.ndjson")).unwrap();
+        let m = measured(&raw, Mismatch::Pa);
+        denied_entry(&raw, Mismatch::Pa, m, CounterId::Read, 0);
+    }
+
+    #[test]
+    fn pa_p23_entry_compare_precedes_context() {
+        let raw = fs::read(fixture("monoid_a.ndjson")).unwrap();
+        let m = measured(&raw, Mismatch::Pa);
+        denied_entry(&raw, Mismatch::Pa, m, CounterId::Compare, 0);
+    }
+
+    #[test]
+    fn pa_p23_entry_g3_mismatch_precedes_context() {
+        let raw = fs::read(fixture("monoid_a.ndjson")).unwrap();
+        let m = measured(&raw, Mismatch::G3);
+        denied_entry(&raw, Mismatch::G3, m, CounterId::Read, 0);
+        denied_entry(&raw, Mismatch::G3, m, CounterId::Compare, 0);
+    }
+
+    #[test]
+    fn pa_p23_entry_exact_and_one_short_debits() {
+        let raw = fs::read(fixture("monoid_a.ndjson")).unwrap();
+        let m = measured(&raw, Mismatch::Pa);
+        assert!(m.1[1] > 528, "complete local entry, beyond policy operands");
+        assert_eq!(m.1[2], 528, "all 13 + 20 policy fields, both operands");
+        assert!(m.1[3] > 0, "session construction writes are funded");
+        assert_eq!(m.1[0], 49, "reserve W2 plus 47 entry operations");
+        assert!(m.1[5] > 0);
+        assert_eq!(m.1[4], 0);
+        assert_eq!(m.1[6], 0);
+        assert_eq!(m.1[7], 0);
+        for counter in [
+            CounterId::Work,
+            CounterId::Read,
+            CounterId::Compare,
+            CounterId::Output,
+        ] {
+            let i = counter.code() as usize;
+            denied_entry(&raw, Mismatch::Pa, m, counter, m.1[i] - 1);
+            let mut l = budget();
+            ceiling(&mut l, counter, m.0[i] + m.1[i]);
+            let mut a = Account::open(l).unwrap();
+            let (r1, r2, c2) = prefix(&raw, Mismatch::Pa, &mut a);
+            assert_eq!(snapshot(&a), m.0);
+            assert_eq!(
+                open_session(&r1, &c2, &mut a).unwrap_err(),
+                PaError::Context
+            );
+            assert_eq!(a.refusal(), None);
+            assert_eq!(snapshot(&a), std::array::from_fn(|j| m.0[j] + m.1[j]));
+            release(r1, r2, c2, &mut a);
+        }
+        // SOURCE: A live ceiling must also admit the prefix's historical peak.
+        // Pad its live baseline lawfully, then leave exactly F or F-1 for SESSION.
+        let mut probe = Account::open(budget()).unwrap();
+        let (r1, r2, c2) = prefix(&raw, Mismatch::Pa, &mut probe);
+        let frame = m.1[5] / 2;
+        assert_eq!(m.1[5] % 2, 0);
+        let live_cap = probe.live_peak() + frame;
+        release(r1, r2, c2, &mut probe);
+        for short in [false, true] {
+            let mut l = budget();
+            l.live = live_cap;
+            let mut a = Account::open(l).unwrap();
+            let (r1, r2, c2) = prefix(&raw, Mismatch::Pa, &mut a);
+            let padding = live_cap - a.live() - frame + u64::from(short);
+            a.reserve(Event::PaSessionBorrow, padding).unwrap();
+            let before = snapshot(&a);
+            let error = open_session(&r1, &c2, &mut a).unwrap_err();
+            if short {
+                let first = a.refusal().unwrap();
+                assert_eq!(error, PaError::Refused(first));
+                assert_eq!(first.counter(), CounterId::Live.code());
+                assert_eq!(first.event_code(), Event::PaSessionBorrow.code());
+                assert_eq!(first.accepted(), before[6]);
+                assert_eq!(first.denied(), frame);
+                assert_eq!(first.ceiling(), live_cap);
+                assert_eq!(snapshot(&a), before, "failed reservation is atomic");
+            } else {
+                assert_eq!(error, PaError::Context);
+                assert_eq!(a.refusal(), None);
+                assert_eq!(a.live(), before[6]);
+            }
+            a.release(padding);
+            release(r1, r2, c2, &mut a);
+        }
+        for short in [false, true] {
+            let mut l = budget();
+            l.allowance = m.0[5] + m.1[5] - u64::from(short);
+            let mut a = Account::open(l).unwrap();
+            let (r1, r2, c2) = prefix(&raw, Mismatch::Pa, &mut a);
+            assert_eq!(snapshot(&a), m.0);
+            let error = open_session(&r1, &c2, &mut a).unwrap_err();
+            if short {
+                let first = a.refusal().unwrap();
+                assert_eq!(error, PaError::Refused(first));
+                assert_eq!(first.counter(), CounterId::Allowance.code());
+                assert_eq!(first.event_code(), Event::PaSessionBorrow.code());
+                assert_eq!(first.accepted(), m.0[5]);
+                assert_eq!(first.denied(), m.1[5]);
+                assert_eq!(first.ceiling(), l.allowance);
+                assert_eq!(snapshot(&a), m.0);
+            } else {
+                assert_eq!(error, PaError::Context);
+                assert_eq!(a.refusal(), None);
+                assert_eq!(a.live(), m.0[6]);
+            }
+            release(r1, r2, c2, &mut a);
+        }
+    }
+
+    #[test]
+    fn pa_p23_entry_generous_mismatch_and_matching_close() {
+        let raw = fs::read(fixture("monoid_a.ndjson")).unwrap();
+        for mismatch in [Mismatch::Pa, Mismatch::G3] {
+            let mut a = Account::open(budget()).unwrap();
+            let (r1, r2, c2) = prefix(&raw, mismatch, &mut a);
+            let before = a.live();
+            assert_eq!(
+                open_session(&r1, &c2, &mut a).unwrap_err(),
+                PaError::Context
+            );
+            assert_eq!(a.live(), before);
+            assert_eq!(a.refusal(), None);
+            let q1 = open_session(&r2, &c2, &mut a).unwrap();
+            let q2 = open_session(&r2, &c2, &mut a).unwrap();
+            assert_eq!(q1.key().corpus, r2.locator());
+            assert_eq!(q1.key().limits, *r2.limits());
+            assert_eq!(q1.key().g3_limits, *r2.g3_limits());
+            assert_eq!(q1.key().census_rows, c2.rows().len() as u64);
+            assert_ne!(q1.key().receiver, q2.key().receiver);
+            q2.close(&mut a);
+            q1.close(&mut a);
+            assert_eq!(a.live(), before);
+            assert_eq!(a.refusal(), None);
+            release(r1, r2, c2, &mut a);
+        }
+    }
+
+    #[test]
+    fn pa_p23_entry_funded_then_source_refusal_cleans_up() {
+        let raw = fs::read(fixture("monoid_a.ndjson")).unwrap();
+        let m = measured(&raw, Mismatch::Pa);
+        let mut l = budget();
+        l.read = m.0[1] + m.1[1];
+        let mut a = Account::open(l).unwrap();
+        let (r1, r2, c2) = prefix(&raw, Mismatch::Pa, &mut a);
+        assert_eq!(snapshot(&a), m.0);
+        let before = a.live();
+        let error = open_session(&r2, &c2, &mut a).unwrap_err();
+        let first = a.refusal().unwrap();
+        assert_eq!(error, PaError::Refused(first));
+        assert_eq!(first.counter(), CounterId::Read.code());
+        assert_eq!(first.event_code(), Event::SourceAnchorHash.code());
+        assert_eq!(first.accepted(), l.read);
+        assert_eq!(first.denied(), raw.len() as u64);
+        assert_eq!(first.ceiling(), l.read);
+        assert_eq!(a.live(), before);
+        release(r1, r2, c2, &mut a);
+        assert_eq!(a.refusal(), Some(first));
+    }
+}

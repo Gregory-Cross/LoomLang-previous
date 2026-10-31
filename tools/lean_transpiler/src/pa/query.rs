@@ -439,7 +439,16 @@ const SESSION: u64 = (size_of::<QuerySession<'static>>()
     + 4 * size_of::<KernelRecord>()
     + 4 * size_of::<RetainedDeclaration>()
     + size_of::<DeclarationAnswer>()
-    + size_of::<[u64; ENCODED_WORDS]>()) as u64;
+    + size_of::<[u64; ENCODED_WORDS]>()
+    // SOURCE: Entry-only descriptors and moved-from/result regions, before policy access.
+    + size_of::<SessionKey>()
+    + size_of::<Result<QuerySession<'static>, PaError>>()
+    + size_of::<CorpusLocator>()
+    + size_of::<&[u8]>()
+    + size_of::<&[CensusRow]>()
+    + size_of::<Debit>()
+    + 3 * size_of::<u64>()
+    + 2 * size_of::<&RetainedPaCorpus>()) as u64;
 
 #[must_use = "close the session through its owning aggregate account"]
 #[derive(Debug)]
@@ -458,6 +467,35 @@ pub fn open_session<'s>(
 ) -> Result<QuerySession<'s>, PaError> {
     a.reserve(Event::PaSessionBorrow, SESSION)?;
     let opened = (|| {
+        // SOURCE: P23-F01. Reserve pays storage only. Before any policy read/comparison,
+        // fund the whole local entry, including successful descriptor moves and writes.
+        // ACCOUNT.md derives this conservative debit; source::admit pays its own body.
+        let policy = (size_of::<PaLimits>() + size_of::<G3Limits>()) as u64;
+        a.charge(
+            Event::PaQueryRead,
+            Debit {
+                work: 47,
+                read: 3 * policy
+                    + (size_of::<Vec<u8>>()
+                        + size_of::<Vec<CensusRow>>()
+                        + size_of::<CorpusLocator>()
+                        + size_of::<CheckedSource<'static>>()
+                        + size_of::<SessionKey>()
+                        + size_of::<QuerySession<'static>>()
+                        + 2 * size_of::<&RetainedPaCorpus>()
+                        + size_of::<u64>()) as u64,
+                compare: 2 * policy,
+                output: (size_of::<&[u8]>()
+                    + size_of::<&[CensusRow]>()
+                    + size_of::<CorpusLocator>()
+                    + size_of::<CheckedSource<'static>>()
+                    + size_of::<SessionKey>()
+                    + size_of::<QuerySession<'static>>()
+                    + size_of::<Result<QuerySession<'static>, PaError>>()
+                    + size_of::<u64>()) as u64,
+                ..Debit::NONE
+            },
+        )?;
         if c.limits != *r.limits() || c.g3_limits != *r.g3_limits() {
             return Err(PaError::Context);
         }
