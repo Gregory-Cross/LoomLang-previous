@@ -15,6 +15,9 @@ use std::{
     path::Path,
 };
 
+#[path = "foreign_snapshot_account/mod.rs"]
+mod account_channel;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn numbers<const N: usize>(text: &str) -> Result<[u64; N]> {
@@ -186,10 +189,96 @@ fn read_inputs(args: &[String], active: &mut Account) -> Result<(InputBytes, Inp
     Ok((artifact, publication))
 }
 
-fn run() -> Result<()> {
+fn load_and_export(
+    artifact: &[u8],
+    publication: &[u8],
+    expected: &ExpectedLeanSubject<'_>,
+    g3: &G3Limits,
+    directory: &Path,
+    active: &mut Account,
+    out: &mut impl Write,
+) -> Result<()> {
+    account_channel::record(out, "load_foreign", "before", "pending", active, None)?;
+    let loaded = load_foreign(artifact, publication, expected, g3, active);
+    let report = account_channel::record(
+        out,
+        "load_foreign",
+        "after_call",
+        if loaded.is_ok() { "ok" } else { "error" },
+        active,
+        None,
+    );
+    match loaded {
+        Err(first) => Err(first.into()),
+        Ok(checked) => {
+            let result = (|| {
+                report?;
+                account_channel::record(out, "loaded_export", "before", "pending", active, None)?;
+                let exported = (|| {
+                    fs::create_dir(directory)?;
+                    output(
+                        &directory.join("artifact.mg"),
+                        checked.artifact(active)?,
+                        active,
+                    )?;
+                    output(
+                        &directory.join("publication.mg"),
+                        checked.publication(active)?,
+                        active,
+                    )?;
+                    output(
+                        &directory.join("semigroup.mg"),
+                        checked.structure(SourceView::Semigroup, active)?,
+                        active,
+                    )?;
+                    output(
+                        &directory.join("monoid-core.mg"),
+                        checked.structure(SourceView::MonoidCore, active)?,
+                        active,
+                    )?;
+                    output(
+                        &directory.join("current-g3-receipt.bin"),
+                        checked.receipt(active)?,
+                        active,
+                    )?;
+                    let source = checked.source(active)?;
+                    let roots = checked.roots(active)?;
+                    let publication_key = checked.publication_key(active)?;
+                    let profile = checked.profile(active)?;
+                    writeln!(
+                        out,
+                        "SOURCE current load profile={profile} source={source:?} roots={roots:?} publication={publication_key:?}"
+                    )?;
+                    Ok(())
+                })();
+                let exported_report = account_channel::record(
+                    out,
+                    "loaded_export",
+                    "after_call",
+                    if exported.is_ok() { "ok" } else { "error" },
+                    active,
+                    None,
+                );
+                account_channel::finish(exported, exported_report)
+            })();
+            checked.release(active);
+            let cleaned = account_channel::record(
+                out,
+                "load_foreign",
+                "after_cleanup",
+                if result.is_ok() { "ok" } else { "error" },
+                active,
+                None,
+            );
+            account_channel::finish(result, cleaned)
+        }
+    }
+}
+
+// SOURCE: parsed request prefix inserted here by author71.py, unchanged from the pinned child.
+fn run_args(args: &[String], out: &mut impl Write) -> Result<()> {
     // Positional request, NO defaults: artifact, publication, expected source SHA, length, profile,
     // eight counters+six shapes, all20 G3 bounds, artifact max, publication max, NEW output directory.
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.len() != 10 {
         return Err("expected10 positional pinned request arguments; see source contract".into());
     }
@@ -246,67 +335,61 @@ fn run() -> Result<()> {
         },
         &args[4],
     );
-    let mut active = Account::open(limits).map_err(ForeignError::from)?;
-    let (artifact, publication) = read_inputs(&args, &mut active)?;
-    let loaded = load_foreign(
-        &artifact.bytes,
-        &publication.bytes,
-        &expected,
-        &g3,
-        &mut active,
-    );
-    let result = match loaded {
-        Err(error) => Err(Box::new(error) as Box<dyn Error>),
-        Ok(checked) => {
-            let exported = (|| {
-                let directory = Path::new(&args[9]);
-                fs::create_dir(directory)?;
-                output(
-                    &directory.join("artifact.mg"),
-                    checked.artifact(&mut active)?,
-                    &mut active,
-                )?;
-                output(
-                    &directory.join("publication.mg"),
-                    checked.publication(&mut active)?,
-                    &mut active,
-                )?;
-                output(
-                    &directory.join("semigroup.mg"),
-                    checked.structure(SourceView::Semigroup, &mut active)?,
-                    &mut active,
-                )?;
-                output(
-                    &directory.join("monoid-core.mg"),
-                    checked.structure(SourceView::MonoidCore, &mut active)?,
-                    &mut active,
-                )?;
-                output(
-                    &directory.join("current-g3-receipt.bin"),
-                    checked.receipt(&mut active)?,
-                    &mut active,
-                )?;
-                let source = checked.source(&mut active)?;
-                let roots = checked.roots(&mut active)?;
-                let publication_key = checked.publication_key(&mut active)?;
-                let profile = checked.profile(&mut active)?;
-                println!(
-                    "SOURCE current load profile={profile} source={source:?} roots={roots:?} publication={publication_key:?}"
-                );
-                Ok::<(), Box<dyn Error>>(())
-            })();
-            checked.release(&mut active);
-            exported
+
+    let mut active = match Account::open(limits) {
+        Ok(active) => active,
+        Err(first) => {
+            let _ = account_channel::opening_refusal(out, first);
+            return Err(ForeignError::from(first).into());
         }
     };
-    publication.release(&mut active);
-    artifact.release(&mut active);
-    assert_eq!(
-        active.live(),
-        27,
-        "all owned input/checked regions released before terminal"
-    );
-    result
+    account_channel::record(out, "account_open", "after_call", "ok", &active, None)?;
+    let result = (|| {
+        account_channel::record(out, "read_pair", "before", "pending", &active, None)?;
+        let inputs = read_inputs(args, &mut active);
+        let report = account_channel::record(
+            out,
+            "read_pair",
+            "after_call",
+            if inputs.is_ok() { "ok" } else { "error" },
+            &active,
+            None,
+        );
+        match inputs {
+            Err(first) => Err(first),
+            Ok((artifact, publication)) => {
+                let result = (|| {
+                    report?;
+                    load_and_export(
+                        &artifact.bytes,
+                        &publication.bytes,
+                        &expected,
+                        &g3,
+                        Path::new(&args[9]),
+                        &mut active,
+                        out,
+                    )
+                })();
+                publication.release(&mut active);
+                artifact.release(&mut active);
+                let cleaned = account_channel::record(
+                    out,
+                    "read_pair",
+                    "after_cleanup",
+                    if result.is_ok() { "ok" } else { "error" },
+                    &active,
+                    None,
+                );
+                account_channel::finish(result, cleaned)
+            }
+        }
+    })();
+    account_channel::terminal(out, &active, result)
+}
+
+fn run() -> Result<()> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    run_args(&args, &mut std::io::stdout().lock())
 }
 
 fn main() {
@@ -540,5 +623,125 @@ mod tests {
         let minimum = account_limits(&fields.join(",")).unwrap();
         assert_eq!(minimum.max_depth, 0);
         assert_eq!(minimum.max_counter_candidates, 0);
+    }
+    #[test]
+    fn probe_small_pair_reports_native_refusal_and_terminal_cleanup() {
+        let files = ProbeFiles::new();
+        let mut out = Vec::new();
+        let error = run_args(&files.args(0, "0"), &mut out).unwrap_err();
+        assert!(error.downcast_ref::<ForeignError>().is_some());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(
+            "\"operation\":\"load_foreign\",\"point\":\"after_call\",\"status\":\"error\""
+        ));
+        assert!(text.contains("\"operation\":\"read_pair\",\"point\":\"after_cleanup\""));
+        assert!(
+            text.contains("\"terminal_live_27\":{\"fact\":\"assertion-derived\",\"value\":true}")
+        );
+        assert!(!files.directory.join("new-output").exists());
+        eprint!("{text}");
+    }
+
+    #[test]
+    fn probe_account_channel_covers_input_and_open_refusals_without_fabricated_counters() {
+        let files = ProbeFiles::new();
+        for work in [0, 2] {
+            let mut args = files.args(0, "0");
+            let mut fields = args[5].split(',').map(str::to_owned).collect::<Vec<_>>();
+            fields[0] = work.to_string();
+            args[5] = fields.join(",");
+            let mut out = Vec::new();
+            assert!(run_args(&args, &mut out).is_err());
+            let text = String::from_utf8(out).unwrap();
+            assert!(text.contains("\"counter\":0"));
+            if work == 0 {
+                assert!(text.contains("\"spent\":null,\"live_peak\":null"));
+                assert!(text.contains("\"unavailable\":\"account_not_open\""));
+                assert!(!text.contains("\"value\":true"));
+            } else {
+                assert!(text.contains(
+                    "\"operation\":\"read_pair\",\"point\":\"after_call\",\"status\":\"error\""
+                ));
+                assert!(text.contains(
+                    "\"terminal_live_27\":{\"fact\":\"assertion-derived\",\"value\":true}"
+                ));
+            }
+            eprint!("{text}");
+        }
+        let mut out = Vec::new();
+        assert!(run_args(&[], &mut out).is_err());
+        assert!(
+            out.is_empty(),
+            "pre-account parse error grants no account observation"
+        );
+    }
+
+    #[test]
+    fn probe_account_observer_does_not_charge_or_replace_first_error() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut active = input_account();
+        active
+            .charge(
+                Event::SnapshotRead,
+                Debit {
+                    work: 1,
+                    read: 3,
+                    ..Debit::NONE
+                },
+            )
+            .unwrap();
+        let before = (
+            active.spent(master_graph_types::composition::CounterId::Work),
+            active.live(),
+            active.live_peak(),
+            active.refusal(),
+        );
+        let mut out = Vec::new();
+        account_channel::record(&mut out, "small_native", "after_call", "ok", &active, None)
+            .unwrap();
+        assert_eq!(
+            before,
+            (
+                active.spent(master_graph_types::composition::CounterId::Work),
+                active.live(),
+                active.live_peak(),
+                active.refusal()
+            )
+        );
+        let first: Result<()> =
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+        let report = account_channel::record(
+            &mut Broken,
+            "small_native",
+            "after_call",
+            "error",
+            &active,
+            None,
+        );
+        let error = account_channel::finish(first, report).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert!(
+            account_channel::record(
+                &mut Vec::new(),
+                "bad\"label",
+                "after_call",
+                "ok",
+                &active,
+                None
+            )
+            .is_err()
+        );
+        eprint!("{}", String::from_utf8(out).unwrap());
     }
 }
