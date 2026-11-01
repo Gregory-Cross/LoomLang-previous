@@ -512,7 +512,6 @@ fn incoming_paths(
 }
 
 fn verify_path(
-    module: &LirModule,
     function: &LirFunction,
     source: &InitialEmptyMarkersAnalysis<'_>,
     proofs: &[StationaryEmptyBirthProof],
@@ -582,7 +581,7 @@ fn verify_path(
             return Err(invalid("edge actions still need marker movement proof"));
         }
         let block = item.trampoline.unwrap_or(item.original.source);
-        let mut trace = StationaryMarkerTrace {
+        let trace = StationaryMarkerTrace {
             block,
             frames: vec![row.source_frame().clone()],
             steps: Vec::new(),
@@ -594,20 +593,9 @@ fn verify_path(
                     return Err(invalid("direct physical binding differs"));
                 }
             }
-            Some(block) => {
-                if row.physical_check()
-                    != CarrierPhysicalFrameCheck::ExistingOrdinaryTrampolineCheck
-                    || p.via_node.is_none()
-                {
-                    return Err(invalid("strict ordinary physical proof unavailable"));
-                }
-                replay(
-                    module,
-                    function,
-                    prefix,
-                    &mut trace,
-                    &function.blocks[block].instructions,
-                )?;
+            Some(_) => {
+                // SOURCE: earlier complete-cut and action guards hold real promotions.
+                return Err(invalid("strict ordinary physical proof unavailable"));
             }
         }
         if trace.frames.last() != Some(row.destination_frame()) {
@@ -704,14 +692,14 @@ pub fn analyze_stationary_empty_markers<'a>(
                     receipt: None,
                     problems: Vec::new(),
                 };
-                let candidate =
-                    match verify_path(module, function, &source, &proofs, birth, path, variant) {
-                        Ok(marker) => Some(marker),
-                        Err(error) => {
-                            attempt.problems.push(format!("{error:#}"));
-                            None
-                        }
-                    };
+                let candidate = match verify_path(function, &source, &proofs, birth, path, variant)
+                {
+                    Ok(marker) => Some(marker),
+                    Err(error) => {
+                        attempt.problems.push(format!("{error:#}"));
+                        None
+                    }
+                };
                 attempts.push(attempt);
                 pending.push(candidate);
             }

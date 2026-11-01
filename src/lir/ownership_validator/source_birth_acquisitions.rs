@@ -2,7 +2,7 @@
 //! No group issuer, zero-width marker, ABI custody profile or activation.
 use super::mixed_origin_guard::carrier_context_equal;
 use super::{
-    CanonicalCarrierFrameStatus, CarrierPhysicalFrameCheck, CfgOwnershipFrame, CleanupObligation,
+    CanonicalCarrierFrameStatus, CfgOwnershipFrame, CleanupObligation,
     ConditionalOwnerFramesAnalysis, MixedSumLocation, PlanAuthority, SumGroupAbi,
     SumGroupRenameOrigin, acquire_owned_results, analyze_conditional_owner_frames,
     apply_instruction_ownership_under, call_sum_group_abi, entry_ownership_frame,
@@ -325,29 +325,10 @@ fn call_input_frame(
         .get(block)
         .ok_or_else(|| invalid("call block is absent"))?;
     if matches!(data.origin, BlockOrigin::OwnershipTrampoline { .. }) {
-        let mut selected = None;
-        for (index, _) in frames
-            .source()
-            .edges()
-            .iter()
-            .enumerate()
-            .filter(|(_, edge)| edge.trampoline == Some(block))
-        {
-            let row = frames
-                .frame_for_edge(index)
-                .ok_or_else(|| invalid("trampoline source is unreachable or has no frame"))?;
-            if row.physical_check() != CarrierPhysicalFrameCheck::ExistingOrdinaryTrampolineCheck {
-                return Err(invalid(
-                    "physical trampoline frame prerequisite is unexamined",
-                ));
-            }
-            if selected.replace(row.source_frame()).is_some() {
-                return Err(invalid("trampoline has multiple canonical inputs"));
-            }
-        }
-        return selected
-            .cloned()
-            .ok_or_else(|| invalid("trampoline has no canonical input"));
+        // SOURCE: recorded canonical frames exclude calls in ownership trampolines.
+        return Err(invalid(
+            "physical trampoline frame prerequisite is unexamined",
+        ));
     }
     let mut selected = if block == entry {
         Some(entry_ownership_frame(function, entry)?)
