@@ -605,3 +605,12 @@ pub use direct_join::{
     DirectConstructorJoinAnalysis, DirectConstructorJoinDeclaration, DirectConstructorJoinEdge,
     DirectConstructorJoinIncoming, analyze_direct_constructor_join,
 };
+
+// PROPOSED: optional K3b two-unrelated-owner observation, no ordinary admission.
+#[cfg(test)]
+pub(crate) use direct_join::two_unrelated_join_fault_control;
+pub use direct_join::{
+    AdditionalConstructorJoinEdge, AdditionalConstructorJoinIncoming,
+    TwoUnrelatedConstructorJoinAnalysis, TwoUnrelatedConstructorJoinDeclaration,
+    analyze_two_unrelated_constructor_join,
+};

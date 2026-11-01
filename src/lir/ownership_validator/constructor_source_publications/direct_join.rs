@@ -591,3 +591,13 @@ pub(crate) fn direct_join_fault_control(
     )?;
     Ok(())
 }
+
+// PROPOSED: optional K3b two-unrelated-owner observation, no ordinary admission.
+mod two_unrelated;
+#[cfg(test)]
+pub(crate) use two_unrelated::two_unrelated_join_fault_control;
+pub use two_unrelated::{
+    AdditionalConstructorJoinEdge, AdditionalConstructorJoinIncoming,
+    TwoUnrelatedConstructorJoinAnalysis, TwoUnrelatedConstructorJoinDeclaration,
+    analyze_two_unrelated_constructor_join,
+};

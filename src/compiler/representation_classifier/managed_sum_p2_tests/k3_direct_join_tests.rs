@@ -771,3 +771,7 @@ fn k3_u_phi_elided_summary_none_atom_representation_refuses_before_normalization
 fn k3_u_phi_duplicate_authoritative_destination_bundle_refuses_before_normalization() {
     q49_destination_control(false, 0);
 }
+
+// SOURCE: K3b optional two-unrelated-owner controls.
+#[path = "k3_direct_join_tests/k3b_two_unrelated_tests.rs"]
+mod k3b_two_unrelated_tests;
