@@ -622,3 +622,5 @@ pub use direct_join::{
 
 // PROPOSED: bounded actual Case transitions, observation only.
 pub use direct_join::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
+
+pub use direct_join::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};

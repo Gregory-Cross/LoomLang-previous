@@ -534,3 +534,7 @@ fn consuming_case_guards(
         reads,
     })
 }
+
+#[path = "case_transitions/case_liveness.rs"]
+mod case_liveness;
+pub use case_liveness::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};

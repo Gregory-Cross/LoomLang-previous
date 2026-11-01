@@ -609,3 +609,5 @@ pub use two_unrelated::{
 
 // PROPOSED: bounded actual Case transitions, observation only.
 pub use two_unrelated::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
+
+pub use two_unrelated::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};

@@ -537,3 +537,5 @@ pub use case_guards::{
 
 // PROPOSED: bounded actual Case transitions, observation only.
 pub use case_guards::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
+
+pub use case_guards::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};

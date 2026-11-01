@@ -364,3 +364,6 @@ fn k4b_join_header_ownership_effect_cannot_escape_case_frame_replay() {
     b.finish().unwrap();
     refused_transfer(&t, "join header must be pure and ownership-free");
 }
+
+#[path = "k4c_case_liveness_tests.rs"]
+mod k4c_case_liveness_tests;
