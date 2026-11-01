@@ -792,3 +792,6 @@ mod kernel_tests {
         );
     }
 }
+
+// PROPOSED: source-tag guard facts do not issue mixed owners or custody.
+pub mod variant_source_guards;

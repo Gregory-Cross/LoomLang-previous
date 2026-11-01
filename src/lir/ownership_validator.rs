@@ -10384,3 +10384,6 @@ pub use conditional_cut_relations::{
     ConditionalCutAttempt, ConditionalCutIncoming, ConditionalCutRelationsAnalysis,
     ConditionalSourceCut, analyze_conditional_cut_relations,
 };
+
+// PROPOSED: optional exact source-tag guards and complete carrier-member facts.
+pub use conditional_cut_relations::variant_source_guards;
