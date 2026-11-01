@@ -98,6 +98,7 @@ fn scalar_capture_module() -> (LirModule, LirFunctionId, LirFunctionId) {
             ownership: ResultOwnership::Trivial
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let signature = module.abi_signatures.push(helper_abi.clone());
     let mut helper = LirFunction::new_declared(
@@ -232,6 +233,7 @@ fn scalar_capture_module() -> (LirModule, LirFunctionId, LirFunctionId) {
                 ownership: ResultOwnership::Produced
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -299,6 +301,7 @@ fn raw_capture(module: &LirModule, capture: u16) -> (LirFunction, InstId, ValueI
             params: smallvec![],
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -376,6 +379,7 @@ fn append_consumer(
                 .collect(),
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -817,6 +821,7 @@ fn cp005_f01_consumed_child_release_itself_succeeds_then_f02_finish_is_clean() {
                 ownership: ResultOwnership::Produced
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -870,6 +875,7 @@ fn cp005_f01_consumed_child_release_itself_succeeds_then_f02_finish_is_clean() {
             }],
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -957,6 +963,7 @@ fn cp005_f02_retires_one_token_when_distinct_live_roots_share_a_handle() {
                 ownership: ResultOwnership::Produced
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

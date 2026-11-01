@@ -66,6 +66,7 @@ fn runtime_equality_dictionary_module() -> (
             ownership: ResultOwnership::Trivial,
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let equality_abi_id = module.abi_signatures.push(equality_abi.clone());
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -236,6 +237,7 @@ fn runtime_equality_dictionary_module() -> (
             ownership: ResultOwnership::Trivial,
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let mut caller = LirFunction::new_declared(
         DefId::from_u32(1),
@@ -341,6 +343,7 @@ fn runtime_equality_dictionary_module() -> (
             params: caller_abi.params[1..].iter().cloned().collect(),
             returns: caller_abi.returns.clone(),
             sum_groups: caller_abi.sum_groups.clone(),
+            custody_profile: None,
         },
         provenance.clone(),
     );
@@ -641,6 +644,7 @@ fn fixture(case: Case) -> (LirModule, LirFunctionId) {
                 ownership: ResultOwnership::Trivial
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

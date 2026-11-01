@@ -27,6 +27,7 @@ fn module(arguments: usize, returns: usize) -> LirModule {
             })
             .collect(),
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     module.functions.push(LirFunction::new_runtime_shim(
         "storage-component".into(),
@@ -133,6 +134,7 @@ fn owner_component() -> (
             params: SmallVec::new(),
             returns: SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::Synthetic,
     );

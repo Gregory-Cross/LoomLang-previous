@@ -242,6 +242,7 @@ mod tests {
             }],
             returns: SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         };
         let definition = PrivateP0MonoDefId::from_u32(0);
         let mut function = LirFunction::new_private_p0_s1(

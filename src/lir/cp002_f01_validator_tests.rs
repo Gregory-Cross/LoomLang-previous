@@ -47,6 +47,7 @@ pub(crate) fn dictionary_module(size: u32) -> LirModule {
             params: smallvec::smallvec![],
             returns: smallvec::smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

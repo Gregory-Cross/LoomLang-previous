@@ -4936,6 +4936,7 @@ mod tests {
                 }],
                 returns: smallvec::smallvec![],
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             provenance.clone(),
         );
@@ -5675,6 +5676,7 @@ mod tests {
                     ownership: ResultOwnership::Trivial,
                 }],
                 sum_groups: Vec::new(),
+                custody_profile: None,
             });
             lir.callable_signatures
                 .resolve(callable, callable_abi)

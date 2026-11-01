@@ -293,6 +293,7 @@ fn indirect_target_refuses_descriptor_only_mismatch() {
             params: SmallVec::new(),
             returns: SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -480,6 +481,7 @@ fn indirect_call_distinguishes_opposite_managed_alternatives() {
             params,
             returns,
             sum_groups: groups,
+            custody_profile: None,
         }
     };
     let left = make_abi(0);
@@ -520,6 +522,7 @@ fn indirect_call_distinguishes_opposite_managed_alternatives() {
             params: SmallVec::new(),
             returns: SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

@@ -133,6 +133,7 @@ fn targets() -> Targets {
             params,
             returns,
             sum_groups: groups,
+            custody_profile: None,
         }
     };
     let left = make_abi(0);
@@ -225,6 +226,7 @@ fn resolve_closure_protocols(module: &mut LirModule) {
                 ownership: ResultOwnership::Trivial,
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         });
         module.callable_signatures.resolve(signature, abi).unwrap();
     }
@@ -305,6 +307,7 @@ fn caller(
             params,
             returns: abi.returns.clone(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -419,6 +422,7 @@ fn correlated(targets: &mut Targets, swapped: bool) {
             params: params.clone(),
             returns: abi.returns.clone(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

@@ -33,6 +33,7 @@ fn call(g: &mut Group, id: LirFunctionId, block: BlockId) {
             ownership: ResultOwnership::Trivial
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let mut target =
         LirFunction::new_runtime_shim("stationary.nongroup".into(), abi, SourceAnchor::default());

@@ -141,6 +141,7 @@ fn fixture(switch: bool) -> Fixture {
                 }
             ],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::Synthetic,
     );

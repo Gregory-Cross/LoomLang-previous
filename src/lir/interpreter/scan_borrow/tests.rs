@@ -85,6 +85,7 @@ fn fixture(whole: bool, boolean: bool, field: u16) -> Fixture {
             params: SmallVec::new(),
             returns: SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::Synthetic,
     );

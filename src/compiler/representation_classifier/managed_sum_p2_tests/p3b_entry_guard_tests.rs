@@ -20,6 +20,7 @@ fn scalar_callee(g: &mut Group) -> LirFunctionId {
             }],
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

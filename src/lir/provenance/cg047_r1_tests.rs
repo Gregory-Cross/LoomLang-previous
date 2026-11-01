@@ -53,6 +53,7 @@ fn cg047_r1_unknown_and_cyclic_lineages_refuse_without_scalar_fallback() {
                 params: smallvec![],
                 returns: smallvec![],
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::default(),
         );
@@ -94,6 +95,7 @@ fn cg047_r1_unknown_and_cyclic_lineages_refuse_without_scalar_fallback() {
             params: smallvec![],
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

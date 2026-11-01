@@ -3247,6 +3247,7 @@ mod tests {
                 params: smallvec::SmallVec::new(),
                 returns: smallvec::SmallVec::new(),
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::default(),
         )
@@ -3466,6 +3467,7 @@ mod tests {
                 ownership: ResultOwnership::Trivial,
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         });
         let domain = module.callable_signatures.objects.push(SemanticObject::I64);
         let codomain = module.callable_signatures.objects.push(SemanticObject::I64);
@@ -3592,6 +3594,7 @@ mod tests {
                 ownership: ResultOwnership::Trivial,
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         };
         let mut callee = LirFunction::new_declared(
             DefId::from_u32(0),
@@ -5384,6 +5387,7 @@ mod tests {
             params: smallvec::SmallVec::new(),
             returns: smallvec::SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         });
         let domain = module
             .callable_signatures

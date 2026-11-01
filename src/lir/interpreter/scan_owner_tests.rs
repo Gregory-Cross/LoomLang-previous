@@ -166,6 +166,7 @@ fn fixture() -> Fixture {
             params,
             returns,
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::Synthetic,
     );
@@ -1822,6 +1823,7 @@ fn scan_step_fixture() -> ScanStepFixture {
             })
             .collect(),
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let mut function = LirFunction::new_runtime_shim(
         "r2-single-scan-step".into(),

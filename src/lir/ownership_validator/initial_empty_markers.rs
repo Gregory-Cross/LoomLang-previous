@@ -827,6 +827,7 @@ mod tests {
                 })
                 .collect(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         };
         let mut callee = LirFunction::new_runtime_shim(
             "empty_cut_ordinary_identity".into(),

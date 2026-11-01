@@ -617,6 +617,7 @@ fn cg047_r1_failing_internal_call_preserves_primary_and_owner_order() {
                     ownership: ResultOwnership::Trivial
                 }],
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::default(),
         );

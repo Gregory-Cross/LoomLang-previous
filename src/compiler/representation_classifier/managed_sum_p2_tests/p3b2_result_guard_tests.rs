@@ -51,6 +51,7 @@ fn scalar_target(g: &mut Group) -> LirFunctionId {
             }],
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

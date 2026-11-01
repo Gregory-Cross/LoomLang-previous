@@ -292,6 +292,7 @@ fn derive_requirements(
             params: smallvec::SmallVec::new(),
             returns: smallvec::SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         };
         let mut parameters = Vec::new();
         for (ordinal, parameter) in contract.parameters.iter().enumerate() {

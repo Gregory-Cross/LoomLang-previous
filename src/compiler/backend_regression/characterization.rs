@@ -247,6 +247,7 @@ fn same_block_use_before_definition_is_rejected_at_public_lir_boundary() {
             params: smallvec::SmallVec::new(),
             returns: smallvec::SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -356,6 +357,7 @@ fn malformed_return_contract_is_rejected_without_panicking_at_public_lir_boundar
                 ownership: ResultOwnership::Trivial,
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

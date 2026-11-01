@@ -887,6 +887,7 @@ impl RepresentationClassifier {
                 params: params_abi,
                 returns: returns_abi,
                 sum_groups: Vec::new(),
+                custody_profile: None,
             });
         }
 
@@ -2320,3 +2321,7 @@ mod managed_sum_p2_tests;
 #[cfg(test)]
 #[path = "representation_classifier/managed_sum_h0137_f01_tests.rs"]
 mod managed_sum_h0137_f01_tests;
+
+#[cfg(test)]
+#[path = "representation_classifier/t1_custody_profile_tests.rs"]
+mod t1_custody_profile_tests;

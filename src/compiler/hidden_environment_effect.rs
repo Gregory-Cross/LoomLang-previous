@@ -216,6 +216,7 @@ mod tests {
                 }],
                 returns: smallvec::SmallVec::new(),
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::default(),
         );

@@ -133,6 +133,7 @@ fn chain_with(n: usize, same_atom: bool) -> Chain {
             }],
             returns: smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

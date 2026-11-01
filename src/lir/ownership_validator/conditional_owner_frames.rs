@@ -477,6 +477,7 @@ mod tests {
                 params: smallvec::smallvec![],
                 returns: smallvec::smallvec![],
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::default(),
         )

@@ -28,6 +28,7 @@ fn scalar_fixture(switch: bool, value: i64) -> Fixture {
                 ownership: ResultOwnership::Trivial
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::Synthetic,
     );
@@ -148,6 +149,7 @@ fn assert_ordinary_valid(f: &mut Fixture) {
             params: SmallVec::new(),
             returns: SmallVec::new(),
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::Synthetic,
     );

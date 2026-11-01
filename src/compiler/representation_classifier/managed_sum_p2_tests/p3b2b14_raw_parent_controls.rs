@@ -163,6 +163,7 @@ pub(super) fn scalar_call(f: &mut Built, value: ValueId) -> ValueId {
             ownership: ResultOwnership::Trivial
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let mut target =
         LirFunction::new_runtime_shim("tag.scalar.identity".into(), abi, SourceAnchor::default());

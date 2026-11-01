@@ -895,6 +895,7 @@ mod tests {
                 ownership: ResultOwnership::Trivial
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         };
         let mut target = LirFunction::new_runtime_shim(
             "scalar.identity".into(),

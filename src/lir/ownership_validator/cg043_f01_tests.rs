@@ -99,6 +99,7 @@ fn append_consumer(
                 ownership: ResultOwnership::Trivial,
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

@@ -729,6 +729,7 @@ mod tests {
                 ownership: ResultOwnership::Produced
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         };
         let mut callee = LirFunction::new_runtime_shim(
             "source_acquisition_identity".into(),

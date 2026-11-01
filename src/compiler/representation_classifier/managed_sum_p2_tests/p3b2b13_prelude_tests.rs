@@ -53,6 +53,7 @@ fn scalar_call(g: &mut Group, id: LirFunctionId, block: BlockId, value: ValueId)
             ownership: ResultOwnership::Trivial
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     };
     let mut target = LirFunction::new_runtime_shim(
         "marker.scalar.identity".into(),

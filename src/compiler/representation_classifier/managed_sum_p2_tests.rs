@@ -245,6 +245,7 @@ fn caller(
             params: smallvec::smallvec![],
             returns: smallvec::smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -447,6 +448,7 @@ mod r_a {
                 }],
                 returns: smallvec::smallvec![],
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::default(),
         );

@@ -155,6 +155,7 @@ mod tests {
                 params: SmallVec::new(),
                 returns: SmallVec::new(),
                 sum_groups: Vec::new(),
+                custody_profile: None,
             },
             SourceAnchor::Synthetic,
         );

@@ -33,6 +33,7 @@ fn f02_module(arena_opposes_dominance: bool, explicit_exit_parameter: bool) -> L
                 ownership: ResultOwnership::Trivial
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );
@@ -119,6 +120,7 @@ fn f03_module(swapped: bool, complete_callable_pairs: bool) -> LirModule {
             ownership: ResultOwnership::Trivial
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     });
     m.callable_signatures
         .resolve(protocol, closure_abi)
@@ -168,6 +170,7 @@ fn f03_module(swapped: bool, complete_callable_pairs: bool) -> LirModule {
                 ownership: ResultOwnership::Trivial
             }],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

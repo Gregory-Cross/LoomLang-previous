@@ -61,6 +61,7 @@ fn fixture(child_count: usize) -> Fixture {
             params: smallvec::smallvec![parameter.clone(), parameter.clone(), parameter],
             returns: smallvec::smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

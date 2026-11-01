@@ -157,6 +157,7 @@ fn build_config(empty_first: bool, managed_empty: bool, repeat_owned: bool) -> B
             ownership: crate::lir::types::ResultOwnership::Trivial
         }],
         sum_groups: Vec::new(),
+        custody_profile: None,
     });
     g.module
         .callable_signatures
@@ -225,6 +226,7 @@ fn build_config(empty_first: bool, managed_empty: bool, repeat_owned: bool) -> B
             params: params.clone(),
             returns: smallvec::smallvec![],
             sum_groups: Vec::new(),
+            custody_profile: None,
         },
         SourceAnchor::default(),
     );

@@ -677,12 +677,32 @@ pub struct AbiResult {
     pub ownership: ResultOwnership,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AbiSignature {
     pub params: SmallVec<[AbiParameter; 4]>,
     pub returns: SmallVec<[AbiResult; 2]>,
     /// Complete semantic sum groups; part of callable and indirect ABI identity.
     pub sum_groups: Vec<SumGroupDescriptor>,
+    /// Raw custody declaration; None keeps every legacy identity and output.
+    pub custody_profile: Option<Box<AbiCustodyProfile>>,
+}
+
+mod custody_profile;
+pub use custody_profile::{
+    AbiCustodyBorrowSource, AbiCustodyGroup, AbiCustodyOwnership, AbiCustodyProfile,
+};
+
+impl std::fmt::Debug for AbiSignature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut value = f.debug_struct("AbiSignature");
+        value.field("params", &self.params);
+        value.field("returns", &self.returns);
+        value.field("sum_groups", &self.sum_groups);
+        if let Some(profile) = &self.custody_profile {
+            value.field("custody_profile", profile);
+        }
+        value.finish()
+    }
 }
 
 /// Metadata only: this version does not authorize group custody or payload use.
