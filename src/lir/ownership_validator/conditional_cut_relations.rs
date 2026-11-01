@@ -795,3 +795,35 @@ mod kernel_tests {
 
 // PROPOSED: source-tag guard facts do not issue mixed owners or custody.
 pub mod variant_source_guards;
+
+// PROPOSED: K3 adapter consumes checked direct-edge source records only. The
+// complete kernel above is unchanged; there is no raw public cut/owner API.
+pub(super) fn assemble_direct_constructor_join(
+    destination: usize,
+    edges: &[super::DirectConstructorJoinEdge],
+) -> Result<CompleteConditionalCutRelation> {
+    let universe: Vec<_> = edges
+        .iter()
+        .filter_map(|e| e.source().whole_owner().map(|w| w.0))
+        .collect();
+    let mut inputs = Vec::new();
+    for edge in edges {
+        let active: Vec<_> = edge
+            .source()
+            .whole_owner()
+            .map(|w| w.0)
+            .into_iter()
+            .collect();
+        let frame = normalize(edge.frame(), destination, &universe, &active, edge.cut())?;
+        inputs.push((
+            ConditionalAlternativeOrigin {
+                birth: edge.source().instruction().as_u32() as usize,
+                original: edge.edge(),
+                variant: edge.source().variant(),
+                cut: edge.cut(),
+            },
+            frame,
+        ));
+    }
+    assemble(destination, &inputs)
+}

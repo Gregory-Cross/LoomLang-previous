@@ -333,3 +333,19 @@ pub use mixed_origins::{
     MixedConstructorOriginsAnalysis, MixedConstructorOriginsPair, MixedConstructorSourceOrder,
     analyze_mixed_constructor_origins,
 };
+
+// PROPOSED: K3 reuses exactly K1's seven-condition recognizer and shape checks.
+pub(super) fn direct_join_empty_shape(
+    module: &LirModule,
+    function: &LirFunction,
+    bundle: ValueBundleId,
+) -> bool {
+    recognizes(module, function, bundle)
+}
+pub(super) fn direct_join_observed_shapes(
+    module: &LirModule,
+    function: &LirFunction,
+    empty: &HashSet<ValueBundleId>,
+) -> Result<()> {
+    observed_shapes(module, function, empty)
+}

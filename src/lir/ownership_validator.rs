@@ -10440,3 +10440,11 @@ pub use known_empty_constructions::{
     MixedConstructorOriginsAnalysis, MixedConstructorOriginsPair, MixedConstructorSourceOrder,
     analyze_mixed_constructor_origins,
 };
+
+// PROPOSED: K3 optional source/edge observation, never an ordinary validator.
+#[cfg(test)]
+pub(crate) use constructor_source_publications::direct_join_fault_control;
+pub use constructor_source_publications::{
+    DirectConstructorJoinAnalysis, DirectConstructorJoinDeclaration, DirectConstructorJoinEdge,
+    DirectConstructorJoinIncoming, analyze_direct_constructor_join,
+};

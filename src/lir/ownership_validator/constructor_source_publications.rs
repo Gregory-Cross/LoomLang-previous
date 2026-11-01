@@ -596,3 +596,12 @@ pub(super) fn observe_constructor_source_publications(
     out.final_frame = Some(frame);
     Ok(out)
 }
+
+// PROPOSED: bounded direct-diamond adapter; no ordinary caller or admission.
+mod direct_join;
+#[cfg(test)]
+pub(crate) use direct_join::direct_join_fault_control;
+pub use direct_join::{
+    DirectConstructorJoinAnalysis, DirectConstructorJoinDeclaration, DirectConstructorJoinEdge,
+    DirectConstructorJoinIncoming, analyze_direct_constructor_join,
+};
