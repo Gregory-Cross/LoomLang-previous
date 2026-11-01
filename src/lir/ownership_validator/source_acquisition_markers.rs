@@ -1417,3 +1417,12 @@ pub fn analyze_source_acquisition_markers<'a>(
         markers,
     })
 }
+// PROPOSED: sibling B16 consumes only complete source-owned trace evidence.
+impl SourceAcquisitionEmptyBirthProof {
+    pub(super) fn checked_cut_frames(&self) -> Option<(&CfgOwnershipFrame, &CfgOwnershipFrame)> {
+        if !self.problems.is_empty() {
+            return None;
+        }
+        Some((self.prefix.as_ref()?, self.trace.as_ref()?.frames.last()?))
+    }
+}

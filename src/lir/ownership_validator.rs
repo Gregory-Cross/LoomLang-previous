@@ -10373,3 +10373,8 @@ pub use source_acquisition_markers::{
     SourceAcquisitionMarkerReference, SourceAcquisitionMarkerStep, SourceAcquisitionMarkerStepKind,
     SourceAcquisitionMarkerTrace, analyze_source_acquisition_markers,
 };
+mod promotion_cut_relations;
+pub use promotion_cut_relations::{
+    PromotionCutAttempt, PromotionCutRelationsAnalysis, PromotionCutStep,
+    PromotionEmptyCutRelation, PromotionIncomingCutRelation, analyze_promotion_cut_relations,
+};
