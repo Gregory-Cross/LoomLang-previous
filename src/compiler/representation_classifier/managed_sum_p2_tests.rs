@@ -691,3 +691,7 @@ mod p3b2b15_raw_parent_controls;
 mod p3b2b16_promotion_tests;
 #[path = "managed_sum_p2_tests/p3b2b16_raw_parent_controls.rs"]
 mod p3b2b16_raw_parent_controls;
+#[path = "managed_sum_p2_tests/p3b2b16b_conditional_tests.rs"]
+mod p3b2b16b_conditional_tests;
+#[path = "managed_sum_p2_tests/p3b2b16b_raw_parent_controls.rs"]
+mod p3b2b16b_raw_parent_controls;

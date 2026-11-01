@@ -624,3 +624,34 @@ mod tests {
         assert!(finish_relation(edge(), &wrong, &f, f.clone(), &[], &f).is_err());
     }
 }
+// PROPOSED: sibling conditional analysis consumes the same checked transport;
+// no public frame/position constructor and no relaxation of its old checks.
+impl PromotionIncomingCutRelation {
+    pub(super) fn bound_destination_frames(&self) -> (&CfgOwnershipFrame, &CfgOwnershipFrame) {
+        (&self.destination_prefix, &self.destination_frame)
+    }
+}
+pub(super) fn transport_bound_empty_cut(
+    module: &LirModule,
+    function: &LirFunction,
+    edge: &SemanticCarrierEdge,
+    path: &SemanticCarrierPath,
+    path_index: usize,
+    prefix: &CfgOwnershipFrame,
+    source: &CfgOwnershipFrame,
+    destination: &CfgOwnershipFrame,
+    physical: CarrierPhysicalFrameCheck,
+) -> Result<PromotionIncomingCutRelation> {
+    let mut relation = relate_edge(
+        module,
+        function,
+        edge,
+        path,
+        prefix,
+        source,
+        destination,
+        physical,
+    )?;
+    relation.path = path_index;
+    Ok(relation)
+}

@@ -10378,3 +10378,9 @@ pub use promotion_cut_relations::{
     PromotionCutAttempt, PromotionCutRelationsAnalysis, PromotionCutStep,
     PromotionEmptyCutRelation, PromotionIncomingCutRelation, analyze_promotion_cut_relations,
 };
+mod conditional_cut_relations;
+pub use conditional_cut_relations::{
+    CompleteAlternativeFrame, CompleteConditionalCutRelation, ConditionalAlternativeOrigin,
+    ConditionalCutAttempt, ConditionalCutIncoming, ConditionalCutRelationsAnalysis,
+    ConditionalSourceCut, analyze_conditional_cut_relations,
+};
