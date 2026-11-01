@@ -326,3 +326,10 @@ pub fn analyze_known_empty_constructions(
         ordinary_refusal: refusal,
     })
 }
+
+// PROPOSED: additive read-only composition of this retained source backing.
+mod mixed_origins;
+pub use mixed_origins::{
+    MixedConstructorOriginsAnalysis, MixedConstructorOriginsPair, MixedConstructorSourceOrder,
+    analyze_mixed_constructor_origins,
+};

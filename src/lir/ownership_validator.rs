@@ -10434,3 +10434,9 @@ pub use known_empty_constructions::{
     KnownEmptyConstructionMarker, KnownEmptyConstructionsAnalysis,
     analyze_known_empty_constructions,
 };
+
+// PROPOSED: optional same-layout local source origins only; no join/activation.
+pub use known_empty_constructions::{
+    MixedConstructorOriginsAnalysis, MixedConstructorOriginsPair, MixedConstructorSourceOrder,
+    analyze_mixed_constructor_origins,
+};

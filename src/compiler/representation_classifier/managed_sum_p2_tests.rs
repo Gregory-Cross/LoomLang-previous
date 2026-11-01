@@ -713,3 +713,6 @@ mod k1_known_empty_tests;
 
 #[path = "managed_sum_p2_tests/k1b_marker_matrix_tests.rs"]
 mod k1b_marker_matrix_tests;
+
+#[path = "managed_sum_p2_tests/k2_mixed_origin_tests.rs"]
+mod k2_mixed_origin_tests;
