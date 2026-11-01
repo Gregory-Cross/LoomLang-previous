@@ -700,3 +700,8 @@ mod p3b2b16b_raw_parent_controls;
 mod p3b2b16b_source_raw_controls;
 #[path = "managed_sum_p2_tests/p3b2b16b_source_relation_tests.rs"]
 mod p3b2b16b_source_relation_tests;
+
+#[path = "managed_sum_p2_tests/p3b2b16c_constructor_raw_controls.rs"]
+mod p3b2b16c_constructor_raw_controls;
+#[path = "managed_sum_p2_tests/p3b2b16c_constructor_source_tests.rs"]
+mod p3b2b16c_constructor_source_tests;
