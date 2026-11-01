@@ -528,3 +528,9 @@ pub(crate) fn two_unrelated_join_fault_control(
     )?;
     Ok(())
 }
+
+// PROPOSED: K4a Case dispatch/read observations; no transfer or custody.
+mod case_guards;
+pub use case_guards::{
+    CaseDispatchEdge, CaseDispatchGuardsAnalysis, CasePayloadRead, analyze_case_dispatch_guards,
+};

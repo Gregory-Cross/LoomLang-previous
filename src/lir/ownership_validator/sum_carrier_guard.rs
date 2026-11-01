@@ -584,3 +584,14 @@ pub fn analyze_sum_carrier_guards<'a>(
     }
     Ok(analysis)
 }
+
+// SOURCE: narrow optional-K4 bridge; original Case-mask behavior/body unchanged.
+pub(super) fn direct_case_edge_mask(
+    function: &LirFunction,
+    site: EntryGuardSite,
+    tag: ValueId,
+    left: u64,
+    right: u64,
+) -> u8 {
+    case_mask(function, site, tag, left, right)
+}

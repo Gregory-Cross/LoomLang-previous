@@ -619,3 +619,7 @@ fn k3b_unrelated_order_commutation_refuses_before_kernel() {
 fn k3b_other_alternative_frame_refuses_before_kernel() {
     frame_fault_control(2);
 }
+
+// SOURCE: K4a actual Case dispatch/read controls.
+#[path = "k4_case_guard_tests.rs"]
+mod k4_case_guard_tests;

@@ -601,3 +601,8 @@ pub use two_unrelated::{
     TwoUnrelatedConstructorJoinAnalysis, TwoUnrelatedConstructorJoinDeclaration,
     analyze_two_unrelated_constructor_join,
 };
+
+// PROPOSED: K4a Case dispatch/read observations; no transfer or custody.
+pub use two_unrelated::{
+    CaseDispatchEdge, CaseDispatchGuardsAnalysis, CasePayloadRead, analyze_case_dispatch_guards,
+};
