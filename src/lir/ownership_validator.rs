@@ -10366,3 +10366,10 @@ pub use comparison_empty_markers::{
     ComparisonMarkerStep, ComparisonMarkerStepKind, ComparisonMarkerTrace,
     analyze_comparison_empty_markers,
 };
+mod source_acquisition_markers;
+pub use source_acquisition_markers::{
+    SourceAcquisitionEmptyAttempt, SourceAcquisitionEmptyBirthProof, SourceAcquisitionEmptyMarker,
+    SourceAcquisitionEmptyMarkersAnalysis, SourceAcquisitionIncomingProof,
+    SourceAcquisitionMarkerReference, SourceAcquisitionMarkerStep, SourceAcquisitionMarkerStepKind,
+    SourceAcquisitionMarkerTrace, analyze_source_acquisition_markers,
+};
