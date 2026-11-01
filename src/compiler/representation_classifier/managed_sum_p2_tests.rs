@@ -707,3 +707,6 @@ mod p3b2b16b_source_relation_tests;
 mod p3b2b16c_constructor_raw_controls;
 #[path = "managed_sum_p2_tests/p3b2b16c_constructor_source_tests.rs"]
 mod p3b2b16c_constructor_source_tests;
+
+#[path = "managed_sum_p2_tests/k1_known_empty_tests.rs"]
+mod k1_known_empty_tests;

@@ -2083,6 +2083,17 @@ impl OwnershipValidator {
         function
             .ownership_provenance
             .validate_bundle_shapes(&module.representations, &function.values)?;
+        Self::validate_function_after_bundle_shapes(module, function_id, function, authority)
+    }
+
+    // SOURCE: shared unchanged checks after bundle shapes. The optional K1
+    // observation calls this only after checking its narrowly excepted shapes.
+    fn validate_function_after_bundle_shapes(
+        module: &LirModule,
+        function_id: LirFunctionId,
+        function: &LirFunction,
+        authority: PlanAuthority<'_>,
+    ) -> Result<FunctionOwnershipValidationReport> {
         validate_referenced_cleanup_plans(function)?;
         Self::validate_interprocedural_contracts(module, function)?;
         Self::validate_edge_plans(function)?;
@@ -10415,4 +10426,11 @@ pub use constructor_source_publications::{
     ConstructorComponent, ConstructorComponentRole, ConstructorPublication,
     ConstructorPublicationState, ConstructorSourceOwner, ConstructorSourcePublicationsAnalysis,
     analyze_constructor_source_publications,
+};
+
+// PROPOSED: optional observation only; no ordinary caller or transport.
+mod known_empty_constructions;
+pub use known_empty_constructions::{
+    KnownEmptyConstructionMarker, KnownEmptyConstructionsAnalysis,
+    analyze_known_empty_constructions,
 };

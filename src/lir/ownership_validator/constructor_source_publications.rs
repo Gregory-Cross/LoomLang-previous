@@ -512,11 +512,24 @@ pub fn analyze_constructor_source_publications(
     module: &LirModule,
     id: LirFunctionId,
 ) -> Result<ConstructorSourcePublicationsAnalysis<'_>> {
-    let function = module
+    module
         .functions
         .get(id)
         .ok_or_else(|| invalid("function missing"))?;
     OwnershipValidator::validate(module)?;
+    observe_constructor_source_publications(module, id)
+}
+
+// SOURCE: reused only after ordinary validation or K1's complete ownership
+// observation with exactly recognized empty bundle shapes excepted.
+pub(super) fn observe_constructor_source_publications(
+    module: &LirModule,
+    id: LirFunctionId,
+) -> Result<ConstructorSourcePublicationsAnalysis<'_>> {
+    let function = module
+        .functions
+        .get(id)
+        .ok_or_else(|| invalid("function missing"))?;
     let mut out = ConstructorSourcePublicationsAnalysis {
         module,
         function: id,
