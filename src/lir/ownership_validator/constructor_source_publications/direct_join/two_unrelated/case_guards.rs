@@ -618,3 +618,7 @@ pub fn analyze_case_dispatch_guards(
         reads,
     })
 }
+
+// PROPOSED: bounded actual Case transitions, observation only.
+mod case_transitions;
+pub use case_transitions::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};

@@ -10462,3 +10462,8 @@ pub use constructor_source_publications::{
 pub use constructor_source_publications::{
     CaseDispatchEdge, CaseDispatchGuardsAnalysis, CasePayloadRead, analyze_case_dispatch_guards,
 };
+
+// PROPOSED: bounded actual Case transitions, observation only.
+pub use constructor_source_publications::{
+    CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions,
+};

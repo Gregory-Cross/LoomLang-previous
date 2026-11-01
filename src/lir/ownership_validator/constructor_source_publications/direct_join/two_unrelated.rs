@@ -534,3 +534,6 @@ mod case_guards;
 pub use case_guards::{
     CaseDispatchEdge, CaseDispatchGuardsAnalysis, CasePayloadRead, analyze_case_dispatch_guards,
 };
+
+// PROPOSED: bounded actual Case transitions, observation only.
+pub use case_guards::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};

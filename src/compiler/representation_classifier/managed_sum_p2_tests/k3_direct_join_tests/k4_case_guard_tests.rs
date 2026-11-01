@@ -393,3 +393,7 @@ fn k4a_owned_transfer_operation_stops_at_the_next_proof_boundary() {
 
 #[path = "k4a_scalar_neutrality_tests.rs"]
 mod k4a_scalar_neutrality_tests;
+
+// SOURCE: K4b actual Case transition controls.
+#[path = "k4b_case_transition_tests.rs"]
+mod k4b_case_transition_tests;

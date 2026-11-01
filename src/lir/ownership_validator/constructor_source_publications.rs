@@ -619,3 +619,6 @@ pub use direct_join::{
 pub use direct_join::{
     CaseDispatchEdge, CaseDispatchGuardsAnalysis, CasePayloadRead, analyze_case_dispatch_guards,
 };
+
+// PROPOSED: bounded actual Case transitions, observation only.
+pub use direct_join::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};

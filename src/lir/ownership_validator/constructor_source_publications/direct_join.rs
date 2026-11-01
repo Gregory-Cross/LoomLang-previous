@@ -606,3 +606,6 @@ pub use two_unrelated::{
 pub use two_unrelated::{
     CaseDispatchEdge, CaseDispatchGuardsAnalysis, CasePayloadRead, analyze_case_dispatch_guards,
 };
+
+// PROPOSED: bounded actual Case transitions, observation only.
+pub use two_unrelated::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
