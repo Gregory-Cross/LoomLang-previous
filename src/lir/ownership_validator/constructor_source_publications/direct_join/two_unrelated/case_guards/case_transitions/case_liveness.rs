@@ -582,3 +582,7 @@ fn liveness_case_guards(
 mod case_terminals;
 
 pub use case_terminals::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};
+
+pub use case_terminals::{
+    ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
+};

@@ -626,3 +626,7 @@ pub use direct_join::{CaseTransition, CaseTransitionsAnalysis, analyze_case_tran
 pub use direct_join::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};
 
 pub use direct_join::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};
+
+pub use direct_join::{
+    ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
+};

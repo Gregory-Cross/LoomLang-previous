@@ -10475,3 +10475,7 @@ pub use constructor_source_publications::{
 pub use constructor_source_publications::{
     CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals,
 };
+
+pub use constructor_source_publications::{
+    ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
+};

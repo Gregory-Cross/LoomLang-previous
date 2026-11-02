@@ -626,3 +626,7 @@ pub use case_transitions::{CaseTransition, CaseTransitionsAnalysis, analyze_case
 pub use case_transitions::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};
 
 pub use case_transitions::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};
+
+pub use case_transitions::{
+    ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
+};

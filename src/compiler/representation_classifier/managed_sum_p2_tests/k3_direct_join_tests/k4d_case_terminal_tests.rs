@@ -437,3 +437,6 @@ fn assert_missing_return(
         "SOURCE Q57-F01 order={order} right={right} missing={missing:?}: ReturnLeavesLiveOwnership block={block:?} atom={atom:?}"
     );
 }
+
+#[path = "k4e_conditional_report_tests.rs"]
+mod k4e_conditional_report_tests;

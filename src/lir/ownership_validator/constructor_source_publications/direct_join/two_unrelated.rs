@@ -541,3 +541,7 @@ pub use case_guards::{CaseTransition, CaseTransitionsAnalysis, analyze_case_tran
 pub use case_guards::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};
 
 pub use case_guards::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};
+
+pub use case_guards::{
+    ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
+};

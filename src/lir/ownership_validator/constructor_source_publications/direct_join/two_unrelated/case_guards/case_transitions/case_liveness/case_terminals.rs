@@ -592,3 +592,9 @@ fn terminal_case_guards(
         reads,
     })
 }
+
+#[path = "case_terminals/conditional_reports.rs"]
+mod conditional_reports;
+pub use conditional_reports::{
+    ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
+};
