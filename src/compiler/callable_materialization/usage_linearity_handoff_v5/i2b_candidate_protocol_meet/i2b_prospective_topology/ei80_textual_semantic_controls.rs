@@ -72,9 +72,12 @@ fn assert_unification_rejection(source: MonomorphizedMonoCatProgram, expected_ro
             .any(|cause| cause.to_string() == "while deriving definition 'main'"),
         "mismatch must arise while deriving the owned main expression: {error:#}"
     );
+    // Semantic definition contexts are chain links (C469-F02): look through
+    // every link, as anyhow's downcast looked through its context layers.
     assert!(
         error
-            .downcast_ref::<source_entry_transport::TransportError>()
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<source_entry_transport::TransportError>())
             .is_none()
     );
 }

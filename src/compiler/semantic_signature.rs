@@ -31,6 +31,12 @@ mod cp008_stage3_tests;
 #[cfg(test)]
 mod cp008_stage4_tests;
 
+#[cfg(test)]
+mod cp008_c469_tests;
+
+#[cfg(test)]
+mod cp008_c469_equivalence_tests;
+
 /// Constructed only by this semantic producer and retained with the exact
 /// sealed/opened module. Projection interpretation and separately classified
 /// genuine source results; neither supplies a callable domain or capture slot.
@@ -1891,6 +1897,238 @@ enum InferStep {
     DiscardAsUnit,
 }
 
+/// One definition context of a failed inference, over the next context or,
+/// innermost, over the original cause (CP008, C469-F02). Each context is its
+/// own `source()` link, so `{}`, `{:#}`, `{:?}`, `chain()` and `root_cause()`
+/// read exactly as the anyhow context chain this replaces; callers downcast
+/// through the chain: `chain().find_map(|cause| cause.downcast_ref::<T>())`.
+/// Dropping and formatting walk the links in loops, so a deep definition chain
+/// no longer costs one native frame per context.
+struct DefinitionContext {
+    context: String,
+    source: DefinitionContextSource,
+}
+
+enum DefinitionContextSource {
+    Context(Box<DefinitionContext>),
+    Cause(anyhow::Error),
+    /// Left behind only while a drop detaches the links.
+    Released,
+}
+
+impl DefinitionContext {
+    /// Wraps `cause` in `contexts`, innermost first, as one anyhow `context`
+    /// call per context did. Without a context the cause is returned as is.
+    fn wrap(cause: anyhow::Error, contexts: impl IntoIterator<Item = String>) -> anyhow::Error {
+        let mut source = DefinitionContextSource::Cause(cause);
+        for context in contexts {
+            source =
+                DefinitionContextSource::Context(Box::new(DefinitionContext { context, source }));
+        }
+        match source {
+            DefinitionContextSource::Context(outermost) => anyhow::Error::new(*outermost),
+            DefinitionContextSource::Cause(cause) => cause,
+            DefinitionContextSource::Released => {
+                unreachable!("only a dropping context releases its source")
+            }
+        }
+    }
+
+    fn cause(&self) -> Option<&anyhow::Error> {
+        let mut context = self;
+        loop {
+            match &context.source {
+                DefinitionContextSource::Context(next) => context = &**next,
+                DefinitionContextSource::Cause(cause) => return Some(cause),
+                DefinitionContextSource::Released => return None,
+            }
+        }
+    }
+
+    /// The replaced chain's `{:#?}`: anyhow's `ContextError` printed as a
+    /// pretty `Error { context, source }`, nested once per context, then the
+    /// cause, all through one indenting writer.
+    fn fmt_pretty(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        let mut out = DebugIndent {
+            out: formatter,
+            depth: 0,
+            line_start: false,
+        };
+        let mut context = self;
+        loop {
+            out.write_str("Error {\n")?;
+            out.depth += 1;
+            write!(
+                out,
+                "context: \"{}\",\nsource: ",
+                context.context.escape_debug()
+            )?;
+            match &context.source {
+                DefinitionContextSource::Context(next) => context = &**next,
+                DefinitionContextSource::Cause(cause) => {
+                    write!(out, "{cause:#?}")?;
+                    break;
+                }
+                DefinitionContextSource::Released => break,
+            }
+        }
+        while out.depth > 0 {
+            out.write_str(",\n")?;
+            out.depth -= 1;
+            out.write_str("}")?;
+        }
+        Ok(())
+    }
+
+    /// One replaced `ContextError`'s `{:?}`: `Error { context, source }`, the
+    /// next layer printed as anyhow prints an error.
+    fn fmt_flat(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Error {{ context: \"{}\", source: ",
+            self.context.escape_debug()
+        )?;
+        match &self.source {
+            DefinitionContextSource::Context(next) => next.fmt_as_error(formatter)?,
+            DefinitionContextSource::Cause(cause) => std::fmt::Debug::fmt(cause, formatter)?,
+            DefinitionContextSource::Released => {}
+        }
+        formatter.write_str(" }")
+    }
+
+    /// anyhow 1.0.103's `{:?}` of the replaced error whose outermost layer
+    /// was this context: its text, the numbered causes, then the cause's
+    /// backtrace when one was captured.
+    fn fmt_as_error(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        write!(formatter, "{}", self.context)?;
+        if let Some(cause) = std::error::Error::source(self) {
+            write!(formatter, "\n\nCaused by:")?;
+            let multiple = cause.source().is_some();
+            let mut next = Some(cause);
+            let mut number = 0usize;
+            while let Some(error) = next {
+                writeln!(formatter)?;
+                let mut indented = CauseIndent {
+                    out: formatter,
+                    number: multiple.then_some(number),
+                    started: false,
+                };
+                write!(indented, "{error}")?;
+                next = error.source();
+                number += 1;
+            }
+        }
+        if let Some(cause) = self.cause() {
+            let backtrace = cause.backtrace();
+            if let std::backtrace::BacktraceStatus::Captured = backtrace.status() {
+                let mut backtrace = backtrace.to_string();
+                write!(formatter, "\n\n")?;
+                if backtrace.starts_with("stack backtrace:") {
+                    backtrace.replace_range(0..1, "S");
+                } else {
+                    writeln!(formatter, "Stack backtrace:")?;
+                }
+                backtrace.truncate(backtrace.trim_end().len());
+                write!(formatter, "{backtrace}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for DefinitionContext {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.context, formatter)
+    }
+}
+
+impl std::fmt::Debug for DefinitionContext {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if formatter.alternate() {
+            self.fmt_pretty(formatter)
+        } else {
+            self.fmt_flat(formatter)
+        }
+    }
+}
+
+impl std::error::Error for DefinitionContext {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.source {
+            DefinitionContextSource::Context(next) => Some(&**next),
+            DefinitionContextSource::Cause(cause) => Some(&**cause),
+            DefinitionContextSource::Released => None,
+        }
+    }
+}
+
+impl Drop for DefinitionContext {
+    /// Detaches each next context before it drops, so it drops one level only.
+    fn drop(&mut self) {
+        let mut source = std::mem::replace(&mut self.source, DefinitionContextSource::Released);
+        while let DefinitionContextSource::Context(mut next) =
+            std::mem::replace(&mut source, DefinitionContextSource::Released)
+        {
+            source = std::mem::replace(&mut next.source, DefinitionContextSource::Released);
+        }
+    }
+}
+
+/// The indentation std's pretty `Debug` adds per nesting level, kept as one
+/// depth instead of one nested adapter per level.
+struct DebugIndent<'a, 'b> {
+    out: &'a mut std::fmt::Formatter<'b>,
+    depth: usize,
+    line_start: bool,
+}
+
+impl std::fmt::Write for DebugIndent<'_, '_> {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for line in text.split_inclusive('\n') {
+            if self.line_start {
+                for _ in 0..self.depth {
+                    self.out.write_str("    ")?;
+                }
+            }
+            self.line_start = line.ends_with('\n');
+            self.out.write_str(line)?;
+        }
+        Ok(())
+    }
+}
+
+/// anyhow's indentation of one cause in `{:?}`'s numbered "Caused by" list.
+struct CauseIndent<'a, 'b> {
+    out: &'a mut std::fmt::Formatter<'b>,
+    number: Option<usize>,
+    started: bool,
+}
+
+impl std::fmt::Write for CauseIndent<'_, '_> {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for (index, line) in text.split('\n').enumerate() {
+            if !self.started {
+                self.started = true;
+                match self.number {
+                    Some(number) => write!(self.out, "{number: >5}: ")?,
+                    None => self.out.write_str("    ")?,
+                }
+            } else if index > 0 {
+                self.out.write_str("\n")?;
+                if self.number.is_some() {
+                    self.out.write_str("       ")?;
+                } else {
+                    self.out.write_str("    ")?;
+                }
+            }
+            self.out.write_str(line)?;
+        }
+        Ok(())
+    }
+}
+
 struct Derivation<'a> {
     module: &'a MonoCatModule,
     solver: TypeSolver,
@@ -1949,62 +2187,89 @@ impl<'a> Derivation<'a> {
         Ok(derivation)
     }
 
+    /// Applies one signature hint with an explicit heap worklist in place of
+    /// one native frame per nested product or sum (CP008, C469-F01). A pair is
+    /// resolved and checked when it is popped and its children are pushed in
+    /// reverse, so every check and binding happens in the recursive order and
+    /// the first error leaves the same partial bindings.
+    ///
+    /// Each pair also carries the number of one-field products directly above
+    /// it. On an acyclic structure graph such a run visits distinct nodes, so
+    /// a run longer than the graph has nodes is a cycle of one-field products.
+    /// No finite semantic value matches one; the recursion overflowed on it
+    /// and a worklist alone would never finish, so it is rejected.
     fn constrain_from_structure(
         &mut self,
         semantic: SemanticType,
         structure: StructureId,
         structures: &StructureGraph,
     ) -> Result<()> {
-        let Some(concrete) = structures.nodes.get(structure) else {
-            // Earlier front-end phases may still carry provisional structure
-            // IDs from a graph that has not been materialized yet. Such IDs
-            // are not semantic annotations and therefore provide no hint.
-            return Ok(());
-        };
-        match concrete {
-            ConcreteStructure::Unit => self.solver.unify(semantic, SemanticType::Unit),
-            ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::MachineI64) => {
-                self.solver.unify(semantic, SemanticType::I64)
-            }
-            ConcreteStructure::Scalar(ScalarStructure::Bool) => {
-                self.solver.unify(semantic, SemanticType::Bool)
-            }
-            ConcreteStructure::Product { fields } => {
-                let semantic_fields = flatten_product(self.solver.resolve(semantic));
-                if semantic_fields.len() != fields.len() {
-                    bail!(
-                        "signature shape mismatch: semantic value has {} fields but concrete structure has {}",
-                        semantic_fields.len(),
-                        fields.len()
+        let mut pending = vec![(semantic, structure, 0usize)];
+        while let Some((semantic, structure, unary_run)) = pending.pop() {
+            let Some(concrete) = structures.nodes.get(structure) else {
+                // Earlier front-end phases may still carry provisional structure
+                // IDs from a graph that has not been materialized yet. Such IDs
+                // are not semantic annotations and therefore provide no hint.
+                continue;
+            };
+            match concrete {
+                ConcreteStructure::Unit => self.solver.unify(semantic, SemanticType::Unit)?,
+                ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::MachineI64) => {
+                    self.solver.unify(semantic, SemanticType::I64)?
+                }
+                ConcreteStructure::Scalar(ScalarStructure::Bool) => {
+                    self.solver.unify(semantic, SemanticType::Bool)?
+                }
+                ConcreteStructure::Product { fields } => {
+                    let semantic_fields = flatten_product(self.solver.resolve(semantic));
+                    if semantic_fields.len() != fields.len() {
+                        bail!(
+                            "signature shape mismatch: semantic value has {} fields but concrete structure has {}",
+                            semantic_fields.len(),
+                            fields.len()
+                        );
+                    }
+                    let unary_run = if fields.len() == 1 { unary_run + 1 } else { 0 };
+                    if unary_run > structures.nodes.len() {
+                        bail!(
+                            "cyclic signature hint: one-field product {structure:?} lies on a cycle of one-field products"
+                        );
+                    }
+                    pending.extend(
+                        semantic_fields
+                            .into_iter()
+                            .zip(fields.iter().copied())
+                            .rev()
+                            .map(|(semantic, structure)| (semantic, structure, unary_run)),
                     );
                 }
-                for (semantic, structure) in semantic_fields.into_iter().zip(fields) {
-                    self.constrain_from_structure(semantic, *structure, structures)?;
-                }
-                Ok(())
-            }
-            ConcreteStructure::Sum { variants } => {
-                let semantic = self.solver.resolve(semantic);
-                let SemanticType::Sum(semantic_variants) = semantic else {
-                    bail!("signature shape mismatch: expected semantic sum, got {semantic:?}");
-                };
-                if semantic_variants.len() != variants.len() {
-                    bail!(
-                        "signature shape mismatch: semantic sum has {} variants but concrete structure has {}",
-                        semantic_variants.len(),
-                        variants.len()
+                ConcreteStructure::Sum { variants } => {
+                    let semantic = self.solver.resolve(semantic);
+                    let SemanticType::Sum(semantic_variants) = semantic else {
+                        bail!("signature shape mismatch: expected semantic sum, got {semantic:?}");
+                    };
+                    if semantic_variants.len() != variants.len() {
+                        bail!(
+                            "signature shape mismatch: semantic sum has {} variants but concrete structure has {}",
+                            semantic_variants.len(),
+                            variants.len()
+                        );
+                    }
+                    pending.extend(
+                        semantic_variants
+                            .into_iter()
+                            .zip(variants.iter().copied())
+                            .rev()
+                            .map(|(semantic, structure)| (semantic, structure, 0)),
                     );
                 }
-                for (semantic, structure) in semantic_variants.into_iter().zip(variants) {
-                    self.constrain_from_structure(semantic, *structure, structures)?;
+                ConcreteStructure::Closure => {}
+                ConcreteStructure::Scalar(other) => {
+                    bail!("unsupported scalar signature hint {other:?}")
                 }
-                Ok(())
-            }
-            ConcreteStructure::Closure => Ok(()),
-            ConcreteStructure::Scalar(other) => {
-                bail!("unsupported scalar signature hint {other:?}")
             }
         }
+        Ok(())
     }
 
     fn derive_all(
@@ -2083,21 +2348,20 @@ impl<'a> Derivation<'a> {
     /// wraps the error in its context, innermost first, as the recursive
     /// `?` chain did. A definition's own exit step is already popped, so an
     /// error from its final unification carries only the outer contexts.
-    fn unwind_inference(
-        &mut self,
-        mut error: anyhow::Error,
-        steps: Vec<InferStep>,
-    ) -> anyhow::Error {
-        for step in steps.into_iter().rev() {
-            if let InferStep::DefinitionExit { definition, .. } = step {
+    /// The contexts are `DefinitionContext` links, not one anyhow layer
+    /// each, so the error is formatted and dropped in loops (C469-F02).
+    fn unwind_inference(&mut self, error: anyhow::Error, steps: Vec<InferStep>) -> anyhow::Error {
+        let contexts = steps.into_iter().rev().filter_map(|step| match step {
+            InferStep::DefinitionExit { definition, .. } => {
                 self.visiting_definitions.remove(&definition);
-                error = error.context(format!(
+                Some(format!(
                     "while deriving definition '{}'",
                     self.module.definitions[definition].name
-                ));
+                ))
             }
-        }
-        error
+            _ => None,
+        });
+        DefinitionContext::wrap(error, contexts)
     }
 
     fn infer_step(
@@ -3142,8 +3406,12 @@ mod static_reference_tests {
         let error = result
             .expect("malformed static reference must not unwind")
             .unwrap_err();
+        // The definition contexts are chain links (C469-F02): downcast
+        // through the chain, not through anyhow's own context layers.
         assert_eq!(
-            error.downcast_ref::<MissingStaticDefinitionTarget>(),
+            error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<MissingStaticDefinitionTarget>()),
             Some(&MissingStaticDefinitionTarget {
                 node,
                 definition: DefId::from_u32(index)
