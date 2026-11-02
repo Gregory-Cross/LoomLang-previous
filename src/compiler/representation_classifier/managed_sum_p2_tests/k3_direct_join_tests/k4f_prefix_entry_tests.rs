@@ -161,3 +161,12 @@ fn k4f_incomplete_untrusted_source_mapping_cannot_issue_entry_reports() {
         println!("SOURCE K4f incomplete untrusted mapping refused order={order}: {error}");
     }
 }
+
+// PROPOSED D0: private composition driver; existing fixture bodies stay exact.
+#[cfg(test)]
+mod composition_driver {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/lir/managed_group_transaction/tests/composition_driver.rs"
+    ));
+}
