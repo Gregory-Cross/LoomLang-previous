@@ -372,7 +372,10 @@ fn t3b_transposed_actual_unrelated_phi_source_is_refused() {
     d.incoming[1].unrelated = wrong;
     let e = bind(&f.p.w.module, d, f.helper, f.protocol, f.call).unwrap_err();
     println!("SOURCE T3b actual U/V binding refusal: {e}");
-    assert!(!e.to_string().is_empty());
+    assert_eq!(
+        e.to_string(),
+        "K3DirectJoin: complete tuple/birth/unrelated direct binding differs"
+    );
 }
 #[test]
 fn t3b_result_cannot_reuse_an_old_leaf_atom() {
@@ -395,7 +398,7 @@ fn t3b_result_cannot_reuse_an_old_leaf_atom() {
     assert_eq!(e.to_string(), "T3b result atom/token aliases old source");
 }
 #[test]
-fn t3b_known_tag_helper_does_not_replace_the_unknown_identity_body() {
+fn t3b_helper_entry_with_an_extra_unused_instruction_is_refused() {
     let mut f = positive(false);
     let helper = &mut f.p.w.module.functions[f.helper];
     let entry = helper.entry_block.unwrap();
@@ -451,4 +454,223 @@ fn t3b_actual_source_order_companions_keep_distinct_original_cuts() {
             );
         }
     }
+}
+
+// SOURCE: G3-02: the final-call replacement must not escape its caller.
+#[test]
+fn t3b_consumed_trivial_call_in_another_function_keeps_ordinary_error() {
+    for later_call in [false, true] {
+        let mut f = positive(false);
+        let abi = f.p.w.module.functions[f.helper].abi_signature.clone();
+        let mut other = LirFunction::new_runtime_shim(
+            "t3b.ordinary.other.caller".into(),
+            abi.clone(),
+            SourceAnchor::default(),
+        );
+        other.calling_convention = crate::lir::function::LirCallingConvention::LoomInternal;
+        // SOURCE: this ordinary negative caller has no Source/protocol root.
+        // Keep its per-slot ABI contracts, without claiming the helper's
+        // semantic sum descriptor/profile as this caller's authority.
+        other.abi_signature.sum_groups.clear();
+        other.abi_signature.custody_profile = None;
+        let mut b = LirFunctionBuilder::new(&mut other);
+        let entry = b.create_block();
+        let body = b.create_block();
+        b.set_entry_block(entry).unwrap();
+        let mut entry_args = smallvec::SmallVec::<[ValueId; 4]>::new();
+        let mut bad_args = smallvec::SmallVec::<[ValueId; 4]>::new();
+        for (i, param) in abi.params.iter().enumerate() {
+            let owned = b.append_block_parameter(
+                entry,
+                param.representation,
+                param.ty,
+                SourceAnchor::default(),
+            );
+            let atom = if param.ownership == ParameterOwnership::Consumed {
+                b.set_value_ownership(
+                    owned,
+                    ValueOwnership::Owned {
+                        origin: OwnedOrigin::Parameter(i as u16),
+                    },
+                );
+                b.set_environment_origin(owned, Some(EnvironmentOrigin::RcHeap));
+                let atom = b.function_mut().ownership_provenance.create_owned_atom(
+                    param.representation,
+                    OwnershipAtomSource::Parameter(i as u16),
+                );
+                b.function_mut().values[owned].ownership_atom = Some(atom).into();
+                Some(atom)
+            } else {
+                assert_eq!(param.ownership, ParameterOwnership::Trivial);
+                None
+            };
+            b.function_mut().ownership_provenance.record_bundle(
+                smallvec::smallvec![owned],
+                param.representation,
+                atom,
+            );
+            entry_args.push(owned);
+            // SOURCE: actual non-entry parameters are Trivial and atomless;
+            // the ordinary call contract, not entry ownership, is the negative.
+            let bad = b.append_block_parameter(
+                body,
+                param.representation,
+                param.ty,
+                SourceAnchor::default(),
+            );
+            assert_eq!(b.function().values[bad].ownership, ValueOwnership::Trivial);
+            assert!(b.function().values[bad].ownership_atom.is_none());
+            bad_args.push(bad);
+        }
+        b.terminate(
+            entry,
+            Terminator::Jump {
+                target: body,
+                args: entry_args.clone(),
+            },
+            SourceAnchor::default(),
+        )
+        .unwrap();
+        let representations = abi
+            .returns
+            .iter()
+            .map(|r| r.representation)
+            .collect::<Vec<_>>();
+        let types = abi.returns.iter().map(|r| r.ty).collect::<Vec<_>>();
+        let mut bad_call = None;
+        for ordinal in 0..if later_call { 2 } else { 1 } {
+            let results = b.append_instruction(
+                body,
+                Instruction::CallStatic {
+                    function: f.helper,
+                    args: if ordinal == 0 {
+                        bad_args.clone()
+                    } else {
+                        entry_args.clone()
+                    },
+                },
+                &representations,
+                &types,
+                SourceAnchor::default(),
+            );
+            let instruction = *b.function().blocks[body].instructions.last().unwrap();
+            if ordinal == 0 {
+                bad_call = Some(instruction);
+            }
+            for (&value, result) in results.iter().zip(&abi.returns) {
+                let atom = if result.ownership == ResultOwnership::Produced {
+                    b.set_value_ownership(
+                        value,
+                        ValueOwnership::Owned {
+                            origin: OwnedOrigin::CallResult,
+                        },
+                    );
+                    b.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+                    let atom = b
+                        .function_mut()
+                        .ownership_provenance
+                        .create_owned_atom(result.representation, OwnershipAtomSource::CallResult);
+                    b.function_mut().values[value].ownership_atom = Some(atom).into();
+                    Some(atom)
+                } else {
+                    assert_eq!(result.ownership, ResultOwnership::Trivial);
+                    None
+                };
+                b.function_mut().ownership_provenance.record_bundle(
+                    smallvec::smallvec![value],
+                    result.representation,
+                    atom,
+                );
+            }
+        }
+        b.terminate(
+            body,
+            Terminator::Trap { code: 709 },
+            SourceAnchor::default(),
+        )
+        .unwrap();
+        b.finish().unwrap();
+        let bad_call = bad_call.unwrap();
+        assert_eq!(
+            other.blocks[body].instructions.len(),
+            if later_call { 2 } else { 1 }
+        );
+        assert_eq!(other.blocks[body].instructions[0], bad_call);
+        let other_id = f.p.w.module.functions.push(other);
+        assert_ne!(other_id, f.p.w.declaration.function);
+        let index = abi
+            .params
+            .iter()
+            .position(|p| p.ownership == ParameterOwnership::Consumed)
+            .unwrap();
+        let expected = crate::lir::ownership_validator::LirOwnershipContractError::CallArgumentOwnershipMismatch {
+            instruction: bad_call,
+            index,
+            value: bad_args[index],
+            expected: ParameterOwnership::Consumed,
+            actual: ValueOwnership::Trivial,
+        };
+        let error = bind(
+            &f.p.w.module,
+            pair_declaration(&f.p),
+            f.helper,
+            f.protocol,
+            f.call,
+        )
+        .unwrap_err();
+        println!("SOURCE G3-02 complete ordinary error chain: {error:#}");
+        let actual = error.chain().find_map(|cause| {
+            cause.downcast_ref::<crate::lir::ownership_validator::LirOwnershipContractError>()
+        });
+        assert_eq!(actual, Some(&expected), "{error:#}");
+        assert_eq!(actual.unwrap().to_string(), expected.to_string());
+        println!(
+            "SOURCE G3-02 other_function={other_id:?} later_call={later_call} ordinary_error={error}"
+        );
+    }
+}
+
+#[test]
+fn t3b_ambiguous_constructor_semantic_root_is_refused_by_its_guard() {
+    let mut f = positive(false);
+    let checked =
+        crate::lir::managed_group_transaction::source_boundary::check_unknown_tag_identity_body(
+            &f.p.w.module,
+            f.helper,
+            f.protocol,
+        )
+        .unwrap();
+    let root = checked.parameter_group().semantic_sum;
+    let layout = f.p.w.module.sum_layout_by_semantic[root].unwrap();
+    let other =
+        f.p.w
+            .module
+            .sum_layout_by_semantic
+            .iter()
+            .map(|(id, _)| id)
+            .find(|id| *id != root)
+            .unwrap();
+    assert_ne!(f.p.w.module.sum_layout_by_semantic[other], Some(layout));
+    f.p.w.module.sum_layout_by_semantic[other] = Some(layout);
+    assert_eq!(
+        f.p.w
+            .module
+            .sum_layout_by_semantic
+            .iter()
+            .filter(|(_, id)| **id == Some(layout))
+            .count(),
+        2
+    );
+    let error = bind(
+        &f.p.w.module,
+        pair_declaration(&f.p),
+        f.helper,
+        f.protocol,
+        f.call,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "T3b unavailable: constructor semantic root is absent or ambiguous"
+    );
 }
