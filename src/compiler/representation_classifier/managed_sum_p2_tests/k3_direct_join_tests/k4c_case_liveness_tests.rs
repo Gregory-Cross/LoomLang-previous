@@ -490,3 +490,6 @@ fn k4c_report_queries_do_not_issue_or_consume_runtime_authority() {
     );
     assert!(!b.runtime_custody_issued());
 }
+
+#[path = "k4d_case_terminal_tests.rs"]
+mod k4d_case_terminal_tests;

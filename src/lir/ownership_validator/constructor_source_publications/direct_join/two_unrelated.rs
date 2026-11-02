@@ -539,3 +539,5 @@ pub use case_guards::{
 pub use case_guards::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
 
 pub use case_guards::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};
+
+pub use case_guards::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};

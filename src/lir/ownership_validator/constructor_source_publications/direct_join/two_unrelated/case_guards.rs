@@ -624,3 +624,5 @@ mod case_transitions;
 pub use case_transitions::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
 
 pub use case_transitions::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};
+
+pub use case_transitions::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};

@@ -577,3 +577,8 @@ fn liveness_case_guards(
         reads,
     })
 }
+
+#[path = "case_liveness/case_terminals.rs"]
+mod case_terminals;
+
+pub use case_terminals::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};

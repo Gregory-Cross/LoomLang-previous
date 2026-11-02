@@ -611,3 +611,5 @@ pub use two_unrelated::{
 pub use two_unrelated::{CaseTransition, CaseTransitionsAnalysis, analyze_case_transitions};
 
 pub use two_unrelated::{CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness};
+
+pub use two_unrelated::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals};

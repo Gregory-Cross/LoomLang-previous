@@ -10471,3 +10471,7 @@ pub use constructor_source_publications::{
 pub use constructor_source_publications::{
     CaseLivePath, CaseLivenessAnalysis, analyze_case_liveness,
 };
+
+pub use constructor_source_publications::{
+    CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_terminals,
+};
