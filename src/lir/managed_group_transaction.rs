@@ -8,3 +8,7 @@ pub use custody_abi::{
     CustodyAbiError, CustodyProfileVersion, CustodyRequirement, CustodyRoots, UnsupportedCustody,
     check_custody_abi,
 };
+
+// PROPOSED T3 first split: private test-only helper identity body shape.
+#[cfg(test)]
+pub(crate) mod source_boundary;

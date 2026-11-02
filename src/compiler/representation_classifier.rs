@@ -2329,3 +2329,8 @@ mod t1_custody_profile_tests;
 #[cfg(test)]
 #[path = "representation_classifier/t2_custody_abi_tests.rs"]
 mod t2_custody_abi_tests;
+
+// PROPOSED T3 first split: source-bound unknown-tag identity body shape.
+#[cfg(test)]
+#[path = "representation_classifier/t3_identity_body_tests.rs"]
+mod t3_identity_body_tests;
