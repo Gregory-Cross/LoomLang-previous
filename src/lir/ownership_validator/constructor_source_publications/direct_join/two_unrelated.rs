@@ -547,3 +547,8 @@ pub use case_guards::{
 };
 
 pub use case_guards::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports};
+
+#[cfg(test)]
+mod helper_call_source;
+#[cfg(test)]
+pub(crate) use helper_call_source::analyze_helper_call_source;

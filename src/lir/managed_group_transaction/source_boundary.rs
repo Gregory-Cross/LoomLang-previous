@@ -320,3 +320,6 @@ pub(crate) fn check_unknown_tag_identity_body(
         result: r,
     })
 }
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::analyze_helper_call_source;

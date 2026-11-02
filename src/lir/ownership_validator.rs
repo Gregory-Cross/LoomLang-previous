@@ -10483,3 +10483,6 @@ pub use constructor_source_publications::{
 pub use constructor_source_publications::{
     PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports,
 };
+
+#[cfg(test)]
+pub(crate) use constructor_source_publications::analyze_helper_call_source;

@@ -623,3 +623,7 @@ fn k3b_other_alternative_frame_refuses_before_kernel() {
 // SOURCE: K4a actual Case dispatch/read controls.
 #[path = "k4_case_guard_tests.rs"]
 mod k4_case_guard_tests;
+
+#[cfg(test)]
+#[path = "t3b_call_tests.rs"]
+mod t3b_call_tests;
