@@ -630,3 +630,5 @@ pub use direct_join::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_term
 pub use direct_join::{
     ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
 };
+
+pub use direct_join::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports};

@@ -545,3 +545,5 @@ pub use case_guards::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_term
 pub use case_guards::{
     ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
 };
+
+pub use case_guards::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports};

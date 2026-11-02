@@ -440,3 +440,6 @@ fn assert_missing_return(
 
 #[path = "k4e_conditional_report_tests.rs"]
 mod k4e_conditional_report_tests;
+
+#[path = "k4f_prefix_entry_tests.rs"]
+mod k4f_prefix_entry_tests;

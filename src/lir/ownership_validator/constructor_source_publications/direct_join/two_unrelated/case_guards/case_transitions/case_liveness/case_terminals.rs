@@ -598,3 +598,9 @@ mod conditional_reports;
 pub use conditional_reports::{
     ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
 };
+
+#[path = "case_terminals/prefix_entry_reports.rs"]
+mod prefix_entry_reports;
+pub use prefix_entry_reports::{
+    PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports,
+};

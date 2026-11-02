@@ -617,3 +617,5 @@ pub use two_unrelated::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_te
 pub use two_unrelated::{
     ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
 };
+
+pub use two_unrelated::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports};

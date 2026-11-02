@@ -10479,3 +10479,7 @@ pub use constructor_source_publications::{
 pub use constructor_source_publications::{
     ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
 };
+
+pub use constructor_source_publications::{
+    PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports,
+};

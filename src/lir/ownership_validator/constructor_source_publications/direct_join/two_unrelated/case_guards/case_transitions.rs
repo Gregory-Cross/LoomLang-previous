@@ -544,3 +544,5 @@ pub use case_liveness::{CaseTerminalPath, CaseTerminalsAnalysis, analyze_case_te
 pub use case_liveness::{
     ConditionalJoinPath, ConditionalJoinReports, analyze_conditional_join_reports,
 };
+
+pub use case_liveness::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_entry_reports};
