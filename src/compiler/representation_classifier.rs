@@ -2325,3 +2325,7 @@ mod managed_sum_h0137_f01_tests;
 #[cfg(test)]
 #[path = "representation_classifier/t1_custody_profile_tests.rs"]
 mod t1_custody_profile_tests;
+
+#[cfg(test)]
+#[path = "representation_classifier/t2_custody_abi_tests.rs"]
+mod t2_custody_abi_tests;

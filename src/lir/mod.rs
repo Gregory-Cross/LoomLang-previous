@@ -4,6 +4,7 @@ pub mod function;
 pub mod ids;
 pub mod inst;
 pub mod interpreter;
+pub mod managed_group_transaction;
 pub mod module;
 pub mod ownership_validator;
 pub mod printer;
