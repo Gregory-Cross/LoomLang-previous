@@ -332,3 +332,19 @@ pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::{
 
 #[cfg(test)]
 pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::check_decided_call_payload_tag;
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::validate_decided_identity_after_shapes;
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::ordinary_after_shapes_probe;
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::{
+    check_decided_call_arguments, check_decided_entry_first_call_consumption,
+};
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::{
+    DecidedConditionalCallSource, analyze_decided_conditional_call_source,
+};

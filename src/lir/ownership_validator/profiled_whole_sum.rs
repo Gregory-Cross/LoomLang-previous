@@ -549,6 +549,43 @@ pub(crate) fn decided_entry_frame(
         groups,
     })
 }
+// SOURCE G10-01 ruling: both construction readings require semantic authority
+// and actual owned managed payload sources. This grants no body acceptance.
+fn check_construction_semantic_payload(
+    module: &LirModule,
+    function: &LirFunction,
+    descriptor: &SumGroupDescriptor,
+    layout: crate::lir::ids::MaterializedSumLayoutId,
+    variant: crate::lir::inst::SumVariant,
+    payload: &[ValueId],
+    error: fn(&str) -> anyhow::Error,
+) -> Result<()> {
+    let mut roots = module
+        .sum_layout_by_semantic
+        .iter()
+        .filter(|(_, id)| **id == Some(layout))
+        .map(|(id, _)| id);
+    if roots.next() != Some(descriptor.semantic_sum) || roots.next().is_some() {
+        return Err(error("construction semantic sum root absent or ambiguous"));
+    }
+    let active = &descriptor.layout.variant_regions[variant.ordinal()];
+    if payload.len() != active.component_range.len() {
+        return Err(error("construction payload arity differs"));
+    }
+    for &component in &active.owned_components {
+        let value = payload[usize::from(component)];
+        if !matches!(
+            function.values[value].ownership,
+            ValueOwnership::Owned { .. }
+        ) || owned_local_value_atom(module, function, value)?.is_none()
+        {
+            return Err(error(
+                "owned construction requires actual owned managed payload sources",
+            ));
+        }
+    }
+    Ok(())
+}
 fn return_groups(
     module: &LirModule,
     id: LirFunctionId,
@@ -670,6 +707,12 @@ fn return_groups(
                 {
                     return Err(bad("Return construction producer/layout differs"));
                 }
+                let Instruction::ConstructSum { payload, .. } = &ins.operation else {
+                    return Err(bad("Return construction producer/layout differs"));
+                };
+                check_construction_semantic_payload(
+                    module, f, descriptor, layout, variant, payload, bad,
+                )?;
                 Origin::Construction(layout, variant, instruction)
             }
             _ => {
@@ -1074,3 +1117,18 @@ pub(crate) fn check_decided_call_payload_tag(
     }
     Ok(())
 }
+
+mod after_shapes;
+pub(crate) use after_shapes::{DecidedFunctionReadings, validate_decided_identity_after_shapes};
+
+pub(crate) use after_shapes::ordinary_after_shapes_probe;
+
+#[cfg(test)]
+mod call_arguments;
+#[cfg(test)]
+pub(crate) use call_arguments::{
+    DecidedCallArguments, check_decided_call_arguments, check_decided_entry_first_call_consumption,
+};
+
+#[cfg(test)]
+pub(crate) use call_arguments::check_decided_source_argument_bundle;

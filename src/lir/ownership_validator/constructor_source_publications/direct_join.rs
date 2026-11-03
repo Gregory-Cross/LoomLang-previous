@@ -622,3 +622,8 @@ pub use two_unrelated::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_e
 
 #[cfg(test)]
 pub(crate) use two_unrelated::analyze_helper_call_source;
+
+#[cfg(test)]
+pub(crate) use two_unrelated::{
+    DecidedConditionalCallSource, analyze_decided_conditional_call_source,
+};

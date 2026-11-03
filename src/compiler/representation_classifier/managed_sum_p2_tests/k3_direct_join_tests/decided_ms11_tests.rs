@@ -17,6 +17,9 @@ fn refusal(f: &DecidedFixture, message: &str) {
 // SOURCE use the witness's UNCHANGED real emit producer. This is a Return-shape
 // query, not permission to use an unknown-tag entry payload in a whole body.
 fn constructed() -> (DecidedFixture, InstId, ValueBundleId, ValueBundleId) {
+    constructed_with_payload(true)
+}
+fn constructed_with_payload(owned: bool) -> (DecidedFixture, InstId, ValueBundleId, ValueBundleId) {
     let mut f = decided_fixture(false, false);
     let g = result(&f).descriptor().clone();
     let layout =
@@ -34,8 +37,39 @@ fn constructed() -> (DecidedFixture, InstId, ValueBundleId, ValueBundleId) {
         .collect::<Vec<_>>();
     let fun = &mut f.p.w.module.functions[f.helper];
     let entry = fun.entry_block.unwrap();
-    let payload =
+    let mut payload =
         fun.blocks[entry].params[g.layout.variant_regions[0].component_range.clone()].to_vec();
+    if owned {
+        let mut b = LirFunctionBuilder::new(fun);
+        let source = payload[1];
+        let rep = b.function().values[source].representation;
+        let ty = b.function().values[source].lir_type;
+        let value = b.append_instruction(
+            entry,
+            Instruction::Retain { value: source },
+            &[rep],
+            &[ty],
+            SourceAnchor::default(),
+        )[0];
+        let atom = b
+            .function_mut()
+            .ownership_provenance
+            .create_owned_atom(rep, OwnershipAtomSource::Retain);
+        b.set_value_ownership(
+            value,
+            ValueOwnership::Owned {
+                origin: OwnedOrigin::Retain,
+            },
+        );
+        b.set_environment_origin(value, Some(EnvironmentOrigin::RcHeap));
+        b.function_mut().values[value].ownership_atom = Some(atom).into();
+        b.function_mut().ownership_provenance.record_bundle(
+            smallvec::smallvec![value],
+            rep,
+            Some(atom),
+        );
+        payload[1] = value;
+    }
     let fields = payload
         .iter()
         .map(|v| fun.values[*v].ownership_atom)
@@ -67,7 +101,9 @@ fn constructed() -> (DecidedFixture, InstId, ValueBundleId, ValueBundleId) {
     )
     .unwrap();
     b.finish().unwrap();
-    reading(&f).unwrap();
+    if owned {
+        reading(&f).unwrap();
+    }
     (f, inst, bundle, input)
 }
 fn call_return() -> (DecidedFixture, InstId, ValueBundleId) {
@@ -147,8 +183,8 @@ fn project_trivial(fun: &mut LirFunction, bundle: ValueBundleId) {
     fun.ownership_provenance.bundles[bundle].field_atoms[1] = Some(atom).into();
 }
 #[test]
-fn ms11_actual_emit_constructed_return_has_payload_origin_trivial_and_inactive_lanes() {
-    let (f, inst, bundle, input) = constructed();
+fn ms11_actual_emit_borrowed_payload_return_is_an_intentional_negative() {
+    let (f, inst, bundle, input) = constructed_with_payload(false);
     let fun = &f.p.w.module.functions[f.helper];
     let tuple = &fun.instructions[inst].results;
     assert_eq!(fun.values[tuple[1]].ownership, ValueOwnership::Trivial);
@@ -166,7 +202,10 @@ fn ms11_actual_emit_constructed_return_has_payload_origin_trivial_and_inactive_l
             component: 1
         }
     );
-    reading(&f).unwrap();
+    refusal(
+        &f,
+        "owned construction requires actual owned managed payload sources",
+    );
 }
 #[test]
 fn ms11_construction_rejects_group_bundle_origin_after_valid_return_reading() {

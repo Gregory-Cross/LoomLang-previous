@@ -27,6 +27,8 @@ enum PlanAuthority<'a> {
     Installed(&'a crate::compiler::private_p0_s1::executable_lir::PrivateExecutableSource),
     #[cfg(test)]
     Detached(&'a crate::compiler::private_p0_s1::executable_lir::PrivateDetachedClosurePlans),
+    #[cfg(test)]
+    Decided(&'a profiled_whole_sum::DecidedFunctionReadings<'a>),
 }
 
 impl<'a> PlanAuthority<'a> {
@@ -38,15 +40,31 @@ impl<'a> PlanAuthority<'a> {
     }
 
     fn emits_pre_execution_rows(self) -> bool {
+        #[cfg(test)]
+        if let Self::Decided(readings) = self {
+            return readings.baseline_authority().emits_pre_execution_rows();
+        }
         !matches!(self, Self::Legacy)
     }
 
-    fn private_closure(self, plan: crate::lir::ids::ClosurePlanId, missing: &'static str)
-        -> Option<Result<(usize, crate::compiler::closure_plan::EnvironmentStorageClass)>>
-    {
+    fn private_closure(
+        self,
+        plan: crate::lir::ids::ClosurePlanId,
+        missing: &'static str,
+    ) -> Option<
+        Result<(
+            usize,
+            crate::compiler::closure_plan::EnvironmentStorageClass,
+        )>,
+    > {
         let fact = match self {
             Self::Legacy => return None,
-            Self::Installed(source) => source.closure(plan)
+            #[cfg(test)]
+            Self::Decided(readings) => {
+                return readings.baseline_authority().private_closure(plan, missing);
+            }
+            Self::Installed(source) => source
+                .closure(plan)
                 .map(|closure| (closure.scalar_representations.len(), closure.storage)),
             #[cfg(test)]
             Self::Detached(plans) => plans.closure(plan),
@@ -2095,6 +2113,13 @@ impl OwnershipValidator {
         authority: PlanAuthority<'_>,
     ) -> Result<FunctionOwnershipValidationReport> {
         validate_referenced_cleanup_plans(function)?;
+        #[cfg(test)]
+        if let PlanAuthority::Decided(readings) = authority {
+            readings.contract(module, function_id, function)?;
+        } else {
+            Self::validate_interprocedural_contracts(module, function)?;
+        }
+        #[cfg(not(test))]
         Self::validate_interprocedural_contracts(module, function)?;
         Self::validate_edge_plans(function)?;
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
@@ -2556,12 +2581,33 @@ impl OwnershipValidator {
             if let Some(terminator) = &block.terminator
                 && let Terminator::Return { values } = &terminator.operation
             {
-                for (&value, result) in values.iter().zip(&function.abi_signature.returns) {
+                #[cfg(test)]
+                if let PlanAuthority::Decided(readings) = authority {
+                    readings.return_sinks(
+                        module,
+                        function_id,
+                        function,
+                        values,
+                        &mut consumed,
+                        &mut block_sinks,
+                    )?;
+                }
+                for (_index, (&value, result)) in values
+                    .iter()
+                    .zip(&function.abi_signature.returns)
+                    .enumerate()
+                {
                     if matches!(
                         function.values[value].environment_origin,
                         Some(EnvironmentOrigin::Stack { .. })
                     ) {
                         return Err(anyhow!("stack environments cannot be returned"));
+                    }
+                    #[cfg(test)]
+                    if let PlanAuthority::Decided(readings) = authority {
+                        if readings.return_group_lane(_index) {
+                            continue;
+                        }
                     }
                     match result.ownership {
                         ResultOwnership::Produced => {
@@ -6833,9 +6879,17 @@ fn validate_canonical_cfg_ownership(
             .or_default()
             .push(edge);
     }
+    #[cfg(test)]
+    let initial_frame = if let PlanAuthority::Decided(readings) = authority {
+        readings.entry_frame(module, function_id, function)?
+    } else {
+        entry_ownership_frame(function, entry)?
+    };
+    #[cfg(not(test))]
+    let initial_frame = entry_ownership_frame(function, entry)?;
     let mut entries = cranelift_entity::SecondaryMap::new();
     entries[entry] = Some(BlockOwnershipEntry {
-        frame: entry_ownership_frame(function, entry)?,
+        frame: initial_frame,
         first_edge: None,
     });
     let mut worklist = VecDeque::from([entry]);
@@ -6934,8 +6988,21 @@ fn validate_canonical_cfg_ownership(
                     ) {
                         continue;
                     }
+                    #[cfg(test)]
+                    if let PlanAuthority::Decided(readings) = authority {
+                        if readings.tag_at_return(module, function_id, function, value, &frame)? {
+                            continue;
+                        }
+                    }
                     validate_authority_at_terminator(module, function, value, &frame)?;
                 }
+                #[cfg(test)]
+                if let PlanAuthority::Decided(readings) = authority {
+                    readings.discharge(module, function_id, function, block_id, &frame)?;
+                } else {
+                    discharge_returned_ownership(function, block_id, values, &frame)?;
+                }
+                #[cfg(not(test))]
                 discharge_returned_ownership(function, block_id, values, &frame)?;
             }
             Terminator::Jump { .. } => {}
@@ -10489,3 +10556,8 @@ pub(crate) use constructor_source_publications::analyze_helper_call_source;
 
 #[cfg(test)]
 pub(crate) mod profiled_whole_sum;
+
+#[cfg(test)]
+pub(crate) use constructor_source_publications::{
+    DecidedConditionalCallSource, analyze_decided_conditional_call_source,
+};

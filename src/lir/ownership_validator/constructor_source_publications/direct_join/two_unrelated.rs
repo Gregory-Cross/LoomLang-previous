@@ -552,3 +552,10 @@ pub use case_guards::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_ent
 mod helper_call_source;
 #[cfg(test)]
 pub(crate) use helper_call_source::analyze_helper_call_source;
+
+#[cfg(test)]
+mod decided_call_source;
+#[cfg(test)]
+pub(crate) use decided_call_source::{
+    DecidedConditionalCallSource, analyze_decided_conditional_call_source,
+};

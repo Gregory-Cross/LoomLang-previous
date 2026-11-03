@@ -635,3 +635,8 @@ pub use direct_join::{PrefixCallBoundary, PrefixEntryReports, analyze_prefix_ent
 
 #[cfg(test)]
 pub(crate) use direct_join::analyze_helper_call_source;
+
+#[cfg(test)]
+pub(crate) use direct_join::{
+    DecidedConditionalCallSource, analyze_decided_conditional_call_source,
+};

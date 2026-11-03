@@ -675,3 +675,6 @@ fn decided_payload_tag_guard_reads_the_actual_result_switch() {
 
 #[path = "decided_ms11_tests.rs"]
 mod decided_ms11_tests;
+
+#[path = "decided_after_shapes_tests.rs"]
+mod decided_after_shapes_tests;
