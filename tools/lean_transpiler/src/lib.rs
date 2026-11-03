@@ -31,3 +31,6 @@ pub mod structure_gen {
 }
 
 pub mod m6;
+
+/// PROPOSED: bounded, quarantined Bool core-instance receiver; no ordinary admission.
+pub mod two_model;

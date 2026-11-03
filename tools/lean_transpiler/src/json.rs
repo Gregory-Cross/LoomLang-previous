@@ -50,6 +50,23 @@ pub fn parse(text: &str) -> Result<Json, JsonError> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         pos: 0,
+        document_whitespace: false,
+    };
+    let value = parser.value(0)?;
+    parser.whitespace();
+    if parser.pos != parser.bytes.len() {
+        return Err(parser.error(JsonErrorKind::TrailingBytes));
+    }
+    Ok(value)
+}
+
+/// Internal selection-document parser; the sole production caller pins raw bytes first.
+/// The existing record entry keeps its whitespace policy and every other grammar guard.
+pub(crate) fn parse_selection_document(text: &str) -> Result<Json, JsonError> {
+    let mut parser = Parser {
+        bytes: text.as_bytes(),
+        pos: 0,
+        document_whitespace: true,
     };
     let value = parser.value(0)?;
     parser.whitespace();
@@ -62,6 +79,7 @@ pub fn parse(text: &str) -> Result<Json, JsonError> {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    document_whitespace: bool,
 }
 
 impl Parser<'_> {
@@ -80,7 +98,9 @@ impl Parser<'_> {
     }
 
     fn whitespace(&mut self) {
-        while matches!(self.bytes.get(self.pos), Some(b' ' | b'\t')) {
+        while matches!(self.bytes.get(self.pos), Some(b' ' | b'\t'))
+            || (self.document_whitespace && matches!(self.bytes.get(self.pos), Some(b'\n' | b'\r')))
+        {
             self.pos += 1;
         }
     }
@@ -349,6 +369,57 @@ fn write_string(text: &str, out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_document_whitespace_only() {
+        let text = " \t\r\n{\r\n\"a\"\t:\n[1,\r\ntrue, null]\n}\r\n";
+        assert_eq!(
+            parse_selection_document(text).unwrap(),
+            parse("{\"a\":[1,true,null]}").unwrap()
+        );
+        assert!(parse(text).is_err());
+        // Newlines remain forbidden inside strings, and non-JSON whitespace is refused.
+        assert_eq!(
+            parse_selection_document("\"a\nb\"").unwrap_err().kind,
+            JsonErrorKind::ControlCharacterInString
+        );
+        assert_eq!(
+            parse_selection_document("\u{b}{}").unwrap_err().kind,
+            JsonErrorKind::UnexpectedByte(11)
+        );
+        assert_eq!(
+            parse_selection_document("\u{c}{}").unwrap_err().kind,
+            JsonErrorKind::UnexpectedByte(12)
+        );
+    }
+
+    #[test]
+    fn selection_document_preserves_other_refusals() {
+        let cases = [
+            ("{\n\"a\":1,\n\"a\":2\n}", JsonErrorKind::DuplicateKey),
+            ("\n-1\n", JsonErrorKind::UnsupportedNumber),
+            ("\n1.5\n", JsonErrorKind::UnsupportedNumber),
+            ("\n01\n", JsonErrorKind::UnsupportedNumber),
+            ("\n18446744073709551616\n", JsonErrorKind::NumberOverflow),
+            ("{}\n{}", JsonErrorKind::TrailingBytes),
+            ("{\n\"a\":\n", JsonErrorKind::UnexpectedEnd),
+            ("[\n1,\n]", JsonErrorKind::UnexpectedByte(b']')),
+            ("\"\\x\"", JsonErrorKind::InvalidEscape),
+            ("\"\\udc00\"", JsonErrorKind::InvalidUnicode),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(
+                parse_selection_document(text).unwrap_err().kind,
+                expected,
+                "{text:?}"
+            );
+        }
+        let deep = "[\n".repeat(MAX_DEPTH + 2);
+        assert_eq!(
+            parse_selection_document(&deep).unwrap_err().kind,
+            JsonErrorKind::DepthLimit
+        );
+    }
 
     #[test]
     fn parses_and_rewrites_canonically() {

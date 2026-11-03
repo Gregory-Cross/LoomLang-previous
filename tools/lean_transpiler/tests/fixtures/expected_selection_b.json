@@ -1,0 +1,793 @@
+{
+ "format": "LEAN-IMPORT-TWO-MODEL-EXPECTED-SELECTION-B-v1",
+ "label": "PROPOSED expected selection for owner option (b), pinned by Claude Q 0045 before any stage-2 candidate exists. A candidate is checked against this file and may not regenerate or redefine it. Stage 1's sealed SELECTION_MANIFEST.json is unchanged history.",
+ "authority": {
+  "owner_record": {
+   "path": "C:\\Users\\grego\\.codex\\reviews\\_relay\\inputs\\owner-record-2026-11-02-decisions-lean-b-codex-d-thread-measurer-targets.jsonl",
+   "sha256": "32669fb2594f9c65e3e86b16b31ef076792261105c6a819dae223075d10153b2",
+   "session": "05db4389-6c9f-4205-80ce-f7b1bc844d93",
+   "question_line": 210286,
+   "question_raw_line_sha256": "7377e971294f3c1efdcd5d28124d0fcba65623777f4e46f8f194bb965ebc8b47",
+   "answer_line": 210287,
+   "answer_raw_line_sha256": "0ebc5c3875815be62f28654aca020be9ce79d0a6b6c07879089fd7eed5d91c1b",
+   "answer": "Lean two-model theory: which choice? = (b) Lean core instances (Recommended)",
+   "verified": "both raw-line SHA-256 values recomputed by Claude Q from the session transcript (OWNER_RECORD_CHECK.json)"
+  },
+  "codex_a_brief": {
+   "package": "C:\\Users\\grego\\.codex\\reviews\\2026-11-02-CODEX-A-BRIEF-LEAN-TWO-MODEL-THEORY-CHOICE",
+   "output_bindings_sha256": "cc9846ebac796a1cd2f49296aa1f267e3157a125e2dad3947c7242dff1277792",
+   "files": {
+    "BOUNDED_B_READING.json": "e08876f76311d55f96a9d7d7aaa1be8ed94b0ec31ff7ca98494ab57200f0c363",
+    "BRIEF.md": "6fbf1945213d3129ad3073b2b9c5e69abcde3e913b42e95fe56de863bfeb1c18",
+    "CONTROLS_NOT_RUN.md": "4cc73a85a025b478a4d4fb9560ee00969c5fb1aab331e2027b66d9971abf1cbf",
+    "STAGE_DELTAS.md": "17475b32af06734f41fc1c16bf95109feb78793747ee596b4c701bbb96ae1dc9"
+   },
+   "reading": "the bounded reading of BRIEF.md items 1-4 and BOUNDED_B_READING.json"
+  },
+  "contract": {
+   "path": "docs/compiler/mastergraph-comp-1/CONTRACT.md at MAINLINE-ad8bc19",
+   "sha256": "ddc2fc1e5af0fcfb6425ef4bd4425dd9df2b20bd9af1432e519e55ac44acd9bd",
+   "sections": [
+    "5",
+    "11"
+   ]
+  },
+  "stage1_bindings": {
+   "package": "C:\\Users\\grego\\.codex\\reviews\\2026-11-02-CLAUDE-Q-LEAN-IMPORT-TWO-MODEL-STAGE1-BINDINGS",
+   "output_bindings_sha256": "cd484973a7e6e4f2dc55afb8f25c2b94a0c9ed1df01360068e7f3302fd0f6b68",
+   "members_used": {
+    "capture/two-model.ndjson": "50db330d30e03275f136ba49658fba325164eb52bc9e84659e382c7783d8ab45",
+    "capture/CENSUS.json": "76e7e652c0aa3b8602c2c752ed8ee06520c40927047c1ba2e732de353301bbd8",
+    "capture/probe.stdout.txt": "204273fda18b970b3b943fdf4382927cfbb3d34a845d5275a92907d24038378a",
+    "SOURCE_BINDINGS.json": "24dfdade2863b1a5201df892faddbe001531ef55f2ca09d7cd3d214d972a691b",
+    "SELECTION_MANIFEST.json": "5ddebfe05360d98379b4dd4bb3f613c78376aedd400bffdc4ff7d7004107d6c9",
+    "capture/TwoModelProbe.lean": "685ec35640314afc6686d1a84199178c06e4d9dfe1dd188b9acfa717d9d9e2de"
+   }
+  },
+  "not_bound_to": "anything a candidate produced; no stage-2 candidate exists"
+ },
+ "environment": {
+  "toolchain": "leanprover/lean4:v4.34.0",
+  "lean_githash": "293d5d0c0c3f3dded4688b3ccd6a33939ac5102b",
+  "mathlib_commit": "5ed2965256430c3649e86755f9576b54eca72435",
+  "producer": "lean4export 3.1.0, format 3.1.0",
+  "export": {
+   "member": "capture/two-model.ndjson",
+   "sha256": "50db330d30e03275f136ba49658fba325164eb52bc9e84659e382c7783d8ab45",
+   "bytes": 104742,
+   "lines": 2061,
+   "declarations": 64
+  }
+ },
+ "group": {
+  "id": "bool-std-associative-two-model-AND-OR-b",
+  "provenance": "GENUINE: each model is bound to its own captured core Std.Associative instance (owner option (b), bounded reading). Not two imported Lean Semigroup instances.",
+  "subjects": [
+   "AND",
+   "OR"
+  ],
+  "completeness": "exactly these two subjects, in this order; one, three or differently named subjects is incomplete (Q3)"
+ },
+ "source_theory": {
+  "declaration": "Std.Associative",
+  "kind": "type",
+  "line": 1731,
+  "line_sha256": "1394eb2f44310871dfe31b6d2ec1ec2136b54a0a5abb74275f2bfd90f1079fea",
+  "levelParams": [
+   "u"
+  ],
+  "numParams": 2,
+  "numIndices": 0,
+  "parameters": "two class parameters, {α : Sort u} and (op : α → α → α); zero indices; the operation is a parameter, not a field",
+  "constructor": {
+   "declaration": "Std.Associative.mk",
+   "kind": "ctor",
+   "line": 1731,
+   "line_sha256": "1394eb2f44310871dfe31b6d2ec1ec2136b54a0a5abb74275f2bfd90f1079fea",
+   "levelParams": [
+    "u"
+   ],
+   "numParams": 2,
+   "numFields": 1,
+   "cidx": 0
+  },
+  "law": {
+   "declaration": "Std.Associative.assoc",
+   "kind": "thm",
+   "line": 1741,
+   "line_sha256": "e366e46a5a285990380da9f95755d4b7d1d4cd97e31232961f2674da676e5a18",
+   "levelParams": [
+    "u"
+   ],
+   "statement": "∀ {α : Sort u} {op : α → α → α} [self : Std.Associative op] (a b c : α), op (op a b) c = op a (op b c)",
+   "type_ast": [
+    "forallE",
+    "α",
+    [
+     "sort",
+     "Param(u)"
+    ],
+    [
+     "forallE",
+     "op",
+     [
+      "forallE",
+      "a._@._internal._hyg.0",
+      [
+       "bvar",
+       0
+      ],
+      [
+       "forallE",
+       "a._@._internal._hyg.0",
+       [
+        "bvar",
+        1
+       ],
+       [
+        "bvar",
+        2
+       ]
+      ]
+     ],
+     [
+      "forallE",
+      "self",
+      [
+       "app",
+       [
+        "app",
+        [
+         "const",
+         "Std.Associative",
+         [
+          "Param(u)"
+         ]
+        ],
+        [
+         "bvar",
+         1
+        ]
+       ],
+       [
+        "bvar",
+        0
+       ]
+      ],
+      [
+       "forallE",
+       "a",
+       [
+        "bvar",
+        2
+       ],
+       [
+        "forallE",
+        "b",
+        [
+         "bvar",
+         3
+        ],
+        [
+         "forallE",
+         "c",
+         [
+          "bvar",
+          4
+         ],
+         [
+          "app",
+          [
+           "app",
+           [
+            "app",
+            [
+             "const",
+             "Eq",
+             [
+              "Param(u)"
+             ]
+            ],
+            [
+             "bvar",
+             5
+            ]
+           ],
+           [
+            "app",
+            [
+             "app",
+             [
+              "bvar",
+              4
+             ],
+             [
+              "app",
+              [
+               "app",
+               [
+                "bvar",
+                4
+               ],
+               [
+                "bvar",
+                2
+               ]
+              ],
+              [
+               "bvar",
+               1
+              ]
+             ]
+            ],
+            [
+             "bvar",
+             0
+            ]
+           ]
+          ],
+          [
+           "app",
+           [
+            "app",
+            [
+             "bvar",
+             4
+            ],
+            [
+             "bvar",
+             2
+            ]
+           ],
+           [
+            "app",
+            [
+             "app",
+             [
+              "bvar",
+              4
+             ],
+             [
+              "bvar",
+              1
+             ]
+            ],
+            [
+             "bvar",
+             0
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  },
+  "specialization": {
+   "u": 1,
+   "because": "α := Bool : Sort 1; both instances' types carry Std.Associative.{Succ Zero} (own check)"
+  },
+  "source_span": {
+   "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\src\\lean\\Init\\Core.lean",
+   "file_sha256": "6218a9825a0ce51a6bbe3949ec7a86c4406f4f216bd3cd1262736cfc1c997c54",
+   "lines": [
+    2431,
+    2440
+   ],
+   "text": [
+    "namespace Std",
+    "variable {α : Sort u}",
+    "",
+    "/--",
+    "`Associative op` indicates `op` is an associative operation,",
+    "i.e. `(a ∘ b) ∘ c = a ∘ (b ∘ c)`.",
+    "-/",
+    "class Associative (op : α → α → α) : Prop where",
+    "  /-- An associative operation satisfies `(a ∘ b) ∘ c = a ∘ (b ∘ c)`. -/",
+    "  assoc : (a b c : α) → op (op a b) c = op a (op b c)"
+   ]
+  }
+ },
+ "native_presentation": {
+  "structure": "one checked FOEQ structure: one sort slot, one total binary operation slot (s0, s0) -> s0, one law",
+  "operation_slot": "a formal slot derived from the class parameter op, filled by each model's interpretation; not a runtime higher-order operation",
+  "law": "op(op(a, b), c) = op(a, op(b, c))",
+  "universe_parameters": 0,
+  "sort_universe": "Zero",
+  "model_universe_actuals": [],
+  "source_to_native_universe": "source Sort 1 (Bool : Type 0) maps to the existing native Bool carrier at universe Zero, explicitly and only for this Bool-specialized view; no generic predecessor-of-u rule, no cumulativity, no Prop-as-carrier"
+ },
+ "carrier": {
+  "declaration": "Bool",
+  "kind": "type",
+  "line": 35,
+  "line_sha256": "1185caf3551d322fa7db163127fbe2b97a7c8901e1ad7043478d3099f9797570",
+  "levelParams": [],
+  "numParams": 0,
+  "numIndices": 0,
+  "constructors": [
+   {
+    "declaration": "Bool.false",
+    "kind": "ctor",
+    "line": 35,
+    "line_sha256": "1185caf3551d322fa7db163127fbe2b97a7c8901e1ad7043478d3099f9797570",
+    "levelParams": [],
+    "numParams": 0,
+    "numFields": 0,
+    "cidx": 0
+   },
+   {
+    "declaration": "Bool.true",
+    "kind": "ctor",
+    "line": 35,
+    "line_sha256": "1185caf3551d322fa7db163127fbe2b97a7c8901e1ad7043478d3099f9797570",
+    "levelParams": [],
+    "numParams": 0,
+    "numFields": 0,
+    "cidx": 1
+   }
+  ],
+  "recursor": {
+   "declaration": "Bool.rec",
+   "kind": "rec",
+   "line": 35,
+   "line_sha256": "1185caf3551d322fa7db163127fbe2b97a7c8901e1ad7043478d3099f9797570",
+   "levelParams": [
+    "u"
+   ],
+   "numParams": 0,
+   "numIndices": 0,
+   "numMinors": 2,
+   "numMotives": 1,
+   "minor_order": [
+    "false",
+    "true"
+   ]
+  },
+  "encoding": {
+   "Bool.false": 0,
+   "Bool.true": 1
+  },
+  "encoding_rule": "the code is the constructor index (cidx) in the export, checked against the captured inductive, never against a display name",
+  "source_span": {
+   "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\src\\lean\\Init\\Prelude.lean",
+   "file_sha256": "2a3163bdd830cd31f1f1bc9bc79ea6bdad6a3b2c6f334166792bbc73631f3b10",
+   "lines": [
+    107,
+    111
+   ],
+   "text": [
+    "inductive Bool : Type where",
+    "  /-- The Boolean value `false`, not to be confused with the proposition `False`. -/",
+    "  | false : Bool",
+    "  /-- The Boolean value `true`, not to be confused with the proposition `True`. -/",
+    "  | true : Bool"
+   ]
+  }
+ },
+ "row_order": [
+  [
+   0,
+   0
+  ],
+  [
+   0,
+   1
+  ],
+  [
+   1,
+   0
+  ],
+  [
+   1,
+   1
+  ]
+ ],
+ "models": [
+  {
+   "subject": "AND",
+   "source_instance": {
+    "declaration": "instAssociativeBoolAnd",
+    "kind": "thm",
+    "level_params": [],
+    "export_line": 1769,
+    "export_line_sha256": "7da2749a7b8849392971802b79713c8d934d8a96de86abf58b55103d5eb8a7b8",
+    "declared_type": "Std.Associative.{Succ Zero} Bool (fun x1 x2 => Bool.and x1 x2)",
+    "type_head": [
+     "const",
+     "Std.Associative",
+     [
+      "Succ(Zero)"
+     ]
+    ],
+    "carrier_argument": [
+     "const",
+     "Bool",
+     []
+    ],
+    "operation_argument_expression_index": 1433,
+    "operation_argument_ast": [
+     "lam",
+     "x1._@.Init.SimpLemmas.1998669627._hygCtx._hyg.5",
+     [
+      "const",
+      "Bool",
+      []
+     ],
+     [
+      "lam",
+      "x2._@.Init.SimpLemmas.1998669627._hygCtx._hyg.5",
+      [
+       "const",
+       "Bool",
+       []
+      ],
+      [
+       "app",
+       [
+        "app",
+        [
+         "const",
+         "Bool.and",
+         []
+        ],
+        [
+         "bvar",
+         1
+        ]
+       ],
+       [
+        "bvar",
+        0
+       ]
+      ]
+     ]
+    ],
+    "operation_argument_is_eta_wrapped": true,
+    "source_span": {
+     "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\src\\lean\\Init\\SimpLemmas.lean",
+     "file_sha256": "0aa122da77386bd084dac91b5921f1cf97a8c99871528d72da6dd6cf0de1074e",
+     "lines": [
+      383,
+      383
+     ],
+     "text": [
+      "instance : Std.Associative (· && ·) := ⟨Bool.and_assoc⟩"
+     ]
+    },
+    "name_evidence": "the probe's #synth output (stage-1 capture/probe.stdout.txt lines 23-26) and the export's own declaration name; the source text gives no name"
+   },
+   "operation": {
+    "declaration": "Bool.and",
+    "kind": "def",
+    "line": 56,
+    "line_sha256": "bd0fc02f683077479b060096174eef6982b5e53c5f9235cc5057a39c6ad8be81",
+    "levelParams": [],
+    "value_ast": [
+     "lam",
+     "x",
+     [
+      "const",
+      "Bool",
+      []
+     ],
+     [
+      "lam",
+      "y",
+      [
+       "const",
+       "Bool",
+       []
+      ],
+      [
+       "app",
+       [
+        "app",
+        [
+         "app",
+         [
+          "app",
+          [
+           "const",
+           "Bool.rec",
+           [
+            "Succ(Zero)"
+           ]
+          ],
+          [
+           "lam",
+           "x._@.Init.Prelude.2579035302._hygCtx._hyg.7",
+           [
+            "const",
+            "Bool",
+            []
+           ],
+           [
+            "const",
+            "Bool",
+            []
+           ]
+          ]
+         ],
+         [
+          "const",
+          "Bool.false",
+          []
+         ]
+        ],
+        [
+         "bvar",
+         0
+        ]
+       ],
+       [
+        "bvar",
+        1
+       ]
+      ]
+     ]
+    ],
+    "source_span": {
+     "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\src\\lean\\Init\\Prelude.lean",
+     "file_sha256": "2a3163bdd830cd31f1f1bc9bc79ea6bdad6a3b2c6f334166792bbc73631f3b10",
+     "lines": [
+      1208,
+      1210
+     ],
+     "text": [
+      "@[implicit_reducible]",
+      "noncomputable def Bool.and (x y : Bool) : Bool :=",
+      "  Bool.rec false y x"
+     ]
+    }
+   },
+   "expected_table": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "table_derivation": "Bool.rec m minor_false minor_true major (numMinors 2: false then true); evaluating the captured body on the four rows, and separately the instance's own eta-wrapped operation argument, gives this table (own check)"
+  },
+  {
+   "subject": "OR",
+   "source_instance": {
+    "declaration": "instAssociativeBoolOr",
+    "kind": "thm",
+    "level_params": [],
+    "export_line": 1785,
+    "export_line_sha256": "c27c05e96af22d6eaa1b90cadffee7f9c9cd899c647fa2f20ed4e155ff220f58",
+    "declared_type": "Std.Associative.{Succ Zero} Bool (fun x1 x2 => Bool.or x1 x2)",
+    "type_head": [
+     "const",
+     "Std.Associative",
+     [
+      "Succ(Zero)"
+     ]
+    ],
+    "carrier_argument": [
+     "const",
+     "Bool",
+     []
+    ],
+    "operation_argument_expression_index": 1441,
+    "operation_argument_ast": [
+     "lam",
+     "x1._@.Init.SimpLemmas.1581112694._hygCtx._hyg.5",
+     [
+      "const",
+      "Bool",
+      []
+     ],
+     [
+      "lam",
+      "x2._@.Init.SimpLemmas.1581112694._hygCtx._hyg.5",
+      [
+       "const",
+       "Bool",
+       []
+      ],
+      [
+       "app",
+       [
+        "app",
+        [
+         "const",
+         "Bool.or",
+         []
+        ],
+        [
+         "bvar",
+         1
+        ]
+       ],
+       [
+        "bvar",
+        0
+       ]
+      ]
+     ]
+    ],
+    "operation_argument_is_eta_wrapped": true,
+    "source_span": {
+     "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\src\\lean\\Init\\SimpLemmas.lean",
+     "file_sha256": "0aa122da77386bd084dac91b5921f1cf97a8c99871528d72da6dd6cf0de1074e",
+     "lines": [
+      386,
+      386
+     ],
+     "text": [
+      "instance : Std.Associative (· || ·) := ⟨Bool.or_assoc⟩"
+     ]
+    },
+    "name_evidence": "the probe's #synth output (stage-1 capture/probe.stdout.txt lines 23-26) and the export's own declaration name; the source text gives no name"
+   },
+   "operation": {
+    "declaration": "Bool.or",
+    "kind": "def",
+    "line": 63,
+    "line_sha256": "a1acda69cc70ff77264161fba3176202c876e13c7d552d7ecefcbb768915fbcc",
+    "levelParams": [],
+    "value_ast": [
+     "lam",
+     "x",
+     [
+      "const",
+      "Bool",
+      []
+     ],
+     [
+      "lam",
+      "y",
+      [
+       "const",
+       "Bool",
+       []
+      ],
+      [
+       "app",
+       [
+        "app",
+        [
+         "app",
+         [
+          "app",
+          [
+           "const",
+           "Bool.rec",
+           [
+            "Succ(Zero)"
+           ]
+          ],
+          [
+           "lam",
+           "x._@.Init.Prelude.2579035302._hygCtx._hyg.7",
+           [
+            "const",
+            "Bool",
+            []
+           ],
+           [
+            "const",
+            "Bool",
+            []
+           ]
+          ]
+         ],
+         [
+          "bvar",
+          0
+         ]
+        ],
+        [
+         "const",
+         "Bool.true",
+         []
+        ]
+       ],
+       [
+        "bvar",
+        1
+       ]
+      ]
+     ]
+    ],
+    "source_span": {
+     "path": "C:\\Users\\grego\\.elan\\toolchains\\leanprover--lean4---v4.34.0\\src\\lean\\Init\\Prelude.lean",
+     "file_sha256": "2a3163bdd830cd31f1f1bc9bc79ea6bdad6a3b2c6f334166792bbc73631f3b10",
+     "lines": [
+      1190,
+      1192
+     ],
+     "text": [
+      "@[implicit_reducible]",
+      "noncomputable def Bool.or (x y : Bool) : Bool :=",
+      "  Bool.rec y true x"
+     ]
+    }
+   },
+   "expected_table": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "table_derivation": "Bool.rec m minor_false minor_true major (numMinors 2: false then true); evaluating the captured body on the four rows, and separately the instance's own eta-wrapped operation argument, gives this table (own check)"
+  }
+ ],
+ "law_instantiations": {
+  "per_model": 8,
+  "assignment_order": "(a, b, c) lexicographic over {0,1}^3: 000, 001, 010, 011, 100, 101, 110, 111",
+  "all_hold": {
+   "AND": true,
+   "OR": true
+  }
+ },
+ "query": {
+  "term": "op(Bool.false, Bool.true)",
+  "encoded_arguments": [
+   0,
+   1
+  ],
+  "reported_value": "the raw operation result, encoded",
+  "expected": {
+   "AND": 0,
+   "OR": 1
+  },
+  "equation_form": {
+   "equation": "op(false, true) = false",
+   "AND": true,
+   "OR": false
+  },
+  "distinguishes_the_models": true
+ },
+ "expected_counts": {
+  "table_cells": 8,
+  "law_assignments": 16,
+  "query_evaluations": 2
+ },
+ "controls_not_run": [
+  {
+   "id": "Q1-wrong-operation",
+   "status_name": "InterpretationMismatch (PROPOSED, not an installed ForeignError variant)",
+   "mutation": "keep the AND subject, the common theory, the complete group, the selected instAssociativeBoolAnd identity (export line 1769, its line SHA-256, operation argument expression 1433) and a sufficient structural and resource prefix; substitute OR's operation argument and table under the AND subject, coherently rehashed",
+   "first_guard": "the independent source-to-operation correspondence: the AND instance's actual declared type argument (expression 1433, eta-wrapped Bool.and) and its derived table [0,0,0,1] against the candidate's interpretation. Both tables are associative, so law checking cannot be the discriminator",
+   "not_credit": "a stale-key, group, profile, parse or resource refusal is recorded separately and is not InterpretationMismatch (A0425-N02)"
+  },
+  {
+   "id": "Q2-missing-semantic-dependency",
+   "status_name": "MissingSemanticDependency (PROPOSED)",
+   "mutation": "keep the raw source and the coherent structural prefix; remove a required Bool definition (Bool.and's or Bool.or's body, or Bool.rec's supported semantics) or the instance type/operation-argument correspondence record, while the selected model still requires it",
+   "first_guard": "the receiver's semantic-dependency closure over the mandatory typed edge, predeclared by the reviewed profile; the instance name or the law proof alone supplies no table",
+   "not_credit": "distinct from G03 (absent raw source) and G07 (receipt role disagreement); no source-tree or live-Lean fallback"
+  },
+  {
+   "id": "Q3-incomplete-selected-group",
+   "status_name": "IncompleteSelectedGroup (PROPOSED)",
+   "mutation": "a coherent, well-formed, law-valid candidate holding only the genuine AND model; the OR subject (instAssociativeBoolOr) missing",
+   "first_guard": "external expected-group completeness against this manifest's exactly-two-subject group, after the remaining AND model parses valid; the exact missing subject is OR",
+   "not_credit": "no partial group may become visible; the candidate's own smaller group is never accepted"
+  }
+ ],
+ "differences_from_stage1_selection": [
+  "theory: Mathlib Semigroup.{u_2} (u_2 := 0) -> core Std.Associative.{u} (u := 1), with native sort Zero and zero native universe parameters",
+  "law: Semigroup.mul_assoc -> Std.Associative.assoc",
+  "operation: the Mul.mul field through Semigroup.toMul -> the class parameter op, recovered from each instance's declared type argument",
+  "models: the AND Mathlib instance (source only, names unbound) and no OR instance, hence SYNTHETIC -> two captured genuine core instances, instAssociativeBoolAnd and instAssociativeBoolOr, each with export line, line SHA-256 and operation-argument expression",
+  "group id and provenance: bool-semigroup-two-model-AND-OR (SYNTHETIC) -> bool-std-associative-two-model-AND-OR-b (GENUINE)",
+  "query: the reported value is now stated explicitly as the raw operation result (AND 0, OR 1), with the equation form alongside",
+  "unchanged: carrier Bool and its cidx encoding, row order, the two tables, 8 cells, 16 law assignments, 2 queries, the export and its 64-declaration closure",
+  "stage 1's alternative-group section becomes the selected group here, now bound to the owner's record; stage 1's sealed file is not edited"
+ ],
+ "nonclaims": [
+  "no raw Prop or instance term as the ModelCore theory reference",
+  "no arbitrary Prop, class or dependent-operation support",
+  "no kernel theorem verification, and no proof irrelevance across different operation-indexed propositions",
+  "no imported Semigroup Bool instance pair",
+  "no new canonical eta or extensional equality",
+  "no receiver, interpreter or native model exists yet; no ordinary execution, phase or capacity approval"
+ ]
+}
