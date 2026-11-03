@@ -10486,3 +10486,6 @@ pub use constructor_source_publications::{
 
 #[cfg(test)]
 pub(crate) use constructor_source_publications::analyze_helper_call_source;
+
+#[cfg(test)]
+pub(crate) mod profiled_whole_sum;

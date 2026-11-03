@@ -323,3 +323,12 @@ pub(crate) fn check_unknown_tag_identity_body(
 
 #[cfg(test)]
 pub(crate) use crate::lir::ownership_validator::analyze_helper_call_source;
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::{
+    check_decided_call_result_group, check_decided_entry_group, check_decided_identity_body,
+    check_decided_identity_return, check_decided_return_reading, decided_entry_frame,
+};
+
+#[cfg(test)]
+pub(crate) use crate::lir::ownership_validator::profiled_whole_sum::check_decided_call_payload_tag;

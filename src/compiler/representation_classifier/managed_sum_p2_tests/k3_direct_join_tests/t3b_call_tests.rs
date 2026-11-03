@@ -674,3 +674,6 @@ fn t3b_ambiguous_constructor_semantic_root_is_refused_by_its_guard() {
         "T3b unavailable: constructor semantic root is absent or ambiguous"
     );
 }
+
+#[path = "decided_shape_tests.rs"]
+mod decided_shape_tests;
