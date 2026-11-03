@@ -15,6 +15,8 @@ pub use semantic::{
     SemanticEdge, SemanticInput, SemanticNode, Subject, retain_semantic_input,
 };
 
+const LAW_VARIABLE_COUNT: u32 = 3;
+
 pub const PROFILE: &str = "LEAN-BOOL-STD-ASSOCIATIVE-QUARANTINE-B-v1";
 pub const SOURCE_BYTES: usize = 104742;
 pub const SELECTION_BYTES: usize = 22073;
@@ -222,6 +224,8 @@ pub struct CheckedGroup {
     models: [QuarantinedModel; 2],
     closure_declarations: usize,
     closure: Vec<ClosureMember>,
+    // Source reconstruction metadata, indexed by native law-variable slot.
+    law_source_de_bruijn: [u32; 3],
 }
 impl CheckedGroup {
     pub fn models(&self) -> &[QuarantinedModel; 2] {
@@ -238,6 +242,11 @@ impl CheckedGroup {
     }
     pub fn closure(&self) -> &[ClosureMember] {
         &self.closure
+    }
+    /// Reverse map: native law-variable slot -> captured de Bruijn index.
+    /// Metadata only; canonical law/Structure content uses source declaration order.
+    pub fn law_source_de_bruijn(&self) -> [u32; 3] {
+        self.law_source_de_bruijn
     }
     pub fn release(self, account: &mut Account) {
         self.structure.release(account);
@@ -264,14 +273,25 @@ fn binary_alpha(g: &NormalizedExportV1, r: LeanExprRef) -> Result<(), Error> {
     local(g, a, 1)?;
     local(g, b, 2)
 }
-fn native_term(g: &NormalizedExportV1, r: LeanExprRef, depth: u32) -> Result<Term, Error> {
+// This involution also supplies the reverse source-coordinate map. Check before narrowing.
+fn reverse_law_variable_index(index: u64, count: u32) -> Result<u32, Error> {
+    if index >= u64::from(count) {
+        return Err(Error::SourceShape);
+    }
+    Ok(count - 1 - index as u32)
+}
+fn native_term(
+    g: &NormalizedExportV1,
+    r: LeanExprRef,
+    depth: u32,
+    law_binders: u32,
+) -> Result<Term, Error> {
     require(depth < 8)?;
     if let LeanExprV1::Local { de_bruijn_index } = expr(g, r)? {
-        return if *de_bruijn_index < 3 {
-            Ok(Term::Var(*de_bruijn_index as u32))
-        } else {
-            Err(Error::SourceShape)
-        };
+        return Ok(Term::Var(reverse_law_variable_index(
+            *de_bruijn_index,
+            law_binders,
+        )?));
     }
     let (h, args) = spine(g, r)?;
     local(g, h, 4)?;
@@ -279,8 +299,8 @@ fn native_term(g: &NormalizedExportV1, r: LeanExprRef, depth: u32) -> Result<Ter
     Ok(Term::App(
         0,
         vec![
-            native_term(g, args[0], depth + 1)?,
-            native_term(g, args[1], depth + 1)?,
+            native_term(g, args[0], depth + 1, law_binders)?,
+            native_term(g, args[1], depth + 1, law_binders)?,
         ],
     ))
 }
@@ -332,12 +352,12 @@ fn derive_law(g: &NormalizedExportV1) -> Result<LawTemplate, Error> {
     let us = constant(g, h, "Eq")?;
     require(us.len() == 1 && parameter_u(g, us[0]) && args.len() == 3)?;
     local(g, args[0], 5)?;
-    let left = native_term(g, args[1], 0)?;
-    let right = native_term(g, args[2], 0)?;
+    let left = native_term(g, args[1], 0, LAW_VARIABLE_COUNT)?;
+    let right = native_term(g, args[2], 0, LAW_VARIABLE_COUNT)?;
     let app = |a, b| Term::App(0, vec![a, b]);
     require(
-        left == app(app(Term::Var(2), Term::Var(1)), Term::Var(0))
-            && right == app(Term::Var(2), app(Term::Var(1), Term::Var(0))),
+        left == app(app(Term::Var(0), Term::Var(1)), Term::Var(2))
+            && right == app(Term::Var(0), app(Term::Var(1), Term::Var(2))),
     )?;
     Ok(LawTemplate {
         universe_parameters: 0,
@@ -649,7 +669,7 @@ pub fn receive(
         for a in 0..2 {
             for b in 0..2 {
                 for c in 0..2 {
-                    let vars = [c, b, a];
+                    let vars = [a, b, c];
                     if table_value(&law.left, &offers[index].table, vars)?
                         != table_value(&law.right, &offers[index].table, vars)?
                     {
@@ -711,6 +731,12 @@ pub fn receive(
             }
         })
         .collect();
+    // Compute fallible source metadata before acquiring native formation ownership.
+    let law_source_de_bruijn = [
+        reverse_law_variable_index(0, LAW_VARIABLE_COUNT)?,
+        reverse_law_variable_index(1, LAW_VARIABLE_COUNT)?,
+        reverse_law_variable_index(2, LAW_VARIABLE_COUNT)?,
+    ];
     let (pool, structure) = form(law, account)?;
     let make = |index: usize| {
         let mut content = Vec::from(PROFILE.as_bytes());
@@ -730,6 +756,7 @@ pub fn receive(
         models,
         closure_declarations: captured.declarations.len(),
         closure,
+        law_source_de_bruijn,
     })
 }
 fn hex_digest(s: &str) -> Result<[u8; 32], Error> {
@@ -738,4 +765,126 @@ fn hex_digest(s: &str) -> Result<[u8; 32], Error> {
         *x = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| Error::Context)?;
     }
     Ok(d)
+}
+
+#[cfg(test)]
+mod law_variable_order_tests {
+    use super::*;
+
+    // SOURCE_ORDER_CONTROL_BEGIN
+    #[test]
+    fn law_variables_follow_source_binder_order() {
+        let source = include_bytes!("../tests/fixtures/two_model_b.ndjson");
+        let raw = ndjson::decode(source).unwrap();
+        let graph = normalized::normalize_within(
+            &raw,
+            NormalizeBudget {
+                max_work: 10_000_000,
+            },
+        )
+        .unwrap();
+        let law = derive_law(&graph).unwrap();
+        let app = |a, b| Term::App(0, vec![a, b]);
+        assert_eq!(law.variables, vec![0, 0, 0]);
+        assert_eq!(law.left, app(app(Term::Var(0), Term::Var(1)), Term::Var(2)));
+        assert_eq!(
+            law.right,
+            app(Term::Var(0), app(Term::Var(1), Term::Var(2)))
+        );
+        println!(
+            "SOURCE law variables a,b,c use native0,1,2; reversed source indices are refused by this control"
+        );
+    }
+    // SOURCE_ORDER_CONTROL_END
+
+    #[test]
+    fn corrected_keys_and_reverse_coordinates_match_witness() {
+        use master_graph_types::composition::Limits;
+        for (source, native) in [(0, 2), (1, 1), (2, 0)] {
+            assert_eq!(reverse_law_variable_index(source, 3).unwrap(), native);
+            assert_eq!(
+                reverse_law_variable_index(u64::from(native), 3).unwrap(),
+                source as u32
+            );
+        }
+        for (index, count) in [(0, 0), (3, 3), (u64::MAX, 3)] {
+            assert!(matches!(
+                reverse_law_variable_index(index, count),
+                Err(Error::SourceShape)
+            ));
+        }
+        let source = include_bytes!("../tests/fixtures/two_model_b.ndjson");
+        let selection = include_bytes!("../tests/fixtures/expected_selection_b.json");
+        let input = retain_semantic_input(source, selection).unwrap();
+        let law = derive_law(&input.graph).unwrap();
+        let mut account = Account::open(Limits {
+            work: 1 << 30,
+            read: 1 << 30,
+            compare: 1 << 30,
+            output: 1 << 30,
+            hashed: 1 << 30,
+            allowance: 1 << 30,
+            live: 1 << 30,
+            candidates: 0,
+            max_depth: 64,
+            max_term_nodes: 4096,
+            max_proof_nodes: 0,
+            max_search_states: 0,
+            max_counter_carrier: 0,
+            max_counter_candidates: 0,
+        })
+        .unwrap();
+        let mut pool = ContentPool::with_capacity(&mut account, 1).unwrap();
+        let law_key = intern_template(&mut pool, &Template::Law(law), &mut account).unwrap();
+        assert_eq!(
+            hex(&law_key.reference()[2..]),
+            "1ca2d50db1e88efd27d2cdd12890d31d93037d9137fe8a3f50338f7ea1fa4e8c"
+        );
+        pool.release(&mut account);
+        let offers = [
+            Offer {
+                table: [0, 0, 0, 1],
+            },
+            Offer {
+                table: [0, 1, 1, 1],
+            },
+        ];
+        let group = receive(source, selection, &input, &offers, &mut account).unwrap();
+        assert_eq!(group.law_source_de_bruijn(), [2, 1, 0]);
+        assert_eq!(
+            hex(&group.structure_key().reference()[2..]),
+            "b66fdc91941759b3badab491dac4ddab01daa24b982f4cdde49d01505c00cf1e"
+        );
+        assert_eq!(
+            group
+                .structure
+                .occurrence_keys()
+                .iter()
+                .map(|k| hex(k))
+                .collect::<Vec<_>>(),
+            vec![
+                "5de6f25d4db4f41dd322ef862fd2e69afa1e6f76fce79c3bb923c73496f9906a".to_owned(),
+                "8b3b9d71f5f443015b56761c6f4a0153103b208f34f3e69902ebf646364f1c1e".to_owned(),
+                "d33085733f3466815d47d0c67dad88411abab9018b2355f0162f6988d8594da0".to_owned(),
+            ]
+        );
+        assert_eq!(
+            hex(&group.models()[0].content_key),
+            "c6203f2f3cc66f2cf04dae7b3a6c7800856d1f24d557443a4d2727e50b057eef"
+        );
+        assert_eq!(
+            hex(&group.models()[1].content_key),
+            "31ed7c29bb2aa77af1d1927a401c84fa95f7117b319d0b1401c534f0e6f28faa"
+        );
+        println!(
+            "SOURCE corrected law={} structure={} AND_custom={} OR_custom={} reverse_source_indices={:?}",
+            hex(&law_key.reference()[2..]),
+            hex(&group.structure_key().reference()[2..]),
+            hex(&group.models()[0].content_key),
+            hex(&group.models()[1].content_key),
+            group.law_source_de_bruijn()
+        );
+        group.release(&mut account);
+        assert_eq!(account.live(), 27);
+    }
 }
