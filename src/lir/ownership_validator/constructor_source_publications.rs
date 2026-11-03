@@ -640,3 +640,6 @@ pub(crate) use direct_join::analyze_helper_call_source;
 pub(crate) use direct_join::{
     DecidedConditionalCallSource, analyze_decided_conditional_call_source,
 };
+
+#[cfg(test)]
+pub(crate) use direct_join::{G3Readings, validate_parameter_case_after_shapes};

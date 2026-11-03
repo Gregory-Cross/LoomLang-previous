@@ -150,6 +150,17 @@ fn shape<'a>(
     tuple: &'a [ValueId],
     origin: Origin,
 ) -> Result<CheckedDecidedGroup<'a>> {
+    shape_under(module, id, checked, descriptor, tuple, origin, None)
+}
+fn shape_under<'a>(
+    module: &'a LirModule,
+    id: LirFunctionId,
+    checked: CheckedCustodyAbi<'a>,
+    descriptor: &'a SumGroupDescriptor,
+    tuple: &'a [ValueId],
+    origin: Origin,
+    aliases: Option<&case_transport::RawCaseAliases>,
+) -> Result<CheckedDecidedGroup<'a>> {
     let f = &module.functions[id];
     if descriptor.tag_position != descriptor.logical_range.start
         || tuple.len() != descriptor.logical_range.len()
@@ -219,14 +230,14 @@ fn shape<'a>(
     {
         return Err(bad("tag-carried whole source/representation differs"));
     }
-    if f.values
-        .iter()
-        .any(|(v, data)| v != tuple[0] && data.ownership_atom.expand() == Some(owner))
-        || f.ownership_provenance.atoms.iter().any(|(a, data)| {
-            a != owner
-                && matches!(data.origin,OwnershipAtomOrigin::Owned{token:other,..}if other==token)
-        })
-    {
+    if f.values.iter().any(|(v, data)| {
+        v != tuple[0]
+            && data.ownership_atom.expand() == Some(owner)
+            && !aliases.is_some_and(|a| a.permits(module, id, tuple[0], v))
+    }) || f.ownership_provenance.atoms.iter().any(|(a, data)| {
+        a != owner
+            && matches!(data.origin,OwnershipAtomOrigin::Owned{token:other,..}if other==token)
+    }) {
         return Err(bad("whole atom/token aliases another owner"));
     }
     let mut fields = HashSet::from([owner]);
@@ -317,9 +328,11 @@ fn shape<'a>(
             || region.root != BorrowRoot::OwnedAtom(owner)
             || region.parent.is_some()
             || !origin_matches
-            || f.values
-                .iter()
-                .any(|(other, d)| other != value && d.ownership_atom.expand() == Some(field))
+            || f.values.iter().any(|(other, d)| {
+                other != value
+                    && d.ownership_atom.expand() == Some(field)
+                    && !aliases.is_some_and(|a| a.permits(module, id, value, other))
+            })
         {
             return Err(bad("projection region/root/source/component differs"));
         }
@@ -387,6 +400,25 @@ pub(crate) fn check_decided_call_result_group(
     protocol: CallableEntrySignatureId,
     index: usize,
 ) -> Result<CheckedDecidedGroup<'_>> {
+    check_decided_call_result_group_under(
+        module,
+        caller,
+        instruction,
+        callee,
+        protocol,
+        index,
+        None,
+    )
+}
+fn check_decided_call_result_group_under<'a>(
+    module: &'a LirModule,
+    caller: LirFunctionId,
+    instruction: InstId,
+    callee: LirFunctionId,
+    protocol: CallableEntrySignatureId,
+    index: usize,
+    aliases: Option<&case_transport::RawCaseAliases>,
+) -> Result<CheckedDecidedGroup<'a>> {
     let checked = profile(module, callee, protocol)?;
     let group = checked
         .group(index)
@@ -435,13 +467,14 @@ pub(crate) fn check_decided_call_result_group(
         }
     }
     let tuple = &data.results[descriptor.logical_range.clone()];
-    shape(
+    shape_under(
         module,
         caller,
         checked,
         descriptor,
         tuple,
         Origin::Call(instruction),
+        aliases,
     )
 }
 pub(crate) struct DecidedEntryFrame<'a> {
@@ -1132,3 +1165,6 @@ pub(crate) use call_arguments::{
 
 #[cfg(test)]
 pub(crate) use call_arguments::check_decided_source_argument_bundle;
+
+mod case_transport;
+pub(crate) use case_transport::CheckedCaseTransport;

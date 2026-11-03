@@ -29,6 +29,8 @@ enum PlanAuthority<'a> {
     Detached(&'a crate::compiler::private_p0_s1::executable_lir::PrivateDetachedClosurePlans),
     #[cfg(test)]
     Decided(&'a profiled_whole_sum::DecidedFunctionReadings<'a>),
+    #[cfg(test)]
+    G3(&'a G3Readings<'a>),
 }
 
 impl<'a> PlanAuthority<'a> {
@@ -43,6 +45,10 @@ impl<'a> PlanAuthority<'a> {
         #[cfg(test)]
         if let Self::Decided(readings) = self {
             return readings.baseline_authority().emits_pre_execution_rows();
+        }
+        #[cfg(test)]
+        if let Self::G3(r) = self {
+            return r.baseline().emits_pre_execution_rows();
         }
         !matches!(self, Self::Legacy)
     }
@@ -63,6 +69,8 @@ impl<'a> PlanAuthority<'a> {
             Self::Decided(readings) => {
                 return readings.baseline_authority().private_closure(plan, missing);
             }
+            #[cfg(test)]
+            Self::G3(r) => return r.baseline().private_closure(plan, missing),
             Self::Installed(source) => source
                 .closure(plan)
                 .map(|closure| (closure.scalar_representations.len(), closure.storage)),
@@ -1386,6 +1394,14 @@ fn derive_ownership_edge_actions(
     function: &LirFunction,
     edge: &SemanticOwnershipEdge,
 ) -> Result<Vec<EdgeOwnershipAction>> {
+    derive_ownership_edge_actions_under(function, edge, PlanAuthority::Legacy)
+}
+
+fn derive_ownership_edge_actions_under(
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    _authority: PlanAuthority<'_>,
+) -> Result<Vec<EdgeOwnershipAction>> {
     let destination = function
         .blocks
         .get(edge.destination)
@@ -1500,6 +1516,12 @@ fn derive_ownership_edge_actions(
         .zip(&destination.params)
         .enumerate()
     {
+        #[cfg(test)]
+        if let PlanAuthority::G3(r) = _authority {
+            if r.kc_lane(function, edge, parameter)? {
+                continue;
+            }
+        }
         let argument_data = function
             .values
             .get(argument)
@@ -1698,6 +1720,13 @@ fn derive_ownership_edge_actions(
 }
 
 fn validate_exact_ownership_edges_and_phis(function: &LirFunction) -> Result<()> {
+    validate_exact_ownership_edges_and_phis_under(function, PlanAuthority::Legacy)
+}
+
+fn validate_exact_ownership_edges_and_phis_under(
+    function: &LirFunction,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
     let semantic_edges = semantic_ownership_edges(function)?;
     let edge_by_id = semantic_edges
         .iter()
@@ -1718,7 +1747,7 @@ fn validate_exact_ownership_edges_and_phis(function: &LirFunction) -> Result<()>
     }
 
     for edge in &semantic_edges {
-        let required = derive_ownership_edge_actions(function, edge)?;
+        let required = derive_ownership_edge_actions_dispatch(function, edge, _authority)?;
         match (required.is_empty(), plans.get(&edge.id).copied()) {
             (true, None) => {}
             (true, Some(_)) => {
@@ -2116,11 +2145,20 @@ impl OwnershipValidator {
         #[cfg(test)]
         if let PlanAuthority::Decided(readings) = authority {
             readings.contract(module, function_id, function)?;
+        } else if let PlanAuthority::G3(_) = authority {
+            Self::validate_interprocedural_contracts_under(module, function, authority)?;
         } else {
             Self::validate_interprocedural_contracts(module, function)?;
         }
         #[cfg(not(test))]
         Self::validate_interprocedural_contracts(module, function)?;
+        #[cfg(test)]
+        if let PlanAuthority::G3(_) = authority {
+            Self::validate_edge_plans_under(function, authority)?;
+        } else {
+            Self::validate_edge_plans(function)?;
+        }
+        #[cfg(not(test))]
         Self::validate_edge_plans(function)?;
         if matches!(function.origin, FunctionOrigin::DropGlue { .. }) {
             Self::validate_drop_glue(module, function)?;
@@ -2552,13 +2590,23 @@ impl OwnershipValidator {
                         args,
                     } => {
                         let abi = &module.functions[*callee].abi_signature;
-                        consume_call_arguments(
-                            function,
-                            args,
-                            &abi.params,
-                            &mut consumed,
-                            &mut block_sinks,
-                        )?;
+                        #[cfg(test)]
+                        let handled = if let PlanAuthority::G3(r) = authority {
+                            r.call_sinks(function, *instruction_id, &mut consumed, &mut block_sinks)?
+                        } else {
+                            false
+                        };
+                        #[cfg(not(test))]
+                        let handled = false;
+                        if !handled {
+                            consume_call_arguments(
+                                function,
+                                args,
+                                &abi.params,
+                                &mut consumed,
+                                &mut block_sinks,
+                            )?;
+                        }
                     }
                     Instruction::CallIndirect {
                         signature,
@@ -2677,6 +2725,14 @@ impl OwnershipValidator {
         module: &LirModule,
         function: &LirFunction,
     ) -> Result<()> {
+        Self::validate_interprocedural_contracts_under(module, function, PlanAuthority::of(module))
+    }
+
+    fn validate_interprocedural_contracts_under(
+        module: &LirModule,
+        function: &LirFunction,
+        _authority: PlanAuthority<'_>,
+    ) -> Result<()> {
         Self::validate_abi_ownership(
             module,
             &function.abi_signature.params,
@@ -2724,6 +2780,12 @@ impl OwnershipValidator {
                 let instruction = function.instructions.get(*instruction_id).ok_or_else(|| {
                     anyhow!("ownership validation references missing instruction")
                 })?;
+                #[cfg(test)]
+                if let PlanAuthority::G3(r) = _authority {
+                    if r.helper_contract(function, *instruction_id)? {
+                        continue;
+                    }
+                }
                 match &instruction.operation {
                     Instruction::CallStatic {
                         function: callee,
@@ -3402,6 +3464,13 @@ impl OwnershipValidator {
     }
 
     pub(crate) fn validate_edge_plans(function: &LirFunction) -> Result<()> {
+        Self::validate_edge_plans_under(function, PlanAuthority::Legacy)
+    }
+
+    fn validate_edge_plans_under(
+        function: &LirFunction,
+        _authority: PlanAuthority<'_>,
+    ) -> Result<()> {
         let mut planned_edges = HashSet::new();
         let mut predecessor_counts = std::collections::HashMap::<BlockId, usize>::new();
         for (_, block) in function.blocks.iter() {
@@ -3663,7 +3732,7 @@ impl OwnershipValidator {
                 ));
             }
         }
-        validate_exact_ownership_edges_and_phis(function)
+        validate_exact_ownership_edges_and_phis_dispatch(function, _authority)
     }
 
     fn validate_drop_glue(module: &LirModule, function: &LirFunction) -> Result<()> {
@@ -5086,9 +5155,27 @@ fn acquire_owned_results(
     results: &[ValueId],
     frame: &mut CfgOwnershipFrame,
 ) -> Result<()> {
+    acquire_owned_results_under(
+        module,
+        function,
+        instruction,
+        results,
+        frame,
+        PlanAuthority::of(module),
+    )
+}
+
+fn acquire_owned_results_under(
+    module: &LirModule,
+    function: &LirFunction,
+    instruction: InstId,
+    results: &[ValueId],
+    frame: &mut CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
     let mut acquired_here = HashSet::new();
     for &result in results {
-        let Some(atom) = owned_local_value_atom(module, function, result)? else {
+        let Some(atom) = scoped_owned_atom(module, function, result, _authority)? else {
             continue;
         };
         if !acquired_here.insert(atom) {
@@ -5398,6 +5485,33 @@ fn transfer_consumed_call_arguments(
     operation: &Instruction,
     frame: &mut CfgOwnershipFrame,
 ) -> Result<()> {
+    transfer_consumed_call_arguments_under(
+        module,
+        function,
+        block,
+        instruction,
+        operation,
+        frame,
+        PlanAuthority::of(module),
+    )
+}
+
+fn transfer_consumed_call_arguments_under(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    operation: &Instruction,
+    frame: &mut CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(r) = _authority {
+        if r.transfer(function, instruction, frame)? {
+            return Ok(());
+        }
+    }
+
     let (arguments, parameters, helper): (&[ValueId], &[AbiParameter], &'static str) =
         match operation {
             Instruction::CallStatic {
@@ -5461,6 +5575,24 @@ fn derive_failure_cleanup_site(
     instruction: InstId,
     input: &CfgOwnershipFrame,
 ) -> Result<Option<ValidatedFailureCleanupSite>> {
+    derive_failure_cleanup_site_under(
+        module,
+        function,
+        block,
+        instruction,
+        input,
+        PlanAuthority::of(module),
+    )
+}
+
+fn derive_failure_cleanup_site_under(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    input: &CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<Option<ValidatedFailureCleanupSite>> {
     let data = function
         .instructions
         .get(instruction)
@@ -5470,13 +5602,14 @@ fn derive_failure_cleanup_site(
         FailureAtomicity::Infallible => return Ok(None),
         FailureAtomicity::BeforeEffects => {}
         FailureAtomicity::AfterConsumedCallArguments => {
-            transfer_consumed_call_arguments(
+            transfer_consumed_call_arguments_dispatch(
                 module,
                 function,
                 block,
                 instruction,
                 &data.operation,
                 &mut failure,
+                _authority,
             )?;
         }
     }
@@ -5802,6 +5935,10 @@ fn apply_instruction_ownership_under(
         .instructions
         .get(instruction)
         .ok_or_else(|| anyhow!("ownership transition references a missing instruction"))?;
+    #[cfg(test)]
+    if let PlanAuthority::G3(r) = authority {
+        r.before_instruction(function, instruction)?;
+    }
     let mut output = input.clone();
     for operand in instruction_operands(&data.operation) {
         // Raw dictionary-construction handles are capabilities tracked by the
@@ -6174,34 +6311,47 @@ fn apply_instruction_ownership_under(
             }
         }
         Instruction::CallStatic { .. } => {
-            transfer_consumed_call_arguments(
+            transfer_consumed_call_arguments_dispatch(
                 module,
                 function,
                 block,
                 instruction,
                 &data.operation,
                 &mut output,
+                authority,
             )?;
             true
         }
         Instruction::CallIndirect { .. } => {
-            transfer_consumed_call_arguments(
+            transfer_consumed_call_arguments_dispatch(
                 module,
                 function,
                 block,
                 instruction,
                 &data.operation,
                 &mut output,
+                authority,
             )?;
             true
         }
     };
 
     if publish_results {
-        acquire_owned_results(module, function, instruction, &data.results, &mut output)?;
+        acquire_owned_results_dispatch(
+            module,
+            function,
+            instruction,
+            &data.results,
+            &mut output,
+            authority,
+        )?;
     }
     if matches!(data.operation, Instruction::MakeEnvironment { .. }) {
         register_stack_environment_results(function, instruction, &data.results, &mut output)?;
+    }
+    #[cfg(test)]
+    if let PlanAuthority::G3(r) = authority {
+        r.committed(instruction)?;
     }
     output.validate_invariant()?;
     Ok(output)
@@ -6256,7 +6406,27 @@ fn validate_authority_at_terminator(
     value: ValueId,
     frame: &CfgOwnershipFrame,
 ) -> Result<()> {
-    if crate::lir::task_loop::is_task(module,function,value) {
+    validate_authority_at_terminator_under(
+        module,
+        function,
+        value,
+        frame,
+        PlanAuthority::of(module),
+    )
+}
+
+fn validate_authority_at_terminator_under(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+    frame: &CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(context) = _authority {
+        context.before_terminator(function, value)?;
+    }
+    if crate::lir::task_loop::is_task(module, function, value) {
         return Err(anyhow!("X1 task representation cannot enter a terminator"));
     }
     let data = function
@@ -6265,7 +6435,7 @@ fn validate_authority_at_terminator(
         .ok_or_else(|| anyhow!("terminator ownership references a missing value"))?;
     match data.ownership {
         ValueOwnership::Owned { .. } => {
-            if let Some(atom) = owned_local_value_atom(module, function, value)?
+            if let Some(atom) = scoped_owned_atom(module, function, value, _authority)?
                 && !frame.live_owned.contains(&atom)
             {
                 return Err(anyhow!("terminator uses unavailable owned atom {atom:?}"));
@@ -6429,6 +6599,16 @@ fn transfer_semantic_ownership_edge(
     edge: &SemanticOwnershipEdge,
     input: &CfgOwnershipFrame,
 ) -> Result<CfgOwnershipFrame> {
+    transfer_semantic_ownership_edge_under(module, function, edge, input, PlanAuthority::of(module))
+}
+
+fn transfer_semantic_ownership_edge_under(
+    module: &LirModule,
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    input: &CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<CfgOwnershipFrame> {
     let destination = function
         .blocks
         .get(edge.destination)
@@ -6511,7 +6691,19 @@ fn transfer_semantic_ownership_edge(
         }
     }
 
-    for (&argument, &parameter) in edge.destination_arguments.iter().zip(&destination.params) {
+    for (_index, (&argument, &parameter)) in edge
+        .destination_arguments
+        .iter()
+        .zip(&destination.params)
+        .enumerate()
+    {
+        #[cfg(test)]
+        if let PlanAuthority::G3(r) = _authority {
+            if r.kc_lane(function, edge, _index)? {
+                continue;
+            }
+        }
+
         let argument_data = function
             .values
             .get(argument)
@@ -6523,8 +6715,8 @@ fn transfer_semantic_ownership_edge(
         match (argument_data.ownership, parameter_data.ownership) {
             (ValueOwnership::Owned { .. }, ValueOwnership::Owned { .. }) => {
                 match (
-                    owned_local_value_atom(module, function, argument)?,
-                    owned_local_value_atom(module, function, parameter)?,
+                    scoped_owned_atom(module, function, argument, _authority)?,
+                    scoped_owned_atom(module, function, parameter, _authority)?,
                 ) {
                     (Some(source), Some(destination)) if source == destination => {
                         if !transferred.insert(source) {
@@ -6610,6 +6802,12 @@ fn transfer_semantic_ownership_edge(
         }
     }
 
+    #[cfg(test)]
+    if let PlanAuthority::G3(r) = _authority {
+        if let Some(owner) = r.retained(edge.id) {
+            transferred.insert(owner);
+        }
+    }
     for atom in &input.live_owned {
         if !transferred.contains(atom) {
             return Err(LirOwnershipContractError::LiveOwnershipNotTransferred {
@@ -6622,8 +6820,18 @@ fn transfer_semantic_ownership_edge(
     let expected = destination
         .params
         .iter()
-        .filter_map(|value| owned_local_value_atom(module, function, *value).transpose())
+        .filter_map(|value| scoped_owned_atom(module, function, *value, _authority).transpose())
         .collect::<Result<HashSet<_>>>()?;
+    #[cfg(test)]
+    let expected = {
+        let mut expected = expected;
+        if let PlanAuthority::G3(r) = _authority {
+            if let Some(owner) = r.retained(edge.id) {
+                expected.insert(owner);
+            }
+        }
+        expected
+    };
     if output.live_owned != expected {
         if let Some(atom) = expected.difference(&output.live_owned).next().copied() {
             return Err(LirOwnershipContractError::DestinationOwnershipNotProvided {
@@ -6923,6 +7131,10 @@ fn validate_canonical_cfg_ownership(
             .ok_or_else(|| anyhow!("ownership fixed point reached an unavailable block"))?
             .frame
             .clone();
+        #[cfg(test)]
+        if let PlanAuthority::G3(r) = authority {
+            r.at_block(block_id, &frame)?;
+        }
         if let BlockOrigin::CleanupPad { plan } = block.origin {
             let stored = function
                 .ownership_provenance
@@ -6954,12 +7166,24 @@ fn validate_canonical_cfg_ownership(
                         actions: frame.cleanup_actions(),
                     });
             }
-            if let Some(site) =
-                derive_failure_cleanup_site(module, function, block_id, instruction, &frame)?
-            {
+            if let Some(site) = derive_failure_cleanup_site_dispatch(
+                module,
+                function,
+                block_id,
+                instruction,
+                &frame,
+                authority,
+            )? {
                 push_failure_site(function, &mut report, site)?;
             }
-            frame = apply_instruction_ownership_under(module, function, block_id, instruction, &frame, authority)?;
+            frame = apply_instruction_ownership_under(
+                module,
+                function,
+                block_id,
+                instruction,
+                &frame,
+                authority,
+            )?;
         }
         let terminator = block
             .terminator
@@ -6972,6 +7196,10 @@ fn validate_canonical_cfg_ownership(
                     site: FailureSite::Terminator { block: block_id },
                     actions: frame.cleanup_actions(),
                 });
+        }
+        #[cfg(test)]
+        if let PlanAuthority::G3(context) = authority {
+            context.guard_terminator(function, block_id)?;
         }
         match &terminator.operation {
             Terminator::Return { values } => {
@@ -6994,7 +7222,9 @@ fn validate_canonical_cfg_ownership(
                             continue;
                         }
                     }
-                    validate_authority_at_terminator(module, function, value, &frame)?;
+                    validate_authority_at_terminator_dispatch(
+                        module, function, value, &frame, authority,
+                    )?;
                 }
                 #[cfg(test)]
                 if let PlanAuthority::Decided(readings) = authority {
@@ -7007,14 +7237,28 @@ fn validate_canonical_cfg_ownership(
             }
             Terminator::Jump { .. } => {}
             Terminator::Branch { condition, .. } => {
-                validate_authority_at_terminator(module, function, *condition, &frame)?;
+                validate_authority_at_terminator_dispatch(
+                    module, function, *condition, &frame, authority,
+                )?;
             }
             Terminator::Switch { discriminant, .. } => {
-                validate_authority_at_terminator(module, function, *discriminant, &frame)?;
+                validate_authority_at_terminator_dispatch(
+                    module,
+                    function,
+                    *discriminant,
+                    &frame,
+                    authority,
+                )?;
             }
             Terminator::Trap { .. } | Terminator::Unreachable => {}
             Terminator::AbortInvalidSumTag { observed_tag, .. } => {
-                validate_authority_at_terminator(module, function, *observed_tag, &frame)?;
+                validate_authority_at_terminator_dispatch(
+                    module,
+                    function,
+                    *observed_tag,
+                    &frame,
+                    authority,
+                )?;
             }
         }
         if let Some(terminal) = exceptional_terminal(block_id, &terminator.operation, &frame) {
@@ -7037,7 +7281,15 @@ fn validate_canonical_cfg_ownership(
             }
         }
         for edge in edges_by_source.get(&block_id).into_iter().flatten() {
-            let outgoing = transfer_semantic_ownership_edge(module, function, edge, &frame)?;
+            #[cfg(test)]
+            if let PlanAuthority::G3(r) = authority {
+                if !r.take_edge(edge) {
+                    continue;
+                }
+            }
+            let outgoing = transfer_semantic_ownership_edge_dispatch(
+                module, function, edge, &frame, authority,
+            )?;
             if module.private_p0_s1.is_none()
                 && !module
                     .selected_target
@@ -10561,3 +10813,204 @@ pub(crate) mod profiled_whole_sum;
 pub(crate) use constructor_source_publications::{
     DecidedConditionalCallSource, analyze_decided_conditional_call_source,
 };
+
+// SOURCE card0132 actual parameter-witness preflight, no accepted walk/report.
+#[cfg(test)]
+pub(crate) fn case_transport_bundle_replay_probe(
+    module: &LirModule,
+    id: LirFunctionId,
+) -> Result<usize> {
+    let f = &module.functions[id];
+    let empty: HashSet<_> = f
+        .ownership_provenance
+        .bundles
+        .iter()
+        .filter_map(|(b, _)| {
+            known_empty_constructions::direct_join_empty_shape(module, f, b).then_some(b)
+        })
+        .collect();
+    let none = HashSet::new();
+    for (fid, body) in module.functions.iter() {
+        known_empty_constructions::direct_join_observed_shapes(
+            module,
+            body,
+            if fid == id { &empty } else { &none },
+        )?;
+    }
+    Ok(empty.len())
+}
+#[cfg(test)]
+pub(crate) fn case_transport_ordinary_edge_disposition_probe(
+    module: &LirModule,
+    id: LirFunctionId,
+    join: BlockId,
+) -> Result<()> {
+    let f = &module.functions[id];
+    for edge in semantic_ownership_edges(f)?
+        .iter()
+        .filter(|e| e.id.source == join)
+    {
+        let actions = derive_ownership_edge_actions(f, edge)?;
+        anyhow::ensure!(
+            actions.is_empty(),
+            "same-atom Case unexpectedly requires an ownership action"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn case_transport_checked_map_probe(
+    module: &LirModule,
+    id: LirFunctionId,
+    call: InstId,
+    helper: LirFunctionId,
+    protocol: crate::pcg::ids::CallableEntrySignatureId,
+) -> Result<usize> {
+    let map = profiled_whole_sum::CheckedCaseTransport::check(module, id, call, helper, protocol)?;
+    for (_, block) in module.functions[id].blocks.iter() {
+        for &instruction in &block.instructions {
+            map.guard(instruction)?;
+        }
+    }
+    Ok(map.target_count())
+}
+
+#[cfg(test)]
+pub(crate) use constructor_source_publications::{
+    G3Readings, validate_parameter_case_after_shapes,
+};
+
+fn scoped_owned_atom(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+    _authority: PlanAuthority<'_>,
+) -> Result<Option<OwnershipAtomId>> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(r) = _authority {
+        if let Some(h) = r.carrier(module, function, value)? {
+            return Ok(Some(h));
+        }
+    }
+    owned_local_value_atom(module, function, value)
+}
+
+fn derive_ownership_edge_actions_dispatch(
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    _authority: PlanAuthority<'_>,
+) -> Result<Vec<EdgeOwnershipAction>> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return derive_ownership_edge_actions_under(function, edge, _authority);
+    }
+    derive_ownership_edge_actions(function, edge)
+}
+
+fn validate_exact_ownership_edges_and_phis_dispatch(
+    function: &LirFunction,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return validate_exact_ownership_edges_and_phis_under(function, _authority);
+    }
+    validate_exact_ownership_edges_and_phis(function)
+}
+
+fn acquire_owned_results_dispatch(
+    module: &LirModule,
+    function: &LirFunction,
+    instruction: InstId,
+    results: &[ValueId],
+    frame: &mut CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return acquire_owned_results_under(
+            module,
+            function,
+            instruction,
+            results,
+            frame,
+            _authority,
+        );
+    }
+    acquire_owned_results(module, function, instruction, results, frame)
+}
+
+fn transfer_consumed_call_arguments_dispatch(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    operation: &Instruction,
+    frame: &mut CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return transfer_consumed_call_arguments_under(
+            module,
+            function,
+            block,
+            instruction,
+            operation,
+            frame,
+            _authority,
+        );
+    }
+    transfer_consumed_call_arguments(module, function, block, instruction, operation, frame)
+}
+
+fn derive_failure_cleanup_site_dispatch(
+    module: &LirModule,
+    function: &LirFunction,
+    block: BlockId,
+    instruction: InstId,
+    input: &CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<Option<ValidatedFailureCleanupSite>> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return derive_failure_cleanup_site_under(
+            module,
+            function,
+            block,
+            instruction,
+            input,
+            _authority,
+        );
+    }
+    derive_failure_cleanup_site(module, function, block, instruction, input)
+}
+
+fn transfer_semantic_ownership_edge_dispatch(
+    module: &LirModule,
+    function: &LirFunction,
+    edge: &SemanticOwnershipEdge,
+    input: &CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<CfgOwnershipFrame> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return transfer_semantic_ownership_edge_under(module, function, edge, input, _authority);
+    }
+    transfer_semantic_ownership_edge(module, function, edge, input)
+}
+
+fn validate_authority_at_terminator_dispatch(
+    module: &LirModule,
+    function: &LirFunction,
+    value: ValueId,
+    frame: &CfgOwnershipFrame,
+    _authority: PlanAuthority<'_>,
+) -> Result<()> {
+    #[cfg(test)]
+    if let PlanAuthority::G3(_) = _authority {
+        return validate_authority_at_terminator_under(module, function, value, frame, _authority);
+    }
+    validate_authority_at_terminator(module, function, value, frame)
+}

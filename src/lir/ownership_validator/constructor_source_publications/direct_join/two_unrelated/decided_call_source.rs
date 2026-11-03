@@ -1,6 +1,9 @@
 // SOURCE MS12 immutable original seven-block caller PREFIX/call-boundary proof only.
 // Tail Case/ordinary after-shape/cleanup/Return acceptance is NOT IMPLEMENTED.
 use super::*;
+use crate::lir::ownership_validator::{
+    FunctionOwnershipValidationReport, SemanticOwnershipEdge, consume, instruction_operands,
+};
 struct DecidedConditionalPrefix<'a> {
     module: &'a LirModule,
     declaration: TwoUnrelatedConstructorJoinDeclaration,
@@ -10,18 +13,28 @@ struct DecidedConditionalPrefix<'a> {
     empty_source: ValueBundleId,
 }
 
-fn checked_conditional_prefix(
-    module: &LirModule,
+fn checked_conditional_prefix_under<'m>(
+    module: &'m LirModule,
     declaration: TwoUnrelatedConstructorJoinDeclaration,
     helper: LirFunctionId,
     protocol: crate::pcg::ids::CallableEntrySignatureId,
     instruction: InstId,
-) -> Result<DecidedConditionalPrefix<'_>> {
+    case: Option<&crate::lir::ownership_validator::profiled_whole_sum::CheckedCaseTransport<'_>>,
+) -> Result<DecidedConditionalPrefix<'m>> {
     let direct = &declaration.direct;
     crate::lir::ownership_validator::profiled_whole_sum::validate_decided_identity_after_shapes(
         module, helper, protocol,
     )?;
-    let result =
+    let result = if let Some(case) = case {
+        if !std::ptr::eq(case.module(), module)
+            || case.caller() != direct.function
+            || case.call() != instruction
+            || case.join() != direct.destination
+        {
+            return Err(fail("Case transport source binding differs"));
+        }
+        case.checked_group(helper, protocol)?
+    } else {
         crate::lir::ownership_validator::profiled_whole_sum::check_decided_call_result_group(
             module,
             direct.function,
@@ -29,7 +42,8 @@ fn checked_conditional_prefix(
             helper,
             protocol,
             1,
-        )?;
+        )?
+    };
     let call_function = &module.functions[direct.function];
     let Instruction::CallStatic { function, args } =
         &call_function.instructions[instruction].operation
@@ -125,8 +139,8 @@ fn checked_conditional_prefix(
     };
     if *discriminant != result.tuple()[0]
         || arms.len() != 2
-        || !default_args.is_empty()
-        || arms.iter().any(|a| !a.args.is_empty())
+        || (case.is_none() && !default_args.is_empty())
+        || (case.is_none() && arms.iter().any(|a| !a.args.is_empty()))
     {
         return Err(fail("actual result-tag Case binding differs"));
     }
@@ -158,7 +172,7 @@ fn checked_conditional_prefix(
                 Some(Terminator::Return { .. })
             )
         })
-        || !matches!(f.blocks[*default_target].terminator.as_ref().map(|t|&t.operation),Some(Terminator::AbortInvalidSumTag{layout,observed_tag})if *observed_tag==*discriminant&&module.materialized_sum_layouts.get(*layout)==Some(&descriptor.layout))
+        || !matches!(f.blocks[*default_target].terminator.as_ref().map(|t|&t.operation),Some(Terminator::AbortInvalidSumTag{layout,observed_tag})if *observed_tag==case.map_or(*discriminant,|c|c.default_tag())&&module.materialized_sum_layouts.get(*layout)==Some(&descriptor.layout))
     {
         return Err(fail("exact seven actual blocks/fatal default required"));
     }
@@ -423,7 +437,18 @@ pub(crate) fn analyze_decided_conditional_call_source(
     protocol: crate::pcg::ids::CallableEntrySignatureId,
     instruction: InstId,
 ) -> Result<DecidedConditionalCallSource<'_>> {
-    let source = checked_conditional_prefix(module, declaration, helper, protocol, instruction)?;
+    analyze_conditional_under(module, declaration, helper, protocol, instruction, None)
+}
+fn analyze_conditional_under<'m>(
+    module: &'m LirModule,
+    declaration: TwoUnrelatedConstructorJoinDeclaration,
+    helper: LirFunctionId,
+    protocol: crate::pcg::ids::CallableEntrySignatureId,
+    instruction: InstId,
+    case: Option<&crate::lir::ownership_validator::profiled_whole_sum::CheckedCaseTransport<'_>>,
+) -> Result<DecidedConditionalCallSource<'m>> {
+    let source =
+        checked_conditional_prefix_under(module, declaration, helper, protocol, instruction, case)?;
     let f = &module.functions[source.declaration.direct.function];
     let mut histories = Vec::new();
     for edge in &source.edges {
@@ -495,4 +520,298 @@ pub(crate) fn analyze_decided_conditional_call_source(
         });
     }
     Ok(DecidedConditionalCallSource { source, histories })
+}
+
+pub(crate) struct ParameterCaseReports<'a> {
+    source: DecidedConditionalCallSource<'a>,
+    reports: Vec<FunctionOwnershipValidationReport>,
+}
+impl ParameterCaseReports<'_> {
+    pub(crate) fn reports(&self) -> &[FunctionOwnershipValidationReport] {
+        &self.reports
+    }
+    pub(crate) fn histories(&self) -> &[DecidedConditionalCallHistory] {
+        self.source.histories()
+    }
+}
+pub(crate) struct G3Readings<'a> {
+    module: &'a LirModule,
+    id: LirFunctionId,
+    call: InstId,
+    source: &'a DecidedConditionalCallSource<'a>,
+    history: &'a DecidedConditionalCallHistory,
+    case: &'a crate::lir::ownership_validator::profiled_whole_sum::CheckedCaseTransport<'a>,
+    spent: std::cell::Cell<bool>,
+    lanes: HashSet<ValueId>,
+}
+impl G3Readings<'_> {
+    pub(in crate::lir::ownership_validator) fn baseline(&self) -> PlanAuthority<'_> {
+        PlanAuthority::of(self.module)
+    }
+    fn original(&self, f: &LirFunction) -> Result<()> {
+        anyhow::ensure!(
+            std::ptr::eq(f, &self.module.functions[self.id]),
+            "G3 readings belong to another actual function"
+        );
+        Ok(())
+    }
+    pub(in crate::lir::ownership_validator) fn helper_contract(
+        &self,
+        f: &LirFunction,
+        instruction: InstId,
+    ) -> Result<bool> {
+        self.original(f)?;
+        if instruction != self.call {
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            f.instructions[instruction].results.as_slice() == self.case.original_group().tuple(),
+            "actual G3 result differs"
+        );
+        Ok(true)
+    }
+    pub(in crate::lir::ownership_validator) fn call_sinks(
+        &self,
+        f: &LirFunction,
+        instruction: InstId,
+        consumed: &mut HashSet<ValueId>,
+        sinks: &mut HashSet<ValueId>,
+    ) -> Result<bool> {
+        if !self.helper_contract(f, instruction)? {
+            return Ok(false);
+        }
+        for &v in &self.source.source.declaration.direct.members {
+            consume(v, consumed, sinks)?;
+        }
+        Ok(true)
+    }
+    pub(in crate::lir::ownership_validator) fn kc_lane(
+        &self,
+        f: &LirFunction,
+        edge: &SemanticOwnershipEdge,
+        index: usize,
+    ) -> Result<bool> {
+        self.original(f)?;
+        let d = &self.source.source.declaration.direct;
+        Ok(d.incoming.iter().any(|i| i.edge == edge.id)
+            && edge.destination == d.destination
+            && index < d.members.len())
+    }
+    pub(in crate::lir::ownership_validator) fn retained(
+        &self,
+        edge: CfgEdgeId,
+    ) -> Option<OwnershipAtomId> {
+        self.source
+            .histories
+            .iter()
+            .find(|h| h.edge == edge)
+            .and_then(|h| h.parent)
+    }
+    pub(in crate::lir::ownership_validator) fn take_edge(
+        &self,
+        edge: &SemanticOwnershipEdge,
+    ) -> bool {
+        let entry = self.module.functions[self.id].entry_block.unwrap();
+        edge.id.source != entry || edge.destination == self.history.edge.source
+    }
+    pub(in crate::lir::ownership_validator) fn at_block(
+        &self,
+        block: BlockId,
+        frame: &CfgOwnershipFrame,
+    ) -> Result<()> {
+        if block == self.source.source.declaration.direct.destination {
+            anyhow::ensure!(
+                frame == &self.history.before,
+                "ordinary join frame differs from COMPLETE K-c frame"
+            );
+        }
+        Ok(())
+    }
+    pub(in crate::lir::ownership_validator) fn transfer(
+        &self,
+        f: &LirFunction,
+        instruction: InstId,
+        frame: &mut CfgOwnershipFrame,
+    ) -> Result<bool> {
+        if !self.helper_contract(f, instruction)? {
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            frame == &self.history.before,
+            "actual call frame differs from K-c frame"
+        );
+        if let Some(owner) = self.history.parent {
+            frame.consume(instruction, owner)?;
+        } else {
+            anyhow::ensure!(self.history.marker, "actual transported marker required");
+        }
+        anyhow::ensure!(
+            frame == &self.history.after,
+            "ordinary argument transfer differs from full argument-cut frame"
+        );
+        Ok(true)
+    }
+    pub(in crate::lir::ownership_validator) fn committed(&self, instruction: InstId) -> Result<()> {
+        if instruction == self.call {
+            anyhow::ensure!(!self.spent.replace(true), "G3 group/marker consumed twice");
+        }
+        Ok(())
+    }
+    pub(in crate::lir::ownership_validator) fn before_instruction(
+        &self,
+        f: &LirFunction,
+        instruction: InstId,
+    ) -> Result<()> {
+        self.original(f)?;
+        self.case.guard(instruction)?;
+        if self.spent.get() {
+            for v in instruction_operands(&f.instructions[instruction].operation) {
+                if self.lanes.contains(&v) {
+                    if self.history.marker {
+                        return Err(anyhow!("G3 stale known-empty marker"));
+                    }
+                    return Err(anyhow!(
+                        "value {} is used after its ownership token was consumed",
+                        v.as_u32()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(in crate::lir::ownership_validator) fn guard_terminator(
+        &self,
+        f: &LirFunction,
+        block: BlockId,
+    ) -> Result<()> {
+        self.original(f)?;
+        let terminator = f.blocks[block]
+            .terminator
+            .as_ref()
+            .ok_or_else(|| anyhow!("G3 terminator absent"))?;
+        let mut spent = Ok(());
+        crate::lir::ownership_validator::operand_uses::visit_terminator(
+            &terminator.operation,
+            |value, _| {
+                if spent.is_ok() {
+                    spent = self.before_terminator(f, value);
+                }
+            },
+        );
+        spent?;
+        self.case.guard_terminator(block)
+    }
+    pub(in crate::lir::ownership_validator) fn before_terminator(
+        &self,
+        f: &LirFunction,
+        value: ValueId,
+    ) -> Result<()> {
+        self.original(f)?;
+        if self.spent.get() && self.lanes.contains(&value) {
+            if self.history.marker {
+                return Err(anyhow!("G3 stale known-empty marker"));
+            }
+            return Err(anyhow!(
+                "value {} is used after its ownership token was consumed",
+                value.as_u32()
+            ));
+        }
+        Ok(())
+    }
+    pub(in crate::lir::ownership_validator) fn carrier(
+        &self,
+        module: &LirModule,
+        f: &LirFunction,
+        value: ValueId,
+    ) -> Result<Option<OwnershipAtomId>> {
+        self.case.carrier(module, f, value)
+    }
+}
+pub(crate) fn validate_parameter_case_after_shapes<'a>(
+    module: &'a LirModule,
+    declaration: TwoUnrelatedConstructorJoinDeclaration,
+    helper: LirFunctionId,
+    protocol: crate::pcg::ids::CallableEntrySignatureId,
+    instruction: InstId,
+) -> Result<ParameterCaseReports<'a>> {
+    let id = declaration.direct.function;
+    let gate = match crate::lir::validator::LirValidator::validate(module) {
+        Ok(()) => return Err(anyhow!("ordinary pre-shape gate expected")),
+        Err(error) => error,
+    };
+    let empty = module.functions[id]
+        .ownership_provenance
+        .bundles
+        .iter()
+        .filter_map(|(b, _)| direct_join_empty_shape(module, &module.functions[id], b).then_some(b))
+        .collect::<HashSet<_>>();
+    anyhow::ensure!(gate.chain().any(|e|matches!(e.downcast_ref::<ProvenanceError>(),Some(ProvenanceError::ManagedBundleHasNoAtom(b))if empty.contains(b))),"ordinary pre-shape gate differed: {gate:#}");
+    let none = HashSet::new();
+    for (fid, f) in module.functions.iter() {
+        crate::lir::task_loop::validate_function(module, f)?;
+        direct_join_observed_shapes(module, f, if fid == id { &empty } else { &none })?;
+    }
+    let case = crate::lir::ownership_validator::profiled_whole_sum::CheckedCaseTransport::check(
+        module,
+        id,
+        instruction,
+        helper,
+        protocol,
+    )?;
+    let source = analyze_conditional_under(
+        module,
+        declaration,
+        helper,
+        protocol,
+        instruction,
+        Some(&case),
+    )?;
+    for (fid, f) in module.functions.iter() {
+        if fid != id && fid != helper {
+            OwnershipValidator::validate_function_after_bundle_shapes(
+                module,
+                fid,
+                f,
+                PlanAuthority::of(module),
+            )?;
+        }
+    }
+    let mut lanes = source
+        .source
+        .declaration
+        .direct
+        .members
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>();
+    for incoming in &source.source.declaration.direct.incoming {
+        lanes.extend(
+            module.functions[id].ownership_provenance.bundles[incoming.bundle]
+                .values
+                .iter()
+                .copied(),
+        );
+    }
+    let mut reports = Vec::new();
+    for history in &source.histories {
+        let readings = G3Readings {
+            module,
+            id,
+            call: instruction,
+            source: &source,
+            history,
+            case: &case,
+            spent: std::cell::Cell::new(false),
+            lanes: lanes.clone(),
+        };
+        let report = OwnershipValidator::validate_function_after_bundle_shapes(
+            module,
+            id,
+            &module.functions[id],
+            PlanAuthority::G3(&readings),
+        )?;
+        anyhow::ensure!(readings.spent.get(), "actual helper call was not walked");
+        reports.push(report);
+    }
+    Ok(ParameterCaseReports { source, reports })
 }

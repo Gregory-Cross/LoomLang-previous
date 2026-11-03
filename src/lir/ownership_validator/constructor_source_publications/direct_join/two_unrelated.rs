@@ -559,3 +559,6 @@ mod decided_call_source;
 pub(crate) use decided_call_source::{
     DecidedConditionalCallSource, analyze_decided_conditional_call_source,
 };
+
+#[cfg(test)]
+pub(crate) use decided_call_source::{G3Readings, validate_parameter_case_after_shapes};

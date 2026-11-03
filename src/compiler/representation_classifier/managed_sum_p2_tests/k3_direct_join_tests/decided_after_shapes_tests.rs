@@ -354,3 +354,6 @@ fn decided_actual_case_old_input_tag_does_not_guard_the_call_result() {
 
 #[path = "decided_call_argument_tests.rs"]
 mod decided_call_argument_tests;
+
+#[path = "case_transport_integration_tests.rs"]
+mod case_transport_integration_tests;
