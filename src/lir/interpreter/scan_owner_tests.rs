@@ -4124,17 +4124,17 @@ fn scan_owner_r2_preview_scan_admission_holds_remain() {
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
     const SOURCE: &[u8] = include_bytes!("../../compiler/private_p0_s1/executable_lir.rs");
-    assert_eq!(SOURCE.len(), 195582);
+    assert_eq!(SOURCE.len(), 196259);
     assert_eq!(
         family_c_sha256(SOURCE),
-        "650e52448bf31da4f581dd9f72bd303a9fa2181add05cf1aca62c526a97ee626"
+        "273613a52e1fa0725579569e99c7f56466a1e53a2eb34ea63246d762383b5062"
     );
     assert_eq!(
-        family_c_sha256(&SOURCE[46716..48085]),
-        "66aec3bb8683a29baaf79bd35dd7101dd2aabb2be17f8a3d53bb5460eb181ece"
+        family_c_sha256(&SOURCE[46866..48762]),
+        "135e2352956955661da4b3e219d652e30291229bacc56c447f5ee8b0b588b144"
     );
     assert_eq!(
-        family_c_sha256(&SOURCE[46842..46984]),
+        family_c_sha256(&SOURCE[46992..47134]),
         "0eadff11caa0455ecb22a622467df61d1e222557c842229bf13310ae7abe5a79"
     );
     let line = |offset: usize| {
@@ -4145,8 +4145,8 @@ fn scan_owner_r2_preview_scan_admission_holds_remain() {
             + 1
     };
     assert_eq!(
-        (line(46716), line(48084), line(46842), line(46983)),
-        (904, 929, 906, 907)
+        (line(46866), line(48761), line(46992), line(47133)),
+        (908, 945, 910, 911)
     );
     println!(
         "H1 {FAMILY_C}: wider source refusal LIVE; detached preview refusal LIVE; native route refusal LIVE on independently linked source; R15 source pins checked"

@@ -3,6 +3,10 @@
 //! R13 admits straight-line functions and scalar/Unit captures with RC storage;
 //! J-1 adds scalar acyclic joins (contract section 2.2b); ownership joins
 //! outside admitted loops and stack lifetime planning remain explicit refusals.
+// G126-BEGIN optional attribution
+#[cfg(test)]
+use crate::lir::attribution::{Phase as G126Phase, Span as G126Span};
+// G126-END optional attribution
 pub(crate) use self::scan_slots::PrivateScanRuntimeRow;
 pub(crate) use super::scan_preparation::PrivateScanHeldProof;
 use super::capture_reads::{PrivateCaptureRead, PrivateCaptureReadBinding};
@@ -910,8 +914,20 @@ impl PrivateExecutableSource {
 
     /// Full source, physical and ownership correspondence without route admission.
     pub(crate) fn validate_module_structure(&self, module: &LirModule) -> Result<()> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_correspondence = G126Span::enter(G126Phase::PrivateCorrespondence);
+        // G126-END optional attribution
         self.source.validate_target(&module.selected_target)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let mut _g126_pass = G126Span::enter(G126Phase::PrivateDerive);
+        // G126-END optional attribution
         let (expected, plan) = derive(&self.source)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::PrivateCompare);
+        // G126-END optional attribution
         // Inspect the reconstructed role coordinates against actual module
         // extents before the unchanged physical readiness refusal. This is a
         // real library consumer too, never a lint-only reference or readiness.

@@ -1,3 +1,7 @@
+// G126-BEGIN optional attribution
+#[cfg(test)]
+pub(crate) mod attribution;
+// G126-END optional attribution
 pub mod backend_legal;
 pub mod builder;
 pub mod function;

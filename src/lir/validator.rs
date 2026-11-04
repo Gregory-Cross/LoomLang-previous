@@ -1,3 +1,7 @@
+// G126-BEGIN optional attribution
+#[cfg(test)]
+use crate::lir::attribution::{Phase as G126Phase, Span as G126Span};
+// G126-END optional attribution
 use crate::compiler::lowering_plan::RepresentationId;
 use crate::lir::function::{LirFunction, ValueDefinition};
 use crate::lir::ids::{AbiSignatureId, BlockId, InstId, LirFunctionId, ValueId};
@@ -1477,6 +1481,12 @@ impl LirValidator {
     pub(crate) fn validate_with_report(
         module: &LirModule,
     ) -> Result<crate::lir::ownership_validator::OwnershipValidationReport> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_total = G126Span::enter(G126Phase::ValidatorReport);
+        #[cfg(test)]
+        let mut _g126_pass = G126Span::enter(G126Phase::TargetAndSourcePresence);
+        // G126-END optional attribution
         module.selected_target.validate_integrity()?;
         let has_private_source = module.functions.values().any(|function| {
             matches!(
@@ -1488,15 +1498,43 @@ impl LirValidator {
             has_private_source == module.private_p0_s1.is_some(),
             "private executable source authority is missing or detached"
         );
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        drop(_g126_pass);
+        // G126-END optional attribution
         if let Some(source) = &module.private_p0_s1 {
             source.validate_module_structure(module)?;
         }
 
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let mut _g126_pass = G126Span::enter(G126Phase::RuntimeIdentity);
+        // G126-END optional attribution
         Self::validate_p0_runtime_identity(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::AggregateRepresentations);
+        // G126-END optional attribution
         Self::validate_aggregate_representations(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::CallableRepresentations);
+        // G126-END optional attribution
         Self::validate_callable_representations(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::DictionaryRepresentations);
+        // G126-END optional attribution
         Self::validate_dictionary_representations(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::SumGroupMetadata);
+        // G126-END optional attribution
         Self::validate_sum_group_metadata(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::PayloadGeometry);
+        // G126-END optional attribution
         validate_dictionary_payload_geometry(
             &module.dictionary_layouts,
             module.static_dictionaries.entries.values(),
@@ -1504,6 +1542,10 @@ impl LirValidator {
             &module.representations.entries,
             module.target_data_layout().pointer_size,
         )?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::ValueDomains);
+        // G126-END optional attribution
         for (_func_id, func) in module.functions.iter() {
             Self::validate_function_value_domains(module, func).map_err(|source| {
                 FunctionValidationError {
@@ -1512,6 +1554,10 @@ impl LirValidator {
                 }
             })?;
         }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::FunctionStructure);
+        // G126-END optional attribution
         for (_func_id, func) in module.functions.iter() {
             Self::validate_function_in_module(module, func).map_err(|source| {
                 FunctionValidationError {
@@ -1520,6 +1566,10 @@ impl LirValidator {
                 }
             })?;
         }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::ClosureAndPlanMetadata);
+        // G126-END optional attribution
         Self::validate_closure_metadata(module)?;
         if module.private_p0_s1.is_none() {
             for (_, function) in module.functions.iter() {
@@ -1681,8 +1731,16 @@ impl LirValidator {
                 }
             }
         }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::OwnershipReport);
+        // G126-END optional attribution
         let report =
             crate::lir::ownership_validator::OwnershipValidator::validate_with_report(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::OwnershipConsistency);
+        // G126-END optional attribution
         report.validate_module_consistency(module)?;
         Ok(report)
     }

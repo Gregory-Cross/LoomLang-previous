@@ -3,6 +3,10 @@
 //! Roots stay in S1's finite arena. S2 descriptors additionally check generation,
 //! mode and nonescaping read loans. No descriptor is a payload pointer or I64.
 //! The source entrance retains independent semantic/SSA ownership witnesses.
+// G126-BEGIN optional attribution
+#[cfg(test)]
+use crate::lir::attribution::{Phase as G126Phase, Span as G126Span};
+// G126-END optional attribution
 use super::{P0S1Failure, P0S1Handle, P0S1Profile, P0S1Receipt, P0S1Root, P0S1Store};
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -685,6 +689,10 @@ impl P0S2PreparedBacking {
     #[cfg(test)]
     pub(crate) fn finish_source_observed_for_test(mut self,
         trace: &mut crate::lir::interpreter::P0S2PrefixTrace) -> P0S1Receipt {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_finish = G126Span::enter(G126Phase::OwnerFinish);
+        // G126-END optional attribution
         let prefix=std::cell::Cell::new(*trace);
         self.release_unused_observed(Some(&prefix));*trace=prefix.get();
         self.source_discharge_observed_for_test(trace);
@@ -700,6 +708,10 @@ impl P0S2PreparedBacking {
     }
 
     pub(crate) fn finish(mut self) -> P0S1Receipt {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_finish = G126Span::enter(G126Phase::OwnerFinish);
+        // G126-END optional attribution
         self.release_unused();
         self.store.take().unwrap().finish()
     }
@@ -874,6 +886,10 @@ impl P0S2PreparedBacking {
 }
 impl Drop for P0S2PreparedBacking {
     fn drop(&mut self) {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_drop = G126Span::enter(G126Phase::OwnerDropBody);
+        // G126-END optional attribution
         // S1Store's Drop subsequently discharges published roots, then metadata.
         self.release_unused();
     }

@@ -1,3 +1,9 @@
+// G126-BEGIN optional attribution
+#[cfg(test)]
+use crate::lir::attribution::{
+    Family as G126Family, Phase as G126Phase, Span as G126Span, StepPoint as G126StepPoint,
+};
+// G126-END optional attribution
 use crate::compiler::closure_plan::EnvironmentStorageClass;
 use crate::compiler::primitive_semantics::{
     ConstantEvaluation, FloatSemantics, IntegerSemantics, PrimitiveConstant,
@@ -391,6 +397,10 @@ impl P0ScanLocalPoolGuard<'_> {
 impl Drop for P0ScanLocalPoolGuard<'_> {
     fn drop(&mut self) {
         let Some(pool) = self.value.take() else { return; };
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_rollback = G126Span::enter(G126Phase::RollbackGuard);
+        // G126-END optional attribution
         let mut observed = P0ScanLocalDropTrace::default();
         let prior = self.trace.get();
         observed.overflow = prior.completed || prior.overflow || prior.count != 0
@@ -607,6 +617,10 @@ impl<T> std::ops::DerefMut for P0S2Provisional<'_,T> {
 impl<T> Drop for P0S2Provisional<'_,T> {
     fn drop(&mut self) {
         if let Some(value)=self.value.take() {
+            // G126-BEGIN optional attribution
+            #[cfg(test)]
+            let _g126_rollback = G126Span::enter(G126Phase::RollbackGuard);
+            // G126-END optional attribution
             let identity=self.trace.get().records[usize::from(self.site)].identity;
             drop(value);
             P0S2PrefixTrace::released(self.trace,self.site,identity);
@@ -750,11 +764,23 @@ impl<'a> Interpreter<'a> {
         module: &'a LirModule,
         limits: InterpreterLimits,
     ) -> Result<Self, String> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_validation = G126Span::family(G126Family::Validation, G126Phase::Validation);
+        // G126-END optional attribution
         let ownership_report = crate::lir::validator::LirValidator::validate_with_report(module)
             .map_err(|error| format!("LIR validation failed before interpretation: {error:#}"))?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let mut _g126_pass = G126Span::enter(G126Phase::Limits);
+        // G126-END optional attribution
         if limits.max_call_depth == 0 || limits.max_steps == 0 {
             return Err("interpreter limits must be nonzero".into());
         }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::LocalSumCleanup);
+        // G126-END optional attribution
         let mut local_sum_cleanups = std::collections::HashMap::new();
         for (id, function) in module.functions.iter() {
             // Prove only tags some cleanup row can release, as storage
@@ -821,6 +847,10 @@ impl<'a> Interpreter<'a> {
                 }
             }
         }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::FreshState);
+        // G126-END optional attribution
         Ok(Self {
             local_sum_cleanups,
             module,
@@ -1178,6 +1208,10 @@ impl<'a> Interpreter<'a> {
         &mut self, func_id: LirFunctionId, args: &[RuntimeValue],
         profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]],
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_execution = G126Span::family(G126Family::Execution, G126Phase::Execute);
+        // G126-END optional attribution
         #[cfg(test)]
         {
             // A named, fixed test provider secured before any S2 preparation.
@@ -1188,10 +1222,22 @@ impl<'a> Interpreter<'a> {
             self.p0_scan_pool_trace=P0ScanPoolTrace::default();
         }
         let result=(|| {
+            // G126-BEGIN optional attribution
+            #[cfg(test)]
+            let _g126_admission = G126Span::enter(G126Phase::ExecuteAdmission);
+            // G126-END optional attribution
             self.check_p0_s1_profile_admission()?;
             self.check_p0_scalar_boundary(func_id, args)?;
+            // G126-BEGIN optional attribution
+            #[cfg(test)]
+            drop(_g126_admission);
+            // G126-END optional attribution
             self.run_p0_s2_prepared(func_id, args, profile, tasks)
         })();
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        crate::lir::attribution::steps(G126StepPoint::ExecuteExit, self.steps);
+        // G126-END optional attribution
         #[cfg(test)] { self.p0_s2_source_fault=None; }
         result
     }
@@ -1209,6 +1255,10 @@ impl<'a> Interpreter<'a> {
     #[cfg(target_pointer_width = "64")]
     fn run_p0_s2_prepared(&mut self, entry: LirFunctionId, args: &[RuntimeValue],
         profile: crate::lir::types::P0S1Profile, tasks: &[&[i64]]) -> Result<SmallVec<[RuntimeValue;4]>,String> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_prepared = G126Span::enter(G126Phase::Prepared);
+        // G126-END optional attribution
         #[cfg(test)]
         let prefix=std::cell::Cell::new(P0S2PrefixTrace::default());
         // L1: the loop class's word records, outside the inner scope like S2a's.
@@ -1271,6 +1321,10 @@ impl<'a> Interpreter<'a> {
         #[cfg(test)] prefix: &std::cell::Cell<P0S2PrefixTrace>,
         #[cfg(test)] loop_words: &std::cell::Cell<P0S2PrefixTrace>,
         #[cfg(test)] local_pool: &std::cell::Cell<P0ScanLocalDropTrace>) -> Result<SmallVec<[RuntimeValue;4]>,String> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let mut _g126_pass = G126Span::enter(G126Phase::PreparedStatic);
+        // G126-END optional attribution
         use crate::lir::types::p0_s2::{P0S2BackingSpec,P0S2PreparedBacking};
         use crate::lir::types::P0S1Failure;
         let module=self.module;
@@ -1291,6 +1345,10 @@ impl<'a> Interpreter<'a> {
         if source.has_acyclic_scalar_joins().map_err(|e| e.to_string())? {
             return Err("P0-S2 HELD: J-1 scalar acyclic join on the prepared route".into());
         }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::InstanceAdmission);
+        // G126-END optional attribution
         if tasks.len()!=2 { return Err("P0-S2 HELD: prepared source plan requires the two-slot input class".into()); }
         if profile.root_records!=3 || self.heap.environments.len()!=1
             || self.ownership_events.len()!=1 || self.live_root_tokens.len()!=1
@@ -1462,6 +1520,10 @@ impl<'a> Interpreter<'a> {
         }
         let preparation_profile=crate::lir::types::P0S1Profile {root_records:metadata_roots as u32,..profile};
         self.p0_s2_first_failure=None;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::AcquireAndCopy);
+        // G126-END optional attribution
         let pending_scan_frames=match scan_frames_plan {
             Some(plan)=> {
                 #[cfg(test)]
@@ -1751,7 +1813,19 @@ impl<'a> Interpreter<'a> {
         self.p0_scan_entry=pending_scan_entry;
         #[cfg(all(test, loom_c4_m2_link))]
         if self.p0_scan_entry.is_some() { scan_marker("R3_RUN_BEGIN"); }
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::SourceCall);
+        #[cfg(test)]
+        crate::lir::attribution::steps(G126StepPoint::SourceEnter, self.steps);
+        // G126-END optional attribution
         let mut result=self.call(entry,args);
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        crate::lir::attribution::steps(G126StepPoint::SourceExit, self.steps);
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::PreparedCleanup);
+        // G126-END optional attribution
         #[cfg(all(test, loom_c4_m2_link))]
         if self.p0_scan_entry.is_some() { scan_marker("R3_RUN_END"); }
         let prepared=self.p0_s2_prepared.take().unwrap();self.p0_s1_reserve=None;
@@ -1916,6 +1990,10 @@ impl<'a> Interpreter<'a> {
         func_id: LirFunctionId,
         profile: crate::lir::types::P0S1Profile,
     ) -> Result<SmallVec<[RuntimeValue; 4]>, String> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_initializer = G126Span::enter(G126Phase::Initializer);
+        // G126-END optional attribution
         self.check_p0_s1_profile_admission()?;
         let source = self.module.private_p0_s1.as_ref().unwrap();
         let function = self
@@ -1940,7 +2018,15 @@ impl<'a> Interpreter<'a> {
             self.p0_s1_metadata_allocation_trace,
             self.p0_s1_store_allocation_trace,
         );
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        crate::lir::attribution::steps(G126StepPoint::InitializerEnter, self.steps);
+        // G126-END optional attribution
         let result = self.run_p0_s1_profile(func_id, &[], profile);
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        crate::lir::attribution::steps(G126StepPoint::InitializerExit, self.steps);
+        // G126-END optional attribution
         if self.next_frame != previous_frame {
             self.p0_s1_initialization_receipt = self.p0_s1_receipt;
         }
@@ -2618,6 +2704,10 @@ impl<'a> Interpreter<'a> {
     }
 
     pub fn release_root(&mut self, value: &RuntimeValue) -> Result<(), String> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_release = G126Span::enter(G126Phase::RootRelease);
+        // G126-END optional attribution
         let RuntimeValue::Environment(handle) = value else {
             return Err("only managed environment results can be released as roots".into());
         };
@@ -2666,6 +2756,10 @@ impl<'a> Interpreter<'a> {
     }
 
     pub fn finish(&self) -> Result<OwnershipSummary, FinishError> {
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_finish = G126Span::enter(G126Phase::Finish);
+        // G126-END optional attribution
         if !self.live_root_tokens.is_empty() {
             return Err(FinishError::LiveRootTokens(self.live_root_tokens.clone()));
         }
