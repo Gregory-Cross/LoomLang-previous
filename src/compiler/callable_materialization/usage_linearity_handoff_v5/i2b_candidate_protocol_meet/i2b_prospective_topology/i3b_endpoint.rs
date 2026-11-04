@@ -337,69 +337,315 @@ fn relations(s: &Scope, record: &Record, source: &Row, meter: &mut Meter) -> Res
     )
 }
 
-fn construct_metered(
+// A fact is queued only on its initial seed or its single false -> true move.
+// Each construction owns its reverse index, counters and queue. No index from
+// the actual lane is trusted by the independently reconstructed lane.
+#[derive(Clone, Copy)]
+struct WorkFact {
+    value: bool,
+    first: Option<usize>,
+}
+#[derive(Clone, Copy)]
+struct WorkRule {
+    output: usize,
+    remaining: u8,
+}
+#[derive(Clone, Copy)]
+struct WorkUse {
+    rule: usize,
+    next: Option<usize>,
+}
+struct Worklist {
+    facts: Owned<WorkFact>,
+    rules: Owned<WorkRule>,
+    uses: Owned<WorkUse>,
+    queue: Owned<usize>,
+}
+fn work_push<T>(s: &Scope, values: &mut Owned<T>, value: T) -> Result<()> {
+    s.charge(WRITE, size_of::<T>())?;
+    values.push(value)
+}
+impl Worklist {
+    fn new(s: &Scope) -> Self {
+        Self {
+            facts: Owned::new(s),
+            rules: Owned::new(s),
+            uses: Owned::new(s),
+            queue: Owned::new(s),
+        }
+    }
+    fn fact(&mut self, s: &Scope, value: bool) -> Result<()> {
+        work_push(s, &mut self.facts, WorkFact { value, first: None })
+    }
+    fn rule(
+        &mut self,
+        s: &Scope,
+        meter: &mut Meter,
+        inputs: &[usize],
+        output: usize,
+    ) -> Result<()> {
+        // Every source transfer is a constant, unary implication, or binary
+        // conjunction. Wide Choice/target ORs are separate unary rules, so no
+        // event rescans a wide operand list. Sequential prefixes use the
+        // preceding child's existing execute/continue pair.
+        if inputs.len() > 2 || output >= self.facts.len() {
+            return Err(Error::Malformed("EA-3E worklist rule"));
+        }
+        meter.charge(s, R::FixedPointQueueOperations, 1)?;
+        let rule = self.rules.len();
+        work_push(
+            s,
+            &mut self.rules,
+            WorkRule {
+                output,
+                remaining: inputs.len() as u8,
+            },
+        )?;
+        for &input in inputs {
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            read::<WorkFact>(s)?;
+            let fact = self
+                .facts
+                .get(input)
+                .ok_or(Error::Malformed("EA-3E worklist input"))?;
+            let next = fact.first;
+            let index = self.uses.len();
+            work_push(s, &mut self.uses, WorkUse { rule, next })?;
+            s.charge(WRITE, size_of::<Option<usize>>())?;
+            self.facts[input].first = Some(index);
+        }
+        Ok(())
+    }
+    fn enable(&mut self, s: &Scope, meter: &mut Meter, output: usize) -> Result<()> {
+        read::<WorkFact>(s)?;
+        if !self.facts[output].value {
+            meter.charge(s, R::FactRefinements, 1)?;
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            s.charge(WRITE, size_of::<bool>())?;
+            work_push(s, &mut self.queue, output)?;
+            self.facts[output].value = true;
+        }
+        Ok(())
+    }
+    fn run(&mut self, s: &Scope, meter: &mut Meter, independent: bool) -> Result<()> {
+        // Seed EVERY initially true bit, including control continuations and
+        // roots. Existing true bits still have downstream obligations.
+        for index in 0..self.facts.len() {
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            read::<WorkFact>(s)?;
+            if self.facts[index].value {
+                meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                work_push(s, &mut self.queue, index)?;
+            }
+        }
+        for index in 0..self.rules.len() {
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            read::<WorkRule>(s)?;
+            if self.rules[index].remaining == 0 {
+                self.enable(s, meter, self.rules[index].output)?;
+            }
+        }
+        let mut head = 0;
+        while if independent {
+            !self.queue.is_empty()
+        } else {
+            head < self.queue.len()
+        } {
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            let input = if independent {
+                // LIFO is a deliberately different schedule; Owned::pop charges GRAPH.
+                self.queue
+                    .pop()?
+                    .ok_or(Error::Malformed("EA-3E empty worklist"))?
+            } else {
+                s.charge(GRAPH, 1)?;
+                read::<usize>(s)?;
+                let input = self.queue[head];
+                head = head.checked_add(1).ok_or(Error::Overflow)?;
+                input
+            };
+            read::<WorkFact>(s)?;
+            let mut cursor = self.facts[input].first;
+            while let Some(index) = cursor {
+                meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                read::<WorkUse>(s)?;
+                let usage = self.uses[index];
+                read::<WorkRule>(s)?;
+                let rule = self.rules[usage.rule];
+                let remaining = rule
+                    .remaining
+                    .checked_sub(1)
+                    .ok_or(Error::Malformed("EA-3E duplicate worklist event"))?;
+                s.charge(WRITE, size_of::<u8>())?;
+                self.rules[usage.rule].remaining = remaining;
+                if remaining == 0 {
+                    self.enable(s, meter, rule.output)?;
+                }
+                cursor = usage.next;
+            }
+        }
+        Ok(())
+    }
+}
+fn worklist_coordinate(s: &Scope, offsets: &[usize], d: usize, r: usize) -> Result<usize> {
+    s.charge(READ, 2 * size_of::<usize>())?;
+    let start = *offsets
+        .get(d)
+        .ok_or(Error::Malformed("EA-3E worklist definition"))?;
+    let end = *offsets
+        .get(d.checked_add(1).ok_or(Error::Overflow)?)
+        .ok_or(Error::Malformed("EA-3E worklist definition"))?;
+    let row = start.checked_add(r).ok_or(Error::Overflow)?;
+    if row >= end {
+        return Err(Error::Malformed("EA-3E worklist row"));
+    }
+    row.checked_mul(4).ok_or(Error::Overflow)
+}
+fn fixed_point(
     s: &Scope,
     resolved: &Resolved,
+    definitions: &mut [DefinitionView],
     independent: bool,
     meter: &mut Meter,
-) -> Result<Overlay> {
-    let profile = profile(s)?;
-    let ea2 = &resolved.predecessor;
-    let mut definitions = Owned::new(s);
-    for (d, def) in ea2.definitions.iter().enumerate() {
-        let mut rows = Owned::new(s);
-        for (r, record) in def.records.iter().enumerate() {
-            meter.charge(s, R::CoordinateInventory, 1)?;
-            meter.charge(s, R::EndpointCoordinates, 1)?;
-            let source = get_row(&resolved.product, d, r)?;
-            relations(s, record, source, meter)?;
-            for resource in [
-                R::EffectProjection,
-                R::FailureProjection,
-                R::ResourceProjection,
-            ] {
-                meter.charge(s, resource, source.value.projection_work()?)?;
-            }
-            meter.charge(
-                s,
-                R::CompletenessProjection,
-                source
-                    .value
-                    .entries
-                    .len()
-                    .checked_add(source.value.controls.len())
-                    .ok_or(Error::Overflow)?,
-            )?;
-            meter.charge(s, R::TotalityProjection, 1)?;
-            let value = Value::combine(s, &[&source.value], false)?;
-            let invocation = if matches!(record.kind, plan::Kind::Call(_)) {
-                meter.charge(s, R::CoordinateInventory, 1)?;
-                meter.charge(s, R::EndpointCoordinates, 1)?;
-                Some(Fact::default())
-            } else {
-                None
-            };
-            rows.push(RowView {
-                invocation,
-                fact: Fact {
-                    may_execute: r == 0,
-                    may_continue: matches!(record.kind, plan::Kind::Leaf)
-                        | source.control.is_some(),
-                },
-                outcomes: Owned::new(s),
-                value,
-            })?;
-        }
-        let root = &get_row(&resolved.product, d, 0)?.value.summary;
-        let ordered_failures = failures(s, &root.failure.ordered_failures, meter)?;
-        meter.charge(s, R::MayFailureProjection, 1)?;
-        definitions.push(DefinitionView {
-            rows,
-            may_fail: resolved.product.definitions[d].as_ref().unwrap().may_fail,
-            ordered_failures,
-            unknown_outcome: root.failure.totality == Totality::Unknown,
-        })?;
+) -> Result<()> {
+    let mut offsets = Owned::new(s);
+    let mut count = 0usize;
+    for def in definitions.iter() {
+        meter.charge(s, R::FixedPointQueueOperations, 1)?;
+        work_push(s, &mut offsets, count)?;
+        count = count.checked_add(def.rows.len()).ok_or(Error::Overflow)?;
     }
+    work_push(s, &mut offsets, count)?;
+    // Four dense bit slots per row. Non-call invocation slots remain false and
+    // have no rules; keeping them makes indexing constant time and checked.
+    count.checked_mul(4).ok_or(Error::Overflow)?;
+    let mut work = Worklist::new(s);
+    for def in definitions.iter() {
+        for row in def.rows.iter() {
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            read::<Fact>(s)?;
+            read::<Option<Fact>>(s)?;
+            work.fact(s, row.fact.may_execute)?;
+            work.fact(s, row.fact.may_continue)?;
+            let invocation = row.invocation.unwrap_or_default();
+            work.fact(s, invocation.may_execute)?;
+            work.fact(s, invocation.may_continue)?;
+        }
+    }
+    // Read the retained source exactly once. No recursion or repeated source
+    // sweep is needed, even for cycles, high fan-in, or an unreachable subtree.
+    for (d, def) in resolved.predecessor.definitions.iter().enumerate() {
+        for (r, record) in def.records.iter().enumerate() {
+            meter.visit_row(s)?;
+            let row = worklist_coordinate(s, &offsets, d, r)?;
+            let source = get_row(&resolved.product, d, r)?;
+            match record.kind {
+                plan::Kind::Leaf | plan::Kind::Traversal(_) | plan::Kind::Iterate { .. } => {
+                    work.rule(s, meter, &[], row + 1)?
+                }
+                plan::Kind::Seq => {
+                    if let Some(last) = record.children.last() {
+                        read::<Link>(s)?;
+                        work.rule(
+                            s,
+                            meter,
+                            &[worklist_coordinate(s, &offsets, d, last.record)? + 1],
+                            row + 1,
+                        )?;
+                    } else {
+                        work.rule(s, meter, &[], row + 1)?;
+                    }
+                }
+                plan::Kind::Choice { .. } | plan::Kind::Decision { .. } => {
+                    let skip = usize::from(matches!(record.kind, plan::Kind::Decision { .. }));
+                    for child in record.children.iter().skip(skip) {
+                        meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                        read::<Link>(s)?;
+                        work.rule(
+                            s,
+                            meter,
+                            &[worklist_coordinate(s, &offsets, d, child.record)? + 1],
+                            row + 1,
+                        )?;
+                    }
+                }
+                plan::Kind::Call(_) => {
+                    for target in source.targets.iter() {
+                        meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                        read::<Target>(s)?;
+                        if let Target::Body { definition, .. } = target {
+                            let input = worklist_coordinate(s, &offsets, *definition, 0)? + 1;
+                            work.rule(s, meter, &[input], row + 1)?;
+                            // Invocation continuation is the transfer result,
+                            // not a copy of a possibly initially seeded row bit.
+                            work.rule(s, meter, &[input], row + 3)?;
+                        }
+                    }
+                }
+            }
+            for (ordinal, link) in record.children.iter().enumerate() {
+                meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                read::<Link>(s)?;
+                let sequential = matches!(record.kind, plan::Kind::Seq | plan::Kind::Call(_));
+                let decision = matches!(record.kind, plan::Kind::Decision { .. });
+                let output = worklist_coordinate(s, &offsets, d, link.record)?;
+                if (sequential || decision) && ordinal > 0 {
+                    read::<Link>(s)?;
+                    let predecessor = if sequential { ordinal - 1 } else { 0 };
+                    let input =
+                        worklist_coordinate(s, &offsets, d, record.children[predecessor].record)?;
+                    work.rule(s, meter, &[input, input + 1], output)?;
+                } else {
+                    work.rule(s, meter, &[row], output)?;
+                }
+            }
+            if matches!(record.kind, plan::Kind::Call(_)) {
+                meter.charge(s, R::FixedPointQueueOperations, 1)?;
+                read::<Option<Fact>>(s)?;
+                if definitions[d].rows[r].invocation.is_none() {
+                    return Err(Error::Malformed("EA-3E missing invocation phase"));
+                }
+                if let Some(last) = record.children.last() {
+                    read::<Link>(s)?;
+                    let input = worklist_coordinate(s, &offsets, d, last.record)?;
+                    work.rule(s, meter, &[input, input + 1], row + 2)?;
+                } else {
+                    work.rule(s, meter, &[row], row + 2)?;
+                }
+            }
+        }
+    }
+    work.run(s, meter, independent)?;
+    for (d, def) in definitions.iter_mut().enumerate() {
+        for (r, row) in def.rows.iter_mut().enumerate() {
+            meter.charge(s, R::FixedPointQueueOperations, 1)?;
+            let base = worklist_coordinate(s, &offsets, d, r)?;
+            s.charge(READ, 4 * size_of::<WorkFact>())?;
+            s.charge(WRITE, size_of::<Fact>() + size_of::<Option<Fact>>())?;
+            row.fact = Fact {
+                may_execute: work.facts[base].value,
+                may_continue: work.facts[base + 1].value,
+            };
+            if row.invocation.is_some() {
+                row.invocation = Some(Fact {
+                    may_execute: work.facts[base + 2].value,
+                    may_continue: work.facts[base + 3].value,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn fixed_point_sweep(
+    s: &Scope,
+    resolved: &Resolved,
+    definitions: &mut [DefinitionView],
+    independent: bool,
+    meter: &mut Meter,
+) -> Result<()> {
+    let ea2 = &resolved.predecessor;
     // Each bit moves once from Unknown to May. Reverse scan is a separately
     // scheduled checker; neither schedule is a proof of termination of Loom.
     loop {
@@ -525,6 +771,73 @@ fn construct_metered(
             break;
         }
     }
+    Ok(())
+}
+
+fn construct_metered(
+    s: &Scope,
+    resolved: &Resolved,
+    independent: bool,
+    meter: &mut Meter,
+) -> Result<Overlay> {
+    let profile = profile(s)?;
+    let ea2 = &resolved.predecessor;
+    let mut definitions = Owned::new(s);
+    for (d, def) in ea2.definitions.iter().enumerate() {
+        let mut rows = Owned::new(s);
+        for (r, record) in def.records.iter().enumerate() {
+            meter.charge(s, R::CoordinateInventory, 1)?;
+            meter.charge(s, R::EndpointCoordinates, 1)?;
+            let source = get_row(&resolved.product, d, r)?;
+            relations(s, record, source, meter)?;
+            for resource in [
+                R::EffectProjection,
+                R::FailureProjection,
+                R::ResourceProjection,
+            ] {
+                meter.charge(s, resource, source.value.projection_work()?)?;
+            }
+            meter.charge(
+                s,
+                R::CompletenessProjection,
+                source
+                    .value
+                    .entries
+                    .len()
+                    .checked_add(source.value.controls.len())
+                    .ok_or(Error::Overflow)?,
+            )?;
+            meter.charge(s, R::TotalityProjection, 1)?;
+            let value = Value::combine(s, &[&source.value], false)?;
+            let invocation = if matches!(record.kind, plan::Kind::Call(_)) {
+                meter.charge(s, R::CoordinateInventory, 1)?;
+                meter.charge(s, R::EndpointCoordinates, 1)?;
+                Some(Fact::default())
+            } else {
+                None
+            };
+            rows.push(RowView {
+                invocation,
+                fact: Fact {
+                    may_execute: r == 0,
+                    may_continue: matches!(record.kind, plan::Kind::Leaf)
+                        | source.control.is_some(),
+                },
+                outcomes: Owned::new(s),
+                value,
+            })?;
+        }
+        let root = &get_row(&resolved.product, d, 0)?.value.summary;
+        let ordered_failures = failures(s, &root.failure.ordered_failures, meter)?;
+        meter.charge(s, R::MayFailureProjection, 1)?;
+        definitions.push(DefinitionView {
+            rows,
+            may_fail: resolved.product.definitions[d].as_ref().unwrap().may_fail,
+            ordered_failures,
+            unknown_outcome: root.failure.totality == Totality::Unknown,
+        })?;
+    }
+    fixed_point(s, resolved, &mut definitions, independent, meter)?;
     for (d, def) in definitions.iter_mut().enumerate() {
         for (r, row) in def.rows.iter_mut().enumerate() {
             if let Some(eq) = &get_row(&resolved.product, d, r)?.control {

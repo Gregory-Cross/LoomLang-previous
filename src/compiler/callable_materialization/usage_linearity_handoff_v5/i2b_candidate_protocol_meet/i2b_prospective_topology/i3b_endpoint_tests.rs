@@ -1130,11 +1130,8 @@ fn i3b_ea3e_relation_populations_are_schedule_independent_and_work_is_bounded() 
                 assert_eq!(meter.counts[resource as usize], 0, "{resource:?}");
             }
             let visits = meter.row_visits;
-            assert_eq!(visits % 9, 0);
-            assert_eq!(
-                meter.counts[R::FixedPointQueueOperations as usize],
-                (visits / 9) * 21
-            );
+            assert_eq!(visits, 9);
+            assert!(meter.counts[R::FixedPointQueueOperations as usize] <= 80 * (9 + 8));
             assert!(overlay.definitions[0].rows.iter().all(|r| r.fact
                 == Fact {
                     may_execute: true,
@@ -1170,11 +1167,11 @@ fn i3b_ea3e_relation_populations_are_schedule_independent_and_work_is_bounded() 
             }
         }
         assert_eq!(lanes[0].1, lanes[1].1);
-        assert_ne!(
+        assert_eq!(
             lanes[0].0[R::FixedPointQueueOperations as usize],
             lanes[1].0[R::FixedPointQueueOperations as usize]
         );
-        assert_ne!(lanes[0].2, lanes[1].2);
+        assert_eq!(lanes[0].2, lanes[1].2);
         println!(
             "EI58-R3 nested populations/work: forward={:?}; reverse={:?}",
             lanes[0].0, lanes[1].0
@@ -1200,27 +1197,23 @@ fn i3b_ea3e_relation_guards_cover_choice_invocation_and_callable_requirements() 
                 let mut meter = Meter::new();
                 construct_metered(&scope, &resolved, independent, &mut meter).unwrap();
                 counts.push(meter.counts);
-                let (rows, work_per_pass) = match resources[0] {
-                    R::RegionArmRelations => (11, 27),
-                    R::InvocationRelations => (
-                        5,
-                        9 + resolved
-                            .predecessor
-                            .definitions
-                            .iter()
-                            .flat_map(|d| d.records.iter())
-                            .filter(|r| matches!(r.kind, plan::Kind::Call(_)))
-                            .count(),
-                    ),
-                    _ => (0, 0),
-                };
-                if rows != 0 {
-                    assert_eq!(meter.row_visits % rows, 0);
-                    assert_eq!(
-                        meter.counts[R::FixedPointQueueOperations as usize],
-                        (meter.row_visits / rows) * work_per_pass
-                    );
-                }
+                let rows: usize = resolved
+                    .predecessor
+                    .definitions
+                    .iter()
+                    .map(|d| d.records.len())
+                    .sum();
+                assert_eq!(meter.row_visits, rows);
+                let edges: usize = resolved
+                    .predecessor
+                    .definitions
+                    .iter()
+                    .flat_map(|d| d.records.iter())
+                    .map(|r| r.children.len())
+                    .sum();
+                assert!(
+                    meter.counts[R::FixedPointQueueOperations as usize] <= 80 * (rows + edges + 1)
+                );
                 assert_eq!(meter.counts[R::PropagationProofWork as usize], 0);
                 assert_eq!(meter.counts[R::GeneratedSupportHyperedges as usize], 0);
                 for &resource in &resources {
@@ -1547,3 +1540,6 @@ fn i3b_ea3d_fpre_iterate_capture_kind_separates_encoding_and_reconstruction() {
         );
     });
 }
+
+#[path = "i3b_endpoint_worklist_tests.rs"]
+mod worklist_tests;
