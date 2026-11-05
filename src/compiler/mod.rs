@@ -49,6 +49,7 @@ pub mod optimizer_fingerprint;
 pub mod option_fusion;
 pub mod ownership;
 pub mod pipeline;
+pub mod usage_lattice;
 #[cfg(feature = "categorical-egraph-pilot")]
 pub mod planning_cache;
 pub mod primitive_semantics;

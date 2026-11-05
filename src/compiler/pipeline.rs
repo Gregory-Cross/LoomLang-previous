@@ -19,7 +19,10 @@ use crate::compiler::representation_classifier::{
     RepresentationClassifier, TargetSignedMonoCatProgram,
 };
 use crate::compiler::ssa_lowerer::SSALowerer;
-use crate::compiler::usage_linearity_spike::{UsageSpikeRefusal, UsageSpikeReport};
+use crate::compiler::usage_lattice::{
+    ProtocolGuaranteePolicy, UsageAuditReport as UsageSpikeReport,
+    UsageLinearityRefusal as UsageSpikeRefusal,
+};
 use crate::compiler::storage_legalizer::{LegalizationError, legalize_storage};
 use crate::compiler::target_layout::{NativeTargetIdentity, SelectedTarget};
 use crate::compiler::{
@@ -194,6 +197,91 @@ impl EffectAuditedCompilation {
 
     pub fn aggregate_work(&self) -> usize {
         self.audited.aggregate_work()
+    }
+
+    /// Runs the prototype usage-lattice audit over the exact predecessor this
+    /// effect audit sealed, without consuming the result.
+    pub fn usage_report(
+        &self,
+    ) -> Result<crate::compiler::usage_lattice::UsageAuditReport, crate::compiler::usage_lattice::UsageLinearityRefusal>
+    {
+        self.usage_report_with_policy(crate::compiler::usage_lattice::ProtocolGuaranteePolicy::RequiredFlags)
+    }
+
+    /// The same audit under an explicit protocol-guarantee policy (census).
+    pub fn usage_report_with_policy(
+        &self,
+        policy: crate::compiler::usage_lattice::ProtocolGuaranteePolicy,
+    ) -> Result<crate::compiler::usage_lattice::UsageAuditReport, crate::compiler::usage_lattice::UsageLinearityRefusal>
+    {
+        let predecessor = self.audited.usage_predecessor();
+        crate::compiler::usage_lattice::audit_module(
+            predecessor.module(),
+            predecessor.structures(),
+            predecessor.callable_topology(),
+            policy,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn debug_predecessor(
+        &self,
+    ) -> &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
+        self.audited.usage_predecessor()
+    }
+
+    /// The UsageLinearityAudit position (TARGET-PIPE-009): consumes the
+    /// effect-audited compilation. The accepted result is qualified to the
+    /// prototype profile and cannot authorize target signing; production
+    /// lowering keeps its `UsageLinearityAuditUnavailable` stop.
+    pub fn audit_usage_lattice(self) -> Result<LatticeUsageAuditedCompilation, LatticeUsageAuditRefused> {
+        match self.usage_report() {
+            Ok(report) => Ok(LatticeUsageAuditedCompilation {
+                effect_audited: self,
+                report,
+            }),
+            Err(refusal) => Err(LatticeUsageAuditRefused {
+                effect_audited: self,
+                refusal,
+            }),
+        }
+    }
+}
+
+/// A usage-audited compilation qualified to
+/// [`crate::compiler::usage_lattice::USAGE_PROFILE_IDENTITY`]. It has no
+/// conversion to target signing or lowering.
+#[must_use]
+#[derive(Debug)]
+pub struct LatticeUsageAuditedCompilation {
+    effect_audited: EffectAuditedCompilation,
+    report: crate::compiler::usage_lattice::UsageAuditReport,
+}
+
+impl LatticeUsageAuditedCompilation {
+    pub fn report(&self) -> &crate::compiler::usage_lattice::UsageAuditReport {
+        &self.report
+    }
+
+    pub fn effect_audited(&self) -> &EffectAuditedCompilation {
+        &self.effect_audited
+    }
+}
+
+/// A refused usage audit, retaining the completed effect-audit result.
+#[derive(Debug)]
+pub struct LatticeUsageAuditRefused {
+    effect_audited: EffectAuditedCompilation,
+    refusal: crate::compiler::usage_lattice::UsageLinearityRefusal,
+}
+
+impl LatticeUsageAuditRefused {
+    pub fn refusal(&self) -> &crate::compiler::usage_lattice::UsageLinearityRefusal {
+        &self.refusal
+    }
+
+    pub fn effect_audited(&self) -> &EffectAuditedCompilation {
+        &self.effect_audited
     }
 }
 
@@ -741,11 +829,22 @@ impl BackendCompilationPipelineError {
 
 pub struct CompilerPipeline<'session> {
     session: &'session CompilationSession,
+    usage_policy: ProtocolGuaranteePolicy,
 }
 
 impl<'session> CompilerPipeline<'session> {
     pub fn new(session: &'session CompilationSession) -> Self {
-        Self { session }
+        Self {
+            session,
+            usage_policy: ProtocolGuaranteePolicy::RequiredFlags,
+        }
+    }
+
+    /// LATTICE ROUTE (throwaway): selects the usage-lattice audit's protocol
+    /// guarantee policy. The default is today's record.
+    pub fn with_usage_policy(mut self, policy: ProtocolGuaranteePolicy) -> Self {
+        self.usage_policy = policy;
+        self
     }
 
     /// Executes the canonical target-independent semantic chain and stops at
@@ -763,9 +862,8 @@ impl<'session> CompilerPipeline<'session> {
         &self,
         effect_audited: EffectAuditedCompilation,
     ) -> Result<UsageAuditedCompilation, UsageAuditRefusal> {
-        match crate::compiler::usage_linearity_spike::audit(
-            effect_audited.audited.usage_spike_retained_materialized(),
-        ) {
+        // LATTICE ROUTE: the usage-lattice audit replaces the spike's audit.
+        match effect_audited.usage_report_with_policy(self.usage_policy) {
             Ok(report) => Ok(UsageAuditedCompilation {
                 effect_audited,
                 report,
