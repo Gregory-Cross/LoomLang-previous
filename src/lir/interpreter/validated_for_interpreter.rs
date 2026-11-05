@@ -4,14 +4,73 @@
 //! passed today's validation and local-sum cleanup derivation, with today's
 //! messages. It borrows the module, so the module cannot change while the
 //! receipt or any interpreter built from it lives; and `interpreter` takes no
-//! module argument, so no other module can be presented. Every per-invocation
-//! check that runs today still runs, the prepared route's replay included.
+//! module argument, so no other module can be presented. Every check inside an
+//! invocation that runs today still runs (per-call admission, the prepared
+//! route's replay, target integrity); validation itself runs once, at
+//! `validate` (G150-06).
 //! `Interpreter::validate` and `validate_with_limits` are unchanged for every
 //! existing caller: both paths share one validation, one limits check, one
 //! derivation and one fresh-state literal (`Interpreter::fresh`).
+//!
+//! Test-build attribution (G150-05): `validate` attributes its derivation to
+//! the LocalSumCleanup phase, as `validate_with_limits` does. `interpreter`
+//! opens no span, so its limits check and fresh state are counted in the
+//! caller's span, where today's construction counts them in the Limits and
+//! FreshState phases. Compare those two phases with that difference stated.
 use super::*;
 
 /// The receipt. Its fields are private and `validate` is its only constructor.
+///
+/// The borrow is the freeze (G150-02). The module cannot be changed while a
+/// receipt lives (E0502), nor moved or dropped while an interpreter built from
+/// it lives (E0505). Each `compile_fail` example has a compiling twin that
+/// differs only in where the offending line stands.
+///
+/// ```no_run
+/// use Loom::lir::LirModule;
+/// use Loom::lir::interpreter::validated_for_interpreter::ValidatedForInterpreter;
+/// let mut module = LirModule::new();
+/// let receipt = ValidatedForInterpreter::validate(&module).unwrap();
+/// let _ = receipt.module();
+/// let changed: &mut LirModule = &mut module;
+/// let _ = changed;
+/// ```
+///
+/// ```compile_fail,E0502
+/// use Loom::lir::LirModule;
+/// use Loom::lir::interpreter::validated_for_interpreter::ValidatedForInterpreter;
+/// let mut module = LirModule::new();
+/// let receipt = ValidatedForInterpreter::validate(&module).unwrap();
+/// let changed: &mut LirModule = &mut module;
+/// let _ = changed;
+/// let _ = receipt.module();
+/// ```
+///
+/// ```no_run
+/// use Loom::lir::LirModule;
+/// use Loom::lir::interpreter::InterpreterLimits;
+/// use Loom::lir::interpreter::validated_for_interpreter::ValidatedForInterpreter;
+/// let module = LirModule::new();
+/// let receipt = ValidatedForInterpreter::validate(&module).unwrap();
+/// let limits = InterpreterLimits { max_call_depth: 1, max_steps: 1 };
+/// let interpreter = receipt.interpreter(limits).unwrap();
+/// drop(receipt);
+/// drop(interpreter);
+/// drop(module);
+/// ```
+///
+/// ```compile_fail,E0505
+/// use Loom::lir::LirModule;
+/// use Loom::lir::interpreter::InterpreterLimits;
+/// use Loom::lir::interpreter::validated_for_interpreter::ValidatedForInterpreter;
+/// let module = LirModule::new();
+/// let receipt = ValidatedForInterpreter::validate(&module).unwrap();
+/// let limits = InterpreterLimits { max_call_depth: 1, max_steps: 1 };
+/// let interpreter = receipt.interpreter(limits).unwrap();
+/// drop(receipt);
+/// drop(module);
+/// drop(interpreter);
+/// ```
 #[must_use]
 pub struct ValidatedForInterpreter<'a> {
     module: &'a LirModule,
@@ -27,6 +86,10 @@ impl<'a> ValidatedForInterpreter<'a> {
         let _g126_validation = G126Span::family(G126Family::Validation, G126Phase::Validation);
         // G126-END optional attribution
         let ownership_report = Interpreter::validation_report(module)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        let _g126_pass = G126Span::enter(G126Phase::LocalSumCleanup);
+        // G126-END optional attribution
         let local_sum_cleanups = Interpreter::derive_local_sum_cleanups(module, &ownership_report)?;
         Ok(Self {
             module,
@@ -87,12 +150,25 @@ mod tests {
     /// The interpreter tests' ordinary host identity (interpreter.rs tests,
     /// `ordinary_scalar_identity`), one I64 function.
     fn identity_module() -> (LirModule, LirFunctionId) {
-        let ty = LirType::I64;
         let mut module = LirModule::new();
+        let function = push_identity(&mut module, 0, "ordinary.host_identity");
+        (module, function)
+    }
+    /// G150-04: four identity functions, so the per-function report has
+    /// several entries.
+    fn several_functions_module() -> LirModule {
+        let mut module = LirModule::new();
+        for k in 0..4_u32 {
+            push_identity(&mut module, k, &format!("ordinary.host_identity_{k}"));
+        }
+        module
+    }
+    fn push_identity(module: &mut LirModule, definition: u32, name: &str) -> LirFunctionId {
+        let ty = LirType::I64;
         let representation = module.representations.for_lir_type(ty);
         let mut function = LirFunction::new_declared(
-            DefId::from_u32(0),
-            "ordinary.host_identity".into(),
+            DefId::from_u32(definition),
+            name.into(),
             ConcreteMorphismSignature {
                 source: StructureId::from_u32(0),
                 target: StructureId::from_u32(0),
@@ -129,8 +205,7 @@ mod tests {
             )
             .unwrap();
         builder.finish().unwrap();
-        let function = module.functions.push(function);
-        (module, function)
+        module.functions.push(function)
     }
     /// validated.rs's malformed shim (a runtime shim with an empty signature).
     fn push_malformed_shim(module: &mut LirModule) {
@@ -220,6 +295,26 @@ mod tests {
             assert!(!production.contains(banned), "{banned}");
         }
         let validate = implementation.split_once("pub fn module").unwrap().0;
+        // G150-03: exactly one impl header names the receipt type (a trait impl
+        // such as Default or From would add one), and exactly one struct literal
+        // builds it, inside `validate`.
+        let mut headers = Vec::new();
+        let mut offset = 0;
+        for line in production.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("impl") {
+                let start = offset + (line.len() - trimmed.len());
+                let header = production[start..].split('{').next().unwrap();
+                if header.contains("ValidatedForInterpreter") {
+                    headers.push(header.trim_end());
+                }
+            }
+            offset += line.len();
+        }
+        assert_eq!(headers, ["impl<'a> ValidatedForInterpreter<'a>"]);
+        assert_eq!(production.matches("Self {").count(), 1);
+        assert_eq!(production.matches("ValidatedForInterpreter {").count(), 0);
+        assert!(validate.contains("Ok(Self {"));
         assert!(validate.contains("Interpreter::validation_report(module)?"));
         assert!(
             validate.contains("Interpreter::derive_local_sum_cleanups(module, &ownership_report)?")
@@ -396,12 +491,16 @@ mod tests {
     fn t7_seed_independence_in_process() {
         let (module, _) = identity_module();
         let malformed = malformed_module();
+        let several = several_functions_module();
         let (good, bad) = (digest_line(&module), digest_line(&malformed));
         assert!(good.starts_with("OK ") && bad.starts_with("ERR "));
+        let many = digest_line(&several);
+        assert!(many.starts_with("OK "), "{many}");
         let first = ValidatedForInterpreter::validate(&module).unwrap();
         for _ in 0..16 {
             assert_eq!(digest_line(&module), good);
             assert_eq!(digest_line(&malformed), bad);
+            assert_eq!(digest_line(&several), many);
             let again = ValidatedForInterpreter::validate(&module).unwrap();
             assert!(same_validation(
                 &module,
@@ -421,6 +520,7 @@ mod tests {
         let (module, _) = identity_module();
         println!("VFI_T7_DIGEST {}", digest_line(&module));
         println!("VFI_T7_DIGEST {}", digest_line(&malformed_module()));
+        println!("VFI_T7_DIGEST {}", digest_line(&several_functions_module()));
     }
     /// T7 (across processes): three fresh processes of this test binary print
     /// the same digests as this one.
@@ -428,7 +528,11 @@ mod tests {
     #[ignore = "spawns three child processes of the test binary; the measurer runs it"]
     fn t7_seed_independence_across_processes() {
         let (module, _) = identity_module();
-        let want = vec![digest_line(&module), digest_line(&malformed_module())];
+        let want = vec![
+            digest_line(&module),
+            digest_line(&malformed_module()),
+            digest_line(&several_functions_module()),
+        ];
         let exe = std::env::current_exe().unwrap();
         let name = "lir::interpreter::validated_for_interpreter::tests::t7_child_prints_digests";
         for _ in 0..3 {
@@ -662,6 +766,67 @@ mod tests {
             refused,
             Interpreter::validate_with_limits(&changed, receiver_limits()).err()
         );
+    }
+    /// G150-04: T7 across processes on the pilot receiver, at the receiver's
+    /// cost: its many functions and its cleanup map (sorted), as a length and a
+    /// fixed-key hash of the digest. It prints the receiver's function and
+    /// cleanup counts, so the measurer can say whether the cleanup map had
+    /// several entries.
+    #[test]
+    #[ignore = "a helper for t7_receiver_seed_independence_across_processes; prints only when spawned by it"]
+    fn t7_receiver_child_prints_digest() {
+        if std::env::var("LOOM_VFI_T7R_CHILD").as_deref() != Ok("1") {
+            return;
+        }
+        println!("VFI_T7R_DIGEST {}", hashed(&digest_line(&receiver())));
+    }
+    fn hashed(digest: &str) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        digest.hash(&mut hasher);
+        format!("{} {:016x}", digest.len(), hasher.finish())
+    }
+    #[test]
+    #[ignore = "links the pilot receiver here and in three child processes (several minutes); the measurer runs it alone"]
+    fn t7_receiver_seed_independence_across_processes() {
+        let module = receiver();
+        let digest = digest_line(&module);
+        assert!(digest.starts_with("OK "), "{}", hashed(&digest));
+        let want = vec![hashed(&digest)];
+        let cleanups = ValidatedForInterpreter::validate(&module)
+            .unwrap()
+            .local_sum_cleanups
+            .len();
+        println!(
+            "VFI_T7R functions={} cleanups={cleanups}",
+            module.functions.len()
+        );
+        let exe = std::env::current_exe().unwrap();
+        let name =
+            "lir::interpreter::validated_for_interpreter::tests::t7_receiver_child_prints_digest";
+        for _ in 0..3 {
+            let out = std::process::Command::new(&exe)
+                .args([
+                    name,
+                    "--exact",
+                    "--ignored",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("LOOM_VFI_T7R_CHILD", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let text = String::from_utf8(out.stdout).unwrap();
+            let got: Vec<String> = text
+                .lines()
+                .filter_map(|l| l.split_once("VFI_T7R_DIGEST ").map(|(_, d)| d.to_string()))
+                .collect();
+            assert_eq!(
+                got, want,
+                "a difference across processes is reported, not retried"
+            );
+        }
     }
     /// T12 (diagnostic only, not a safety test): today's construction against
     /// the receipt's on the pilot receiver; prints both.
