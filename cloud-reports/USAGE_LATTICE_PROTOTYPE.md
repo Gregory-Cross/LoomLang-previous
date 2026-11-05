@@ -300,3 +300,58 @@ Every choice in this section is PROPOSED, and each is named in the code.
   - whether generated curry and let helpers get one-shot protocols.
 
   These two decisions, more than any code, determine how much of today's closure-using code a real UsageLinearityAudit can accept.
+
+## 7. Addendum: the counterfactual protocol guarantee (commit after `7c529b2`)
+
+The sections above stand as written. **One correction:** the census covers **75** fixtures, not 76. The earlier count included the
+test-summary line, and there was no fixture that hit an exception. So 45 reach the audit: 36 accepted and 9 refused; 30 stop earlier.
+
+### 7.1 What was added
+
+SOURCE:
+- `audit_module` now takes a `ProtocolGuaranteePolicy`, applied in every `ProtocolUsageFacts` lookup. The lookups cover value-space
+  derivation, the closure guarantee for unidentified callables, and each call and construction site.
+- **`RequiredFlags` is the default and today's behaviour.** `usage_report` and `audit_usage` use it.
+- **`CounterfactualUnrestricted` is a measurement only, never an adopted rule:**
+  - every protocol guarantees Unrestricted;
+  - every construction must still satisfy that, or the audit refuses with `ProtocolGuaranteeNotSatisfied`.
+- `usage_report_with_policy` exposes it. The census prints one more column for it.
+
+### 7.2 Results (run here)
+
+**Tests.** `cargo test --locked --lib usage_lattice`: **13 passed, 0 failed, 2 ignored** (the census and a debug dump). That is the 12
+earlier tests, unchanged, plus one new test: the policy is opt-in, the default refuses a dropped closure, and the counterfactual admits it.
+
+**Census** (`cloud-reports/USAGE_LATTICE_CENSUS_COUNTERFACTUAL.tsv`):
+- **Default policy:** unchanged, 36 accepted and 9 refused.
+- **Counterfactual:** **all 9 refusals disappear.**
+- **No accepted fixture changes,** and no construction violates the stronger guarantee: zero `ProtocolGuaranteeNotSatisfied`. Every
+  closure in this corpus captures only integers or closures that are themselves Unrestricted, so the counterfactual guarantee is
+  satisfiable here. It would not be once a closure captures a genuinely restricted value; today no such value exists (ADR 006 is open).
+
+### 7.3 Each refusal, and which open question it depends on
+
+The two open owner questions:
+- **Q1:** may protocols guarantee Discardable or Duplicable?
+- **Q2:** do generated curry and let helpers get one-shot protocols?
+
+The counterfactual answers only Q1, with both guarantees granted. The Q2 column below is INFERENCE from each refusal's kind and the
+source; I did not measure it.
+
+| Fixture | Default refusal | Disappears because | Q1 needed | Q2 alone enough? |
+|---|---|---|---|---|
+| `demo/03_shared_closure_graph` | captured `f` moved out twice (`wrap_consume{f}` ×2) | `f` becomes Duplicable | Duplicable | No: two moves of one value need Duplicable even if the helper's environment is consumed once |
+| `lir/wrap_shared` | captured `f` moved (`wrap_consume{f}`), then invoked (`f{y}`) | as above | Duplicable | No: an invoke after a move is use after consume without Duplicable |
+| `lir/wrap_shared_twice` | captured `f` moved twice | as above | Duplicable | No |
+| `returned_callable/TOP` | callable parameter `k` invoked but never consumed, so dropped; loop-carried callables dropped | callables become Discardable | Discardable | No: the drop is of a parameter, not of a helper environment |
+| `returned_callable/SCALAR` | let-bound closure `run` invoked, never consumed, so dropped | `run` becomes Discardable | Discardable, **or** DB-12 let custody (not one of the two questions) | No: a one-shot helper concerns its environment, not its parameter |
+| `returned_callable/A`, `B`, `VARIABLE` | callables dropped, plus one duplication and one use after consume of a callable parameter | callables become Unrestricted | Discardable and Duplicable | No |
+| `returned_callable/LET` | as A, with two duplications | as above | Discardable and Duplicable | No |
+
+**Reading** (INFERENCE):
+- All 9 refusals depend on Q1. Six need a Discardable guarantee and seven need Duplicable.
+- Q2 alone would remove none of them: each refusal is a second move, a move followed by an invoke, or a drop of a parameter or a
+  let-bound value, never only a re-capture into a reusable helper.
+- Q2 still matters for soundness once Q1 is answered narrowly, for example "Duplicable only when every admitted construction is". If any
+  closure captured a restricted value, its curried helpers would need one-shot protocols to pass it along.
+- Not measured: a Q2-only policy, DB-12, precise capture, and the full suite.
