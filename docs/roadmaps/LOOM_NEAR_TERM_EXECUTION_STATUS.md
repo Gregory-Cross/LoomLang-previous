@@ -8,6 +8,7 @@ scopes and their own supersession rules; for example, the October 5 cutover
 evidence amendment and the October 3 large-route timing amendment remain
 operative at their named scopes.
 
+- **2026-11-05: the fully checked work is paused.** See the [2026-11-05 decisions](LOOM_DECISIONS_2026-11-05.md). Older sections below stay as history and keep their stated scopes; they are not the active plan.
 - **Roles.** Under the owner's arrangement of 2026-10-05 at about 18:20, Claude B
   is the repository writer: it applies, builds, tests and commits locally. The
   standing requirements continue: one active repository writer, one native build
