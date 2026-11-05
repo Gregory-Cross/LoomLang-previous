@@ -22,9 +22,10 @@ boundary and inherited host restrictions. A read-only role cannot use a writing
 skill to edit or generate receipts. Required but disallowed operations go back
 to the parent; identify their affected conclusion and continue independent
 permitted work. Do not pretend a partial procedure completed its required gates.
-Leaf roles never delegate. Only an explicitly authorized direct Astra
-`loom_coordinator` at high or higher effort may use the one-level envelope in
-docs/tooling/LOOM_SUBAGENT_ROLES.md and loom-delegate. Neither model capability
+Leaf roles never delegate. A session directly assigned a card may give one-level
+leaf work under loom-delegate, unless its card forbids it. Only an explicitly
+authorized direct Astra `loom_coordinator` at high or higher effort may use the
+wider envelope in docs/tooling/LOOM_SUBAGENT_ROLES.md. Neither model capability
 alone nor loading a skill grants that authority. Descendants remain leaves.
 
 No Git mutation, installation, network/MCP use, global/toolchain/approval changes

@@ -75,10 +75,10 @@ In relayed Codex sandboxes Git refuses this repository (ownership guard): work f
 
 ## Subagents
 
-Delegate useful independent outcomes to subagents; batch related questions, keep trivial work local, and avoid duplicated exploration, routine shadow reviewers and heavy test matrices
-Use `loom-delegate` for dispatch and integration and `loom-worker` for workers; roles in `.codex/agents/` define responsibilities; skills supply methods, never permissions
+Send bulky mechanical work to a cheaper subagent and check what's decisive: Codex follows `loom-delegate`, Claude follows `loom-subagents` (`.claude/skills/`); keep judgment and trivial work yourself; avoid duplicated exploration, routine shadow reviewers and heavy test matrices
+Workers use `loom-worker`; roles in `.codex/agents/` define responsibilities; skills supply methods, never permissions
 Minimal task cards bind exact inputs, allowed actions/paths, output, verification and stops; a source mismatch stops reliance on the assignment
-Codex roles (`.codex/agents/`): only a directly assigned `loom_coordinator` on Astra `high`+ or Sol `max`+ may delegate one level; its children and all other Codex roles are leaves
+A session directly assigned a card, on any model or effort, may delegate one level unless its card forbids it; children are leaves
 Read-only roles stay read-only; writers use exclusive assigned paths/scratch
 Don't delegate Git mutation, installation, network/MCP, global configuration or escalation
 Worker tests need exact parent-assigned commands. The primary verifies decisive evidence, preservation, gates and owner decisions
@@ -99,10 +99,11 @@ Owner model preferences (override older model guidance): **GPT-6 models only in 
 | Model | Use | Efforts |
 |---|---|---|
 | `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
-| `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Start at `low` for easy tasks too complex for Luna; raise effort with complexity | `low` to `max`, `ultra` |
+| `gpt-6.1-terra` | Default for cheap subagents and bounded mechanical work; at these efforts it beats Sol `low` and Luna `max` on cost per intelligence (owner, 2026-11-05) | `medium`, `high` |
+| `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Raise effort with complexity | `low` to `max`, `ultra` |
 | `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
 | Claude Opus 5.5 | Workhorse | `medium`, go higher as needed |
-| Claude Sonnet | Light tasks | `low` or `medium`; Use Opus low/medium no Sonnet >medium |
+| Claude Sonnet | Light tasks and bounded subagent reading | `low`, `medium` or `high`; never above `high` |
 | Claude Haiku 5.5 (`claude-haiku-5-5`) | Rote/simple subagent tasks (user-level agent `rote-haiku`) | `xhigh` or `max` |
 
 Prefer Sol two or three effort levels higher over Astra: it is competitive, just slower. Use Astra when other critical work is waiting; a Sol session may use Astra subagents for very complex reasoning or urgent work

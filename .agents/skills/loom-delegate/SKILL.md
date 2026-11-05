@@ -1,16 +1,32 @@
 ---
 name: loom-delegate
-description: Plan, dispatch and integrate bounded Loom subagent work as the primary or an explicitly authorized direct Astra coordinator.
+description: Send bulky mechanical work from a Codex card to a cheap Terra or Luna subagent and check it; also plan, dispatch and integrate larger Loom subagent work as the primary or an explicitly authorized direct Astra coordinator.
 ---
 
 # Compose and delegate
+
+## The usual case: a cheap leaf for bulky mechanical work
+
+AGENTS.md lets a session directly assigned a card, on any model or effort, delegate one level, unless the card forbids it. Use it when a step is bulky, mechanical and easy to check. The child's reading stays out of your context, and every later step of yours pays for that context, so a cheap child saves twice.
+
+- **Send:** inventories, counts and hash tables over many files; pulling named facts or passages out of long documents; summarizing a finished log; checking a list of citations against their sources; mechanical tables or file sets built by exact rules.
+- **Keep:** verdicts, design, findings you will sign, owner or authority questions, an independent review the card gives you, and anything you can finish in a few tool calls.
+- **Model:** set both model and effort on every spawn, because the fallback is Sol `xhigh`. Use `gpt-6.1-terra` at `medium`, or `high` if the rules are intricate. `gpt-6-luna` at `max` is for the simplest extraction. If a pair is refused, do the work yourself and say so; never substitute silently.
+- **Keep the child small:** use `fork_turns="none"`. Give it one outcome, exact input paths or hashes, the output's shape and size limit, where it may write (its own scratch only), and this line: "You are a leaf: no subagents, Git, network, native builds, slots or repository writes." Batch related questions into one child. Don't pass it the card or this conversation.
+- **Check before relying on it:** re-derive a sample with your own finite check, such as a re-hash, a regex or a spot read, and check everything decisive in full. A child's word is not evidence. If the sample fails, do that part yourself rather than stepping up through models.
+- **Time:** waiting for children counts against your card's seal target.
+- **Report:** one line in the HANDOFF: what went to which child, the requested model and effort (and the effective ones if exposed), and what you checked. No grades or telemetry.
+
+The rest of this skill covers larger splits and the coordinator envelope.
+
+## Larger splits
 
 Use this workflow when useful independent work can run while the primary works.
 Do not manufacture a split for a trivial tool operation or force every task
 through every role. Keep tiny tasks local and batch related questions when that
 saves context and integration work. The primary owns the team plan and may grant a direct Astra
-coordinator the bounded delegation envelope in the role guide. Other workers
-return scheduling needs; loading this skill does not grant delegation authority.
+coordinator the bounded delegation envelope in the role guide. Children and other
+workers return scheduling needs; loading this skill does not grant delegation authority.
 
 ## Choose the entry point
 

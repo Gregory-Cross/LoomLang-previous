@@ -56,11 +56,19 @@ A read-only reviewer cannot adopt a writing skill's permissions. A source mismat
 blocks reliance on that snapshot. A reviewed preimage is not approval of a changed
 postimage. Missing dependencies are reported, not silently read outside scope.
 
+## Cheap leaves from a card
+
+A session directly assigned a card, on any model or effort, may give one-level
+leaf work under [loom-delegate](../../.agents/skills/loom-delegate/SKILL.md),
+unless its card forbids it. The children are leaves and write only their own
+scratch. The coordinator envelope below is the wider grant, for carrying a whole
+phase with an exclusive writer slot.
+
 ## One-level coordinator envelope
 
 The primary may assign `loom_coordinator` to a **direct child** explicitly routed
 to `gpt-6-astra` at `high`, `xhigh`, `max` or `ultra`. Astra/low or medium, other
-models and existing read-only/finisher roles remain leaves. A role name is not
+models and existing read-only/finisher roles cannot hold this envelope. A role name is not
 proof of model settings: bind the explicit requested route, report effective
 settings only when exposed, and stop delegation if exposed settings conflict.
 Do not infer eligibility from an agent name or inherited conversation alone.
@@ -97,8 +105,9 @@ installation requiring its authority. The existing completion-review stop remain
 
 ## Choose model and effort separately
 
-Current owner direction: use GPT-6.1 Sol for grunt and workhorse tasks, and
-GPT-6 Astra for difficult reasoning. [AGENTS.md](../../AGENTS.md) owns the selection
+Current owner direction: `gpt-6.1-terra` at medium or high for cheap leaves and
+bounded mechanical work, GPT-6.1 Sol as the workhorse, and GPT-6 Astra for
+difficult reasoning. [AGENTS.md](../../AGENTS.md) owns the selection
 table. The [project fallback](../../.codex/config.toml) is `gpt-6.1-sol` / `xhigh`; role TOMLs
 omit model/effort pins so assignments can choose supported pairs explicitly.
 Older families and external providers are not automatic fallbacks. Muse/OpenCode
@@ -106,13 +115,13 @@ remain disabled. Historical role names, logs and pilot reports stay unchanged.
 
 Apply the table by obligation:
 
-- Use tools directly for exact mechanical facts. Start with Sol 6.1/low for an
+- Use tools directly for exact mechanical facts. Start with Terra/medium for an
   independent batch of easy extraction or mechanical cleanup with explicit
   acceptance checks. Choose effort to match any deeper analysis the assignment
   requires; higher effort is not a substitute for missing inputs.
 - Choose any of `low`, `medium`, `high`, `xhigh` or `max` for `gpt-6.1-sol`
-  according to the task. Low is the starting point for grunt work; medium and
-  high are available for bounded implementation, tracing and review; xhigh and
+  according to the task. Medium and high are available for bounded
+  implementation, tracing and review; xhigh and
   max are available when complexity warrants them. These are starting points,
   not fixed role restrictions. The project default remains `xhigh` when no
   explicit effort is selected; choose a task-fit effort explicitly.
@@ -122,7 +131,8 @@ Apply the table by obligation:
   task-fit choices; no exceptional-case justification or extra approval is needed.
   Choose high when sufficient; low and medium are excluded by owner preference.
   This applies to leaf workers and coordinators. Only a direct Astra/high-or-higher
-  coordinator may delegate; effort does not expand scope or delegation authority.
+  coordinator holds the wider envelope; effort does not expand scope or delegation
+  authority.
 
 ### Usage and host support
 
