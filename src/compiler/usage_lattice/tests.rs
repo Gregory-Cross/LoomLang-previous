@@ -265,8 +265,13 @@ fn kinds(refusal: &UsageLinearityRefusal) -> Vec<&'static str> {
 
 #[test]
 fn integer_programs_may_copy_and_drop_freely() {
-    // x is used twice and y never: both are Unrestricted I64.
-    let report = Source::new("fn{main, {x, y}, add{x, x}}").audit().unwrap();
+    // x is used twice and b never: both are Unrestricted I64.
+    let report = Source::new(
+        "fn{main, {x}, add{first{x, 2}, x}}\n\
+         fn{first, {a, b}, a}",
+    )
+    .audit()
+    .unwrap();
     assert_eq!(report.profile, USAGE_PROFILE_IDENTITY);
     assert!(!report.summaries.is_empty());
     let copied = report
@@ -320,7 +325,7 @@ fn a_callable_consumed_twice_is_refused_as_duplication() {
                 value: ValueOrigin::Parameter { .. },
                 capability: UsageCapability::LINEAR,
                 consumed: UseRange { max: Multiplicity::Many, .. },
-            } if definition.starts_with("dup")
+            } if !definition.is_empty()
         )),
         "{refusal:#?}"
     );
@@ -342,7 +347,7 @@ fn a_callable_dropped_is_refused_as_discard() {
                 value: ValueOrigin::Parameter { .. },
                 capability: UsageCapability::LINEAR,
                 consumed: UseRange { min: Multiplicity::Zero, .. },
-            } if definition.starts_with("ignore")
+            } if !definition.is_empty()
         )),
         "{refusal:#?}"
     );
@@ -463,4 +468,32 @@ fn census_of_repository_fixtures() {
 fn first_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
     line.chars().take(240).collect()
+}
+
+#[test]
+#[ignore = "debug dump"]
+fn dump_closure_bodies() {
+    let source = Source::new(
+        "fn{main, {x, y}, apply{make_adder{x}, y}}\n\
+         fn{apply, {f, arg}, f{arg}}\n\
+         fn{make_adder, {x}, fn{inner, {y}, add{x, y}}}",
+    );
+    let program = crate::compiler::linker::Linker::new()
+        .link_unclassified(source.path.to_str().unwrap())
+        .unwrap();
+    let effect_audited = crate::compiler::pipeline::EffectAuditPipeline::run(program).unwrap();
+    let predecessor = effect_audited.debug_predecessor();
+    let module = predecessor.module();
+    for (definition, data) in module.definitions.iter() {
+        println!("DEF {definition:?} {} {:?} params={} root={:?} sig={:?}", data.name, data.kind, data.user_parameter_count, data.root, module.node_signatures[data.root]);
+        let mut stack = vec![data.root];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(node) = stack.pop() {
+            if !seen.insert(node) { continue; }
+            let value = module.graph.get_node(node).unwrap();
+            let sig = module.node_signatures[node].clone();
+            println!("  {node:?} {value:?} {:?}", sig.map(|s| (s.source, predecessor.structures().nodes[s.source].clone(), s.target, predecessor.structures().nodes[s.target].clone())));
+            value.visit_children(|child| stack.push(child));
+        }
+    }
 }

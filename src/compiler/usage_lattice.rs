@@ -775,14 +775,28 @@ pub fn audit_module(
 
     let definitions: Vec<DefId> = module.definitions.keys().collect();
     let mut summaries: BTreeMap<DefId, DefinitionUsageSummary> = BTreeMap::new();
+    // Each closure's environment capability: the meet over its construction
+    // sites of what they capture, lowered from Unrestricted (greatest fixed
+    // point, solved together with the summaries).
+    let mut environments: BTreeMap<DefId, UsageCapability> = BTreeMap::new();
     let mut iterations = 0;
     let mut converged = false;
     while iterations < MAX_SUMMARY_ITERATIONS {
         iterations += 1;
         let mut changed = false;
         for &definition in &definitions {
-            let Ok(Some(newer)) = context.analyze(definition, &summaries, false).map(|run| run.summary)
-            else {
+            let Ok(run) = context.analyze(definition, &summaries, &environments, false) else {
+                continue;
+            };
+            for (closure, capability) in run.environment_contributions {
+                let entry = environments.entry(closure).or_insert(UsageCapability::UNRESTRICTED);
+                let lowered = entry.meet(capability);
+                if lowered != *entry {
+                    *entry = lowered;
+                    changed = true;
+                }
+            }
+            let Some(newer) = run.summary else {
                 continue;
             };
             let next = match summaries.get(&definition) {
@@ -805,7 +819,7 @@ pub fn audit_module(
         refusals.push(UsageRefusal::FixpointNotReached { iterations });
     }
     for &definition in &definitions {
-        match context.analyze(definition, &summaries, true) {
+        match context.analyze(definition, &summaries, &environments, true) {
             Ok(run) => {
                 if run.summary.is_none() {
                     refusals.push(UsageRefusal::MissingAuthority {
@@ -881,6 +895,7 @@ struct AuditContext<'a> {
 struct AnalysisRun {
     summary: Option<DefinitionUsageSummary>,
     refusals: Vec<UsageRefusal>,
+    environment_contributions: Vec<(DefId, UsageCapability)>,
 }
 
 impl AuditContext<'_> {
@@ -888,12 +903,14 @@ impl AuditContext<'_> {
         &self,
         definition: DefId,
         summaries: &BTreeMap<DefId, DefinitionUsageSummary>,
+        environments: &BTreeMap<DefId, UsageCapability>,
         record: bool,
     ) -> Result<AnalysisRun, UsageRefusal> {
         let data = &self.module.definitions[definition];
         let mut analysis = Analysis {
             context: self,
             summaries,
+            environment_contributions: Vec::new(),
             owner: definition,
             definition: data.name.clone(),
             atoms: Vec::new(),
@@ -904,9 +921,15 @@ impl AuditContext<'_> {
         let input_space = analysis.node_signature(data.root)?.source;
         let mut ledger = Ledger::reachable();
         let input = match data.kind {
-            DefinitionKind::Closure => {
-                analysis.closure_input(input_space, usize::from(data.user_parameter_count), &mut ledger)?
-            }
+            DefinitionKind::Closure => analysis.closure_input(
+                input_space,
+                usize::from(data.user_parameter_count),
+                environments
+                    .get(&definition)
+                    .copied()
+                    .unwrap_or(UsageCapability::UNRESTRICTED),
+                &mut ledger,
+            )?,
             DefinitionKind::Function | DefinitionKind::GlobalInitializer => analysis.make_value(
                 input_space,
                 UsageCapability::LINEAR,
@@ -922,6 +945,7 @@ impl AuditContext<'_> {
             return Ok(AnalysisRun {
                 summary: None,
                 refusals: analysis.refusals,
+                environment_contributions: analysis.environment_contributions,
             });
         }
         let mut result_capability = UsageCapability::UNRESTRICTED;
@@ -936,7 +960,31 @@ impl AuditContext<'_> {
             ParameterConvention::Inferred
         };
         let mut parameters = Vec::new();
-        let mut captures = Vec::new();
+        let mut captures: Vec<LeafUsage> = Vec::new();
+        // Environment views made by projections later in the body join the
+        // capture leaf they read, aggregated by path.
+        for atom in parameter_count..analysis.atoms.len().min(ledger.consumed.len()) {
+            let info = &analysis.atoms[atom];
+            if let ValueOrigin::Capture { path } = &info.origin {
+                let consumed = ledger.consumed[atom];
+                let borrowed = ledger.borrowed[atom];
+                match captures.iter_mut().find(|leaf| leaf.path == *path) {
+                    Some(leaf) => {
+                        leaf.consumed = leaf.consumed.add(consumed);
+                        leaf.borrowed |= borrowed;
+                        leaf.mode = mode_of(leaf.consumed, leaf.borrowed, convention);
+                    }
+                    None => captures.push(LeafUsage {
+                        path: path.clone(),
+                        structure: info.space,
+                        capability: info.capability,
+                        consumed,
+                        borrowed,
+                        mode: mode_of(consumed, borrowed, convention),
+                    }),
+                }
+            }
+        }
         for atom in 0..parameter_count {
             let info = &analysis.atoms[atom];
             let consumed = ledger.consumed[atom];
@@ -976,6 +1024,7 @@ impl AuditContext<'_> {
                 result_capability,
             }),
             refusals: analysis.refusals,
+            environment_contributions: analysis.environment_contributions,
         })
     }
 }
@@ -1052,6 +1101,7 @@ impl Ledger {
 struct Analysis<'a, 'b> {
     context: &'a AuditContext<'b>,
     summaries: &'a BTreeMap<DefId, DefinitionUsageSummary>,
+    environment_contributions: Vec<(DefId, UsageCapability)>,
     owner: DefId,
     definition: String,
     atoms: Vec<AtomInfo>,
@@ -1177,6 +1227,7 @@ impl Analysis<'_, '_> {
         &mut self,
         space: StructureId,
         parameters: usize,
+        environment: UsageCapability,
         ledger: &mut Ledger,
     ) -> Result<AbstractValue, UsageRefusal> {
         let mut spine = Vec::with_capacity(parameters);
@@ -1194,7 +1245,7 @@ impl Analysis<'_, '_> {
         spine.reverse();
         let mut value = self.make_value(
             head,
-            UsageCapability::LINEAR,
+            environment,
             false,
             ledger,
             &mut |path| ValueOrigin::Capture { path: path.into() },
@@ -1400,13 +1451,19 @@ impl Analysis<'_, '_> {
                 let right = self.eval(right, input, ledger)?;
                 Ok(AbstractValue::Tuple(vec![left, right]))
             }
-            MonoCatNode::CatFst | MonoCatNode::CatSnd => match input {
-                AbstractValue::Tuple(items) if items.len() == 2 => {
-                    let index = usize::from(matches!(value, MonoCatNode::CatSnd));
-                    Ok(items[index].clone())
+            MonoCatNode::CatFst | MonoCatNode::CatSnd => {
+                let index = usize::from(matches!(value, MonoCatNode::CatSnd));
+                match input {
+                    AbstractValue::Tuple(items) if items.len() == 2 => Ok(items[index].clone()),
+                    AbstractValue::Atom(atom) if !self.atoms[*atom].owned => {
+                        // Borrowing elimination of the opaque environment
+                        // handle: the parent stays live, the component is a
+                        // rooted view at least as capable as the environment.
+                        self.environment_view(node, *atom, index as u16, ledger)
+                    }
+                    _ => Err(self.unsupported(node, "projection of a value without a known binary product")),
                 }
-                _ => Err(self.unsupported(node, "projection of a value without a known binary product")),
-            },
+            }
             MonoCatNode::CatUnit => Ok(AbstractValue::Tuple(Vec::new())),
             MonoCatNode::CatInl | MonoCatNode::CatInr => {
                 let target = self.node_signature(node)?.target;
@@ -1577,8 +1634,10 @@ impl Analysis<'_, '_> {
                     .topology
                     .construction_at(self.owner, node)
                     .ok_or_else(|| self.missing(Some(node), "callable construction record"))?;
-                let protocol = self.context.topology.constructions()[construction].protocol;
+                let record = &self.context.topology.constructions()[construction];
+                let (protocol, helper) = (record.protocol, record.helper_definition);
                 let guarantee = self.protocol_facts(node, protocol)?.guarantee;
+                self.environment_contributions.push((helper, intrinsic));
                 if !intrinsic.satisfies(guarantee) {
                     let refusal = UsageRefusal::ProtocolGuaranteeNotSatisfied {
                         definition: self.definition.clone(),
@@ -1699,7 +1758,9 @@ impl Analysis<'_, '_> {
                     AbstractValue::Tuple(items) if capture_index < items.len() => {
                         Ok(items[capture_index].clone())
                     }
-                    other @ AbstractValue::Atom(_) if capture_index == 0 => Ok(other),
+                    AbstractValue::Atom(atom) if !self.atoms[atom].owned => {
+                        self.environment_view(node, atom, capture_index as u16, ledger)
+                    }
                     _ => Err(self.unsupported(node, "capture access outside the environment's shape")),
                 }
             }
@@ -1707,6 +1768,36 @@ impl Analysis<'_, '_> {
                 Err(self.unsupported(node, "physical ownership operation offered as semantic usage"))
             }
         }
+    }
+
+    /// A component of a borrowed environment view: a fresh borrowed view of
+    /// the node's target shape, at least as capable as its parent.
+    fn environment_view(
+        &mut self,
+        node: MonoCatId,
+        parent: usize,
+        index: u16,
+        ledger: &mut Ledger,
+    ) -> Result<AbstractValue, UsageRefusal> {
+        let target = self.node_signature(node)?.target;
+        let capability = self.atoms[parent].capability;
+        let mut base: Vec<u16> = match &self.atoms[parent].origin {
+            ValueOrigin::Capture { path } => path.to_vec(),
+            _ => Vec::new(),
+        };
+        base.push(index);
+        self.make_value(
+            target,
+            capability,
+            false,
+            ledger,
+            &mut |path| {
+                let mut full = base.clone();
+                full.extend_from_slice(path);
+                ValueOrigin::Capture { path: full.into() }
+            },
+            &mut Vec::new(),
+        )
     }
 
     /// A direct call is checked against the callee's summary: a parameter the

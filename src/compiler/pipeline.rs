@@ -211,6 +211,13 @@ impl EffectAuditedCompilation {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn debug_predecessor(
+        &self,
+    ) -> &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
+        self.audited.usage_predecessor()
+    }
+
     /// The UsageLinearityAudit position (TARGET-PIPE-009): consumes the
     /// effect-audited compilation. The accepted result is qualified to the
     /// prototype profile and cannot authorize target signing; production
