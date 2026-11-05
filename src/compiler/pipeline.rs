@@ -196,6 +196,74 @@ impl EffectAuditedCompilation {
     pub fn aggregate_work(&self) -> usize {
         self.audited.aggregate_work()
     }
+
+    /// Runs the prototype usage-lattice audit over the exact predecessor this
+    /// effect audit sealed, without consuming the result.
+    pub fn usage_report(
+        &self,
+    ) -> Result<crate::compiler::usage_lattice::UsageAuditReport, crate::compiler::usage_lattice::UsageLinearityRefusal>
+    {
+        let predecessor = self.audited.usage_predecessor();
+        crate::compiler::usage_lattice::audit_module(
+            predecessor.module(),
+            predecessor.structures(),
+            predecessor.callable_topology(),
+        )
+    }
+
+    /// The UsageLinearityAudit position (TARGET-PIPE-009): consumes the
+    /// effect-audited compilation. The accepted result is qualified to the
+    /// prototype profile and cannot authorize target signing; production
+    /// lowering keeps its `UsageLinearityAuditUnavailable` stop.
+    pub fn audit_usage(self) -> Result<UsageAuditedCompilation, UsageAuditRefused> {
+        match self.usage_report() {
+            Ok(report) => Ok(UsageAuditedCompilation {
+                effect_audited: self,
+                report,
+            }),
+            Err(refusal) => Err(UsageAuditRefused {
+                effect_audited: self,
+                refusal,
+            }),
+        }
+    }
+}
+
+/// A usage-audited compilation qualified to
+/// [`crate::compiler::usage_lattice::USAGE_PROFILE_IDENTITY`]. It has no
+/// conversion to target signing or lowering.
+#[must_use]
+#[derive(Debug)]
+pub struct UsageAuditedCompilation {
+    effect_audited: EffectAuditedCompilation,
+    report: crate::compiler::usage_lattice::UsageAuditReport,
+}
+
+impl UsageAuditedCompilation {
+    pub fn report(&self) -> &crate::compiler::usage_lattice::UsageAuditReport {
+        &self.report
+    }
+
+    pub fn effect_audited(&self) -> &EffectAuditedCompilation {
+        &self.effect_audited
+    }
+}
+
+/// A refused usage audit, retaining the completed effect-audit result.
+#[derive(Debug)]
+pub struct UsageAuditRefused {
+    effect_audited: EffectAuditedCompilation,
+    refusal: crate::compiler::usage_lattice::UsageLinearityRefusal,
+}
+
+impl UsageAuditRefused {
+    pub fn refusal(&self) -> &crate::compiler::usage_lattice::UsageLinearityRefusal {
+        &self.refusal
+    }
+
+    pub fn effect_audited(&self) -> &EffectAuditedCompilation {
+        &self.effect_audited
+    }
 }
 
 /// Sole production driver from monomorphized structure to final effect audit.

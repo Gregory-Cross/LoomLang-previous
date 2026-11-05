@@ -469,6 +469,15 @@ impl EffectAuditedMonoCatProgram {
         &self.readiness.counts
     }
 
+    /// Read-only view of the exact callable-materialized predecessor this
+    /// audit sealed. Cloud prototype only: the usage-lattice pass reads the
+    /// MonoCat module through it and cannot mutate or republish it.
+    pub(crate) fn usage_predecessor(
+        &self,
+    ) -> &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
+        retained_materialized(&self.completed.ea4a.ea3e.propagation.base.source)
+    }
+
     pub(crate) fn aggregate_work(&self) -> usize {
         self.readiness.work_usage.total_ea4_work
     }
