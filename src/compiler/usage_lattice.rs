@@ -47,15 +47,18 @@ const MAX_SUMMARY_ITERATIONS: usize = 64;
 // The lattice (TARGET-EFFECT-004)
 // ---------------------------------------------------------------------------
 
-/// Two independent semantic capabilities.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Two independent semantic capabilities. Ordered only by the semantic
+/// partial order (`PartialOrd` below); there is no total `Ord`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UsageCapability {
     pub duplicable: bool,
     pub discardable: bool,
 }
 
-/// The four usage classes of TARGET-EFFECT-004.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// The four usage classes of TARGET-EFFECT-004. Ordered only by the
+/// semantic partial order (Affine and Relevant are incomparable); use
+/// [`UsageClass::serialization_index`] for a fixed listing order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UsageClass {
     /// Neither capability: exactly one authorized consumption on every path.
     Linear,
@@ -99,12 +102,41 @@ impl UsageClass {
         }
     }
 
+    /// A named, fixed serialization order (Linear, Affine, Relevant,
+    /// Unrestricted). It is a listing order, not the lattice order.
+    pub const fn serialization_index(self) -> u8 {
+        match self {
+            UsageClass::Linear => 0,
+            UsageClass::Affine => 1,
+            UsageClass::Relevant => 2,
+            UsageClass::Unrestricted => 3,
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             UsageClass::Unrestricted => "unrestricted",
             UsageClass::Affine => "affine",
             UsageClass::Relevant => "relevant",
             UsageClass::Linear => "linear",
+        }
+    }
+}
+
+impl PartialOrd for UsageClass {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        self.capability().partial_cmp(&other.capability())
+    }
+}
+
+impl PartialOrd for UsageCapability {
+    /// The lattice order: `None` for incomparable capabilities.
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        match (UsageCapability::le(*self, *other), UsageCapability::le(*other, *self)) {
+            (true, true) => Some(std::cmp::Ordering::Equal),
+            (true, false) => Some(std::cmp::Ordering::Less),
+            (false, true) => Some(std::cmp::Ordering::Greater),
+            (false, false) => None,
         }
     }
 }
@@ -271,6 +303,11 @@ impl CapabilityRule {
 pub enum CapabilityDerivationRefusal {
     UnknownObject(SemanticObjectId),
     EmptyCoproduct(SemanticObjectId),
+    /// K72-F04: a raw empty product without the constructor's
+    /// Unit-equivalence evidence (ULA 219-224, DC-7).
+    EmptyProductWithoutUnitEvidence(SemanticObjectId),
+    /// Evidence issued for a different object than the one now at its id.
+    UnitEvidenceMismatch(SemanticObjectId),
     MissingProtocol {
         object: SemanticObjectId,
         protocol: CallableEntrySignatureId,
@@ -312,6 +349,8 @@ pub enum ProtocolGuaranteePolicy {
     /// guarantees Unrestricted, and every construction must still satisfy it
     /// (`ProtocolGuaranteeNotSatisfied` otherwise).
     CounterfactualUnrestricted,
+    /// Measurement control only: every protocol guarantees this class.
+    CounterfactualClass(UsageClass),
 }
 
 impl ProtocolGuaranteePolicy {
@@ -320,6 +359,10 @@ impl ProtocolGuaranteePolicy {
             ProtocolGuaranteePolicy::RequiredFlags => facts,
             ProtocolGuaranteePolicy::CounterfactualUnrestricted => ProtocolUsageFacts {
                 guarantee: UsageCapability::UNRESTRICTED,
+                ..facts
+            },
+            ProtocolGuaranteePolicy::CounterfactualClass(class) => ProtocolUsageFacts {
+                guarantee: class.capability(),
                 ..facts
             },
         }
@@ -349,6 +392,22 @@ impl ValueSpaceCapabilities {
     }
 }
 
+/// Upstream evidence that an empty product was constructed as Unit. DC-7:
+/// elaboration's product constructor supplies it and the usage audit checks
+/// it. No producer exists in the compiler yet, so production passes none and
+/// raw empty products are refused in this profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnitEquivalenceEvidence {
+    /// The exact object each piece of evidence was issued for.
+    issued: BTreeMap<SemanticObjectId, SemanticObject>,
+}
+
+impl UnitEquivalenceEvidence {
+    pub fn issue(&mut self, object: SemanticObjectId, issued_for: SemanticObject) {
+        self.issued.insert(object, issued_for);
+    }
+}
+
 /// Derives every value space's capability as the greatest fixed point of the
 /// structural equations: start from Unrestricted and lower until stable. On an
 /// acyclic table this is plain structural derivation; on a cyclic one it is
@@ -356,7 +415,16 @@ impl ValueSpaceCapabilities {
 pub fn derive_value_space_capabilities(
     objects: &PrimaryMap<SemanticObjectId, SemanticObject>,
     protocol: impl Fn(CallableEntrySignatureId) -> Option<ProtocolUsageFacts>,
+    unit_evidence: &UnitEquivalenceEvidence,
 ) -> Result<ValueSpaceCapabilities, CapabilityDerivationRefusal> {
+    // Evidence must bind exactly the object now at its id.
+    for (object, issued_for) in &unit_evidence.issued {
+        if objects.get(*object) != Some(issued_for)
+            || !matches!(issued_for, SemanticObject::Product(fields) if fields.is_empty())
+        {
+            return Err(CapabilityDerivationRefusal::UnitEvidenceMismatch(*object));
+        }
+    }
     let mut rules = BTreeMap::new();
     for (id, object) in objects.iter() {
         let rule = match object {
@@ -373,6 +441,9 @@ pub fn derive_value_space_capabilities(
                 CapabilityRule::CallableProtocolGuarantee
             }
             SemanticObject::Product(fields) if fields.is_empty() => {
+                if !unit_evidence.issued.contains_key(&id) {
+                    return Err(CapabilityDerivationRefusal::EmptyProductWithoutUnitEvidence(id));
+                }
                 CapabilityRule::EmptyProductAsUnit
             }
             SemanticObject::Product(fields) => {
@@ -478,59 +549,115 @@ pub fn derive_structure_capabilities(
     structures: &StructureGraph,
     callable: UsageCapability,
 ) -> StructureCapabilities {
+    // K72-F02: three phases, each monotone and bounded, so a cycle through
+    // several unsupported leaves cannot make first-error witnesses alternate.
     let count = structures.nodes.len();
-    let mut entries: Vec<Result<UsageCapability, StructureCapabilityRefusal>> =
-        vec![Ok(UsageCapability::UNRESTRICTED); count];
+    let children = |id: StructureId| -> &[StructureId] {
+        match &structures.nodes[id] {
+            ConcreteStructure::Product { fields: parts }
+            | ConcreteStructure::Sum { variants: parts } => parts,
+            _ => &[],
+        }
+    };
+    // Phase 1: each shape's own leaf refusal, if any.
+    let own: Vec<Option<StructureCapabilityRefusal>> = structures
+        .nodes
+        .iter()
+        .map(|(id, structure)| {
+            if structures.carrier_applications.get(id).is_some_and(Option::is_some) {
+                return Some(StructureCapabilityRefusal::CarrierWithoutRule(id));
+            }
+            match structure {
+                ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::Bool)
+                | ConcreteStructure::Unit
+                | ConcreteStructure::Closure => None,
+                ConcreteStructure::Scalar(_) => Some(StructureCapabilityRefusal::NonSemanticScalar(id)),
+                ConcreteStructure::Sum { variants } if variants.is_empty() => {
+                    Some(StructureCapabilityRefusal::EmptyCoproduct(id))
+                }
+                ConcreteStructure::Product { fields: parts }
+                | ConcreteStructure::Sum { variants: parts } => parts
+                    .iter()
+                    .find(|part| part.index() >= count)
+                    .map(|part| StructureCapabilityRefusal::UnknownStructure(*part)),
+            }
+        })
+        .collect();
+    // Phase 2: "unsupported" is absorbing: a least fixed point of
+    // own-refusal OR any unsupported child. It only turns false to true, so
+    // it stabilizes within `count + 1` sweeps.
+    let mut unsupported: Vec<bool> = own.iter().map(Option::is_some).collect();
     let mut iterations = 0;
     loop {
         iterations += 1;
         let mut changed = false;
-        for (id, structure) in structures.nodes.iter() {
-            let next = if structures
-                .carrier_applications
-                .get(id)
-                .is_some_and(Option::is_some)
+        for id in structures.nodes.keys() {
+            if !unsupported[id.index()]
+                && children(id).iter().any(|child| unsupported[child.index()])
             {
-                Err(StructureCapabilityRefusal::CarrierWithoutRule(id))
-            } else {
-                match structure {
-                    ConcreteStructure::Unit => Ok(UsageCapability::UNRESTRICTED),
-                    ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::Bool) => {
-                        Ok(UsageCapability::UNRESTRICTED)
-                    }
-                    ConcreteStructure::Scalar(_) => {
-                        Err(StructureCapabilityRefusal::NonSemanticScalar(id))
-                    }
-                    ConcreteStructure::Closure => Ok(callable),
-                    ConcreteStructure::Sum { variants } if variants.is_empty() => {
-                        Err(StructureCapabilityRefusal::EmptyCoproduct(id))
-                    }
-                    ConcreteStructure::Product { fields: parts }
-                    | ConcreteStructure::Sum { variants: parts } => {
-                        let mut capability = Ok(UsageCapability::UNRESTRICTED);
-                        for part in parts {
-                            let part = entries
-                                .get(part.index())
-                                .copied()
-                                .unwrap_or(Err(StructureCapabilityRefusal::UnknownStructure(*part)));
-                            capability = match (capability, part) {
-                                (Ok(left), Ok(right)) => Ok(left.meet(right)),
-                                (Err(error), _) | (_, Err(error)) => Err(error),
-                            };
-                        }
-                        capability
-                    }
-                }
-            };
-            if entries[id.index()] != next {
-                entries[id.index()] = next;
+                unsupported[id.index()] = true;
                 changed = true;
             }
         }
-        if !changed {
+        if !changed || iterations > count + 1 {
             break;
         }
     }
+    // Phase 3: capabilities over supported shapes only, as a greatest fixed
+    // point lowered from Unrestricted (at most 2 * count + 1 sweeps).
+    let mut capabilities = vec![UsageCapability::UNRESTRICTED; count];
+    loop {
+        iterations += 1;
+        let mut changed = false;
+        for (id, structure) in structures.nodes.iter() {
+            if unsupported[id.index()] {
+                continue;
+            }
+            let next = match structure {
+                ConcreteStructure::Closure => callable,
+                _ => children(id).iter().fold(UsageCapability::UNRESTRICTED, |acc, child| {
+                    acc.meet(capabilities[child.index()])
+                }),
+            };
+            if capabilities[id.index()] != next {
+                capabilities[id.index()] = next;
+                changed = true;
+            }
+        }
+        if !changed || iterations > 4 * count + 4 {
+            break;
+        }
+    }
+    // The diagnostic is chosen separately and deterministically: the first
+    // own refusal reached breadth-first in child order.
+    let diagnose = |root: StructureId| -> StructureCapabilityRefusal {
+        let mut seen = vec![false; count];
+        let mut queue = std::collections::VecDeque::from([root]);
+        seen[root.index()] = true;
+        while let Some(id) = queue.pop_front() {
+            if let Some(refusal) = own[id.index()] {
+                return refusal;
+            }
+            for child in children(id) {
+                if child.index() < count && !seen[child.index()] && unsupported[child.index()] {
+                    seen[child.index()] = true;
+                    queue.push_back(*child);
+                }
+            }
+        }
+        StructureCapabilityRefusal::UnknownStructure(root)
+    };
+    let entries = structures
+        .nodes
+        .keys()
+        .map(|id| {
+            if unsupported[id.index()] {
+                Err(diagnose(id))
+            } else {
+                Ok(capabilities[id.index()])
+            }
+        })
+        .collect();
     StructureCapabilities {
         entries,
         iterations,
@@ -777,7 +904,12 @@ pub fn audit_module(
     let protocol = |signature| {
         ProtocolUsageFacts::from_topology(topology, signature).map(|facts| policy.apply(facts))
     };
-    let value_spaces = derive_value_space_capabilities(&module.callable_signatures.objects, protocol)
+    // No Unit-equivalence evidence producer exists yet (K72-F04).
+    let value_spaces = derive_value_space_capabilities(
+        &module.callable_signatures.objects,
+        protocol,
+        &UnitEquivalenceEvidence::default(),
+    )
         .map_err(|refusal| UsageLinearityRefusal {
             refusals: vec![UsageRefusal::CapabilityDerivation(refusal)],
             summaries: Vec::new(),
@@ -1042,7 +1174,8 @@ impl AuditContext<'_> {
                         == ParameterMode::Borrowed
             })
             .collect();
-        analysis.check_atoms(0, &ledger, &exempt);
+        let all = 0..analysis.atoms.len();
+        analysis.check_atoms(all, &ledger, &exempt);
         Ok(AnalysisRun {
             summary: Some(DefinitionUsageSummary {
                 definition,
@@ -1126,6 +1259,14 @@ impl Ledger {
         self.consumed.resize(atoms, UseRange::NONE);
         self.borrowed.resize(atoms, false);
     }
+}
+
+/// One evaluated arm: its exclusive atom allocation range, output and ledger.
+struct ArmResult {
+    start: usize,
+    end: usize,
+    output: AbstractValue,
+    ledger: Ledger,
 }
 
 struct Analysis<'a, 'b> {
@@ -1334,11 +1475,16 @@ impl Analysis<'_, '_> {
 
     /// Checks every live atom from `first` on whose range is final, then
     /// retires it so no later scope checks it again.
-    fn check_atoms(&mut self, first: usize, ledger: &Ledger, exempt: &BTreeSet<usize>) {
+    fn check_atoms(
+        &mut self,
+        range: std::ops::Range<usize>,
+        ledger: &Ledger,
+        exempt: &BTreeSet<usize>,
+    ) {
         if !ledger.reachable {
             return;
         }
-        for atom in first..self.atoms.len() {
+        for atom in range {
             if self.retired[atom] {
                 continue;
             }
@@ -1382,12 +1528,12 @@ impl Analysis<'_, '_> {
         &mut self,
         node: MonoCatId,
         before: &Ledger,
-        branches: Vec<(usize, AbstractValue, Ledger)>,
+        branches: Vec<ArmResult>,
         target: StructureId,
     ) -> Result<(AbstractValue, Ledger), UsageRefusal> {
-        let mut branches: Vec<(usize, AbstractValue, Ledger)> = branches;
+        let mut branches: Vec<ArmResult> = branches;
         let reachable: Vec<usize> = (0..branches.len())
-            .filter(|&index| branches[index].2.reachable)
+            .filter(|&index| branches[index].ledger.reachable)
             .collect();
         if reachable.is_empty() {
             let mut ledger = before.clone();
@@ -1403,25 +1549,27 @@ impl Analysis<'_, '_> {
             )?;
             return Ok((output, ledger));
         }
-        let outputs: Vec<AbstractValue> = reachable.iter().map(|&index| branches[index].1.clone()).collect();
+        let outputs: Vec<AbstractValue> =
+            reachable.iter().map(|&index| branches[index].output.clone()).collect();
         let joined_capability = outputs
             .iter()
             .fold(UsageCapability::UNRESTRICTED, |acc, output| acc.meet(self.meet_of(output)));
+        // K72-F01: each arm checks and retires only its own exclusive
+        // allocation range, never atoms a later arm allocated.
         for &index in &reachable {
-            let (start, output, ledger) = &mut branches[index];
-            let output = output.clone();
-            ledger.grow(self.atoms.len());
-            self.consume(&output, ledger);
-            let start = *start;
-            let ledger_view = ledger.clone();
-            self.check_branch_locals(start, &ledger_view);
+            let arm = &mut branches[index];
+            let output = arm.output.clone();
+            arm.ledger.grow(self.atoms.len());
+            self.consume(&output, &mut arm.ledger);
+            let (range, ledger_view) = (arm.start..arm.end, arm.ledger.clone());
+            self.check_branch_locals(range, &ledger_view);
         }
         let mut ledger = before.clone();
         ledger.grow(self.atoms.len());
         let shared = before.consumed.len();
         let mut first = true;
         for &index in &reachable {
-            let branch = &branches[index].2;
+            let branch = &branches[index].ledger;
             for atom in 0..shared {
                 if first {
                     ledger.consumed[atom] = branch.consumed[atom];
@@ -1444,16 +1592,10 @@ impl Analysis<'_, '_> {
         Ok((output, ledger))
     }
 
-    /// Checks the atoms a branch allocated (from `start` to the branch end),
-    /// whose ranges are final once the branch output has moved.
-    fn check_branch_locals(&mut self, start: usize, ledger: &Ledger) {
-        let end = ledger.consumed.len().min(self.atoms.len());
-        let saved: Vec<bool> = self.retired[end..].to_vec();
-        for flag in &mut self.retired[end..] {
-            *flag = true;
-        }
-        self.check_atoms(start, ledger, &BTreeSet::new());
-        self.retired[end..].copy_from_slice(&saved);
+    /// Checks the atoms one arm allocated, exactly its exclusive range
+    /// `[start, end)`, whose uses are final once the arm's output has moved.
+    fn check_branch_locals(&mut self, range: std::ops::Range<usize>, ledger: &Ledger) {
+        self.check_atoms(range, ledger, &BTreeSet::new());
     }
 
     fn eval(
@@ -1541,7 +1683,12 @@ impl Analysis<'_, '_> {
                         &mut Vec::new(),
                     )?;
                     let output = self.eval(branch, &payload, &mut branch_ledger)?;
-                    branches.push((start, output, branch_ledger));
+                    branches.push(ArmResult {
+                        start,
+                        end: self.atoms.len(),
+                        output,
+                        ledger: branch_ledger,
+                    });
                 }
                 let (output, joined) = self.join_branches(node, &before, branches, target)?;
                 *ledger = joined;
@@ -1566,7 +1713,12 @@ impl Analysis<'_, '_> {
                     let start = self.atoms.len();
                     let mut branch_ledger = before.clone();
                     let output = self.eval(branch, input, &mut branch_ledger)?;
-                    branches.push((start, output, branch_ledger));
+                    branches.push(ArmResult {
+                        start,
+                        end: self.atoms.len(),
+                        output,
+                        ledger: branch_ledger,
+                    });
                 }
                 let (output, joined) = self.join_branches(node, &before, branches, target)?;
                 *ledger = joined;
@@ -1794,7 +1946,8 @@ impl Analysis<'_, '_> {
                 let next = self.eval(step, &state, &mut iteration)?;
                 self.consume(&next, &mut iteration);
                 if iteration.reachable {
-                    self.check_branch_locals(start, &iteration);
+                    let range = start..self.atoms.len();
+                    self.check_branch_locals(range, &iteration);
                 }
                 ledger.grow(self.atoms.len());
                 let target = self.node_signature(node)?.target;

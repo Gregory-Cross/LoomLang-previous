@@ -114,7 +114,9 @@ fn builtin_products_sums_and_callables_derive_as_the_specification_states() {
         1 => Some(facts(UsageCapability::AFFINE)),
         _ => None,
     };
-    let derived = derive_value_space_capabilities(&objects, protocol).unwrap();
+    let mut evidence = UnitEquivalenceEvidence::default();
+    evidence.issue(empty, SemanticObject::Product(smallvec![]));
+    let derived = derive_value_space_capabilities(&objects, protocol, &evidence).unwrap();
     for (object, rule) in [
         (unit, CapabilityRule::BuiltinUnit),
         (int, CapabilityRule::BuiltinI64),
@@ -138,7 +140,7 @@ fn missing_authority_and_empty_coproducts_fail_closed() {
     let mut objects = PrimaryMap::new();
     let callable = objects.push(SemanticObject::Callable(CallableEntrySignatureId::new(7)));
     assert_eq!(
-        derive_value_space_capabilities(&objects, |_| None),
+        derive_value_space_capabilities(&objects, |_| None, &UnitEquivalenceEvidence::default()),
         Err(CapabilityDerivationRefusal::MissingProtocol {
             object: callable,
             protocol: CallableEntrySignatureId::new(7)
@@ -147,13 +149,13 @@ fn missing_authority_and_empty_coproducts_fail_closed() {
     let mut objects = PrimaryMap::new();
     let never = objects.push(SemanticObject::Sum(smallvec![]));
     assert_eq!(
-        derive_value_space_capabilities(&objects, |_| None),
+        derive_value_space_capabilities(&objects, |_| None, &UnitEquivalenceEvidence::default()),
         Err(CapabilityDerivationRefusal::EmptyCoproduct(never))
     );
     let mut objects = PrimaryMap::new();
     objects.push(SemanticObject::Product(smallvec![SemanticObjectId::new(9)]));
     assert_eq!(
-        derive_value_space_capabilities(&objects, |_| None),
+        derive_value_space_capabilities(&objects, |_| None, &UnitEquivalenceEvidence::default()),
         Err(CapabilityDerivationRefusal::UnknownObject(SemanticObjectId::new(9)))
     );
 }
@@ -178,7 +180,12 @@ fn recursive_value_spaces_take_the_greatest_fixed_point() {
         affine_cell
     );
     let derived =
-        derive_value_space_capabilities(&objects, |_| Some(facts(UsageCapability::AFFINE))).unwrap();
+        derive_value_space_capabilities(
+            &objects,
+            |_| Some(facts(UsageCapability::AFFINE)),
+            &UnitEquivalenceEvidence::default(),
+        )
+        .unwrap();
     assert_eq!(derived.get(list), Some(UsageCapability::UNRESTRICTED));
     assert_eq!(derived.get(affine_list), Some(UsageCapability::AFFINE));
     assert!(derived.iterations >= 2);
@@ -238,6 +245,18 @@ impl Source {
         let path = directory.join("main.loom");
         std::fs::write(&path, text).unwrap();
         Self { directory, path }
+    }
+
+    fn audit_with(
+        &self,
+        policy: ProtocolGuaranteePolicy,
+    ) -> Result<UsageAuditReport, UsageLinearityRefusal> {
+        let program = crate::compiler::linker::Linker::new()
+            .link_unclassified(self.path.to_str().unwrap())
+            .expect("source links");
+        crate::compiler::pipeline::EffectAuditPipeline::run(program)
+            .expect("source passes EffectAudit")
+            .usage_report_with_policy(policy)
     }
 
     fn audit(&self) -> Result<UsageAuditReport, UsageLinearityRefusal> {
@@ -529,4 +548,178 @@ fn the_counterfactual_policy_is_opt_in_and_still_checks_constructions() {
     effect_audited
         .usage_report_with_policy(ProtocolGuaranteePolicy::CounterfactualUnrestricted)
         .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Review K72 repairs and their controls
+// ---------------------------------------------------------------------------
+
+const FALLBACK: &str = "fn{fallback,{x},add{x,1}}\n";
+
+fn borrowed_copy_refused(refusal: &UsageLinearityRefusal) -> bool {
+    refusal.refusals.iter().any(|refusal| {
+        matches!(
+            refusal,
+            UsageRefusal::BorrowedValueConsumed {
+                value: ValueOrigin::Capture { .. },
+                capability: UsageCapability::LINEAR,
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn k72_f01_a_later_arm_borrowed_copy_is_refused_in_both_arm_orders() {
+    // The reviewer's control: the static function is in the first arm, the
+    // borrowed Linear capture `f` is copied into the join in the later arm.
+    for choose in [
+        "fn{choose,{f,n},if{eq{n,0},fallback,f}}",
+        "fn{choose,{f,n},if{eq{n,0},f,fallback}}",
+    ] {
+        let text = format!("{FALLBACK}fn{{main,{{x}},choose{{fn{{_,{{y}},add{{x,y}}}},1}}}}\n{choose}");
+        let refusal = Source::new(&text).audit().unwrap_err();
+        assert!(borrowed_copy_refused(&refusal), "{choose}: {refusal:#?}");
+        // Control: with an Unrestricted guarantee the copy is authorized.
+        Source::new(&text)
+            .audit_with(ProtocolGuaranteePolicy::CounterfactualUnrestricted)
+            .unwrap();
+    }
+}
+
+#[test]
+fn k72_f01_nested_joins_check_each_arm_range_exactly() {
+    for choose in [
+        "fn{choose,{f,n},if{eq{n,0},fallback,if{eq{n,1},fallback,f}}}",
+        "fn{choose,{f,n},if{eq{n,0},if{eq{n,1},f,fallback},fallback}}",
+    ] {
+        let text = format!("{FALLBACK}fn{{main,{{x}},choose{{fn{{_,{{y}},add{{x,y}}}},1}}}}\n{choose}");
+        let refusal = Source::new(&text).audit().unwrap_err();
+        assert!(borrowed_copy_refused(&refusal), "{choose}: {refusal:#?}");
+    }
+}
+
+#[test]
+fn k72_f01_affine_duplication_across_a_join_is_refused_but_its_drop_is_not() {
+    // `f` is an owned parameter: consumed twice in one arm, never in the
+    // other, so its range is {0, many}. Affine allows the drop only.
+    let text = format!(
+        "{FALLBACK}fn{{main,{{x}},twice{{fn{{_,{{y}},add{{x,y}}}}}}}}\n\
+         fn{{twice,{{f}},if{{eq{{f{{0}},0}},{{f,f}},{{fallback,fallback}}}}}}"
+    );
+    let refusal = Source::new(&text)
+        .audit_with(ProtocolGuaranteePolicy::CounterfactualClass(UsageClass::Affine))
+        .unwrap_err();
+    assert!(
+        refusal.refusals.iter().any(|refusal| matches!(
+            refusal,
+            UsageRefusal::DuplicatedWithoutAuthority {
+                value: ValueOrigin::Parameter { .. },
+                capability: UsageCapability::AFFINE,
+                consumed: UseRange { min: Multiplicity::Zero, max: Multiplicity::Many },
+                ..
+            }
+        )),
+        "{refusal:#?}"
+    );
+    assert!(
+        !refusal
+            .refusals
+            .iter()
+            .any(|refusal| matches!(refusal, UsageRefusal::DiscardedWithoutAuthority { .. })),
+        "{refusal:#?}"
+    );
+}
+
+#[test]
+fn k72_f01_an_owned_linear_value_consumed_once_per_arm_is_accepted() {
+    let text = format!(
+        "{FALLBACK}fn{{main,{{x}},pick{{fn{{_,{{y}},add{{x,y}}}}}}}}\n\
+         fn{{pick,{{f}},if{{eq{{f{{0}},0}},f,f}}}}"
+    );
+    let report = Source::new(&text).audit().unwrap();
+    let linear_once = report.summaries.iter().flat_map(|summary| &summary.parameters).any(|leaf| {
+        leaf.capability == UsageCapability::LINEAR && leaf.consumed == UseRange::ONCE
+    });
+    assert!(linear_once, "{report:#?}");
+}
+
+#[test]
+fn k72_f02_a_cycle_through_three_unsupported_scalars_terminates_and_refuses() {
+    use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+    let mut graph = StructureGraph::new();
+    let a = StructureId::new(0);
+    let b = StructureId::new(1);
+    let c = StructureId::new(2);
+    let bad3 = StructureId::new(3);
+    let bad4 = StructureId::new(4);
+    let bad5 = StructureId::new(5);
+    graph.nodes.push(ConcreteStructure::Product { fields: smallvec![b, bad3] });
+    graph.nodes.push(ConcreteStructure::Product { fields: smallvec![c, bad4] });
+    graph.nodes.push(ConcreteStructure::Product { fields: smallvec![a, bad5] });
+    graph.nodes.push(ConcreteStructure::Scalar(ScalarStructure::F32));
+    graph.nodes.push(ConcreteStructure::Scalar(ScalarStructure::F64));
+    graph.nodes.push(ConcreteStructure::Scalar(ScalarStructure::I8));
+    let derived = derive_structure_capabilities(&graph, UsageCapability::LINEAR);
+    // Deterministic diagnostic: the first own refusal breadth-first.
+    assert_eq!(derived.get(a), Err(StructureCapabilityRefusal::NonSemanticScalar(bad3)));
+    assert_eq!(derived.get(b), Err(StructureCapabilityRefusal::NonSemanticScalar(bad4)));
+    assert_eq!(derived.get(c), Err(StructureCapabilityRefusal::NonSemanticScalar(bad5)));
+    assert!(derived.iterations <= 4 * 6 + 8, "bounded: {}", derived.iterations);
+    // The same cycle with supported leaves is a plain greatest fixed point.
+    let mut graph = StructureGraph::new();
+    graph.nodes.push(ConcreteStructure::Product { fields: smallvec![b, bad3] });
+    graph.nodes.push(ConcreteStructure::Product { fields: smallvec![c, bad4] });
+    graph.nodes.push(ConcreteStructure::Sum { variants: smallvec![a, bad5] });
+    graph.nodes.push(ConcreteStructure::Scalar(ScalarStructure::I64));
+    graph.nodes.push(ConcreteStructure::Scalar(ScalarStructure::Bool));
+    graph.nodes.push(ConcreteStructure::Closure);
+    let derived = derive_structure_capabilities(&graph, UsageCapability::AFFINE);
+    assert_eq!(derived.get(a), Ok(UsageCapability::AFFINE));
+}
+
+#[test]
+fn k72_f04_empty_products_need_matching_unit_evidence() {
+    let mut objects = PrimaryMap::new();
+    let empty = objects.push(SemanticObject::Product(smallvec![]));
+    let int = objects.push(SemanticObject::I64);
+    // missing
+    assert_eq!(
+        derive_value_space_capabilities(&objects, |_| None, &UnitEquivalenceEvidence::default()),
+        Err(CapabilityDerivationRefusal::EmptyProductWithoutUnitEvidence(empty))
+    );
+    // present and exact
+    let mut present = UnitEquivalenceEvidence::default();
+    present.issue(empty, SemanticObject::Product(smallvec![]));
+    let derived = derive_value_space_capabilities(&objects, |_| None, &present).unwrap();
+    assert_eq!(derived.get(empty), Some(UsageCapability::UNRESTRICTED));
+    assert_eq!(derived.rule(empty), Some(CapabilityRule::EmptyProductAsUnit));
+    // changed: the object at the evidence's id is no longer what it was issued for
+    let mut changed = UnitEquivalenceEvidence::default();
+    changed.issue(empty, SemanticObject::Product(smallvec![]));
+    let mut altered = objects.clone();
+    altered[empty] = SemanticObject::Product(smallvec![int]);
+    assert_eq!(
+        derive_value_space_capabilities(&altered, |_| None, &changed),
+        Err(CapabilityDerivationRefusal::UnitEvidenceMismatch(empty))
+    );
+    // changed: evidence issued for a non-empty object
+    let mut wrong = UnitEquivalenceEvidence::default();
+    wrong.issue(int, SemanticObject::I64);
+    wrong.issue(empty, SemanticObject::Product(smallvec![]));
+    assert_eq!(
+        derive_value_space_capabilities(&objects, |_| None, &wrong),
+        Err(CapabilityDerivationRefusal::UnitEvidenceMismatch(int))
+    );
+}
+
+#[test]
+fn the_class_order_is_the_semantic_partial_order() {
+    use std::cmp::Ordering;
+    assert_eq!(UsageClass::Affine.partial_cmp(&UsageClass::Relevant), None);
+    assert_eq!(UsageClass::Linear.partial_cmp(&UsageClass::Affine), Some(Ordering::Less));
+    assert_eq!(UsageClass::Unrestricted.partial_cmp(&UsageClass::Relevant), Some(Ordering::Greater));
+    assert!(!(UsageClass::Affine < UsageClass::Relevant) && !(UsageClass::Relevant < UsageClass::Affine));
+    let order: Vec<u8> = UsageClass::ALL.iter().map(|class| class.serialization_index()).collect();
+    assert_eq!(order, vec![0, 1, 2, 3]);
 }
