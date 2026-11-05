@@ -15,12 +15,11 @@ use crate::compiler::effect_resolution::{
 use crate::compiler::errors::{ClassificationError, LoweringError};
 use crate::compiler::evidence::EvidenceError;
 use crate::compiler::mono_cat_phase::{EvidenceErasedMonoCatProgram, MonomorphizedMonoCatProgram};
-#[cfg(test)]
 use crate::compiler::representation_classifier::{
     RepresentationClassifier, TargetSignedMonoCatProgram,
 };
-#[cfg(test)]
 use crate::compiler::ssa_lowerer::SSALowerer;
+use crate::compiler::usage_linearity_spike::{UsageSpikeRefusal, UsageSpikeReport};
 use crate::compiler::storage_legalizer::{LegalizationError, legalize_storage};
 use crate::compiler::target_layout::{NativeTargetIdentity, SelectedTarget};
 use crate::compiler::{
@@ -196,6 +195,33 @@ impl EffectAuditedCompilation {
     pub fn aggregate_work(&self) -> usize {
         self.audited.aggregate_work()
     }
+}
+
+/// SPIKE (throwaway branch `cloud/first-native-run-spike-1`): the result of the
+/// spike UsageLinearity audit. It owns the exact EffectAudited result it
+/// audited, and its claim is qualified to `SPIKE_USAGE_PROFILE` alone.
+#[must_use]
+#[derive(Debug)]
+pub struct UsageAuditedCompilation {
+    effect_audited: EffectAuditedCompilation,
+    report: UsageSpikeReport,
+}
+
+impl UsageAuditedCompilation {
+    pub fn report(&self) -> &UsageSpikeReport {
+        &self.report
+    }
+
+    pub fn effect_audited(&self) -> &EffectAuditedCompilation {
+        &self.effect_audited
+    }
+}
+
+/// SPIKE: a refusal hands back the untouched EffectAudited result.
+#[derive(Debug)]
+pub struct UsageAuditRefusal {
+    pub effect_audited: EffectAuditedCompilation,
+    pub refusal: UsageSpikeRefusal,
 }
 
 /// Sole production driver from monomorphized structure to final effect audit.
@@ -731,14 +757,86 @@ impl<'session> CompilerPipeline<'session> {
         EffectAuditPipeline::run(program).map_err(CompilerPipelineError::EffectAudit)
     }
 
-    /// Compatibility shim retained for callers that previously requested LIR.
-    /// It cannot publish LIR until UsageLinearity exists.
+    /// SPIKE: runs the spike UsageLinearity audit on one EffectAudited result.
+    /// It admits only its narrow profile and refuses everything else.
+    pub fn audit_usage(
+        &self,
+        effect_audited: EffectAuditedCompilation,
+    ) -> Result<UsageAuditedCompilation, UsageAuditRefusal> {
+        match crate::compiler::usage_linearity_spike::audit(
+            effect_audited.audited.usage_spike_retained_materialized(),
+        ) {
+            Ok(report) => Ok(UsageAuditedCompilation {
+                effect_audited,
+                report,
+            }),
+            Err(refusal) => Err(UsageAuditRefusal {
+                effect_audited,
+                refusal,
+            }),
+        }
+    }
+
+    /// SPIKE: EffectAudit, then the spike UsageLinearity audit, then the
+    /// usage-audited lowering. A refused program stops exactly as before, with
+    /// `UsageLinearityAuditUnavailable` and its EffectAudited result retained.
     pub fn lower_to_lir(
         &self,
         program: MonomorphizedMonoCatProgram,
     ) -> Result<LoweredCompilation, CompilerPipelineError> {
         let effect_audited = self.audit_effects(program)?;
-        Err(CompilerPipelineError::UsageLinearityAuditUnavailable { effect_audited })
+        match self.audit_usage(effect_audited) {
+            Ok(usage_audited) => self.lower_usage_audited(usage_audited),
+            Err(refused) => Err(CompilerPipelineError::UsageLinearityAuditUnavailable {
+                effect_audited: refused.effect_audited,
+            }),
+        }
+    }
+
+    /// SPIKE: the ordinary downstream chain, entered only from a usage-audited
+    /// result: the O0 OriginalRetained optimization boundary, target signing,
+    /// representation classification and SSA lowering. No check is skipped;
+    /// each stage runs its own validation exactly as on the test route.
+    pub fn lower_usage_audited(
+        &self,
+        usage_audited: UsageAuditedCompilation,
+    ) -> Result<LoweredCompilation, CompilerPipelineError> {
+        if self.session.categorical_egraph_config().enabled {
+            return Err(CompilerPipelineError::Optimization(
+                EGraphIntegrationError::Internal(
+                    "SPIKE: the public route supports only the O0 OriginalRetained disposition"
+                        .into(),
+                ),
+            ));
+        }
+        // The exact program the audit admitted, read from the owned,
+        // immutable EffectAudited authority.
+        let materialized = usage_audited
+            .effect_audited
+            .audited
+            .usage_spike_retained_materialized()
+            .clone();
+        let optimized = crate::compiler::categorical_egraph::retain_original_for_target(
+            materialized,
+            self.session.selected_target().clone(),
+        )
+        .map_err(CompilerPipelineError::Optimization)?;
+        let optimization_reports = optimized.optimization_reports().clone();
+        let signed = TargetSignedMonoCatProgram::validate(optimized)
+            .map_err(CompilerPipelineError::TargetSigning)?;
+        let classified = RepresentationClassifier::classify(signed)
+            .map_err(CompilerPipelineError::RepresentationClassification)?;
+        let lir = SSALowerer::lower(classified).map_err(CompilerPipelineError::SsaLowering)?;
+        if &lir.selected_target != self.session.selected_target() {
+            return Err(CompilerPipelineError::TargetMismatch {
+                expected: self.session.selected_target().clone(),
+                found: lir.selected_target,
+            });
+        }
+        Ok(LoweredCompilation {
+            lir,
+            optimization_reports,
+        })
     }
 
     #[cfg(test)]

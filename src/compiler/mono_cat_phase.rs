@@ -246,6 +246,16 @@ impl CallableMaterializedMonoCatProgram {
     ) -> (MonoCatModule, StructureGraph) {
         (self.artifact.module, self.artifact.structures)
     }
+
+    /// SPIKE (throwaway): the non-test opener for the O0 OriginalRetained
+    /// boundary. Like `open_for_optimization`, it needs the optimizer's private
+    /// pass-access token, so only `categorical_egraph` can call it.
+    pub(crate) fn open_for_original_retention(
+        self,
+        _access: crate::compiler::categorical_egraph::OptimizationPassAccess,
+    ) -> (MonoCatModule, StructureGraph) {
+        (self.artifact.module, self.artifact.structures)
+    }
 }
 
 #[cfg(test)]

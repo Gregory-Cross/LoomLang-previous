@@ -501,6 +501,26 @@ pub(crate) fn optimize_categorical_module(
     optimize_categorical_module_for_target(program, SelectedTarget::bootstrap_host(), config)
 }
 
+/// SPIKE (throwaway): the public route's checked optimization boundary in its
+/// O0 disposition. The target spec permits an exact OriginalRetained result
+/// (TARGET-PIPE-010 and the pipeline section). This runs exactly what the
+/// disabled optimizer runs: the identity pass-through, then the
+/// callable-topology preservation check, and records DisabledPassThrough.
+/// Its only caller is the spike's usage-audited lowering in `pipeline.rs`.
+pub(crate) fn retain_original_for_target(
+    program: crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram,
+    selected_target: SelectedTarget,
+) -> Result<EGraphOptimizedMonoCatProgram, EGraphIntegrationError> {
+    let (module, structures) = program.open_for_original_retention(OptimizationPassAccess::new());
+    let optimized = validate_callable_topology(disabled_optimization(module))?;
+    Ok(EGraphOptimizedMonoCatProgram::complete(
+        optimized.module,
+        structures,
+        selected_target,
+        optimized.reports,
+    ))
+}
+
 fn disabled_optimization(module: MonoCatModule) -> OptimizedModule {
     OptimizedModule {
         module,

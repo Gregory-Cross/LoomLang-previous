@@ -1,0 +1,368 @@
+//! SPIKE: throwaway branch `cloud/first-native-run-spike-1`, never to be merged.
+//!
+//! A minimal UsageLinearity audit for one narrow fragment only: programs in
+//! which every value is *unrestricted* (Duplicable and Discardable), every
+//! callable is built without captures, and nothing calls, recurses, loops or
+//! branches. Everything else is refused with a named reason.
+//!
+//! Rules taken from `docs/compiler/USAGE_LINEARITY_AUDIT.md`:
+//! - capabilities and classes: section 3.1;
+//! - Unit, I64 and Bool are unrestricted by the builtin registry; products and
+//!   sums are the meet of their parts; callables follow their own contract;
+//!   unknown, cyclic or empty structure fails closed: section 3.2;
+//! - every MonoCat node kind has an explicit disposition, with no wildcard:
+//!   section 9.
+//!
+//! Why this fragment needs no path-sensitive state. In an admitted program
+//! every value's class is "unrestricted": any number of uses is authorized,
+//! including zero (spec TARGET-EFFECT-004). So no use can be an unauthorized
+//! duplicate, no abandoned value can be an undischarged obligation, and no use
+//! can follow a consumption that forbids it. The audit must still prove that
+//! every value really is unrestricted, from language authority rather than
+//! from machine representation, and that no node falls outside the fragment.
+//!
+//! Not implemented here, and required of a real audit (section 10): canonical
+//! evidence bytes, `UsageAuditEvidenceManifestIdentity`,
+//! `UsageAuditedProgramIdentity`, independent reconstruction before
+//! publication, obligation lineages and states, borrow roots, and every rule
+//! for affine, relevant and linear values.
+
+use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
+use crate::pcg::callable_signature::SemanticObject;
+use crate::pcg::callable_topology::CallableConstructionKind;
+use crate::pcg::ids::{MonoCatId, SemanticObjectId};
+use crate::pcg::mono_cat_node::MonoCatNode;
+use crate::pcg::primitive::PrimitiveId;
+use cranelift_entity::EntityRef;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The one profile this spike can publish. A result is qualified to it alone.
+pub const SPIKE_USAGE_PROFILE: &str = "spike.usage.unrestricted-first-order.v0";
+
+/// Duplicable and Discardable, as two independent booleans (section 3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsageCapability {
+    pub duplicable: bool,
+    pub discardable: bool,
+}
+
+impl UsageCapability {
+    pub const UNRESTRICTED: Self = Self {
+        duplicable: true,
+        discardable: true,
+    };
+
+    fn meet(self, other: Self) -> Self {
+        Self {
+            duplicable: self.duplicable && other.duplicable,
+            discardable: self.discardable && other.discardable,
+        }
+    }
+
+    /// The four-class name of this capability (section 3.1 table).
+    pub fn class(self) -> &'static str {
+        match (self.duplicable, self.discardable) {
+            (true, true) => "unrestricted",
+            (false, true) => "affine",
+            (true, false) => "relevant",
+            (false, false) => "linear",
+        }
+    }
+}
+
+/// Why the spike refused a program. Every refusal names what is missing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UsageSpikeRefusal {
+    TopologyOutsideProfile { reason: &'static str },
+    UnknownNode { node: usize },
+    MissingNodeSemanticSignature { node: usize },
+    UnknownSemanticObject { object: usize },
+    CyclicOrTooDeepSemanticObject { object: usize },
+    EmptyStructure { object: usize, kind: &'static str },
+    CallableOutsideProfile { object: usize },
+    NotUnrestricted { node: usize, object: usize, class: &'static str },
+    CurryWithCaptures { node: usize, captures: usize },
+    UnknownDefinition { node: usize },
+    UnsupportedPrimitive { node: usize, primitive: String },
+    UnsupportedNode { node: usize, kind: &'static str, reason: &'static str },
+}
+
+impl std::fmt::Display for UsageSpikeRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+/// What the spike checked, for the report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageSpikeReport {
+    pub profile: &'static str,
+    pub definitions_audited: usize,
+    pub nodes_audited: usize,
+    /// (semantic object index, rule identity, four-class name)
+    pub objects: Vec<(usize, &'static str, &'static str)>,
+    /// node rule identity -> number of nodes it covered
+    pub node_rules: BTreeMap<&'static str, usize>,
+}
+
+const MAX_OBJECT_DEPTH: usize = 256;
+
+struct Capabilities<'a> {
+    objects: &'a cranelift_entity::PrimaryMap<SemanticObjectId, SemanticObject>,
+    callables_are_capture_free: bool,
+    derived: BTreeMap<SemanticObjectId, (UsageCapability, &'static str)>,
+}
+
+impl Capabilities<'_> {
+    fn of(&mut self, object: SemanticObjectId) -> Result<UsageCapability, UsageSpikeRefusal> {
+        let mut visiting = BTreeSet::new();
+        self.derive(object, &mut visiting, 0)
+    }
+
+    fn derive(
+        &mut self,
+        object: SemanticObjectId,
+        visiting: &mut BTreeSet<SemanticObjectId>,
+        depth: usize,
+    ) -> Result<UsageCapability, UsageSpikeRefusal> {
+        if let Some((capability, _)) = self.derived.get(&object) {
+            return Ok(*capability);
+        }
+        if depth > MAX_OBJECT_DEPTH || !visiting.insert(object) {
+            return Err(UsageSpikeRefusal::CyclicOrTooDeepSemanticObject {
+                object: object.index(),
+            });
+        }
+        let semantic = self
+            .objects
+            .get(object)
+            .ok_or(UsageSpikeRefusal::UnknownSemanticObject {
+                object: object.index(),
+            })?
+            .clone();
+        let (capability, rule) = match semantic {
+            // Language authority (section 3.2 table), not machine layout.
+            SemanticObject::Unit => (UsageCapability::UNRESTRICTED, "loom.usage.builtin-v1.unit"),
+            SemanticObject::I64 => (UsageCapability::UNRESTRICTED, "loom.usage.builtin-v1.i64"),
+            SemanticObject::Bool => (UsageCapability::UNRESTRICTED, "loom.usage.builtin-v1.bool"),
+            SemanticObject::Product(fields) => {
+                if fields.is_empty() {
+                    // No declared Unit equivalence is checked by this spike.
+                    return Err(UsageSpikeRefusal::EmptyStructure {
+                        object: object.index(),
+                        kind: "product",
+                    });
+                }
+                let mut meet = UsageCapability::UNRESTRICTED;
+                for field in fields {
+                    meet = meet.meet(self.derive(field, visiting, depth + 1)?);
+                }
+                (meet, "loom.usage.structural.product-meet")
+            }
+            SemanticObject::Sum(alternatives) => {
+                if alternatives.is_empty() {
+                    return Err(UsageSpikeRefusal::EmptyStructure {
+                        object: object.index(),
+                        kind: "sum",
+                    });
+                }
+                let mut meet = UsageCapability::UNRESTRICTED;
+                for alternative in alternatives {
+                    meet = meet.meet(self.derive(alternative, visiting, depth + 1)?);
+                }
+                (meet, "loom.usage.structural.sum-meet")
+            }
+            SemanticObject::Callable(_) => {
+                // Section 6: a callable's intrinsic capability is the meet of
+                // its captures. The topology check proved that every callable
+                // in this program is built by a Curry with zero captures, so
+                // the meet is over nothing: unrestricted.
+                if !self.callables_are_capture_free {
+                    return Err(UsageSpikeRefusal::CallableOutsideProfile {
+                        object: object.index(),
+                    });
+                }
+                (
+                    UsageCapability::UNRESTRICTED,
+                    "spike.usage.callable.capture-free",
+                )
+            }
+        };
+        visiting.remove(&object);
+        self.derived.insert(object, (capability, rule));
+        Ok(capability)
+    }
+}
+
+/// Audits one callable-materialized program, taken from inside its
+/// EffectAudited authority. Returns the report, or the first refusal.
+pub(crate) fn audit(
+    materialized: &CallableMaterializedMonoCatProgram,
+) -> Result<UsageSpikeReport, UsageSpikeRefusal> {
+    let module = materialized.module();
+    let topology = materialized.callable_topology();
+
+    // First order, no recursion, no loops: the fragment has no calls at all.
+    if !topology.call_sites().is_empty() {
+        return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+            reason: "the program calls a callable or a definition",
+        });
+    }
+    if !topology.iterations().is_empty() || !topology.traversal_invocations().is_empty() {
+        return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+            reason: "the program iterates or traverses",
+        });
+    }
+    if topology.recursion_sccs().values().any(|scc| scc.recursive) {
+        return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+            reason: "the program is recursive",
+        });
+    }
+    // Every callable construction must be a Curry with no captures.
+    for construction in topology.constructions().values() {
+        if construction.kind != CallableConstructionKind::Curry {
+            return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+                reason: "a callable construction other than Curry",
+            });
+        }
+        if !construction.ordered_logical_captures.is_empty() {
+            return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+                reason: "a callable construction with captures",
+            });
+        }
+    }
+
+    let mut capabilities = Capabilities {
+        objects: &module.callable_signatures.objects,
+        callables_are_capture_free: true,
+        derived: BTreeMap::new(),
+    };
+    let mut node_rules = BTreeMap::<&'static str, usize>::new();
+    let mut seen = BTreeSet::<MonoCatId>::new();
+    let mut stack: Vec<MonoCatId> = module.definitions.values().map(|data| data.root).collect();
+
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let node = module
+            .graph
+            .nodes
+            .get(id)
+            .ok_or(UsageSpikeRefusal::UnknownNode { node: id.index() })?;
+        let signature = module
+            .node_semantic_signatures
+            .get(id)
+            .and_then(Option::as_ref)
+            .ok_or(UsageSpikeRefusal::MissingNodeSemanticSignature { node: id.index() })?;
+        // Both the value a node receives and the value it produces must be
+        // unrestricted. This covers the node's own duplicate or discard: a
+        // Fanout duplicates its input, Fst/Snd/Unit/Constant discard part or
+        // all of it, and an unrestricted value authorizes both.
+        for object in [signature.source, signature.target] {
+            let capability = capabilities.of(object)?;
+            if capability != UsageCapability::UNRESTRICTED {
+                return Err(UsageSpikeRefusal::NotUnrestricted {
+                    node: id.index(),
+                    object: object.index(),
+                    class: capability.class(),
+                });
+            }
+        }
+        let refuse = |kind: &'static str, reason: &'static str| {
+            Err(UsageSpikeRefusal::UnsupportedNode {
+                node: id.index(),
+                kind,
+                reason,
+            })
+        };
+        // Section 9: an explicit disposition for every variant; no wildcard.
+        let rule: &'static str = match node {
+            MonoCatNode::CatIdentity => "spike.usage.identity.transfer",
+            MonoCatNode::CatCompose { outer, inner } => {
+                stack.push(*outer);
+                stack.push(*inner);
+                "spike.usage.compose.ordered"
+            }
+            MonoCatNode::CatFanout { left, right } => {
+                stack.push(*left);
+                stack.push(*right);
+                "spike.usage.fanout.duplicate-unrestricted"
+            }
+            MonoCatNode::CatFst | MonoCatNode::CatSnd => {
+                "spike.usage.projection.discard-unrestricted-sibling"
+            }
+            MonoCatNode::CatUnit => "spike.usage.unit.discard-unrestricted-input",
+            MonoCatNode::CatConstant(_) => "spike.usage.constant.discard-unrestricted-input",
+            MonoCatNode::CatPrimitive { primitive, .. } => match primitive {
+                PrimitiveId::I64AddWrapping => "spike.usage.primitive.i64-add-wrapping",
+                PrimitiveId::BoolNot => "spike.usage.primitive.bool-not",
+                other => {
+                    return Err(UsageSpikeRefusal::UnsupportedPrimitive {
+                        node: id.index(),
+                        primitive: format!("{other:?}"),
+                    });
+                }
+            },
+            MonoCatNode::CatCurry { func, captures } => {
+                if !captures.is_empty() {
+                    return Err(UsageSpikeRefusal::CurryWithCaptures {
+                        node: id.index(),
+                        captures: captures.len(),
+                    });
+                }
+                let helper = module
+                    .definitions
+                    .get(*func)
+                    .ok_or(UsageSpikeRefusal::UnknownDefinition { node: id.index() })?;
+                stack.push(helper.root);
+                "spike.usage.curry.capture-free"
+            }
+            MonoCatNode::CatInl | MonoCatNode::CatInr | MonoCatNode::CatCase { .. } => {
+                return refuse("Inl/Inr/Case", "sum construction and elimination are not covered");
+            }
+            MonoCatNode::CatSelect { .. } | MonoCatNode::CatIf { .. } => {
+                return refuse("Select/If", "branch-local states and joins are not covered");
+            }
+            MonoCatNode::CatEvidenceOperation { .. } => {
+                return refuse("EvidenceOperation", "phase error after evidence erasure");
+            }
+            MonoCatNode::CatUncurry { .. }
+            | MonoCatNode::CatEval { .. }
+            | MonoCatNode::CatApplyStatic { .. } => {
+                return refuse("Uncurry/Eval/ApplyStatic", "call-entry transactions are not covered");
+            }
+            MonoCatNode::CatFix { .. }
+            | MonoCatNode::CatCurrentClosure
+            | MonoCatNode::CatTailRec { .. } => {
+                return refuse("Fix/CurrentClosure/TailRec", "recursive usage equations are not covered");
+            }
+            MonoCatNode::CatIterate { .. } => {
+                return refuse("Iterate", "loop-backedge usage plans are not covered");
+            }
+            MonoCatNode::CatCaptureAccess { .. } => {
+                return refuse("CaptureAccess", "rooted capture projections are not covered");
+            }
+            MonoCatNode::Drop { .. } | MonoCatNode::RcInc { .. } => {
+                return refuse("Drop/RcInc", "physical ownership operations are never semantic proof");
+            }
+            MonoCatNode::Metadata { .. } => {
+                return refuse("Metadata", "transparent metadata traversal is not covered");
+            }
+        };
+        *node_rules.entry(rule).or_default() += 1;
+    }
+
+    let objects = capabilities
+        .derived
+        .iter()
+        .map(|(object, (capability, rule))| (object.index(), *rule, capability.class()))
+        .collect();
+    Ok(UsageSpikeReport {
+        profile: SPIKE_USAGE_PROFILE,
+        definitions_audited: module.definitions.len(),
+        nodes_audited: seen.len(),
+        objects,
+        node_rules,
+    })
+}

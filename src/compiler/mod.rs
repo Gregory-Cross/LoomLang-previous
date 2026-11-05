@@ -65,6 +65,8 @@ pub mod site_accounting;
 pub mod site_alternatives;
 pub(crate) mod source_entry_transport;
 pub mod ssa_lowerer;
+/// SPIKE (throwaway branch cloud/first-native-run-spike-1).
+pub mod usage_linearity_spike;
 pub mod storage_legalizer;
 pub mod target_layout;
 #[cfg(feature = "categorical-egraph-pilot")]

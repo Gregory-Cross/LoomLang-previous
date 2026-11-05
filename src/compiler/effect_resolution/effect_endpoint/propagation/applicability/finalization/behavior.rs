@@ -1265,6 +1265,15 @@ fn control_kind_tag(kind: ResolvedControlKind) -> u8 {
     }
 }
 
+/// SPIKE (branch cloud/first-native-run-spike-1, throwaway): read-only access
+/// to the exact callable-materialized program this completed EffectAudit
+/// authority was derived from. It exposes no mutable state and no raw parts.
+fn usage_spike_retained_materialized(
+    completed: &EffectAuditBehaviorCompletionSession,
+) -> &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
+    retained_materialized(&completed.ea4a.ea3e.propagation.base.source)
+}
+
 fn encode_semantic_object(
     materialized: &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram,
     root: SemanticObjectId,

@@ -469,6 +469,14 @@ impl EffectAuditedMonoCatProgram {
         &self.readiness.counts
     }
 
+    /// SPIKE (throwaway): the exact callable-materialized predecessor this
+    /// EffectAudited authority binds, for the spike UsageLinearity audit.
+    pub(crate) fn usage_spike_retained_materialized(
+        &self,
+    ) -> &crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram {
+        super::usage_spike_retained_materialized(&self.completed)
+    }
+
     pub(crate) fn aggregate_work(&self) -> usize {
         self.readiness.work_usage.total_ea4_work
     }
