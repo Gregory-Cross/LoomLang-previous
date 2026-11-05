@@ -30,7 +30,7 @@ fn loom_files(root: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
 }
 
 fn first_line(text: &str) -> String {
-    text.lines().next().unwrap_or_default().chars().take(200).collect::<String>().replace('\t', " ")
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect::<String>()
 }
 
 fn audit_label(pipeline: &CompilerPipeline<'_>, path: &str) -> String {
