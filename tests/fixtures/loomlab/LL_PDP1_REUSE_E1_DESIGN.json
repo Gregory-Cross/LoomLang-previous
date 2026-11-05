@@ -1,0 +1,37 @@
+{
+ "schema": "LL-PDP-1-REUSE-E1-DESIGN-v1",
+ "fixed_before_any_run": "Claude D card 0215 and its R1 (card 0217: G141-01 to 03 brought back to EXPERIMENT.md), from EXPERIMENT.md of 2026-11-04-CLAUDE-D-DIRECTION4-REUSE-ANALYSIS-AND-DESIGN and Claude A's ruling of 2026-11-04 (claude-a-decision-2026-11-04-direction4-e1-arms.md)",
+ "n": 5,
+ "rows": "G's 40 frozen utility tables, both modes: 80 (index, mode) rows; each row runs all three arms once, observer off",
+ "arms": ["A", "B1", "B2"],
+ "arm_A": "Interpreter::validate_with_limits per invocation (G's invoke, unchanged)",
+ "arm_B1": "a token minted once by the unchanged validate_with_limits, borrowing the same module; per invocation the identity and nonzero-limits checks, a copy of the report and cleanup map, and fresh interpreter state; everything after construction unchanged, including the prepared route's replay of validate_module_structure",
+ "arm_B2": "measurement arm only: B1 plus the prepared route's validate_module_structure replay satisfied for this one module while a guard lives; reported as the replay's cost, never as evidence that omitting the replay is safe",
+ "arm_order": "per index, the permutation chosen by index mod 6 from (A,B1,B2), (B1,B2,A), (B2,A,B1), (A,B2,B1), (B2,B1,A), (B1,A,B2) runs in the index's first mode and its reverse in the second mode: the three-arm form of EXPERIMENT.md's ABBA/BAAB, so every pair of arms runs in both orders within every index (40/40 over the 80 rows)",
+ "mode_order": "mode 0 first when index mod 4 is 0 or 1, mode 1 first otherwise; all three arms run within each mode",
+ "observer": "off for every timed pass; after the timed rows, one observer-on check pass per arm at index 0, mode 0, reported (not a verdict gate)",
+ "observer_expectations": {
+  "A": "Validation/Validation entered 1; Execution/PrivateCorrespondence entered 1",
+  "B1": "Validation/Validation entered 0; Execution/PrivateCorrespondence entered 1",
+  "B2": "Validation/Validation entered 0; Execution/PrivateCorrespondence entered 0; replays satisfied at least 1"
+ },
+ "limits": {"max_call_depth": 1024, "max_steps": 2000000},
+ "token_mints": 5,
+ "token_used": "the first mint; mints 2 to 5 are timed and dropped",
+ "statistics": {
+  "S": "1 - (sum over completed rows of B1 whole_driver_ns + mean mint ns) / (sum over completed rows of A whole_driver_ns)",
+  "S_B2": "as S with B2 in place of B1; B2 rows only while B2 stays equal",
+  "P": "B1 construction ns per invocation (identity + limits + clone + fresh)",
+  "saving": "A's validate-step ns per invocation (wall step 2)",
+  "bootstrap": {"resamples": 10000, "seed": 20261104, "rng": "splitmix64; row k = next() mod rows", "unit": "the (index, mode) row", "interval": "the 250th and 9750th of the 10000 sorted resampled S (2.5 and 97.5 percent)"}
+ },
+ "threshold": 0.5,
+ "rules": {
+  "success_share": "S >= threshold, the bootstrap lower bound >= threshold, and every A/B1 exactness check equal (EXPERIMENT.md's rule); the observer checks are reported, not a success gate",
+  "stop_correctness": "any inequality of A or B1 with the frozen row, or of B1 with A: the run STOPS; no share is computed",
+  "stop_premise": "mean P >= mean saving, or median P >= median saving",
+  "stop_dominance": "S < threshold: per-invocation work dominates",
+  "b2": "a B2 inequality with A marks B2 INEQUAL and drops B2 from later rows; it never stops A or B1; S_B2 is reported as the replay's cost only",
+  "not_a_result": "a STOPPED run, or any NOT RUN A or B1 pass; a dropped or inequal B2 never affects the verdict"
+ }
+}

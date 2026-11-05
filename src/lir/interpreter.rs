@@ -41,6 +41,10 @@ mod scan_selector_tests;
 mod scan_runtime_tests;
 #[cfg(all(test, target_pointer_width = "64"))]
 mod scan_admitted_tests;
+// D4-E1-BEGIN direction 4 E1, cfg(test) only: validate once per artifact
+#[cfg(test)]
+pub(crate) mod validate_once_for_test;
+// D4-E1-END
 
 use cranelift_entity::entity_impl;
 

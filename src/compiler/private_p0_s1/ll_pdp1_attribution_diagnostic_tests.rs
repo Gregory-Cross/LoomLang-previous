@@ -9,6 +9,8 @@ use crate::pcg::source_identity::SourceCompilationIdentityContextV1;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::time::Instant;
+// D4-E1: direction 4's E1 driver (arms A, B1, B2), a child of this module.
+mod reuse_e1_tests;
 const VALUE_BYTES: usize = 16;
 const LIMITS: super::sequence_ownership::PrivateSequenceAnalysisLimits =
     super::sequence_ownership::PrivateSequenceAnalysisLimits {
@@ -373,6 +375,29 @@ fn invoke(
     guard_ns: u128,
     fault: Option<Fault>,
 ) -> Invocation {
+    // D4-E1: step 2's construction is a parameter of `invoke_with`; this arm
+    // (and every existing caller) keeps `validate_with_limits` per invocation.
+    invoke_with(
+        program,
+        module,
+        task0,
+        task1,
+        guard_ns,
+        fault,
+        &mut |m, l| Interpreter::validate_with_limits(m, l),
+    )
+}
+/// `invoke` with step 2's construction supplied (D4-E1 arms B1/B2 pass the
+/// validated-module token's constructor). Steps 1 and 3 to 8 are unchanged.
+fn invoke_with<'m>(
+    program: &Program,
+    module: &'m LirModule,
+    task0: &[i64],
+    task1: &[i64],
+    guard_ns: u128,
+    fault: Option<Fault>,
+    construct: &mut dyn FnMut(&'m LirModule, InterpreterLimits) -> Result<Interpreter<'m>, String>,
+) -> Invocation {
     assert_eq!(std::mem::size_of::<RuntimeValue>(), VALUE_BYTES);
     let mut out = Invocation::new(guard_ns);
     if (task0.len(), task1.len()) != (program.task0_len, program.task1_len) {
@@ -389,7 +414,7 @@ fn invoke(
         max_call_depth: 1_024,
         max_steps: program.max_steps,
     };
-    let validated = Interpreter::validate_with_limits(module, limits);
+    let validated = construct(module, limits);
     out.lap(1, &mut t);
     let mut interpreter = match validated {
         Ok(i) => i,
