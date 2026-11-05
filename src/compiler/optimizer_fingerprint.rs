@@ -636,7 +636,7 @@ mod tests {
                 graph.nodes.push(ConcreteStructure::Unit);
             }
             let i64 = graph
-                .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+                .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
             let data = CatEClassData {
                 signature: PilotSignature {
                     domain: i64,
@@ -688,7 +688,7 @@ mod tests {
         fn fixture(identity: StablePilotCallableIdentity) -> (StructureGraph, PilotExpr) {
             let mut graph = StructureGraph::new();
             let i64 = graph
-                .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+                .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
             let data = CatEClassData {
                 signature: PilotSignature {
                     domain: i64,
@@ -762,7 +762,7 @@ mod tests {
     fn model_fingerprint_rejects_function_without_stable_definition_identity() {
         let mut graph = StructureGraph::new();
         let i64 = graph
-            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+            .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let operation = ResolvedOperation::Function {
             definition: DefId::from_u32(7),
             signature: ConcreteMorphismSignature {
