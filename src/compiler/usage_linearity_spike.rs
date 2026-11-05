@@ -2,8 +2,9 @@
 //!
 //! A minimal UsageLinearity audit for one narrow fragment only: programs in
 //! which every value is *unrestricted* (Duplicable and Discardable), every
-//! callable is built without captures, and nothing calls, recurses, loops or
-//! branches. Everything else is refused with a named reason.
+//! callable is a Curry that captures only unrestricted values by value, and
+//! nothing calls, recurses, loops or branches. Everything else is refused with
+//! a named reason.
 //!
 //! Rules taken from `docs/compiler/USAGE_LINEARITY_AUDIT.md`:
 //! - capabilities and classes: section 3.1;
@@ -29,7 +30,7 @@
 
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_signature::SemanticObject;
-use crate::pcg::callable_topology::CallableConstructionKind;
+use crate::pcg::callable_topology::{CallableConstructionKind, CaptureModeRequirement};
 use crate::pcg::ids::{MonoCatId, SemanticObjectId};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
@@ -75,13 +76,14 @@ impl UsageCapability {
 pub enum UsageSpikeRefusal {
     TopologyOutsideProfile { reason: &'static str },
     UnknownNode { node: usize },
-    MissingNodeSemanticSignature { node: usize },
+    MissingNodeSemanticSignature { node: usize, kind: String },
     UnknownSemanticObject { object: usize },
     CyclicOrTooDeepSemanticObject { object: usize },
     EmptyStructure { object: usize, kind: &'static str },
     CallableOutsideProfile { object: usize },
     NotUnrestricted { node: usize, object: usize, class: &'static str },
-    CurryWithCaptures { node: usize, captures: usize },
+    SemanticTypeNotUnrestricted { node: usize, kind: String, reason: &'static str },
+    NodeMissingFromRederivation { node: usize, kind: String },
     UnknownDefinition { node: usize },
     UnsupportedPrimitive { node: usize, primitive: String },
     UnsupportedNode { node: usize, kind: &'static str, reason: &'static str },
@@ -109,7 +111,7 @@ const MAX_OBJECT_DEPTH: usize = 256;
 
 struct Capabilities<'a> {
     objects: &'a cranelift_entity::PrimaryMap<SemanticObjectId, SemanticObject>,
-    callables_are_capture_free: bool,
+    callables_capture_only_unrestricted: bool,
     derived: BTreeMap<SemanticObjectId, (UsageCapability, &'static str)>,
 }
 
@@ -175,16 +177,17 @@ impl Capabilities<'_> {
             SemanticObject::Callable(_) => {
                 // Section 6: a callable's intrinsic capability is the meet of
                 // its captures. The topology check proved that every callable
-                // in this program is built by a Curry with zero captures, so
-                // the meet is over nothing: unrestricted.
-                if !self.callables_are_capture_free {
+                // in this program is built by a Curry whose captured
+                // environment is unrestricted and captured by value, so the
+                // meet is unrestricted.
+                if !self.callables_capture_only_unrestricted {
                     return Err(UsageSpikeRefusal::CallableOutsideProfile {
                         object: object.index(),
                     });
                 }
                 (
                     UsageCapability::UNRESTRICTED,
-                    "spike.usage.callable.capture-free",
+                    "spike.usage.callable.unrestricted-by-value-captures",
                 )
             }
         };
@@ -218,25 +221,58 @@ pub(crate) fn audit(
             reason: "the program is recursive",
         });
     }
-    // Every callable construction must be a Curry with no captures.
+    // Every node's semantic input and output, closure environments included,
+    // as recorded by `semantic_signature::derive` before materialization.
+    let rederived = &module.usage_spike_unrestricted_nodes;
+    let unrestricted_by_type = |node: MonoCatId| -> Result<(), UsageSpikeRefusal> {
+        let kind = || format!("{:?}", module.graph.nodes.get(node));
+        match rederived.get(node).and_then(Option::as_ref) {
+            Some(Ok(())) => Ok(()),
+            Some(Err(reason)) => Err(UsageSpikeRefusal::SemanticTypeNotUnrestricted {
+                node: node.index(),
+                kind: kind(),
+                reason,
+            }),
+            None => Err(UsageSpikeRefusal::NodeMissingFromRederivation {
+                node: node.index(),
+                kind: kind(),
+            }),
+        }
+    };
+    let mut capabilities = Capabilities {
+        objects: &module.callable_signatures.objects,
+        callables_capture_only_unrestricted: false,
+        derived: BTreeMap::new(),
+    };
+    // Every callable construction must be a Curry that captures by value, and
+    // the environment it captures (the Curry node's input) must be
+    // unrestricted. While this runs, callables are not yet admitted, so an
+    // environment that holds a callable is refused rather than assumed.
     for construction in topology.constructions().values() {
         if construction.kind != CallableConstructionKind::Curry {
             return Err(UsageSpikeRefusal::TopologyOutsideProfile {
                 reason: "a callable construction other than Curry",
             });
         }
-        if !construction.ordered_logical_captures.is_empty() {
+        if construction
+            .ordered_logical_captures
+            .iter()
+            .any(|capture| capture.mode != CaptureModeRequirement::ByValue)
+        {
             return Err(UsageSpikeRefusal::TopologyOutsideProfile {
-                reason: "a callable construction with captures",
+                reason: "a borrowed capture (rooted observations are not covered)",
             });
         }
+        let node = construction.value_node;
+        if !matches!(module.graph.nodes.get(node), Some(MonoCatNode::CatCurry { .. })) {
+            return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+                reason: "a Curry construction whose value node is not a Curry node",
+            });
+        }
+        // The Curry node's input is the environment it captures from.
+        unrestricted_by_type(node)?;
     }
-
-    let mut capabilities = Capabilities {
-        objects: &module.callable_signatures.objects,
-        callables_are_capture_free: true,
-        derived: BTreeMap::new(),
-    };
+    capabilities.callables_capture_only_unrestricted = true;
     let mut node_rules = BTreeMap::<&'static str, usize>::new();
     let mut seen = BTreeSet::<MonoCatId>::new();
     let mut stack: Vec<MonoCatId> = module.definitions.values().map(|data| data.root).collect();
@@ -250,23 +286,23 @@ pub(crate) fn audit(
             .nodes
             .get(id)
             .ok_or(UsageSpikeRefusal::UnknownNode { node: id.index() })?;
-        let signature = module
-            .node_semantic_signatures
-            .get(id)
-            .and_then(Option::as_ref)
-            .ok_or(UsageSpikeRefusal::MissingNodeSemanticSignature { node: id.index() })?;
         // Both the value a node receives and the value it produces must be
         // unrestricted. This covers the node's own duplicate or discard: a
         // Fanout duplicates its input, Fst/Snd/Unit/Constant discard part or
         // all of it, and an unrestricted value authorizes both.
-        for object in [signature.source, signature.target] {
-            let capability = capabilities.of(object)?;
-            if capability != UsageCapability::UNRESTRICTED {
-                return Err(UsageSpikeRefusal::NotUnrestricted {
-                    node: id.index(),
-                    object: object.index(),
-                    class: capability.class(),
-                });
+        unrestricted_by_type(id)?;
+        // Where the published semantic objects exist (nodes outside closure
+        // environments), they must agree.
+        if let Some(signature) = module.node_semantic_signatures.get(id).and_then(Option::as_ref) {
+            for object in [signature.source, signature.target] {
+                let capability = capabilities.of(object)?;
+                if capability != UsageCapability::UNRESTRICTED {
+                    return Err(UsageSpikeRefusal::NotUnrestricted {
+                        node: id.index(),
+                        object: object.index(),
+                        class: capability.class(),
+                    });
+                }
             }
         }
         let refuse = |kind: &'static str, reason: &'static str| {
@@ -304,19 +340,15 @@ pub(crate) fn audit(
                     });
                 }
             },
-            MonoCatNode::CatCurry { func, captures } => {
-                if !captures.is_empty() {
-                    return Err(UsageSpikeRefusal::CurryWithCaptures {
-                        node: id.index(),
-                        captures: captures.len(),
-                    });
-                }
+            MonoCatNode::CatCurry { func, .. } => {
+                // Its constructions were checked above: by-value captures of
+                // an unrestricted environment.
                 let helper = module
                     .definitions
                     .get(*func)
                     .ok_or(UsageSpikeRefusal::UnknownDefinition { node: id.index() })?;
                 stack.push(helper.root);
-                "spike.usage.curry.capture-free"
+                "spike.usage.curry.by-value-unrestricted-environment"
             }
             MonoCatNode::CatInl | MonoCatNode::CatInr | MonoCatNode::CatCase { .. } => {
                 return refuse("Inl/Inr/Case", "sum construction and elimination are not covered");

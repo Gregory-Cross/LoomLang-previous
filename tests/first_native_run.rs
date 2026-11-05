@@ -83,6 +83,15 @@ fn run_case(case: &Case) {
         module.graph.nodes[main_data.root],
     );
 
+    for (id, data) in module.definitions.iter() {
+        println!(
+            "SPIKE_DEFINITION case={} id={id:?} name={} kind={:?} parameters={} root={:?}",
+            case.name, data.name, data.kind, data.user_parameter_count, data.root
+        );
+    }
+    for (id, node) in module.graph.nodes.iter() {
+        println!("SPIKE_NODE case={} id={id:?} node={node:?}", case.name);
+    }
     let session = CompilationSession::host_default();
     let pipeline = CompilerPipeline::new(&session);
     let effect_audited = pipeline
@@ -154,19 +163,30 @@ fn run_case(case: &Case) {
     assert_eq!(state.live_roots, 0, "{} leaked roots", case.name);
 }
 
-#[test]
-fn first_native_run_through_the_public_route() {
+fn run_named(name: &str) {
+    let case = cases().into_iter().find(|case| case.name == name).unwrap();
     // Same 64 MiB worker stack the regression tests use for compilation.
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
-        .spawn(|| {
-            for case in cases() {
-                run_case(&case);
-            }
-        })
+        .spawn(move || run_case(&case))
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn constant_runs_natively_through_the_public_route() {
+    run_named("constant");
+}
+
+#[test]
+fn product_runs_natively_through_the_public_route() {
+    run_named("product");
+}
+
+#[test]
+fn scalar_runs_natively_through_the_public_route() {
+    run_named("scalar");
 }
 
 #[test]

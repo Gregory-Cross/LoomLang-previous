@@ -43,6 +43,12 @@ pub struct MonoCatModule {
     pub node_signatures: SecondaryMap<MonoCatId, Option<ConcreteMorphismSignature>>,
     pub node_semantic_signatures:
         SecondaryMap<MonoCatId, Option<crate::pcg::callable_signature::SemanticMorphismSignature>>,
+    /// SPIKE (throwaway branch cloud/first-native-run-spike-1): for every node,
+    /// whether its semantic input and output (closure environments included)
+    /// are unrestricted, recorded by `semantic_signature::derive` before
+    /// callable materialization. A node without an entry is refused.
+    pub(crate) usage_spike_unrestricted_nodes:
+        SecondaryMap<MonoCatId, Option<Result<(), &'static str>>>,
 
     /// Derivation-issued authority for supported environment-bearing Iterate
     /// roots. The hidden capture prefix is positional and never supplies a
@@ -117,6 +123,7 @@ impl MonoCatModule {
             dictionary_schemas: DictionarySchemaTable::default(),
             node_signatures: SecondaryMap::new(),
             node_semantic_signatures: SecondaryMap::new(),
+            usage_spike_unrestricted_nodes: SecondaryMap::new(),
             iterate_semantic_authorities: SecondaryMap::new(),
             projection_bodies: Default::default(),
             static_operation_evidence: SecondaryMap::new(),

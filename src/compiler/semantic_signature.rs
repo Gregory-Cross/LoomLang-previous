@@ -1342,6 +1342,16 @@ pub fn derive(program: EvidenceErasedMonoCatProgram) -> Result<SemanticallyTyped
     ) = build_callable_signatures(&module, &signatures, &node_types)?;
     module.callable_signatures = callable_signatures;
     module.node_semantic_signatures = node_semantic_signatures;
+    // SPIKE: per-node usage verdicts from the full semantic types, closure
+    // environments included, before callable materialization changes layout.
+    let mut usage_spike_unrestricted_nodes = SecondaryMap::new();
+    for (node, types) in &node_types {
+        usage_spike_unrestricted_nodes[*node] = Some(
+            usage_spike_unrestricted(&types.input)
+                .and_then(|()| usage_spike_unrestricted(&types.output)),
+        );
+    }
+    module.usage_spike_unrestricted_nodes = usage_spike_unrestricted_nodes;
     module.projection_bodies = projection_bodies;
     module.iterate_semantic_authorities = iterate_semantic_authorities;
     if !module.callable_signatures.entries.is_empty()
@@ -3139,6 +3149,44 @@ fn projection_type(semantic: SemanticType) -> SemanticType {
         }
     }
     done.pop().expect("projected term")
+}
+
+/// SPIKE (throwaway branch cloud/first-native-run-spike-1): whether one
+/// semantic type is unrestricted under the UsageLinearity rules
+/// (`docs/compiler/USAGE_LINEARITY_AUDIT.md` sections 3.2 and 6). Callables are
+/// accepted here only because the spike audit separately requires every
+/// callable construction to capture an unrestricted environment by value.
+fn usage_spike_unrestricted(semantic: &SemanticType) -> std::result::Result<(), &'static str> {
+    let mut pending = vec![semantic];
+    while let Some(semantic) = pending.pop() {
+        match semantic {
+            // Builtin-v1 language authority (section 3.2), not layout.
+            SemanticType::Unit | SemanticType::I64 | SemanticType::Bool => {}
+            SemanticType::Product(fields) => {
+                if fields.is_empty() {
+                    return Err("empty product without declared Unit equivalence");
+                }
+                pending.extend(fields.iter());
+            }
+            SemanticType::Sum(alternatives) => {
+                if alternatives.is_empty() {
+                    return Err("empty sum (Never) is not executable authority");
+                }
+                pending.extend(alternatives.iter());
+            }
+            // An environment's capability is the meet of its captured values
+            // (section 6); with no captures the meet is unrestricted.
+            SemanticType::Environment(captures) => match &**captures {
+                SemanticType::Product(fields) => pending.extend(fields.iter()),
+                other => pending.push(other),
+            },
+            // Unrestricted only under the spike's by-value, unrestricted
+            // construction check, enforced by the caller.
+            SemanticType::Callable { .. } => {}
+            SemanticType::Variable(_) => return Err("unsolved semantic variable"),
+        }
+    }
+    Ok(())
 }
 
 fn contains_environment(semantic: &SemanticType) -> bool {
