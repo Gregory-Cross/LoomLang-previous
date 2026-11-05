@@ -1,0 +1,98 @@
+// src/main.rs
+// Loom Compiler Entry Point
+
+#[cfg(test)]
+extern crate self as Loom;
+
+mod codegen;
+mod compiler;
+mod lir;
+mod parser;
+mod pcg;
+
+// New Modules (Architectural Modernization)
+mod egraph;
+mod structure_graph;
+
+#[cfg(feature = "loomlab-representation-pilot")]
+mod loomlab;
+
+#[cfg(test)]
+mod release_source_architecture_tests;
+
+#[cfg(all(test, loom_c4_m2_link))]
+mod c4_m2_allocator_probe;
+
+// ---- census roots (scratch only) ----
+#[doc(hidden)]
+pub fn __census_main_root() {
+    let _linker = crate::compiler::linker::Linker::new();
+}
+
+#[doc(hidden)]
+pub mod __census_pipeline_roots {
+    pub use crate::compiler::linker::Linker;
+    pub use crate::compiler::pipeline::*;
+}
+
+#[doc(hidden)]
+#[allow(unused_imports)]
+pub mod __census_integration_roots {
+    pub mod u0 { pub use crate::loomlab::atomic_metric::AtomicMetricKey; }
+    pub mod u1 { pub use crate::loomlab::experiment::{MetricAuditSpec, audit_discovery_metric_kernels}; }
+    pub mod u2 { pub use crate::loomlab::tsp::TspCorpusConfig; }
+    pub mod u3 { pub use crate::loomlab::atomic_metric::ExecutorBudget; }
+    pub mod u4 { pub use crate::loomlab::experiment::build_b2d_symmetric_metric_audit; }
+    pub mod u5 { pub use crate::loomlab::metrics::WorkUnits; }
+    pub mod u6 { pub use crate::loomlab::experiment::build_b35_symmetry_audit; }
+    pub mod u7 { pub use crate::loomlab::experiment::build_b3_policy_report; }
+    pub mod u8 { pub use crate::loomlab::experiment::build_dynamic_metric_audit_report; }
+    pub mod u9 { pub use crate::loomlab::experiment::build_policy_induction_readiness_report; }
+    pub mod u10 { pub use crate::loomlab::experiment::{ResearchEventKind, ResearchLedger, run_paired_experiment}; }
+    pub mod u11 { pub use crate::loomlab::fingerprint::StableToolConfigFingerprint; }
+    pub mod u12 { pub use crate::loomlab::metrics::{AcquisitionCost, MetricBundle, WorkUnits}; }
+    pub mod u13 { pub use crate::loomlab::representation::{ BoundDirection, RepresentationArtifactRef, RepresentationRelation, RepresentationWitness, }; }
+    pub mod u14 { pub use crate::loomlab::tsp::{ CorpusPartition, CuratedTspKnowledgeSource, DeterministicTspInstance, RepresentationSearchBudget, TspDecisionOperator, TspInstanceFamily, construct_tsp_representation_graph, corpus_family_instance, held_karp, observe_deployable_metrics, validate_tsp_representation_result, }; }
+    pub mod u15 { pub use crate::compiler::evidence::{ AlgebraicTheory, EvidencePolicy, EvidenceRegistry, EvidenceStatus, ResolvedOperation, TheoryLaw, TheoryOperation, }; }
+    pub mod u16 { pub use crate::compiler::laminar_budget::{ LaminarOptimizationBudget, stable_function_budget_fingerprint, }; }
+    pub mod u17 { pub use crate::compiler::operational_semantics::{ResourceFailureSemantics, TraversalExecutionContract}; }
+    pub mod u18 { pub use crate::compiler::optimizer_fingerprint::{ FloatingPointOptimizationPolicy, PlanningSemanticContextFingerprint, RepresentationSemanticFingerprint, StableCandidateFingerprint, fingerprint_resolved_operation, }; }
+    pub mod u19 { pub use crate::compiler::target_layout::SelectedTarget; }
+    pub mod u20 { pub use crate::compiler::traversal_fusion::{ AllocationEquivalenceDisposition, CardinalityBehavior, ElementwisePurity, OperationalEquivalence, TraversalAllocationBehavior, TraversalAllocationProtocol, TraversalFusionEvidence, validate_traversal_fusion_evidence, }; }
+    pub mod u21 { pub use crate::compiler::unique_traversal::{ ConsumedUniqueTraversalReuseEvidence, ElementRepresentationReuse, StableBufferIdentity, UniqueElementTransformContract, UniqueI64TraversalBuffer, UniqueOwnershipProof, validate_consumed_unique_traversal_reuse, }; }
+    pub mod u22 { pub use crate::compiler::unique_traversal_fusion::laminar::{ select_unique_fusion_sites, unique_fusion_site_alternative, }; }
+    pub mod u23 { pub use crate::compiler::unique_traversal_fusion::{ ConsumedUniqueFusionCandidateKind, ConsumedUniqueTraversalFusionPlan, UniqueI64Transform, execute_consumed_unique_fusion_candidate, }; }
+    pub mod u24 { pub use crate::egraph::typed_pilot::LawId; }
+    pub mod u25 { pub use crate::lir::types::ConcreteMorphismSignature; }
+    pub mod u26 { pub use crate::pcg::ids::{DefId, MonoCatId}; }
+    pub mod u27 { pub use crate::pcg::primitive::PrimitiveId; }
+    pub mod u28 { pub use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph}; }
+    pub mod u29 { pub use crate::compiler::evidence::EvidenceRegistry; }
+    pub mod u30 { pub use crate::compiler::vector_fusion::laminar::{ select_vector_fusion_sites, vector_fusion_site_alternative, }; }
+    pub mod u31 { pub use crate::compiler::vector_fusion::{ VectorFusionCandidateKind, authorize_live_vector_fusion, execute_live_vector_fusion_native, }; }
+    pub mod u32 { pub use crate::compiler::vector_i64::{ VectorArtifact, VectorI64CallableSummary, VectorI64ElementCallable, lower_consumed_vector_i64_map, register_vector_functor_model, register_vector_i64, }; }
+    pub mod u33 { pub use crate::lir::module::RepresentationTable; }
+    pub mod u34 { pub use crate::pcg::ids::{CallableEntrySignatureId, DefId, MonoCatId}; }
+    pub mod u35 { pub use crate::structure_graph::StructureGraph; }
+    pub mod u36 { pub use crate::compiler::linker::Linker; }
+    pub mod u37 { pub use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram; }
+    pub mod u38 { pub use crate::compiler::pipeline::{ BackendCompilationPipelineError, BackendPipelineStage, CompilationSession, CompilerPipeline, CompilerPipelineError, CompilerPipelineStage, EffectAuditPipelineError, EffectAuditPipelineStage, EffectAuditedCompilation, NativeCompilerPipelineError, NativeCompilerPipelineStage, }; }
+    pub mod u39 { pub use crate::pcg::module::DefinitionKind; }
+    pub mod u40 { pub use crate::pcg::mono_cat_node::MonoCatNode; }
+    pub mod u41 { pub use crate::codegen::native_jit::{NativeVectorI64Transform, compile_vector_i64_kernel}; }
+    pub mod u42 { pub use crate::compiler::vector_element_layout::VectorElementOwnershipProfile; }
+    pub mod u43 { pub use crate::compiler::vector_i64::{ VectorArtifact, VectorI64RepresentationPlan, VectorStatus, register_vector_i64, }; }
+    pub mod u44 { pub use crate::compiler::vector_pair_i64::{ PairVectorArtifact, VectorPairI64RepresentationPlan, register_vector_pair_i64, }; }
+    pub mod u45 { pub use crate::compiler::vector_element_layout::VectorElementLayoutCache; }
+    pub mod u46 { pub use crate::compiler::representation_classifier::RepresentationClassifier; }
+    pub mod v0 { pub use crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram; }
+    pub mod v1 { pub use crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram; }
+    pub mod v2 { pub use crate::compiler::optimizer_fingerprint::StableCandidateFingerprint; }
+    pub mod v3 { pub use crate::compiler::semantic_signature::derive; }
+    pub mod v4 { pub use crate::compiler::vector_element_layout::VectorElementLayoutCache; }
+    pub mod v5 { pub use crate::loomlab::experiment::DecisionOutcome; }
+    pub mod v6 { pub use crate::loomlab::fingerprint::semantic_identity; }
+    pub mod v7 { pub use crate::loomlab::representation::RepresentationEdge; }
+    pub mod v8 { pub use crate::loomlab::tsp::AcquisitionTrace; }
+    pub mod v9 { pub use crate::loomlab::tsp::RepresentationSearchResult; }
+}

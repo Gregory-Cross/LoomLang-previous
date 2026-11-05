@@ -1,0 +1,30 @@
+// src/main.rs
+// Loom Compiler Entry Point
+
+#[cfg(test)]
+extern crate self as Loom;
+
+mod codegen;
+mod compiler;
+mod lir;
+mod parser;
+mod pcg;
+
+// New Modules (Architectural Modernization)
+mod egraph;
+mod structure_graph;
+
+#[cfg(feature = "loomlab-representation-pilot")]
+mod loomlab;
+
+#[cfg(test)]
+mod release_source_architecture_tests;
+
+#[cfg(all(test, loom_c4_m2_link))]
+mod c4_m2_allocator_probe;
+
+// ---- census roots (scratch only) ----
+#[doc(hidden)]
+pub fn __census_main_root() {
+    let _linker = crate::compiler::linker::Linker::new();
+}

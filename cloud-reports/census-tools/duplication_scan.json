@@ -1,0 +1,3397 @@
+{
+ "exact": [
+  {
+   "lines_total": 486,
+   "count": 9,
+   "files": 9,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b5_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b6_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b7_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b8_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b9_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b10_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b11_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_raw_parent_controls.rs:6-59 fn ::trampoline",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b13_raw_parent_controls.rs:6-59 fn ::trampoline"
+   ]
+  },
+  {
+   "lines_total": 244,
+   "count": 2,
+   "files": 1,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:93-214 fn ::enumerate",
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:93-214 fn ::enumerate"
+   ]
+  },
+  {
+   "lines_total": 196,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_paired_inputs.rs:2347-2436 fn ::assert_complete",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_slice4_probe_tests.rs:170-275 fn ::assert_complete"
+   ]
+  },
+  {
+   "lines_total": 166,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b16c_constructor_raw_controls.rs:22-104 fn ::emit",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/k3_direct_join_tests.rs:18-100 fn ::emit"
+   ]
+  },
+  {
+   "lines_total": 160,
+   "count": 5,
+   "files": 5,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:481-512 fn ::incoming_paths",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:570-601 fn ::incoming_paths",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:684-715 fn ::incoming_paths",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:710-741 fn ::incoming_paths",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:1043-1074 fn ::incoming_paths"
+   ]
+  },
+  {
+   "lines_total": 154,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    false
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_generators_v1.rs:17-93 impl_fn DeterministicTspInstance::for_parameters",
+    "src/loomlab/tsp/sre.rs:76-152 impl_fn DeterministicTspInstance::for_parameters"
+   ]
+  },
+  {
+   "lines_total": 130,
+   "count": 5,
+   "files": 5,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:213-238 fn ::check_append",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:224-249 fn ::check_append",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:245-270 fn ::check_append",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:247-272 fn ::check_append",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:272-297 fn ::check_append"
+   ]
+  },
+  {
+   "lines_total": 128,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/codegen/native_jit/managed_vector_map_kernel.rs:5281-5344 fn ::fixture",
+    "src/compiler/vector_map_retained.rs:2076-2139 fn ::fixture"
+   ]
+  },
+  {
+   "lines_total": 112,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/lir/interpreter/scan_owner_tests.rs:17-72 fn ::seed",
+    "src/lir/interpreter/scan_selector_tests.rs:29-84 fn ::seed"
+   ]
+  },
+  {
+   "lines_total": 110,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:422-476 impl_fn ElabCtx < 'a >::record_nested_closure_layers",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:392-446 impl_fn ElabCtx < 'a >::record_nested_closure_layers"
+   ]
+  },
+  {
+   "lines_total": 100,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_scalar_tests.rs:41-90 fn ::scalar_call",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b13_prelude_tests.rs:41-90 fn ::scalar_call"
+   ]
+  },
+  {
+   "lines_total": 96,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m4_bridge.rs:201-248 fn ::m4_cyclic",
+    "src/compiler/private_p0_s1/tests/lean_pair_bridge.rs:530-577 fn ::pair_cyclic"
+   ]
+  },
+  {
+   "lines_total": 96,
+   "count": 4,
+   "files": 4,
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:261-284 fn ::fresh_operand",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:282-305 fn ::fresh_operand",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:284-307 fn ::fresh_operand",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:309-332 fn ::fresh_operand"
+   ]
+  },
+  {
+   "lines_total": 91,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_paired_inputs.rs:2456-2498 fn ::project",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_slice4_probe_tests.rs:487-534 fn ::project"
+   ]
+  },
+  {
+   "lines_total": 90,
+   "count": 6,
+   "files": 5,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/c4_source_scan_tests.rs:42-56 fn ::add_definition",
+    "src/compiler/callable_materialization.rs:7043-7057 fn ::add_definition",
+    "src/compiler/effect_resolution.rs:4277-4291 fn ::add_definition",
+    "src/compiler/effect_resolution.rs:5203-5217 fn ::add_definition",
+    "src/compiler/effect_scc.rs:1760-1774 fn ::add_definition",
+    "src/compiler/effect_structure.rs:1106-1120 fn ::add_definition"
+   ]
+  },
+  {
+   "lines_total": 90,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/semantic.rs:246-290 impl_fn Derivation < 'a >::derive_all",
+    "src/compiler/semantic_signature.rs:2275-2319 impl_fn Derivation < 'a >::derive_all"
+   ]
+  },
+  {
+   "lines_total": 84,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:379-420 impl_fn ElabCtx < 'a >::record_source_entry",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:349-390 impl_fn ElabCtx < 'a >::record_source_entry"
+   ]
+  },
+  {
+   "lines_total": 82,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:337-377 impl_fn ElabCtx < 'a >::source_application",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:307-347 impl_fn ElabCtx < 'a >::source_application"
+   ]
+  },
+  {
+   "lines_total": 82,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration/cp008_stage2_tests.rs:400-440 fn ::isolated",
+    "src/pcg/phases/binding/cp008_stage2_tests.rs:180-220 fn ::isolated"
+   ]
+  },
+  {
+   "lines_total": 82,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b5_semantic_edge_tests.rs:21-61 fn ::build",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b8_birth_tests.rs:17-57 fn ::build"
+   ]
+  },
+  {
+   "lines_total": 80,
+   "count": 10,
+   "files": 10,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/codegen/native_jit/cp008_stage10a_tests.rs:67-74 fn ::on_stack",
+    "src/compiler/closure_plan/cp008_stage9a_tests.rs:8-15 fn ::on_stack",
+    "src/compiler/representation_classifier/cp008_stage5_tests.rs:9-16 fn ::on_stack",
+    "src/compiler/representation_classifier/cp008_stage8a_tests.rs:8-15 fn ::on_stack",
+    "src/compiler/semantic_signature/cp008_stage3_tests.rs:10-17 fn ::on_stack",
+    "src/compiler/semantic_signature/cp008_stage4_tests.rs:13-20 fn ::on_stack",
+    "src/compiler/ssa_lowerer/cp008_stage5_tests.rs:8-15 fn ::on_stack",
+    "src/lir/interpreter/scan_owner/cp008_stage9a_tests.rs:13-20 fn ::on_stack",
+    "src/lir/module/cp008_stage8a_tests.rs:7-14 fn ::on_stack",
+    "src/lir/provenance/cg047_r3_tests/g107_f01_stack_tests.rs:9-16 fn ::on_stack"
+   ]
+  },
+  {
+   "lines_total": 78,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b6_frame_tests.rs:19-57 fn ::build",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b7_owner_frame_tests.rs:19-57 fn ::build"
+   ]
+  },
+  {
+   "lines_total": 76,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/loomlab/tsp/restricted_mask/sha256.rs:48-85 impl_fn Sha256::compress",
+    "src/loomlab/sre_study_identity/sha256.rs:49-86 impl_fn Sha256::compress"
+   ]
+  },
+  {
+   "lines_total": 75,
+   "count": 9,
+   "files": 9,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/backend_regression/cap_attrib.rs:1474-1481 fn ::source_context",
+    "src/compiler/backend_regression/demo_runner.rs:170-177 fn ::source_context",
+    "src/compiler/backend_regression/g2_byte_identity_probe.rs:50-58 fn ::source_context",
+    "src/compiler/backend_regression/guarded_match_tests.rs:105-112 fn ::source_context",
+    "src/compiler/backend_regression/ei80_native_jit_tests.rs:83-90 fn ::source_context",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_source_entry_tests.rs:40-47 fn ::context",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_eligibility.rs:82-91 fn ::context",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/cc1_entrance_baselines.rs:37-44 fn ::context",
+    "src/compiler/source_entry_transport/completeness/cp011_f01_tests.rs:48-55 fn ::context"
+   ]
+  },
+  {
+   "lines_total": 74,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs:201-237 fn ::replace_constant",
+    "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs:114-150 fn ::replace_constant"
+   ]
+  },
+  {
+   "lines_total": 72,
+   "count": 12,
+   "files": 12,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b2_raw_parent_controls.rs:9-14 fn ::p3b2b2_parent_unguarded_phi_read_is_still_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b3_raw_parent_controls.rs:9-14 fn ::p3b2b3_parent_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b4_raw_parent_controls.rs:11-16 fn ::p3b2b4_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b5_raw_parent_controls.rs:69-74 fn ::p3b2b5_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b6_raw_parent_controls.rs:69-74 fn ::p3b2b6_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b7_raw_parent_controls.rs:69-74 fn ::p3b2b7_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b8_raw_parent_controls.rs:69-74 fn ::p3b2b8_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b9_raw_parent_controls.rs:69-74 fn ::p3b2b9_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b10_raw_parent_controls.rs:69-74 fn ::p3b2b10_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b11_raw_parent_controls.rs:69-74 fn ::p3b2b11_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_raw_parent_controls.rs:69-74 fn ::p3b2b12_parent_unsafe_unguarded_phi_read_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b13_raw_parent_controls.rs:69-74 fn ::p3b2b13_parent_unsafe_unguarded_phi_read_stays_accepted"
+   ]
+  },
+  {
+   "lines_total": 68,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:591-624 impl_fn ElabCtx < 'a >::projection",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:543-576 impl_fn ElabCtx < 'a >::projection"
+   ]
+  },
+  {
+   "lines_total": 63,
+   "count": 9,
+   "files": 9,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b5_raw_parent_controls.rs:61-67 fn ::p3b2b5_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b6_raw_parent_controls.rs:61-67 fn ::p3b2b6_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b7_raw_parent_controls.rs:61-67 fn ::p3b2b7_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b8_raw_parent_controls.rs:61-67 fn ::p3b2b8_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b9_raw_parent_controls.rs:61-67 fn ::p3b2b9_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b10_raw_parent_controls.rs:61-67 fn ::p3b2b10_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b11_raw_parent_controls.rs:61-67 fn ::p3b2b11_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_raw_parent_controls.rs:61-67 fn ::p3b2b12_parent_whole_tuple_trampoline_forwarding_stays_accepted",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b13_raw_parent_controls.rs:61-67 fn ::p3b2b13_parent_whole_tuple_trampoline_forwarding_stays_accepted"
+   ]
+  },
+  {
+   "lines_total": 61,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m4_bridge.rs:1206-1235 fn ::rewrite",
+    "src/compiler/private_p0_s1/tests/lean_pair_bridge.rs:1246-1276 fn ::rewrite"
+   ]
+  },
+  {
+   "lines_total": 60,
+   "count": 5,
+   "files": 4,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization.rs:7078-7089 fn ::annotate_callable",
+    "src/compiler/effect_preparation.rs:3884-3895 fn ::annotate_callable",
+    "src/compiler/effect_resolution.rs:4312-4323 fn ::annotate_callable",
+    "src/compiler/effect_resolution.rs:5238-5249 fn ::annotate_callable",
+    "src/compiler/effect_scc.rs:1795-1806 fn ::annotate_callable"
+   ]
+  },
+  {
+   "lines_total": 60,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs:393-422 fn ::rewrite",
+    "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs:160-189 fn ::rewrite"
+   ]
+  },
+  {
+   "lines_total": 56,
+   "count": 4,
+   "files": 4,
+   "test": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b3_mixed_tests.rs:862-875 fn ::p3b2b3_trivial_nested_context_is_explicitly_deferred_after_outer_case",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b4_carrier_tests.rs:307-320 fn ::p3b2b4_nested_materialized_context_stays_pending_on_transport",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b5_semantic_edge_tests.rs:676-689 fn ::p3b2b5_nested_context_and_constructor_origin_gaps_are_not_closed_here",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b7_owner_frame_tests.rs:344-357 fn ::p3b2b7_nested_context_hold_survives_an_empty_new_pair_list"
+   ]
+  },
+  {
+   "lines_total": 54,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/effect_preparation.rs:3865-3882 fn ::declare_i64_protocol",
+    "src/compiler/effect_resolution.rs:5219-5236 fn ::declare_i64_protocol",
+    "src/compiler/effect_scc.rs:1776-1793 fn ::declare_i64_protocol"
+   ]
+  },
+  {
+   "lines_total": 51,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/backend_regression/codex_f_0192_fuel_cleanup/codex_f_0193_trampolines.rs:80-96 fn ::authorize_hand_authored_captures",
+    "src/compiler/backend_regression/native_jit.rs:133-149 fn ::authorize_hand_authored_captures",
+    "src/compiler/ssa_lowerer.rs:6470-6486 fn ::authorize_hand_authored_captures"
+   ]
+  },
+  {
+   "lines_total": 50,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/optimizer_fingerprint.rs:488-512 fn ::write_traversal_contract",
+    "src/compiler/traversal_fusion.rs:452-476 fn ::write_contract"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/semantic.rs:650-673 impl_fn Derivation < 'a >::constrain_call",
+    "src/compiler/semantic_signature.rs:2797-2820 impl_fn Derivation < 'a >::constrain_call"
+   ]
+  },
+  {
+   "lines_total": 45,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/semantic_signature/cp008_stage3_tests.rs:22-36 fn ::definition",
+    "src/compiler/semantic_signature/cp008_stage4_tests.rs:501-515 fn ::definition",
+    "src/compiler/semantic_signature/cp008_c469_tests.rs:35-49 fn ::definition"
+   ]
+  },
+  {
+   "lines_total": 44,
+   "count": 4,
+   "files": 4,
+   "test": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs:51-61 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs:165-175 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs:78-88 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m6_bridge.rs:129-139 fn ::id"
+   ]
+  },
+  {
+   "lines_total": 40,
+   "count": 5,
+   "files": 5,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/native_mutation_tests.rs:7-14 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:7-14 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_extension_tests.rs:6-13 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/decision_alias_tests.rs:6-13 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d69_singleton_dispatch_tests.rs:7-14 fn ::run"
+   ]
+  },
+  {
+   "lines_total": 40,
+   "count": 4,
+   "files": 4,
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:251-260 fn ::ordinary_scalar",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:272-281 fn ::ordinary_scalar",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:274-283 fn ::ordinary_scalar",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:299-308 fn ::ordinary_scalar"
+   ]
+  },
+  {
+   "lines_total": 39,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b11_stationary_tests.rs:13-25 fn ::constant",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_scalar_tests.rs:15-27 fn ::constant",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b13_prelude_tests.rs:15-27 fn ::constant"
+   ]
+  },
+  {
+   "lines_total": 38,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/full_v5.rs:140-158 fn ::composition_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication/comparison/full_v4/equations_v4.rs:21-39 fn ::composition_tag"
+   ]
+  },
+  {
+   "lines_total": 38,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs:239-257 fn ::oracle",
+    "src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs:105-123 fn ::oracle"
+   ]
+  },
+  {
+   "lines_total": 38,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    true
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:457-475 fn ::cluster_separation",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:425-443 fn ::cluster_separation"
+   ]
+  },
+  {
+   "lines_total": 38,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/loomlab/tsp/restricted_mask/sha256.rs:86-104 impl_fn Sha256::finish",
+    "src/loomlab/sre_study_identity/sha256.rs:87-105 impl_fn Sha256::finish"
+   ]
+  },
+  {
+   "lines_total": 36,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:572-589 impl_fn ElabCtx < 'a >::prefix_environment",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:524-541 impl_fn ElabCtx < 'a >::prefix_environment"
+   ]
+  },
+  {
+   "lines_total": 36,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_invocation_phase_tests.rs:3-20 fn ::blocked_argument",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_endpoint_worklist_tests.rs:13-30 fn ::worklist_blocked_argument"
+   ]
+  },
+  {
+   "lines_total": 36,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_source_catalogue.rs:1361-1372 fn ::row",
+    "src/compiler/source_entry_transport/completeness.rs:818-829 fn ::row",
+    "src/compiler/source_entry_transport.rs:2721-2732 fn ::row"
+   ]
+  },
+  {
+   "lines_total": 36,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization.rs:7059-7076 fn ::declare_shared_i64_protocol",
+    "src/compiler/effect_resolution.rs:4293-4310 fn ::declare_i64_protocol"
+   ]
+  },
+  {
+   "lines_total": 34,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:36-52 impl_fn BoundNodeKind::of",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:42-58 impl_fn BoundNodeKind::of"
+   ]
+  },
+  {
+   "lines_total": 34,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/backend_regression/ei80_native_jit_tests.rs:55-71 impl_fn Subject::source",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/ei80_source_entry_tests.rs:44-60 impl_fn Subject::source"
+   ]
+  },
+  {
+   "lines_total": 34,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_paired_inputs.rs:2438-2454 fn ::assert_off",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_slice4_probe_tests.rs:277-293 fn ::assert_off"
+   ]
+  },
+  {
+   "lines_total": 34,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/semantic.rs:757-773 fn ::checked_static_definition",
+    "src/compiler/semantic_signature.rs:2902-2918 fn ::checked_static_definition"
+   ]
+  },
+  {
+   "lines_total": 34,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m4_bridge.rs:569-585 fn ::m4_profile",
+    "src/compiler/private_p0_s1/tests/lean_pair_bridge.rs:852-868 fn ::pair_profile"
+   ]
+  },
+  {
+   "lines_total": 34,
+   "count": 2,
+   "files": 1,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:75-91 fn ::advance",
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:75-91 fn ::advance"
+   ]
+  },
+  {
+   "lines_total": 32,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:15625-15640 fn ::add_definition",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs:3384-3399 fn ::add_definition"
+   ]
+  },
+  {
+   "lines_total": 32,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/loomlab/experiment/dynamic_metric_report.rs:574-589 impl_fn BigUnsigned::mul_u64",
+    "src/loomlab/experiment/readiness.rs:510-525 impl_fn BigUnsigned::mul_u64"
+   ]
+  },
+  {
+   "lines_total": 32,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    true
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:497-512 fn ::integer_sqrt",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:465-480 fn ::integer_sqrt"
+   ]
+  },
+  {
+   "lines_total": 30,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    false,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/full_v5.rs:169-178 fn ::arm_tag",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_structure.rs:256-265 fn ::arm",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication/comparison/full_v4/equations_v4.rs:40-49 fn ::arm_tag"
+   ]
+  },
+  {
+   "lines_total": 30,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:16-25 fn ::full_v4",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_extension_tests.rs:15-24 fn ::full_v4",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/decision_alias_tests.rs:14-23 fn ::project"
+   ]
+  }
+ ],
+ "shape": [
+  {
+   "lines_total": 708,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_census_window_tests.rs:45-280 fn ::nd16_c4_independent_census_native_exact_one_short_priority_and_arithmetic",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_census_window_tests.rs:44-279 fn ::nd16_b12_census_native_exact_one_short_priority_and_arithmetic",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_transport_census_window_tests.rs:44-279 fn ::nd16_transport_census_native_exact_one_short_priority_and_arithmetic"
+   ]
+  },
+  {
+   "lines_total": 298,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:286-434 fn ::advance",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:307-455 fn ::advance"
+   ]
+  },
+  {
+   "lines_total": 252,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    true
+   ],
+   "members": [
+    "src/pcg/phases/binding.rs:174-299 impl_fn BindingResolver::resolve",
+    "src/pcg/phases/binding/cp008_stage2_tests.rs:225-350 impl_fn BindingResolver::cp008_parent_resolve"
+   ]
+  },
+  {
+   "lines_total": 238,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:603-721 fn ::verify_path",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:717-835 fn ::verify_path"
+   ]
+  },
+  {
+   "lines_total": 221,
+   "count": 15,
+   "files": 15,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/l2_round0_tests.rs:17-24 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/x1_round9_tests.rs:18-26 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/tests.rs:15-35 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/s2_source_tests.rs:29-37 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/loop_source_tests.rs:62-82 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/demo1_comb_tests.rs:39-59 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/w2_projection_tests.rs:37-57 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/x1_round2_tests.rs:31-42 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/x1_round3_tests.rs:24-32 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/x1_round4_tests.rs:26-34 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/x1_round6_tests.rs:28-36 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/l2_round2_tests.rs:168-188 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/l2_round3_tests.rs:17-25 impl_fn SourceFile::new",
+    "src/compiler/private_p0_s1/ll_pdp1_attribution_diagnostic_tests.rs:169-189 impl_fn SourceFile::new",
+    "src/lir/validator.rs:5956-5976 impl_fn SourceFile::new"
+   ]
+  },
+  {
+   "lines_total": 216,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/prelude_empty_markers.rs:575-682 fn ::birth_proof",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:601-708 fn ::birth_proof"
+   ]
+  },
+  {
+   "lines_total": 214,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_census_check.rs:441-547 fn ::independent_census_step",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_census.rs:735-841 fn ::census_step"
+   ]
+  },
+  {
+   "lines_total": 174,
+   "count": 3,
+   "files": 1,
+   "test": [
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/effect_preparation.rs:2314-2371 fn ::checked_traversal_work",
+    "src/compiler/effect_preparation.rs:2373-2430 fn ::checked_iteration_work",
+    "src/compiler/effect_preparation.rs:2432-2489 fn ::checked_arm_work"
+   ]
+  },
+  {
+   "lines_total": 150,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/prelude_empty_markers.rs:499-573 fn ::seed_prelude",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:525-599 fn ::seed_prelude"
+   ]
+  },
+  {
+   "lines_total": 135,
+   "count": 3,
+   "files": 3,
+   "test": [
+    false,
+    true,
+    false
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/semantic.rs:246-290 impl_fn Derivation < 'a >::derive_all",
+    "src/compiler/semantic_signature/cp008_stage3_tests.rs:624-668 impl_fn Derivation < '_ >::reference_derive_all",
+    "src/compiler/semantic_signature.rs:2275-2319 impl_fn Derivation < 'a >::derive_all"
+   ]
+  },
+  {
+   "lines_total": 123,
+   "count": 3,
+   "files": 3,
+   "test": [
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:436-476 fn ::replay",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:457-497 fn ::replay",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:483-523 fn ::replay"
+   ]
+  },
+  {
+   "lines_total": 107,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    true
+   ],
+   "members": [
+    "src/pcg/phases/tco_detector.rs:13-66 fn ::detect_tail_calls",
+    "src/pcg/phases/tco_detector/cp008_stack_tests.rs:177-229 fn ::parent_detect_tail_calls"
+   ]
+  },
+  {
+   "lines_total": 105,
+   "count": 7,
+   "files": 6,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/c4_source_scan_tests.rs:42-56 fn ::add_definition",
+    "src/compiler/callable_materialization.rs:7043-7057 fn ::add_definition",
+    "src/compiler/effect_preparation.rs:3849-3863 fn ::add_fixture_definition",
+    "src/compiler/effect_resolution.rs:4277-4291 fn ::add_definition",
+    "src/compiler/effect_resolution.rs:5203-5217 fn ::add_definition",
+    "src/compiler/effect_scc.rs:1760-1774 fn ::add_definition",
+    "src/compiler/effect_structure.rs:1106-1120 fn ::add_definition"
+   ]
+  },
+  {
+   "lines_total": 104,
+   "count": 13,
+   "files": 11,
+   "test": [
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/full_v5.rs:160-167 fn ::region_tag",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_structure.rs:248-255 fn ::region",
+    "src/compiler/effect_preparation.rs:3657-3664 fn ::effect_tag",
+    "src/compiler/effect_preparation.rs:3666-3673 fn ::failure_tag",
+    "src/compiler/effect_preparation.rs:3675-3682 fn ::totality_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:1231-1238 fn ::totality_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior.rs:1577-1584 fn ::failure_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication/comparison/full_v4/equations_v4.rs:50-57 fn ::region_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability.rs:1998-2005 fn ::failure_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/failure_closure.rs:33-40 fn ::case_bit",
+    "src/compiler/effect_resolution/operational_comparison/full.rs:237-244 fn ::failure_tag",
+    "src/compiler/optimizer_fingerprint.rs:452-459 fn ::evidence_policy_tag",
+    "src/loomlab/experiment/dynamic_metric_report.rs:290-297 fn ::support_class"
+   ]
+  },
+  {
+   "lines_total": 96,
+   "count": 2,
+   "files": 1,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:2033-2080 fn ::candidate_mismatch_facts_observed",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:2097-2144 fn ::protocol_mismatch_facts_observed"
+   ]
+  },
+  {
+   "lines_total": 94,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/hir_transform/cp008_stack_tests.rs:106-152 fn ::cp008_hir_deep_small_stack",
+    "src/pcg/phases/tco_detector/cp008_stack_tests.rs:46-92 fn ::cp008_tco_deep_small_stack"
+   ]
+  },
+  {
+   "lines_total": 90,
+   "count": 5,
+   "files": 4,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization.rs:7059-7076 fn ::declare_shared_i64_protocol",
+    "src/compiler/effect_preparation.rs:3865-3882 fn ::declare_i64_protocol",
+    "src/compiler/effect_resolution.rs:4293-4310 fn ::declare_i64_protocol",
+    "src/compiler/effect_resolution.rs:5219-5236 fn ::declare_i64_protocol",
+    "src/compiler/effect_scc.rs:1776-1793 fn ::declare_i64_protocol"
+   ]
+  },
+  {
+   "lines_total": 81,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin/neutral_budget.rs:135-161 fn ::error_info",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/neutral_budget.rs:139-165 fn ::error_info",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement/neutral_budget.rs:107-133 fn ::error_info"
+   ]
+  },
+  {
+   "lines_total": 80,
+   "count": 5,
+   "files": 5,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/vector_element_layout.rs:392-407 impl_fn VectorElementLayoutCache::intern",
+    "src/compiler/vector_element_ownership.rs:110-125 impl_fn VectorElementOwnershipPlanCache::intern",
+    "src/compiler/vector_map_consumed.rs:237-252 impl_fn ConsumedVectorMapPlanCache::intern",
+    "src/compiler/vector_map_managed.rs:176-191 impl_fn ManagedConsumedMapPlanCache::intern",
+    "src/compiler/vector_map_retained.rs:232-247 impl_fn RetainedOutputMapPlanCache::intern"
+   ]
+  },
+  {
+   "lines_total": 76,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/codegen/native_jit/managed_vector_map_kernel.rs:5470-5507 fn ::managed_source",
+    "src/compiler/vector_map_managed.rs:2087-2124 fn ::source"
+   ]
+  },
+  {
+   "lines_total": 76,
+   "count": 2,
+   "files": 1,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization.rs:8812-8849 fn ::nd16_native_collector_occurrence_exact_and_one_short_retains_assignment",
+    "src/compiler/callable_materialization.rs:8851-8888 fn ::nd16_native_collector_work_exact_and_one_short_retains_final_exit_assignment"
+   ]
+  },
+  {
+   "lines_total": 76,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b_entry_guard_tests.rs:43-80 fn ::scalar_result_contract",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2_result_guard_tests.rs:74-111 fn ::scalar_return_contract"
+   ]
+  },
+  {
+   "lines_total": 72,
+   "count": 9,
+   "files": 9,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_paired_inputs.rs:991-998 fn ::i3d_t32_stack512",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/native_mutation_tests.rs:7-14 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:7-14 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_extension_tests.rs:6-13 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/decision_alias_tests.rs:6-13 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_locality_coverage_tests.rs:72-79 fn ::stack512",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d69_singleton_dispatch_tests.rs:7-14 fn ::run",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_tests.rs:42-49 fn ::stack512",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_semantic_shape_metadata.rs:1212-1219 fn ::on_512k"
+   ]
+  },
+  {
+   "lines_total": 72,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/source_entry_transport_focused_tests.rs:100-141 fn ::table_shape",
+    "src/compiler/source_entry_transport_n1_corpus_tests.rs:161-190 fn ::table_shape"
+   ]
+  },
+  {
+   "lines_total": 70,
+   "count": 4,
+   "files": 4,
+   "test": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin/neutral_budget.rs:100-118 impl_fn I2bOriginBudget::neutral_return",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/neutral_budget.rs:105-121 impl_fn I2bCandidateMeetBudget < '_ >::neutral_return",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/neutral_budget.rs:96-112 impl_fn I2bDTopologyBudget::neutral_return",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement/neutral_budget.rs:75-91 impl_fn I2bSubjectBudget::neutral_return"
+   ]
+  },
+  {
+   "lines_total": 70,
+   "count": 5,
+   "files": 2,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3253-3266 fn ::derive_native_origin_replay_with_order",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3345-3358 fn ::derive_origin_replay_with_order",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3673-3686 fn ::derive_native_ordinary_origin_replay_with_order",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3772-3785 fn ::derive_ordinary_origin_replay_with_order",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs:2980-2993 fn ::derive_shadow_with_order"
+   ]
+  },
+  {
+   "lines_total": 70,
+   "count": 7,
+   "files": 7,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/effect_control.rs:3271-3280 fn ::fail_after",
+    "src/compiler/effect_resolution/effect_endpoint.rs:2646-2655 fn ::fail_after",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:1265-1274 fn ::fail_after",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior.rs:872-881 fn ::fail_after_b",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication.rs:1335-1344 fn ::fail_after_c",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability.rs:2087-2096 fn ::fail_after",
+    "src/compiler/effect_resolution/effect_endpoint/propagation.rs:2479-2488 fn ::fail_after"
+   ]
+  },
+  {
+   "lines_total": 68,
+   "count": 4,
+   "files": 1,
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3268-3284 fn ::derive_native_origin_replay_with_order_observed",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3360-3376 fn ::derive_origin_replay_with_order_observed",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3688-3704 fn ::derive_native_ordinary_origin_replay_with_order_observed",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3787-3803 fn ::derive_ordinary_origin_replay_with_order_observed"
+   ]
+  },
+  {
+   "lines_total": 67,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_owning_tests.rs:459-493 fn ::acquire_text",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_slice3_tests/two_build.rs:457-488 fn ::acquire_text"
+   ]
+  },
+  {
+   "lines_total": 66,
+   "count": 6,
+   "files": 6,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/hir_transform/guarded_match_population_tests.rs:20-30 fn ::population_on_stack",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin_fms1_tests.rs:34-44 fn ::on_stack",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_eligibility.rs:1959-1969 fn ::ar1_on_stack",
+    "src/compiler/source_entry_transport/completeness/cp011_f01_tests.rs:36-46 fn ::on_stack",
+    "src/compiler/source_entry_transport_focused_tests.rs:31-41 fn ::on_stack",
+    "src/compiler/source_entry_transport_n1_corpus_tests.rs:20-30 fn ::on_stack"
+   ]
+  },
+  {
+   "lines_total": 66,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/neutral_budget.rs:69-101 impl_fn I2bCandidateMeetBudget < '_ >::neutral_observe",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement/neutral_budget.rs:39-71 impl_fn I2bSubjectBudget::neutral_observe"
+   ]
+  },
+  {
+   "lines_total": 66,
+   "count": 4,
+   "files": 2,
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:1063-1077 fn ::exactly_one_pending",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:1079-1095 fn ::exactly_one_inapplicable",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication.rs:677-693 fn ::exactly_one_use",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication.rs:695-711 fn ::exactly_one_declaration"
+   ]
+  },
+  {
+   "lines_total": 60,
+   "count": 5,
+   "files": 1,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:37-48 fn ::i3d67_actual_projection_schema_unknown_fact_is_required",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:50-61 fn ::i3d67_actual_projection_unexpected_outcome_rejects",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:63-74 fn ::i3d67_actual_projection_wrong_definition_rejects_equal_facts",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:76-87 fn ::i3d67_actual_member_wrong_ordinal_rejects_equal_facts",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/endpoint_provenance_tests.rs:89-100 fn ::i3d67_actual_recursive_target_substitution_rejects_equal_valued_member"
+   ]
+  },
+  {
+   "lines_total": 60,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs:31-50 fn ::subject",
+    "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs:42-61 fn ::subject",
+    "src/compiler/private_p0_s1/tests/lean_m4_bridge.rs:80-99 fn ::subject"
+   ]
+  },
+  {
+   "lines_total": 59,
+   "count": 2,
+   "files": 1,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/source_entry_transport.rs:297-325 impl_fn Meter < '_ >::lookup",
+    "src/compiler/source_entry_transport.rs:326-355 impl_fn Meter < '_ >::store"
+   ]
+  },
+  {
+   "lines_total": 58,
+   "count": 4,
+   "files": 4,
+   "test": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b9_partition_tests.rs:192-207 fn ::p3b2b9_missing_function_preserves_exact_parent_failure",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b10_marker_tests.rs:281-294 fn ::p3b2b10_unknown_function_preserves_exact_parent_failure",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b11_stationary_tests.rs:356-369 fn ::p3b2b11_missing_function_preserves_exact_parent_error",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_scalar_tests.rs:399-412 fn ::p3b2b12_missing_function_preserves_exact_stationary_error"
+   ]
+  },
+  {
+   "lines_total": 57,
+   "count": 3,
+   "files": 3,
+   "test": [
+    true,
+    false,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/full_v5.rs:140-158 fn ::composition_tag",
+    "src/compiler/effect_preparation.rs:3290-3308 fn ::composition_tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication/comparison/full_v4/equations_v4.rs:21-39 fn ::composition_tag"
+   ]
+  },
+  {
+   "lines_total": 56,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_census_window_tests.rs:282-309 fn ::nd16_c4_independent_census_reused_native_address_has_distinct_epochs",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_transport_census_window_tests.rs:281-308 fn ::nd16_transport_census_reused_native_address_has_distinct_epochs"
+   ]
+  },
+  {
+   "lines_total": 56,
+   "count": 7,
+   "files": 7,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs:1255-1262 fn ::append_len",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:1240-1247 fn ::put_a_len",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior.rs:3280-3287 fn ::put_b_len",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication.rs:1320-1327 fn ::put_c_len",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication/tests.rs:597-604 fn ::legacy_len",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability.rs:2062-2069 fn ::put_c_len",
+    "src/pcg/source_identity.rs:97-104 fn ::write_len"
+   ]
+  },
+  {
+   "lines_total": 55,
+   "count": 4,
+   "files": 1,
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3537-3548 fn ::independently_reconstruct_origin_replay",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3612-3627 fn ::independently_reconstruct_native_origin_replay",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3924-3935 fn ::independently_reconstruct_ordinary_origin_replay",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:4010-4024 fn ::independently_reconstruct_native_ordinary_origin_replay"
+   ]
+  },
+  {
+   "lines_total": 55,
+   "count": 9,
+   "files": 8,
+   "test": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_dimension_acquisition.rs:134-140 fn ::reserve",
+    "src/loomlab/tsp/alpha_nearness.rs:140-146 fn ::reserved",
+    "src/loomlab/tsp/inexact_solver.rs:164-170 fn ::storage",
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:58-64 fn ::reserve",
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:58-64 fn ::reserve",
+    "src/loomlab/sre_study/raw.rs:115-119 fn ::space",
+    "src/loomlab/sre_study/reached.rs:210-214 fn ::space",
+    "src/loomlab/sre_study/proxy.rs:111-115 fn ::space",
+    "src/loomlab/sre_study/features.rs:275-279 fn ::space"
+   ]
+  },
+  {
+   "lines_total": 55,
+   "count": 5,
+   "files": 5,
+   "test": [
+    true,
+    true,
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs:51-61 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs:165-175 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs:78-88 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m4_bridge.rs:69-79 fn ::id",
+    "src/compiler/private_p0_s1/tests/lean_m6_bridge.rs:129-139 fn ::id"
+   ]
+  },
+  {
+   "lines_total": 54,
+   "count": 6,
+   "files": 2,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:285-293 impl_fn I2bOriginBudget::coordinate_native",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:304-312 impl_fn I2bOriginBudget::work_native",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:163-171 impl_fn I2bSubjectBudget::requirement_native",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:182-190 impl_fn I2bSubjectBudget::origin_binding_native",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:201-209 impl_fn I2bSubjectBudget::projection_native",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:220-228 impl_fn I2bSubjectBudget::cross_field_native"
+   ]
+  },
+  {
+   "lines_total": 54,
+   "count": 3,
+   "files": 1,
+   "test": [
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/planning_cache.rs:299-316 impl_fn PhysicalPlanningCaches::representation",
+    "src/compiler/planning_cache.rs:318-335 impl_fn PhysicalPlanningCaches::layout",
+    "src/compiler/planning_cache.rs:337-354 impl_fn PhysicalPlanningCaches::callable_abi"
+   ]
+  },
+  {
+   "lines_total": 52,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/codegen/native_jit/managed_vector_map_kernel.rs:5509-5534 fn ::retained_source",
+    "src/compiler/vector_map_retained.rs:2153-2178 fn ::source"
+   ]
+  },
+  {
+   "lines_total": 52,
+   "count": 2,
+   "files": 1,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/neutral_budget.rs:8-33 impl_fn I2bCandidateMeetBudget < '_ >::neutral_values",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/neutral_budget.rs:34-59 impl_fn I2bCandidateMeetBudget < '_ >::neutral_limits"
+   ]
+  },
+  {
+   "lines_total": 52,
+   "count": 2,
+   "files": 1,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/effect_resolution/effect_endpoint.rs:656-681 fn ::refine_reachability",
+    "src/compiler/effect_resolution/effect_endpoint.rs:683-708 fn ::refine_continuation"
+   ]
+  },
+  {
+   "lines_total": 51,
+   "count": 3,
+   "files": 3,
+   "test": [
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization.rs:6416-6432 fn ::fingerprint",
+    "src/compiler/effect_scc.rs:1670-1686 fn ::operational_scc_fingerprint",
+    "src/pcg/source_identity.rs:79-95 fn ::stable_digest"
+   ]
+  },
+  {
+   "lines_total": 50,
+   "count": 2,
+   "files": 1,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/backend_regression/codex_i_cg047_f01_tests.rs:549-575 fn ::assert_interp_single_owner",
+    "src/compiler/backend_regression/codex_i_cg047_f01_tests.rs:576-598 fn ::assert_native_single_owner"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 2,
+   "files": 2,
+   "test": [
+    true,
+    false
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration/cp008_stage2_tests.rs:540-563 impl_fn ElabCtx < 'a >::cp008_parent_product",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:614-637 impl_fn ElabCtx < 'a >::abstract_right_associated_product"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    true
+   ],
+   "members": [
+    "src/compiler/hir_transform.rs:138-161 fn ::desugar_match",
+    "src/compiler/hir_transform/cp008_stack_tests.rs:286-309 fn ::parent_desugar_match"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 2,
+   "files": 2,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/monomorphization.rs:386-409 impl_fn Monomorphizer::resolve_id",
+    "src/compiler/private_p0_s1/monomorphization.rs:344-367 impl_fn PrivateMonomorphizer::resolve_id"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 6,
+   "files": 2,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:276-283 impl_fn I2bOriginBudget::coordinate",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:295-302 impl_fn I2bOriginBudget::work",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:154-161 impl_fn I2bSubjectBudget::requirement",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:173-180 impl_fn I2bSubjectBudget::origin_binding",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:192-199 impl_fn I2bSubjectBudget::projection",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:211-218 impl_fn I2bSubjectBudget::cross_field"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 6,
+   "files": 4,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:314-321 impl_fn I2bOriginBudget::memberships",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:333-340 impl_fn I2bOriginBudget::path_ordinals",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:352-359 impl_fn I2bOriginBudget::canonical_bytes",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:363-370 impl_fn I2bCandidateMeetBudget < 'a >::canonical_bytes",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:230-237 impl_fn I2bSubjectBudget::canonical_bytes",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs:633-640 impl_fn I1Session::observe_depth"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 2,
+   "files": 1,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3033-3056 fn ::canonical_replay_payload_observed",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs:3228-3251 fn ::canonical_ordinary_replay_payload_observed"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 6,
+   "files": 5,
+   "test": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:274-281 impl_fn DirectRuleClassV1::tag",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:307-314 impl_fn ApplicationConventionAdapterRuleClassV1::tag",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:521-528 impl_fn MeetMismatchFieldV1::tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:59-66 impl_fn FinalDispositionKind::tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/publication.rs:353-360 impl_fn FinalRecordKind::tag",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability.rs:69-76 impl_fn ExplicitBoundUseKind::tag"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 4,
+   "files": 1,
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:2146-2157 fn ::validate_subject_satisfaction",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:2195-2206 fn ::validate_candidate_satisfaction",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:2246-2257 fn ::validate_subject_exactness",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:2323-2334 fn ::validate_candidate_exactness"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 3,
+   "files": 1,
+   "test": [
+    true,
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/tests.rs:1512-1527 fn ::capture_layouts",
+    "src/compiler/private_p0_s1/tests.rs:1672-1687 fn ::capture_reads",
+    "src/compiler/private_p0_s1/tests.rs:1849-1864 fn ::lir_abi"
+   ]
+  },
+  {
+   "lines_total": 48,
+   "count": 2,
+   "files": 1,
+   "test": [
+    false,
+    false
+   ],
+   "members": [
+    "src/lir/ownership_validator.rs:4293-4316 fn ::validate_produced_call_result_uniqueness",
+    "src/lir/ownership_validator.rs:4318-4341 fn ::validate_produced_return_uniqueness"
+   ]
+  },
+  {
+   "lines_total": 47,
+   "count": 2,
+   "files": 1,
+   "test": [
+    true,
+    true
+   ],
+   "members": [
+    "src/compiler/pipeline.rs:1130-1154 fn ::native_target_verification_uses_exact_identity_not_equal_layout",
+    "src/compiler/pipeline.rs:1331-1352 fn ::legalize_rejects_equal_layout_with_different_target_identity"
+   ]
+  }
+ ],
+ "same_name": [
+  {
+   "name": "invalid",
+   "count": 19,
+   "distinct_bodies": 19,
+   "members": [
+    "src/codegen/native_jit/emission_validation.rs:1231-1233",
+    "src/lir/ownership_validator/entry_tag_guard.rs:106-108",
+    "src/lir/ownership_validator/call_result_guard.rs:155-157",
+    "src/lir/ownership_validator/sum_group_renames.rs:129-131",
+    "src/lir/ownership_validator/renamed_group_guard.rs:186-188",
+    "src/lir/ownership_validator/mixed_origin_guard.rs:248-250",
+    "src/lir/ownership_validator/sum_carrier_guard.rs:130-132",
+    "src/lir/ownership_validator/semantic_carrier_edges.rs:102-104",
+    "src/lir/ownership_validator/source_birth_acquisitions.rs:168-170",
+    "src/lir/ownership_validator/initial_empty_markers.rs:141-143",
+    "src/lir/ownership_validator/stationary_empty_markers.rs:209-211",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:220-222",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:241-243",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:243-245",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:268-270",
+    "src/lir/ownership_validator/promotion_cut_relations.rs:159-161",
+    "src/lir/ownership_validator/conditional_cut_relations.rs:186-188",
+    "src/lir/ownership_validator/constructor_source_publications.rs:208-210",
+    "src/lir/provenance/same_variant_sum_phi.rs:16-18"
+   ]
+  },
+  {
+   "name": "add",
+   "count": 9,
+   "distinct_bodies": 9,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_summary.rs:15-17",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_p12_object.rs:68-70",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_dimension_acquisition.rs:53-55",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_generated_forms.rs:8-11",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport.rs:42-44",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport_encoding_account.rs:39-41",
+    "src/compiler/private_p0_s1/scan_realization.rs:53-56",
+    "src/compiler/source_entry_transport/completeness.rs:57-59",
+    "src/loomlab/experiment/dynamic_metric_report.rs:1062-1065"
+   ]
+  },
+  {
+   "name": "derive",
+   "count": 9,
+   "distinct_bodies": 9,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3c_finalization.rs:328-428",
+    "src/compiler/private_p0_s1/capture_layout.rs:91-219",
+    "src/compiler/private_p0_s1/capture_reads.rs:335-403",
+    "src/compiler/private_p0_s1/executable_lir.rs:1176-1178",
+    "src/compiler/private_p0_s1/lir_abi.rs:227-233",
+    "src/compiler/private_p0_s1/sequence_ownership.rs:1042-1046",
+    "src/compiler/private_p0_s1/scan_preparation.rs:577-617",
+    "src/compiler/private_p0_s1/transport.rs:514-756",
+    "src/compiler/semantic_signature.rs:1324-1373"
+   ]
+  },
+  {
+   "name": "mul",
+   "count": 8,
+   "distinct_bodies": 7,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_summary.rs:18-20",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_census.rs:145-147",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_admission.rs:6-8",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_reservation_catalogue.rs:256-258",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_p12_object.rs:71-73",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_generated_forms.rs:12-15",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport.rs:45-47",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport_encoding_account.rs:42-44"
+   ]
+  },
+  {
+   "name": "project",
+   "count": 7,
+   "distinct_bodies": 7,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_check.rs:94-96",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3c_behavior_projection.rs:668-674",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_generated_forms.rs:23-103",
+    "src/compiler/effect_control_projection.rs:63-136",
+    "src/lir/ownership_validator/conditional_owner_frames.rs:148-262",
+    "src/loomlab/sre_study/variants.rs:183-194",
+    "src/loomlab/sre_constrained_fit.rs:167-182"
+   ]
+  },
+  {
+   "name": "scalar",
+   "count": 6,
+   "distinct_bodies": 6,
+   "members": [
+    "src/codegen/native_jit/emitter.rs:4730-4740",
+    "src/compiler/private_p0_s1/capture_reads.rs:108-113",
+    "src/compiler/private_p0_s1/executable_lir.rs:1141-1174",
+    "src/compiler/private_p0_s1/scan_slots.rs:90-96",
+    "src/compiler/private_p0_s1/scan_preparation.rs:237-245",
+    "src/loomlab/sre_study/prediction.rs:96-107"
+   ]
+  },
+  {
+   "name": "validate",
+   "count": 6,
+   "distinct_bodies": 6,
+   "members": [
+    "src/codegen/native_jit/preflight.rs:16-46",
+    "src/compiler/private_p0_s1/scan_preparation.rs:640-669",
+    "src/loomlab/tsp/alpha_nearness.rs:154-186",
+    "src/loomlab/tsp/certified_elimination.rs:152-173",
+    "src/loomlab/sre_study/tree.rs:63-78",
+    "src/loomlab/sre_search_work.rs:481-595"
+   ]
+  },
+  {
+   "name": "check",
+   "count": 6,
+   "distinct_bodies": 6,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_entry.rs:58-480",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_boundary.rs:522-705",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_reservation_catalogue.rs:2533-2568",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport_encoding_account.rs:45-51",
+    "src/compiler/private_p0_s1/scan_slots.rs:102-209",
+    "src/lir/interpreter/scan_borrow/task.rs:249-288"
+   ]
+  },
+  {
+   "name": "reconstruct",
+   "count": 6,
+   "distinct_bodies": 6,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_legacy.rs:84-383",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_census_check.rs:17-284",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/control_failure.rs:371-518",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/failure_closure.rs:147-155",
+    "src/compiler/private_p0_s1/source_contract.rs:42-227",
+    "src/compiler/source_entry_transport.rs:986-993"
+   ]
+  },
+  {
+   "name": "fail_after",
+   "count": 6,
+   "distinct_bodies": 6,
+   "members": [
+    "src/compiler/effect_control.rs:3271-3280",
+    "src/compiler/effect_preparation.rs:2548-2559",
+    "src/compiler/effect_resolution/effect_endpoint.rs:2646-2655",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:1265-1274",
+    "src/compiler/effect_resolution/effect_endpoint/propagation/applicability.rs:2087-2096",
+    "src/compiler/effect_resolution/effect_endpoint/propagation.rs:2479-2488"
+   ]
+  },
+  {
+   "name": "verify_path",
+   "count": 6,
+   "distinct_bodies": 6,
+   "members": [
+    "src/lir/ownership_validator/initial_empty_markers.rs:401-548",
+    "src/lir/ownership_validator/stationary_empty_markers.rs:514-631",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:603-721",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:717-835",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:743-875",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:1076-1194"
+   ]
+  },
+  {
+   "name": "push_fingerprint",
+   "count": 5,
+   "distinct_bodies": 2,
+   "members": [
+    "src/codegen/native_jit/managed_vector_map_kernel.rs:854-858",
+    "src/compiler/vector_element_ownership.rs:338-342",
+    "src/compiler/vector_map_consumed.rs:590-594",
+    "src/compiler/vector_map_managed.rs:1956-1960",
+    "src/compiler/vector_map_retained.rs:2048-2052"
+   ]
+  },
+  {
+   "name": "child_count",
+   "count": 5,
+   "distinct_bodies": 5,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/c4_source_scan.rs:123-147",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_boundary.rs:38-64",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_transport_acquisition.rs:93-116",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport.rs:170-193",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_transport_encoding_account.rs:130-153"
+   ]
+  },
+  {
+   "name": "push_u32",
+   "count": 5,
+   "distinct_bodies": 1,
+   "members": [
+    "src/compiler/managed_vector_trace.rs:671-673",
+    "src/compiler/vector_element_ownership.rs:330-332",
+    "src/compiler/vector_map_consumed.rs:604-606",
+    "src/compiler/vector_map_managed.rs:1952-1954",
+    "src/compiler/vector_map_retained.rs:2044-2046"
+   ]
+  },
+  {
+   "name": "check_append",
+   "count": 5,
+   "distinct_bodies": 1,
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:213-238",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:224-249",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:245-270",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:247-272",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:272-297"
+   ]
+  },
+  {
+   "name": "advance",
+   "count": 5,
+   "distinct_bodies": 5,
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:240-360",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:286-434",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:307-455",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:309-481",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:577-787"
+   ]
+  },
+  {
+   "name": "replay",
+   "count": 5,
+   "distinct_bodies": 5,
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:362-390",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:436-476",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:457-497",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:483-523",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:789-851"
+   ]
+  },
+  {
+   "name": "birth_proof",
+   "count": 5,
+   "distinct_bodies": 5,
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:392-479",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:478-568",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:575-682",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:601-708",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:933-1041"
+   ]
+  },
+  {
+   "name": "incoming_paths",
+   "count": 5,
+   "distinct_bodies": 1,
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:481-512",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:570-601",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:684-715",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:710-741",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:1043-1074"
+   ]
+  },
+  {
+   "name": "parent_marker",
+   "count": 5,
+   "distinct_bodies": 5,
+   "members": [
+    "src/lir/ownership_validator/stationary_empty_markers.rs:633-658",
+    "src/lir/ownership_validator/scalar_empty_markers.rs:723-768",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:837-901",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:877-967",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:1196-1313"
+   ]
+  },
+  {
+   "name": "space",
+   "count": 5,
+   "distinct_bodies": 4,
+   "members": [
+    "src/loomlab/sre_study/raw.rs:115-119",
+    "src/loomlab/sre_study/reached.rs:210-214",
+    "src/loomlab/sre_study/proxy.rs:111-115",
+    "src/loomlab/sre_study/tree.rs:25-31",
+    "src/loomlab/sre_study/features.rs:275-279"
+   ]
+  },
+  {
+   "name": "write_len",
+   "count": 4,
+   "distinct_bodies": 4,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs:224-226",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_p12_object.rs:698-701",
+    "src/compiler/effect_scc.rs:1657-1662",
+    "src/pcg/source_identity.rs:97-104"
+   ]
+  },
+  {
+   "name": "identity",
+   "count": 4,
+   "distinct_bodies": 4,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_records.rs:22-69",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_endpoint.rs:952-1011",
+    "src/loomlab/tsp/restricted_mask.rs:268-295",
+    "src/loomlab/sre_study/cv.rs:1823-1828"
+   ]
+  },
+  {
+   "name": "observed",
+   "count": 4,
+   "distinct_bodies": 4,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_boundary.rs:20-22",
+    "src/lir/ownership_validator/call_result_guard.rs:221-241",
+    "src/lir/ownership_validator/renamed_group_guard.rs:456-471",
+    "src/lir/ownership_validator/mixed_origin_guard.rs:286-300"
+   ]
+  },
+  {
+   "name": "available",
+   "count": 4,
+   "distinct_bodies": 4,
+   "members": [
+    "src/compiler/private_p0_s1/sequence_ownership.rs:833-858",
+    "src/lir/ownership_validator/call_result_guard.rs:255-260",
+    "src/lir/ownership_validator/renamed_group_guard.rs:328-355",
+    "src/loomlab/sre_study/deploy.rs:97-125"
+   ]
+  },
+  {
+   "name": "decode",
+   "count": 4,
+   "distinct_bodies": 3,
+   "members": [
+    "src/lir/ownership_validator/call_result_guard.rs:243-253",
+    "src/lir/ownership_validator/renamed_group_guard.rs:398-408",
+    "src/lir/ownership_validator/mixed_origin_guard.rs:274-284",
+    "src/loomlab/sre_study/deploy.rs:66-83"
+   ]
+  },
+  {
+   "name": "ordinary_scalar",
+   "count": 4,
+   "distinct_bodies": 1,
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:251-260",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:272-281",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:274-283",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:299-308"
+   ]
+  },
+  {
+   "name": "fresh_operand",
+   "count": 4,
+   "distinct_bodies": 1,
+   "members": [
+    "src/lir/ownership_validator/scalar_empty_markers.rs:261-284",
+    "src/lir/ownership_validator/prelude_empty_markers.rs:282-305",
+    "src/lir/ownership_validator/comparison_empty_markers.rs:284-307",
+    "src/lir/ownership_validator/source_acquisition_markers.rs:309-332"
+   ]
+  },
+  {
+   "name": "validate_function",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/codegen/native_jit/emission_validation.rs:590-601",
+    "src/codegen/native_jit/preflight.rs:400-454",
+    "src/lir/task_loop.rs:278-311"
+   ]
+  },
+  {
+   "name": "fingerprint_bytes",
+   "count": 3,
+   "distinct_bodies": 2,
+   "members": [
+    "src/codegen/native_jit/managed_vector_map_kernel.rs:860-867",
+    "src/compiler/vector_element_ownership.rs:344-346",
+    "src/compiler/vector_map_consumed.rs:586-588"
+   ]
+  },
+  {
+   "name": "allocate",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/codegen/native_jit/runtime.rs:837-916",
+    "src/loomlab/tsp/certified_elimination.rs:132-140",
+    "src/loomlab/tsp/exact.rs:153-160"
+   ]
+  },
+  {
+   "name": "reachable_nodes",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/associative_scheduling.rs:621-633",
+    "src/compiler/callable_materialization.rs:1098-1139",
+    "src/compiler/categorical_egraph.rs:2432-2445"
+   ]
+  },
+  {
+   "name": "write_bytes",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs:243-245",
+    "src/compiler/effect_scc.rs:1664-1668",
+    "src/pcg/source_identity.rs:106-110"
+   ]
+  },
+  {
+   "name": "parameter_profile_clone_bytes",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/canonical_census.rs:26-44",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:1696-1700",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:755-767"
+   ]
+  },
+  {
+   "name": "equal",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_view.rs:297-380",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_control.rs:81-139",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_inputs.rs:399-401"
+   ]
+  },
+  {
+   "name": "bind",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_view.rs:409-536",
+    "src/lir/ownership_validator/constructor_source_publications.rs:251-508",
+    "src/loomlab/sre_study/deployment.rs:373-381"
+   ]
+  },
+  {
+   "name": "build",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_records.rs:221-230",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_control.rs:192-460",
+    "src/loomlab/sre_study/variants.rs:434-479"
+   ]
+  },
+  {
+   "name": "verify",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_check.rs:273-405",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_structure.rs:514-723",
+    "src/lir/ownership_validator/promotion_cut_relations.rs:311-440"
+   ]
+  },
+  {
+   "name": "root",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_entry.rs:13-40",
+    "src/lir/interpreter/scan_borrow/task.rs:99-247",
+    "src/loomlab/sre_study/tree.rs:79-84"
+   ]
+  },
+  {
+   "name": "reserve",
+   "count": 3,
+   "distinct_bodies": 3,
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_summary.rs:230-244",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_dimension_acquisition.rs:134-140",
+    "src/loomlab/tsp/feature_bank/geometry.rs:240-250"
+   ]
+  }
+ ],
+ "struct_dups": [
+  {
+   "names": [
+    "PropertyViolation"
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:103-146 enum PropertyViolation",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:102-145 enum PropertyViolation"
+   ],
+   "test": [
+    false,
+    true
+   ]
+  },
+  {
+   "names": [
+    "FamilyConstruction"
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:314-348 enum FamilyConstruction",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:308-342 enum FamilyConstruction"
+   ],
+   "test": [
+    false,
+    true
+   ]
+  },
+  {
+   "names": [
+    "FamilyParameters"
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:32-65 enum FamilyParameters",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:33-66 enum FamilyParameters"
+   ],
+   "test": [
+    false,
+    true
+   ]
+  },
+  {
+   "names": [
+    "Case"
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_census_window_tests.rs:14-26 struct Case",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_census_window_tests.rs:13-25 struct Case",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_transport_census_window_tests.rs:13-25 struct Case"
+   ],
+   "test": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "I2paLimitsV1",
+    "I2paReadinessCountersV1"
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs:251-269 struct I2paLimitsV1",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs:315-333 struct I2paReadinessCountersV1"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "SeededInstanceManifest"
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:350-365 struct SeededInstanceManifest",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:344-359 struct SeededInstanceManifest"
+   ],
+   "test": [
+    false,
+    true
+   ]
+  },
+  {
+   "names": [
+    "EdgeExclusionCertificate",
+    "EdgeRequirementCertificate",
+    "VerifiedExcludedEdge",
+    "VerifiedRequiredEdge"
+   ],
+   "members": [
+    "src/loomlab/atomic_metric/edge_knowledge.rs:38-45 struct EdgeRequirementCertificate",
+    "src/loomlab/atomic_metric/edge_knowledge.rs:65-72 struct EdgeExclusionCertificate",
+    "src/loomlab/atomic_metric/edge_knowledge.rs:189-195 struct VerifiedRequiredEdge",
+    "src/loomlab/atomic_metric/edge_knowledge.rs:217-223 struct VerifiedExcludedEdge"
+   ],
+   "test": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "CheckedFamilyProperties"
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:179-192 struct CheckedFamilyProperties",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:174-187 struct CheckedFamilyProperties"
+   ],
+   "test": [
+    false,
+    true
+   ]
+  },
+  {
+   "names": [
+    "ElabCtx"
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:289-300 struct ElabCtx",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:293-304 struct ElabCtx"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "DiagnosticCoreSpanV1",
+    "DiagnosticIndexSpanV1",
+    "DiagnosticSealSpanV1"
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/authority_observation.rs:130-137 struct DiagnosticIndexSpanV1",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/authority_observation.rs:157-164 struct DiagnosticCoreSpanV1",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/authority_observation.rs:253-260 struct DiagnosticSealSpanV1"
+   ],
+   "test": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "Answer"
+   ],
+   "members": [
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:30-40 struct Answer",
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:30-40 struct Answer"
+   ],
+   "test": [
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "ExtractionCost",
+    "SemanticCandidateCost"
+   ],
+   "members": [
+    "src/compiler/categorical_egraph.rs:134-143 struct SemanticCandidateCost",
+    "src/egraph/typed_pilot.rs:358-367 struct ExtractionCost"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "Built"
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b5_semantic_edge_tests.rs:10-19 struct Built",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b8_birth_tests.rs:7-16 struct Built"
+   ],
+   "test": [
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "Tally",
+    "WalkScalars"
+   ],
+   "members": [
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/c4_source_scan.rs:113-121 struct Tally",
+    "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_census.rs:51-59 struct WalkScalars"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "Built"
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b3_mixed_tests.rs:12-20 struct Built",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b4_carrier_tests.rs:10-18 struct Built"
+   ],
+   "test": [
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "Built"
+   ],
+   "members": [
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b6_frame_tests.rs:10-18 struct Built",
+    "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b7_owner_frame_tests.rs:10-18 struct Built"
+   ],
+   "test": [
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "EdgeSupport"
+   ],
+   "members": [
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:21-28 struct EdgeSupport",
+    "src/loomlab/tsp/teacher_oracle_controls/oracle.rs:21-28 struct EdgeSupport"
+   ],
+   "test": [
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "EdgePairRow",
+    "PairRow"
+   ],
+   "members": [
+    "src/loomlab/tsp/feature_bank/geometry.rs:118-124 struct PairRow",
+    "src/loomlab/tsp/feature_bank.rs:134-141 struct EdgePairRow"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "Fixture"
+   ],
+   "members": [
+    "src/codegen/native_jit/managed_vector_map_kernel.rs:5273-5279 struct Fixture",
+    "src/compiler/vector_map_retained.rs:2068-2074 struct Fixture"
+   ],
+   "test": [
+    true,
+    true
+   ]
+  },
+  {
+   "names": [
+    "Derivation"
+   ],
+   "members": [
+    "src/compiler/private_p0_s1/semantic.rs:192-198 struct Derivation",
+    "src/compiler/semantic_signature.rs:2132-2138 struct Derivation"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "Sha256"
+   ],
+   "members": [
+    "src/loomlab/tsp/restricted_mask/sha256.rs:16-21 struct Sha256",
+    "src/loomlab/sre_study_identity/sha256.rs:16-22 struct Sha256"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "BinderEnvironment"
+   ],
+   "members": [
+    "src/compiler/categorical_elaboration.rs:158-163 struct BinderEnvironment",
+    "src/compiler/private_p0_s1/categorical_elaboration.rs:169-174 struct BinderEnvironment"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "EdgeRow"
+   ],
+   "members": [
+    "src/loomlab/tsp/feature_bank/geometry.rs:111-116 struct EdgeRow",
+    "src/loomlab/tsp/feature_bank.rs:128-133 struct EdgeRow"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  },
+  {
+   "names": [
+    "ExactPropertyCheck"
+   ],
+   "members": [
+    "src/loomlab/tsp/instance_families.rs:148-153 struct ExactPropertyCheck",
+    "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs:147-152 struct ExactPropertyCheck"
+   ],
+   "test": [
+    false,
+    true
+   ]
+  },
+  {
+   "names": [
+    "Monomorphizer",
+    "PrivateMonomorphizer"
+   ],
+   "members": [
+    "src/compiler/monomorphization.rs:18-22 struct Monomorphizer",
+    "src/compiler/private_p0_s1/monomorphization.rs:21-25 struct PrivateMonomorphizer"
+   ],
+   "test": [
+    false,
+    false
+   ]
+  }
+ ],
+ "file_pairs": [
+  {
+   "shared_lines": 481,
+   "share_of_smaller": 0.802,
+   "a": "src/compiler/ssa_lowerer.rs",
+   "a_distinct_lines": 2260,
+   "b": "src/compiler/ssa_lowerer/cp008_stage6_tests.rs",
+   "b_distinct_lines": 600
+  },
+  {
+   "shared_lines": 306,
+   "share_of_smaller": 0.736,
+   "a": "src/compiler/categorical_elaboration.rs",
+   "a_distinct_lines": 713,
+   "b": "src/compiler/private_p0_s1/categorical_elaboration.rs",
+   "b_distinct_lines": 416
+  },
+  {
+   "shared_lines": 279,
+   "share_of_smaller": 0.793,
+   "a": "src/lir/ownership_validator/comparison_empty_markers.rs",
+   "a_distinct_lines": 374,
+   "b": "src/lir/ownership_validator/prelude_empty_markers.rs",
+   "b_distinct_lines": 352
+  },
+  {
+   "shared_lines": 272,
+   "share_of_smaller": 0.727,
+   "a": "src/lir/ownership_validator/comparison_empty_markers.rs",
+   "a_distinct_lines": 374,
+   "b": "src/lir/ownership_validator/source_acquisition_markers.rs",
+   "b_distinct_lines": 463
+  },
+  {
+   "shared_lines": 263,
+   "share_of_smaller": 0.747,
+   "a": "src/lir/ownership_validator/prelude_empty_markers.rs",
+   "a_distinct_lines": 352,
+   "b": "src/lir/ownership_validator/source_acquisition_markers.rs",
+   "b_distinct_lines": 463
+  },
+  {
+   "shared_lines": 251,
+   "share_of_smaller": 0.919,
+   "a": "src/loomlab/tsp/instance_families.rs",
+   "a_distinct_lines": 566,
+   "b": "src/loomlab/tsp/instance_families/n20_tests/frozen_family_v1.rs",
+   "b_distinct_lines": 273
+  },
+  {
+   "shared_lines": 245,
+   "share_of_smaller": 0.696,
+   "a": "src/lir/ownership_validator/prelude_empty_markers.rs",
+   "a_distinct_lines": 352,
+   "b": "src/lir/ownership_validator/scalar_empty_markers.rs",
+   "b_distinct_lines": 390
+  },
+  {
+   "shared_lines": 244,
+   "share_of_smaller": 0.652,
+   "a": "src/lir/ownership_validator/comparison_empty_markers.rs",
+   "a_distinct_lines": 374,
+   "b": "src/lir/ownership_validator/scalar_empty_markers.rs",
+   "b_distinct_lines": 390
+  },
+  {
+   "shared_lines": 233,
+   "share_of_smaller": 0.597,
+   "a": "src/lir/ownership_validator/scalar_empty_markers.rs",
+   "a_distinct_lines": 390,
+   "b": "src/lir/ownership_validator/source_acquisition_markers.rs",
+   "b_distinct_lines": 463
+  },
+  {
+   "shared_lines": 208,
+   "share_of_smaller": 0.061,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs",
+   "a_distinct_lines": 6184,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs",
+   "b_distinct_lines": 3410
+  },
+  {
+   "shared_lines": 207,
+   "share_of_smaller": 0.591,
+   "a": "src/lir/ownership_validator/scalar_empty_markers.rs",
+   "a_distinct_lines": 390,
+   "b": "src/lir/ownership_validator/stationary_empty_markers.rs",
+   "b_distinct_lines": 350
+  },
+  {
+   "shared_lines": 198,
+   "share_of_smaller": 0.566,
+   "a": "src/lir/ownership_validator/comparison_empty_markers.rs",
+   "a_distinct_lines": 374,
+   "b": "src/lir/ownership_validator/stationary_empty_markers.rs",
+   "b_distinct_lines": 350
+  },
+  {
+   "shared_lines": 198,
+   "share_of_smaller": 0.566,
+   "a": "src/lir/ownership_validator/prelude_empty_markers.rs",
+   "a_distinct_lines": 352,
+   "b": "src/lir/ownership_validator/stationary_empty_markers.rs",
+   "b_distinct_lines": 350
+  },
+  {
+   "shared_lines": 189,
+   "share_of_smaller": 0.558,
+   "a": "src/compiler/categorical_elaboration/cp008_stage2_tests.rs",
+   "a_distinct_lines": 339,
+   "b": "src/compiler/private_p0_s1/categorical_elaboration.rs",
+   "b_distinct_lines": 416
+  },
+  {
+   "shared_lines": 187,
+   "share_of_smaller": 0.313,
+   "a": "src/compiler/private_p0_s1/semantic.rs",
+   "a_distinct_lines": 597,
+   "b": "src/compiler/semantic_signature.rs",
+   "b_distinct_lines": 1310
+  },
+  {
+   "shared_lines": 186,
+   "share_of_smaller": 0.531,
+   "a": "src/lir/ownership_validator/source_acquisition_markers.rs",
+   "a_distinct_lines": 463,
+   "b": "src/lir/ownership_validator/stationary_empty_markers.rs",
+   "b_distinct_lines": 350
+  },
+  {
+   "shared_lines": 165,
+   "share_of_smaller": 0.157,
+   "a": "src/compiler/vector_map_managed.rs",
+   "a_distinct_lines": 1050,
+   "b": "src/compiler/vector_map_retained.rs",
+   "b_distinct_lines": 1159
+  },
+  {
+   "shared_lines": 160,
+   "share_of_smaller": 0.792,
+   "a": "src/compiler/monomorphization.rs",
+   "a_distinct_lines": 301,
+   "b": "src/compiler/private_p0_s1/monomorphization.rs",
+   "b_distinct_lines": 202
+  },
+  {
+   "shared_lines": 154,
+   "share_of_smaller": 0.454,
+   "a": "src/compiler/categorical_elaboration.rs",
+   "a_distinct_lines": 713,
+   "b": "src/compiler/categorical_elaboration/cp008_stage2_tests.rs",
+   "b_distinct_lines": 339
+  },
+  {
+   "shared_lines": 146,
+   "share_of_smaller": 0.282,
+   "a": "src/compiler/private_p0_s1/tests/lean_m4_bridge.rs",
+   "a_distinct_lines": 517,
+   "b": "src/compiler/private_p0_s1/tests/lean_pair_bridge.rs",
+   "b_distinct_lines": 920
+  },
+  {
+   "shared_lines": 143,
+   "share_of_smaller": 0.911,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_endpoint.rs",
+   "a_distinct_lines": 370,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3b_endpoint_ei58_preservation.rs",
+   "b_distinct_lines": 157
+  },
+  {
+   "shared_lines": 131,
+   "share_of_smaller": 0.544,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated.rs",
+   "a_distinct_lines": 241,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards.rs",
+   "b_distinct_lines": 248
+  },
+  {
+   "shared_lines": 130,
+   "share_of_smaller": 0.949,
+   "a": "src/loomlab/tsp/instance_families/n20_tests/frozen_generators_v1.rs",
+   "a_distinct_lines": 137,
+   "b": "src/loomlab/tsp/sre.rs",
+   "b_distinct_lines": 345
+  },
+  {
+   "shared_lines": 129,
+   "share_of_smaller": 0.389,
+   "a": "src/codegen/native_jit/codex_i_cp001_tests.rs",
+   "a_distinct_lines": 332,
+   "b": "src/compiler/backend_regression/native_jit.rs",
+   "b_distinct_lines": 3934
+  },
+  {
+   "shared_lines": 125,
+   "share_of_smaller": 0.519,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated.rs",
+   "a_distinct_lines": 241,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/helper_call_source.rs",
+   "b_distinct_lines": 288
+  },
+  {
+   "shared_lines": 122,
+   "share_of_smaller": 0.056,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs",
+   "a_distinct_lines": 2161,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs",
+   "b_distinct_lines": 6184
+  },
+  {
+   "shared_lines": 122,
+   "share_of_smaller": 0.492,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards.rs",
+   "a_distinct_lines": 248,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/helper_call_source.rs",
+   "b_distinct_lines": 288
+  },
+  {
+   "shared_lines": 121,
+   "share_of_smaller": 0.42,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/decided_call_source.rs",
+   "a_distinct_lines": 327,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/helper_call_source.rs",
+   "b_distinct_lines": 288
+  },
+  {
+   "shared_lines": 117,
+   "share_of_smaller": 0.179,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_slice4_probe_tests.rs",
+   "a_distinct_lines": 653,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3d_paired_inputs.rs",
+   "b_distinct_lines": 879
+  },
+  {
+   "shared_lines": 116,
+   "share_of_smaller": 0.571,
+   "a": "src/compiler/representation_classifier.rs",
+   "a_distinct_lines": 803,
+   "b": "src/compiler/representation_classifier/cp008_stage8a_tests.rs",
+   "b_distinct_lines": 203
+  },
+  {
+   "shared_lines": 113,
+   "share_of_smaller": 0.469,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated.rs",
+   "a_distinct_lines": 241,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/decided_call_source.rs",
+   "b_distinct_lines": 327
+  },
+  {
+   "shared_lines": 110,
+   "share_of_smaller": 0.331,
+   "a": "src/compiler/private_p0_s1/semantic.rs",
+   "a_distinct_lines": 597,
+   "b": "src/compiler/semantic_signature/cp008_stage3_tests.rs",
+   "b_distinct_lines": 332
+  },
+  {
+   "shared_lines": 110,
+   "share_of_smaller": 0.331,
+   "a": "src/compiler/semantic_signature.rs",
+   "a_distinct_lines": 1310,
+   "b": "src/compiler/semantic_signature/cp008_stage3_tests.rs",
+   "b_distinct_lines": 332
+  },
+  {
+   "shared_lines": 109,
+   "share_of_smaller": 0.373,
+   "a": "src/compiler/backend_regression/codex_f_0192_fuel_cleanup/codex_f_0193_trampolines.rs",
+   "a_distinct_lines": 292,
+   "b": "src/compiler/backend_regression/native_jit.rs",
+   "b_distinct_lines": 3934
+  },
+  {
+   "shared_lines": 108,
+   "share_of_smaller": 0.448,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join.rs",
+   "a_distinct_lines": 246,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated.rs",
+   "b_distinct_lines": 241
+  },
+  {
+   "shared_lines": 108,
+   "share_of_smaller": 0.435,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards.rs",
+   "a_distinct_lines": 248,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/decided_call_source.rs",
+   "b_distinct_lines": 327
+  },
+  {
+   "shared_lines": 107,
+   "share_of_smaller": 0.251,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs",
+   "a_distinct_lines": 6184,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/initializer_direct.rs",
+   "b_distinct_lines": 426
+  },
+  {
+   "shared_lines": 107,
+   "share_of_smaller": 0.507,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions/case_liveness.rs",
+   "a_distinct_lines": 211,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions/case_liveness/case_terminals.rs",
+   "b_distinct_lines": 232
+  },
+  {
+   "shared_lines": 105,
+   "share_of_smaller": 0.574,
+   "a": "src/lir/provenance.rs",
+   "a_distinct_lines": 815,
+   "b": "src/lir/provenance/cg047_r3_tests/g107_f01_stack_tests.rs",
+   "b_distinct_lines": 183
+  },
+  {
+   "shared_lines": 100,
+   "share_of_smaller": 0.129,
+   "a": "src/compiler/vector_map_consumed.rs",
+   "a_distinct_lines": 776,
+   "b": "src/compiler/vector_map_retained.rs",
+   "b_distinct_lines": 1159
+  },
+  {
+   "shared_lines": 97,
+   "share_of_smaller": 0.054,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs",
+   "a_distinct_lines": 1788,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs",
+   "b_distinct_lines": 6184
+  },
+  {
+   "shared_lines": 96,
+   "share_of_smaller": 0.048,
+   "a": "src/compiler/effect_preparation.rs",
+   "a_distinct_lines": 1996,
+   "b": "src/compiler/effect_resolution.rs",
+   "b_distinct_lines": 2497
+  },
+  {
+   "shared_lines": 92,
+   "share_of_smaller": 0.049,
+   "a": "src/compiler/effect_resolution/effect_endpoint.rs",
+   "a_distinct_lines": 1880,
+   "b": "src/compiler/effect_resolution/effect_endpoint/propagation.rs",
+   "b_distinct_lines": 1886
+  },
+  {
+   "shared_lines": 90,
+   "share_of_smaller": 0.078,
+   "a": "src/codegen/native_jit/managed_vector_map_kernel.rs",
+   "a_distinct_lines": 2021,
+   "b": "src/compiler/vector_map_retained.rs",
+   "b_distinct_lines": 1159
+  },
+  {
+   "shared_lines": 86,
+   "share_of_smaller": 0.114,
+   "a": "src/codegen/native_jit/managed_vector_map_kernel.rs",
+   "a_distinct_lines": 2021,
+   "b": "src/codegen/native_jit/managed_vector_trace_kernel.rs",
+   "b_distinct_lines": 755
+  },
+  {
+   "shared_lines": 84,
+   "share_of_smaller": 0.875,
+   "a": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration.rs",
+   "a_distinct_lines": 538,
+   "b": "src/compiler/private_p0_s1/tests/gq_vertical_slice_receiver/integration/general/runtime.rs",
+   "b_distinct_lines": 96
+  },
+  {
+   "shared_lines": 84,
+   "share_of_smaller": 0.398,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions.rs",
+   "a_distinct_lines": 221,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions/case_liveness.rs",
+   "b_distinct_lines": 211
+  },
+  {
+   "shared_lines": 83,
+   "share_of_smaller": 0.038,
+   "a": "src/compiler/callable_materialization.rs",
+   "a_distinct_lines": 3561,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5.rs",
+   "b_distinct_lines": 2161
+  },
+  {
+   "shared_lines": 82,
+   "share_of_smaller": 0.115,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs",
+   "a_distinct_lines": 1788,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs",
+   "b_distinct_lines": 714
+  },
+  {
+   "shared_lines": 82,
+   "share_of_smaller": 0.333,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join.rs",
+   "a_distinct_lines": 246,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards.rs",
+   "b_distinct_lines": 248
+  },
+  {
+   "shared_lines": 81,
+   "share_of_smaller": 0.367,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions.rs",
+   "a_distinct_lines": 221,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions/case_liveness/case_terminals.rs",
+   "b_distinct_lines": 232
+  },
+  {
+   "shared_lines": 80,
+   "share_of_smaller": 0.103,
+   "a": "src/compiler/vector_map_consumed.rs",
+   "a_distinct_lines": 776,
+   "b": "src/compiler/vector_map_managed.rs",
+   "b_distinct_lines": 1050
+  },
+  {
+   "shared_lines": 77,
+   "share_of_smaller": 0.794,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_census_window_tests.rs",
+   "a_distinct_lines": 97,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_census_window_tests.rs",
+   "b_distinct_lines": 99
+  },
+  {
+   "shared_lines": 76,
+   "share_of_smaller": 0.309,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join.rs",
+   "a_distinct_lines": 246,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/helper_call_source.rs",
+   "b_distinct_lines": 288
+  },
+  {
+   "shared_lines": 74,
+   "share_of_smaller": 0.352,
+   "a": "src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs",
+   "a_distinct_lines": 210,
+   "b": "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs",
+   "b_distinct_lines": 295
+  },
+  {
+   "shared_lines": 74,
+   "share_of_smaller": 0.07,
+   "a": "src/codegen/native_jit/managed_vector_map_kernel.rs",
+   "a_distinct_lines": 2021,
+   "b": "src/compiler/vector_map_managed.rs",
+   "b_distinct_lines": 1050
+  },
+  {
+   "shared_lines": 73,
+   "share_of_smaller": 0.335,
+   "a": "src/pcg/phases/binding.rs",
+   "a_distinct_lines": 290,
+   "b": "src/pcg/phases/binding/cp008_stage2_tests.rs",
+   "b_distinct_lines": 218
+  },
+  {
+   "shared_lines": 73,
+   "share_of_smaller": 0.102,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs",
+   "a_distinct_lines": 6184,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs",
+   "b_distinct_lines": 714
+  },
+  {
+   "shared_lines": 73,
+   "share_of_smaller": 0.397,
+   "a": "src/compiler/representation_classifier/managed_sum_p2_tests/k3_direct_join_tests.rs",
+   "a_distinct_lines": 244,
+   "b": "src/compiler/representation_classifier/managed_sum_p2_tests/k3_direct_join_tests/k3b_two_unrelated_tests.rs",
+   "b_distinct_lines": 184
+  },
+  {
+   "shared_lines": 71,
+   "share_of_smaller": 0.207,
+   "a": "src/compiler/private_p0_s1/ll_pdp1_attribution_diagnostic_tests.rs",
+   "a_distinct_lines": 462,
+   "b": "src/compiler/private_p0_s1/ll_pdp1_attribution_diagnostic_tests/reuse_e1_tests.rs",
+   "b_distinct_lines": 343
+  },
+  {
+   "shared_lines": 71,
+   "share_of_smaller": 0.34,
+   "a": "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs",
+   "a_distinct_lines": 209,
+   "b": "src/compiler/private_p0_s1/tests/lean_m3_bridge.rs",
+   "b_distinct_lines": 295
+  },
+  {
+   "shared_lines": 70,
+   "share_of_smaller": 0.323,
+   "a": "src/lir/ownership_validator.rs",
+   "a_distinct_lines": 3278,
+   "b": "src/lir/task_loop.rs",
+   "b_distinct_lines": 217
+  },
+  {
+   "shared_lines": 70,
+   "share_of_smaller": 0.335,
+   "a": "src/compiler/private_p0_s1/tests/lean_m2b_bridge.rs",
+   "a_distinct_lines": 209,
+   "b": "src/compiler/private_p0_s1/tests/lean_m2c_bridge.rs",
+   "b_distinct_lines": 210
+  },
+  {
+   "shared_lines": 68,
+   "share_of_smaller": 0.037,
+   "a": "src/lir/ownership_validator.rs",
+   "a_distinct_lines": 3278,
+   "b": "src/lir/validator.rs",
+   "b_distinct_lines": 1855
+  },
+  {
+   "shared_lines": 68,
+   "share_of_smaller": 0.095,
+   "a": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs",
+   "a_distinct_lines": 1116,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs",
+   "b_distinct_lines": 714
+  },
+  {
+   "shared_lines": 68,
+   "share_of_smaller": 0.254,
+   "a": "src/compiler/unique_traversal_fusion.rs",
+   "a_distinct_lines": 268,
+   "b": "src/compiler/vector_fusion.rs",
+   "b_distinct_lines": 296
+  },
+  {
+   "shared_lines": 68,
+   "share_of_smaller": 0.511,
+   "a": "src/compiler/ssa_lowerer.rs",
+   "a_distinct_lines": 2260,
+   "b": "src/compiler/ssa_lowerer/cp008_stage7_tests.rs",
+   "b_distinct_lines": 133
+  },
+  {
+   "shared_lines": 66,
+   "share_of_smaller": 0.069,
+   "a": "src/compiler/effect_resolution.rs",
+   "a_distinct_lines": 2497,
+   "b": "src/compiler/effect_scc.rs",
+   "b_distinct_lines": 962
+  },
+  {
+   "shared_lines": 65,
+   "share_of_smaller": 0.417,
+   "a": "src/compiler/representation_classifier.rs",
+   "a_distinct_lines": 803,
+   "b": "src/compiler/representation_classifier/cp008_stage5_tests.rs",
+   "b_distinct_lines": 156
+  },
+  {
+   "shared_lines": 65,
+   "share_of_smaller": 0.029,
+   "a": "src/compiler/effect_control.rs",
+   "a_distinct_lines": 2210,
+   "b": "src/compiler/effect_resolution.rs",
+   "b_distinct_lines": 2497
+  },
+  {
+   "shared_lines": 64,
+   "share_of_smaller": 0.057,
+   "a": "src/compiler/callable_materialization.rs",
+   "a_distinct_lines": 3561,
+   "b": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin.rs",
+   "b_distinct_lines": 1116
+  },
+  {
+   "shared_lines": 64,
+   "share_of_smaller": 0.053,
+   "a": "src/compiler/backend_regression/native_jit.rs",
+   "a_distinct_lines": 3934,
+   "b": "src/compiler/private_p0_s1/tests.rs",
+   "b_distinct_lines": 1199
+  },
+  {
+   "shared_lines": 64,
+   "share_of_smaller": 0.18,
+   "a": "src/compiler/vector_i64.rs",
+   "a_distinct_lines": 507,
+   "b": "src/compiler/vector_pair_i64.rs",
+   "b_distinct_lines": 356
+  },
+  {
+   "shared_lines": 63,
+   "share_of_smaller": 0.138,
+   "a": "src/lir/ownership_validator.rs",
+   "a_distinct_lines": 3278,
+   "b": "src/lir/ownership_validator/profiled_whole_sum.rs",
+   "b_distinct_lines": 458
+  },
+  {
+   "shared_lines": 63,
+   "share_of_smaller": 0.256,
+   "a": "src/lir/ownership_validator/constructor_source_publications/direct_join.rs",
+   "a_distinct_lines": 246,
+   "b": "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/decided_call_source.rs",
+   "b_distinct_lines": 327
+  },
+  {
+   "shared_lines": 62,
+   "share_of_smaller": 0.182,
+   "a": "src/lir/interpreter.rs",
+   "a_distinct_lines": 2658,
+   "b": "src/lir/interpreter/tests/codex_i_cp005_tests.rs",
+   "b_distinct_lines": 341
+  },
+  {
+   "shared_lines": 61,
+   "share_of_smaller": 0.085,
+   "a": "src/codegen/native_jit/preflight.rs",
+   "a_distinct_lines": 720,
+   "b": "src/lir/backend_legal.rs",
+   "b_distinct_lines": 1486
+  },
+  {
+   "shared_lines": 61,
+   "share_of_smaller": 0.496,
+   "a": "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b12_scalar_tests.rs",
+   "a_distinct_lines": 123,
+   "b": "src/compiler/representation_classifier/managed_sum_p2_tests/p3b2b13_prelude_tests.rs",
+   "b_distinct_lines": 127
+  },
+  {
+   "shared_lines": 59,
+   "share_of_smaller": 0.141,
+   "a": "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior.rs",
+   "a_distinct_lines": 1156,
+   "b": "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/shared_adapter.rs",
+   "b_distinct_lines": 419
+  },
+  {
+   "shared_lines": 59,
+   "share_of_smaller": 0.415,
+   "a": "src/lir/ownership_validator/ost1_tests.rs",
+   "a_distinct_lines": 142,
+   "b": "src/lir/provenance/cg047_r3_tests.rs",
+   "b_distinct_lines": 285
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+// src/main.rs
+// Loom Compiler Entry Point
+
+#[cfg(test)]
+extern crate self as Loom;
+
+mod codegen;
+mod compiler;
+mod lir;
+mod parser;
+mod pcg;
+
+// New Modules (Architectural Modernization)
+mod egraph;
+mod structure_graph;
+
+#[cfg(feature = "loomlab-representation-pilot")]
+mod loomlab;
+
+#[cfg(test)]
+mod release_source_architecture_tests;
+
+#[cfg(all(test, loom_c4_m2_link))]
+mod c4_m2_allocator_probe;
+
+// ---- census roots (scratch only): the runnable production driver ----
+#[doc(hidden)]
+pub fn __census_run_root() {
+    use crate::compiler::linker::Linker;
+    use crate::compiler::pipeline::*;
+    let _linker = Linker::new(); // src/main.rs
+    let _ = Linker::new; let _ = Linker::with_resolver;
+    let _ = Linker::link_effect_audited; let _ = Linker::link_effect_audited_with_source_identity;
+    let _ = Linker::link_unclassified; let _ = Linker::link_unclassified_with_source_identity;
+    let _ = CompilationSession::new; let _ = CompilationSession::for_target; let _ = CompilationSession::host_default;
+    let _ = CompilationSession::selected_target; let _ = CompilationSession::runtime_abi_identity;
+    let _ = CompilationSession::primitive_semantics_identity; let _ = CompilationSession::categorical_egraph_config;
+    let _ = CompilerPipeline::new; let _ = CompilerPipeline::audit_effects; let _ = CompilerPipeline::lower_to_lir;
+    let _ = CompilerPipeline::compile_to_backend_legal; let _ = CompilerPipeline::compile_jit;
+    let _ = EffectAuditPipeline::run; let _ = EffectAuditPipelineError::stage;
+    let _ = EffectAuditedCompilation::program_identity_bytes; let _ = EffectAuditedCompilation::evidence_manifest_bytes;
+    let _ = EffectAuditedCompilation::completed_component_count; let _ = EffectAuditedCompilation::definition_binding_count;
+    let _ = EffectAuditedCompilation::final_record_count; let _ = EffectAuditedCompilation::readiness_counts;
+    let _ = EffectAuditedCompilation::aggregate_work;
+    let _ = CompilerPipelineError::stage; let _ = CompilerPipelineError::effect_audited;
+    let _ = CompilerPipelineError::into_effect_audited;
+    let _ = BackendCompilationPipelineError::stage; let _ = NativeCompilerPipelineError::stage;
+}

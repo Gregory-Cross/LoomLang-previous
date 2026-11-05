@@ -12,7 +12,8 @@
    "pipe_def_test": "pipe_def roots + all #[test] functions (cfg(test) build), default features",
    "asis_all/pipe_all/run_all/integ_all": "as above with --all-features; integ adds every item imported by tests/*.rs and examples/*.rs",
    "integ_all_test": "integ_all roots + all unit tests, all features",
-   "integ_all_test_m2": "integ_all_test with --cfg loom_c4_m2_link"
+   "integ_all_test_m2": "integ_all_test with --cfg loom_c4_m2_link",
+   "run_def_nounused/run_all_nounused": "run_def/run_all with the four #[used] attributes removed in the scratch copy (src/.../i2p_hmeta_wire.rs:347, :391, i2p_complete_reservation.rs:225, i2p_p12_object.rs:991)"
   },
   "dead_item_counts_per_variant": {
    "asis_def": 2530,
@@ -26,10 +27,12 @@
    "run_all": 8630,
    "integ_all_test": 578,
    "asis_all_test": 255,
-   "integ_all_test_m2": 556
+   "integ_all_test_m2": 556,
+   "run_def_nounused": 5519,
+   "run_all_nounused": 8759
   },
   "line_class_definitions": {
-   "prod_runnable": "live in run_def: can execute on the production route (main.rs + public driver up to the UsageLinearity stop)",
+   "prod_runnable": "live in run_def and still live with #[used] removed: can execute on the production route (main.rs + public driver up to the UsageLinearity stop)",
    "prod_api_static": "live in pipe_def but not run_def: reachable from the public pipeline API in the call graph, but cannot execute in production because its input values are only constructed in cfg(test) code (the post-stop backend: LIR validation, legalization, native JIT)",
    "integration_or_example": "not production; reached by items imported by tests/*.rs or examples/*.rs",
    "test_only": "non-test code reached only from #[cfg(test)] code (unit tests)",
@@ -39,10 +42,11 @@
    "test_code": "compiled only under cfg(test) (the test code itself)",
    "special_cfg": "compiled only under a cfg this census does not enable (windows, kani, or loom_c4_m2_link without test)",
    "structure": "use/mod/extern/macro-call lines",
-   "unattributed": "lines between items (blank lines, comments)"
+   "unattributed": "lines between items (blank lines, comments)",
+   "prod_kept_by_used_static": "live in run_def only because a #[used] static keeps it in every binary; no code reads those statics (dead in run_def_nounused)"
   },
-  "module_class_rule": "class = highest-ranked line class present among the file's own non-test items (prod_runnable > prod_api_static > integration_or_example > test_only > pub_surface_only > dead > feature_*); test_code if the module itself is cfg(test); not_compiled if no mod declaration or include! reaches the file",
-  "simple_rule": "production = prod_runnable; production_static_only = prod_api_static; test_only = test_only or integration_or_example; test_code; dead = dead or pub_surface_only; feature_pilot; not_compiled",
+  "module_class_rule": "class = highest-ranked line class present among the file's own non-test items (prod_runnable > prod_api_static > prod_kept_by_used_static > integration_or_example > test_only > pub_surface_only > dead > feature_*); test_code if the module itself is cfg(test); not_compiled if no mod declaration or include! reaches the file. A file's class says what reaches its best item; line_classes gives the exact split.",
+  "simple_rule": "production = prod_runnable; production_static_only = prod_api_static; production_inert_used_static = prod_kept_by_used_static; test_only = test_only or integration_or_example; test_code; dead = dead or pub_surface_only; feature_pilot; not_compiled",
   "caveats": [
    "Linux build: windows-only cfg code (about 15 cfg sites) is not compiled here",
    "rustc does not lint trait-impl members individually; they inherit the liveness of their self type",
@@ -1906,8 +1910,9 @@
     "structure": 166,
     "test_code": 4328,
     "test_only": 2465,
-    "prod_runnable": 217,
-    "dead": 122
+    "prod_kept_by_used_static": 193,
+    "dead": 122,
+    "prod_runnable": 24
    },
    "inline_modules": [
     {
@@ -1940,7 +1945,8 @@
     "unattributed": 40,
     "structure": 5,
     "test_code": 810,
-    "prod_runnable": 138,
+    "prod_kept_by_used_static": 91,
+    "prod_runnable": 47,
     "test_only": 218
    },
    "inline_modules": [
@@ -2017,7 +2023,7 @@
     "unattributed": 32,
     "structure": 9,
     "test_code": 219,
-    "prod_runnable": 64,
+    "prod_kept_by_used_static": 64,
     "test_only": 536
    },
    "inline_modules": [
@@ -2030,8 +2036,8 @@
      "start_line": 639
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/c4_source_scan_tests.rs",
@@ -2102,7 +2108,7 @@
     "structure": 8,
     "test_code": 383,
     "test_only": 3416,
-    "prod_runnable": 52,
+    "prod_kept_by_used_static": 52,
     "dead": 206
    },
    "inline_modules": [
@@ -2115,8 +2121,8 @@
      "start_line": 4160
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_origin/nd16_i1_nested_tests.rs",
@@ -2438,7 +2444,8 @@
     "unattributed": 418,
     "structure": 204,
     "test_code": 7957,
-    "prod_runnable": 184,
+    "prod_runnable": 46,
+    "prod_kept_by_used_static": 138,
     "dead": 774,
     "test_only": 13818
    },
@@ -2833,11 +2840,11 @@
     "structure": 10,
     "test_code": 3,
     "test_only": 663,
-    "prod_runnable": 8
+    "prod_kept_by_used_static": 8
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_b12_boundary_tests.rs",
@@ -2882,8 +2889,9 @@
     "unattributed": 35,
     "structure": 9,
     "test_code": 137,
-    "prod_runnable": 57,
-    "test_only": 744
+    "prod_kept_by_used_static": 47,
+    "test_only": 744,
+    "prod_runnable": 10
    },
    "inline_modules": [],
    "class": "prod_runnable",
@@ -3186,12 +3194,12 @@
     "unattributed": 57,
     "structure": 13,
     "test_only": 356,
-    "prod_runnable": 99,
+    "prod_kept_by_used_static": 99,
     "test_code": 1984
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_reservation_tests.rs",
@@ -3236,7 +3244,7 @@
     "unattributed": 73,
     "structure": 24,
     "test_only": 701,
-    "prod_runnable": 104,
+    "prod_kept_by_used_static": 104,
     "test_code": 1309
    },
    "inline_modules": [
@@ -3273,8 +3281,8 @@
      "start_line": 2192
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_c4_slice2_r1_tests.rs",
@@ -3469,7 +3477,7 @@
     "unattributed": 24,
     "structure": 7,
     "test_code": 41,
-    "prod_runnable": 20,
+    "prod_kept_by_used_static": 20,
     "test_only": 1300
    },
    "inline_modules": [
@@ -3482,8 +3490,8 @@
      "start_line": 1357
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_capacity_diagnostic.rs",
@@ -3587,7 +3595,8 @@
     "structure": 18,
     "test_code": 324,
     "test_only": 579,
-    "prod_runnable": 204
+    "prod_kept_by_used_static": 155,
+    "prod_runnable": 49
    },
    "inline_modules": [],
    "class": "prod_runnable",
@@ -3660,13 +3669,13 @@
    "line_classes": {
     "unattributed": 57,
     "structure": 13,
-    "prod_runnable": 83,
+    "prod_kept_by_used_static": 83,
     "test_only": 657,
     "test_code": 804
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_generated_forms.rs",
@@ -3719,8 +3728,9 @@
     "unattributed": 34,
     "structure": 13,
     "test_only": 212,
-    "prod_runnable": 83,
-    "test_code": 57
+    "prod_kept_by_used_static": 64,
+    "test_code": 57,
+    "prod_runnable": 19
    },
    "inline_modules": [],
    "class": "prod_runnable",
@@ -3984,13 +3994,13 @@
    "line_classes": {
     "unattributed": 36,
     "structure": 15,
-    "prod_runnable": 151,
+    "prod_kept_by_used_static": 151,
     "test_only": 821,
     "test_code": 9
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_p12_object_tests.rs",
@@ -4046,7 +4056,8 @@
     "test_code": 3562,
     "test_only": 6814,
     "dead": 76,
-    "prod_runnable": 111
+    "prod_kept_by_used_static": 99,
+    "prod_runnable": 12
    },
    "inline_modules": [
     {
@@ -4086,14 +4097,14 @@
    "line_classes": {
     "unattributed": 91,
     "structure": 24,
-    "prod_runnable": 104,
+    "prod_kept_by_used_static": 104,
     "test_only": 1683,
     "dead": 72,
     "test_code": 960
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_reservation_interval.rs",
@@ -4113,7 +4124,7 @@
     "unattributed": 86,
     "structure": 3,
     "test_only": 1855,
-    "prod_runnable": 144,
+    "prod_kept_by_used_static": 144,
     "test_code": 801
    },
    "inline_modules": [
@@ -4126,8 +4137,8 @@
      "start_line": 2431
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_source_eligibility.rs",
@@ -4250,7 +4261,7 @@
    "line_classes": {
     "unattributed": 14,
     "structure": 11,
-    "prod_runnable": 23,
+    "prod_kept_by_used_static": 23,
     "test_only": 430,
     "test_code": 213
    },
@@ -4264,8 +4275,8 @@
      "start_line": 362
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_transport_acquisition_tests.rs",
@@ -4439,7 +4450,7 @@
     "structure": 13,
     "test_code": 350,
     "test_only": 1039,
-    "prod_runnable": 38
+    "prod_kept_by_used_static": 38
    },
    "inline_modules": [
     {
@@ -4459,8 +4470,8 @@
      "start_line": 1190
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i3a_model_tests.rs",
@@ -5548,13 +5559,13 @@
    "line_classes": {
     "unattributed": 14,
     "structure": 13,
-    "prod_runnable": 11,
+    "prod_kept_by_used_static": 11,
     "test_only": 215,
     "dead": 20
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/initializer_roots.rs",
@@ -5971,7 +5982,8 @@
    "line_classes": {
     "unattributed": 20,
     "structure": 48,
-    "prod_runnable": 132,
+    "prod_kept_by_used_static": 24,
+    "prod_runnable": 108,
     "test_only": 353
    },
    "inline_modules": [],

@@ -1,0 +1,52 @@
+--- /home/user/LoomLang/src/compiler/pipeline.rs	2026-11-05 05:58:25.154309872 +0000
++++ src/compiler/pipeline.rs	2026-11-05 06:11:40.011751938 +0000
+@@ -379,12 +379,8 @@
+     }
+ 
+     pub fn validate_lir(self) -> Result<ValidatedCompilation, LirValidationTransitionError> {
+-        let validated_lir = OwnershipValidatedLirModule::validate(self.lir)
+-            .map_err(LirValidationTransitionError::Validation)?;
+-        Ok(ValidatedCompilation {
+-            validated_lir,
+-            optimization_reports: self.optimization_reports,
+-        })
++        // census experiment: LoweredCompilation is never constructed outside cfg(test)
++        unreachable!()
+     }
+ }
+ 
+@@ -785,24 +781,22 @@
+         &self,
+         program: MonomorphizedMonoCatProgram,
+     ) -> Result<LegalizedCompilation, BackendCompilationPipelineError> {
+-        self.lower_to_lir(program)
+-            .map_err(BackendCompilationPipelineError::MonoCatToLir)?
+-            .validate_lir()
+-            .map_err(BackendCompilationPipelineError::LirValidation)?
+-            .legalize()
+-            .map_err(BackendCompilationPipelineError::Legalization)
++        // census experiment: lower_to_lir only ever returns Err outside cfg(test)
++        match self.lower_to_lir(program) {
++            Err(error) => Err(BackendCompilationPipelineError::MonoCatToLir(error)),
++            Ok(_) => unreachable!(),
++        }
+     }
+ 
+-    /// Runs the canonical lower/validate/legalize chain and then consumes its
+-    /// result through ordinary unobserved native compilation.
++    /// census experiment: compile_to_backend_legal only ever returns Err outside cfg(test)
+     pub fn compile_jit(
+         &self,
+         program: MonomorphizedMonoCatProgram,
+     ) -> Result<NativeCompilation, NativeCompilerPipelineError> {
+-        self.compile_to_backend_legal(program)
+-            .map_err(NativeCompilerPipelineError::BackendLegal)?
+-            .compile_jit()
+-            .map_err(NativeCompilerPipelineError::Native)
++        match self.compile_to_backend_legal(program) {
++            Err(error) => Err(NativeCompilerPipelineError::BackendLegal(error)),
++            Ok(_) => unreachable!(),
++        }
+     }
+ }
+ 
