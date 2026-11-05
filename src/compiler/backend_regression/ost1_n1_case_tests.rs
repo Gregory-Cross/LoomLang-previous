@@ -10,8 +10,10 @@ use Loom::lir::provenance::{OwnershipAtomOrigin, OwnershipAtomSource};
 
 fn fixture(right: bool) -> (LirModule, LirFunctionId) {
     let mut structures = StructureGraph::new();
-    let i64_ty = structures
-        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+    let i64_ty = structures.push_realized(
+        ConcreteStructure::Scalar(ScalarStructure::I64),
+        crate::structure_graph::MachineScalar::MachineI64,
+    );
     let closure_ty = structures.nodes.push(ConcreteStructure::Closure);
     let closure_source = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure_ty, i64_ty],

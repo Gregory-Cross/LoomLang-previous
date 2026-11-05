@@ -171,7 +171,11 @@ impl StructureGraph {
 
     /// Pushes a value-space node and records the machine scalar realizing it.
     /// The record is checked at target signing, not here.
-    pub fn push_realized(&mut self, node: ConcreteStructure, machine: MachineScalar) -> StructureId {
+    pub fn push_realized(
+        &mut self,
+        node: ConcreteStructure,
+        machine: MachineScalar,
+    ) -> StructureId {
         let structure = self.nodes.push(node);
         self.realizations[structure] = Some(machine);
         structure
@@ -311,7 +315,10 @@ mod realization_tests {
         });
         assert_eq!(structures.realization(i64), Some(MachineScalar::I64));
         assert_eq!(structures.realization(boolean), Some(MachineScalar::Bool));
-        assert_eq!(structures.realization(carrier), Some(MachineScalar::Pointer));
+        assert_eq!(
+            structures.realization(carrier),
+            Some(MachineScalar::Pointer)
+        );
         for structural in [unit, closure, pair] {
             assert_eq!(structures.realization(structural), None);
         }
@@ -333,7 +340,10 @@ mod realization_tests {
         );
         assert_eq!(structures.nodes[fixed], structures.nodes[machine]);
         assert_eq!(structures.realization(fixed), Some(MachineScalar::I64));
-        assert_eq!(structures.realization(machine), Some(MachineScalar::MachineI64));
+        assert_eq!(
+            structures.realization(machine),
+            Some(MachineScalar::MachineI64)
+        );
         assert_eq!(structures.validate_realizations(target.layout()), Ok(()));
     }
 
@@ -341,11 +351,26 @@ mod realization_tests {
     fn incompatible_or_dangling_realizations_are_refused() {
         let target = SelectedTarget::bootstrap_host();
         for (node, machine) in [
-            (ConcreteStructure::Scalar(ScalarStructure::I64), MachineScalar::Bool),
-            (ConcreteStructure::Scalar(ScalarStructure::I64), MachineScalar::I32),
-            (ConcreteStructure::Scalar(ScalarStructure::I64), MachineScalar::F64),
-            (ConcreteStructure::Scalar(ScalarStructure::Bool), MachineScalar::I8),
-            (ConcreteStructure::Scalar(ScalarStructure::Bool), MachineScalar::Pointer),
+            (
+                ConcreteStructure::Scalar(ScalarStructure::I64),
+                MachineScalar::Bool,
+            ),
+            (
+                ConcreteStructure::Scalar(ScalarStructure::I64),
+                MachineScalar::I32,
+            ),
+            (
+                ConcreteStructure::Scalar(ScalarStructure::I64),
+                MachineScalar::F64,
+            ),
+            (
+                ConcreteStructure::Scalar(ScalarStructure::Bool),
+                MachineScalar::I8,
+            ),
+            (
+                ConcreteStructure::Scalar(ScalarStructure::Bool),
+                MachineScalar::Pointer,
+            ),
             (ConcreteStructure::Carrier, MachineScalar::I64),
             (ConcreteStructure::Unit, MachineScalar::I8),
             (ConcreteStructure::Closure, MachineScalar::Pointer),
@@ -378,9 +403,15 @@ mod realization_tests {
     #[test]
     fn meaning_phases_never_name_machine_scalars_or_read_realizations() {
         for (name, source) in [
-            ("monomorphization", include_str!("compiler/monomorphization.rs")),
+            (
+                "monomorphization",
+                include_str!("compiler/monomorphization.rs"),
+            ),
             ("evidence", include_str!("compiler/evidence.rs")),
-            ("semantic signature", include_str!("compiler/semantic_signature.rs")),
+            (
+                "semantic signature",
+                include_str!("compiler/semantic_signature.rs"),
+            ),
             (
                 "callable materialization",
                 include_str!("compiler/callable_materialization.rs"),
@@ -391,11 +422,26 @@ mod realization_tests {
             ),
             ("MonoCat phases", include_str!("compiler/mono_cat_phase.rs")),
             ("effect audit", include_str!("compiler/effect_audit.rs")),
-            ("effect preparation", include_str!("compiler/effect_preparation.rs")),
-            ("effect resolution", include_str!("compiler/effect_resolution.rs")),
-            ("reassociation laws", include_str!("compiler/reassociation.rs")),
-            ("P0 semantics", include_str!("compiler/private_p0_s1/semantic.rs")),
-            ("callable signatures", include_str!("pcg/callable_signature.rs")),
+            (
+                "effect preparation",
+                include_str!("compiler/effect_preparation.rs"),
+            ),
+            (
+                "effect resolution",
+                include_str!("compiler/effect_resolution.rs"),
+            ),
+            (
+                "reassociation laws",
+                include_str!("compiler/reassociation.rs"),
+            ),
+            (
+                "P0 semantics",
+                include_str!("compiler/private_p0_s1/semantic.rs"),
+            ),
+            (
+                "callable signatures",
+                include_str!("pcg/callable_signature.rs"),
+            ),
         ] {
             for forbidden in [
                 "MachineScalar",

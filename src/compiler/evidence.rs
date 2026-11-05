@@ -1147,8 +1147,7 @@ mod tests {
     fn equality_evidence_erases_to_inline_lir_with_no_call_or_dictionary() {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
-        let i64_structure = structures
-            .push_i64_realized_as_machine_integer_for_test();
+        let i64_structure = structures.push_i64_realized_as_machine_integer_for_test();
         let bool_structure = structures
             .nodes
             .push(ConcreteStructure::Scalar(ScalarStructure::Bool));

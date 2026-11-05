@@ -186,8 +186,7 @@ fn is_trivial_i64_structure(
     structures: &StructureGraph,
 ) -> bool {
     match structures.nodes.get(structure) {
-        Some(ConcreteStructure::Unit)
-        | Some(ConcreteStructure::Scalar(ScalarStructure::I64)) => {
+        Some(ConcreteStructure::Unit) | Some(ConcreteStructure::Scalar(ScalarStructure::I64)) => {
             true
         }
         Some(ConcreteStructure::Product { fields }) => fields

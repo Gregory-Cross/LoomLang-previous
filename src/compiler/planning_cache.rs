@@ -583,8 +583,10 @@ mod tests {
         PlanningSemanticContextFingerprint,
     ) {
         let mut structures = StructureGraph::new();
-        let i64 = structures
-            .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+        let i64 = structures.push_realized(
+            ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64),
+            crate::structure_graph::MachineScalar::MachineI64,
+        );
         let data = CatEClassData {
             signature: PilotSignature {
                 domain: i64,

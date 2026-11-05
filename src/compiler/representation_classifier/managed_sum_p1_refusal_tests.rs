@@ -12,8 +12,10 @@ fn refusal_fixture(
     empty_right_case: bool,
 ) -> anyhow::Result<crate::lir::module::LirModule> {
     let mut structures = StructureGraph::new();
-    let integer = structures
-        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+    let integer = structures.push_realized(
+        ConcreteStructure::Scalar(ScalarStructure::I64),
+        crate::structure_graph::MachineScalar::MachineI64,
+    );
     let closure = structures.nodes.push(ConcreteStructure::Closure);
     let mut module = MonoCatModule::new(MonoCatGraph::new());
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);

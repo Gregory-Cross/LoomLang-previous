@@ -56,10 +56,7 @@ fn shape(
     };
     // The I64 leaf keeps its former machine-integer realization.
     let structure = if matches!(value, Shape::I64) {
-        structures.push_realized(
-            concrete,
-            crate::structure_graph::MachineScalar::MachineI64,
-        )
+        structures.push_realized(concrete, crate::structure_graph::MachineScalar::MachineI64)
     } else {
         structures.nodes.push(concrete)
     };
@@ -119,8 +116,10 @@ fn fixture_with_output_policy(
     publish_output: bool,
 ) -> anyhow::Result<(LowerableMonoCatModule, DefId)> {
     let mut structures = StructureGraph::new();
-    let integer = structures
-        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+    let integer = structures.push_realized(
+        ConcreteStructure::Scalar(ScalarStructure::I64),
+        crate::structure_graph::MachineScalar::MachineI64,
+    );
     let closure = structures.nodes.push(ConcreteStructure::Closure);
     let mut module = MonoCatModule::new(MonoCatGraph::new());
     let i64_object = module.callable_signatures.objects.push(SemanticObject::I64);

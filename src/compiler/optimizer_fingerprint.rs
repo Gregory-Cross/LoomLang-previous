@@ -635,8 +635,10 @@ mod tests {
             for _ in 0..prefix {
                 graph.nodes.push(ConcreteStructure::Unit);
             }
-            let i64 = graph
-                .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+            let i64 = graph.push_realized(
+                ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64),
+                crate::structure_graph::MachineScalar::MachineI64,
+            );
             let data = CatEClassData {
                 signature: PilotSignature {
                     domain: i64,
@@ -687,8 +689,10 @@ mod tests {
     fn candidate_identity_uses_complete_stable_callable_identity() {
         fn fixture(identity: StablePilotCallableIdentity) -> (StructureGraph, PilotExpr) {
             let mut graph = StructureGraph::new();
-            let i64 = graph
-                .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+            let i64 = graph.push_realized(
+                ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64),
+                crate::structure_graph::MachineScalar::MachineI64,
+            );
             let data = CatEClassData {
                 signature: PilotSignature {
                     domain: i64,
@@ -761,8 +765,10 @@ mod tests {
     #[test]
     fn model_fingerprint_rejects_function_without_stable_definition_identity() {
         let mut graph = StructureGraph::new();
-        let i64 = graph
-            .push_realized(ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+        let i64 = graph.push_realized(
+            ConcreteStructure::Scalar(crate::structure_graph::ScalarStructure::I64),
+            crate::structure_graph::MachineScalar::MachineI64,
+        );
         let operation = ResolvedOperation::Function {
             definition: DefId::from_u32(7),
             signature: ConcreteMorphismSignature {

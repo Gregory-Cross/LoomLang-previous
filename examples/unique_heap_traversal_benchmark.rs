@@ -45,8 +45,10 @@ fn fp(value: u64) -> StableCandidateFingerprint {
 
 fn plan(buffer_seed: u64) -> ConsumedUniqueTraversalFusionPlan {
     let mut structures = StructureGraph::new();
-    let carrier = structures
-        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), Loom::structure_graph::MachineScalar::MachineI64);
+    let carrier = structures.push_realized(
+        ConcreteStructure::Scalar(ScalarStructure::I64),
+        Loom::structure_graph::MachineScalar::MachineI64,
+    );
     let signature = ConcreteMorphismSignature {
         source: carrier,
         target: carrier,

@@ -2171,14 +2171,103 @@ mod sum_layout_tests {
         RepresentationClassifier::classify(signed).unwrap()
     }
 
+    /// The meaning phases accept the program, whatever its realization
+    /// records say; target signing alone checks the binding.
+    fn sign_fixture(
+        mut module: MonoCatModule,
+        structures: StructureGraph,
+    ) -> Result<TargetSignedMonoCatProgram, ClassificationError> {
+        for definition in module.definitions.values() {
+            module.node_signatures[definition.root] = definition.signature.clone();
+        }
+        let monomorphized =
+            crate::compiler::mono_cat_phase::MonomorphizedMonoCatProgram::from_parts(
+                module, structures,
+            );
+        let erased =
+            crate::compiler::mono_cat_phase::EvidenceErasedMonoCatProgram::validate(monomorphized)
+                .unwrap();
+        let typed = crate::compiler::semantic_signature::validate_existing(erased).unwrap();
+        let materialized =
+            crate::compiler::callable_materialization::CallableMaterialization::run(typed).unwrap();
+        let optimized =
+            crate::compiler::categorical_egraph::optimize_categorical_module_for_target(
+                materialized,
+                SelectedTarget::bootstrap_for_layout(TargetDataLayout::bootstrap_64()).unwrap(),
+                &crate::compiler::categorical_egraph::CategoricalEGraphConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        TargetSignedMonoCatProgram::validate(optimized)
+    }
+
+    #[test]
+    fn target_signing_checks_the_meaning_representation_binding() {
+        use crate::structure_graph::RealizationError;
+        let identity_over = |realization: Option<MachineScalar>| {
+            let mut structures = StructureGraph::new();
+            let integer = structures
+                .nodes
+                .push(ConcreteStructure::Scalar(ScalarStructure::I64));
+            if let Some(realization) = realization {
+                structures.realize(integer, realization);
+            }
+            let mut graph = MonoCatGraph::new();
+            let root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
+            let mut module = MonoCatModule::new(graph);
+            module.definitions.push(MonoCatDefinition {
+                name: "identity_i64".into(),
+                kind: DefinitionKind::Function,
+                user_parameter_count: 1,
+                root,
+                signature: Some(ConcreteMorphismSignature {
+                    source: integer,
+                    target: integer,
+                }),
+                provenance: SourceAnchor::default(),
+            });
+            (module, structures, integer)
+        };
+
+        // The canonical and the machine-integer realizations both sign and
+        // classify as the same 64-bit LIR scalar.
+        for realization in [None, Some(MachineScalar::I64), Some(MachineScalar::MachineI64)] {
+            let (module, structures, integer) = identity_over(realization);
+            let signed = sign_fixture(module, structures).unwrap();
+            let classified = RepresentationClassifier::classify(signed).unwrap();
+            let representation = classified.structure_representations()[integer].unwrap();
+            assert_eq!(
+                classified.representations().entries[representation].components.as_slice(),
+                [LirType::I64]
+            );
+        }
+
+        // A machine scalar that cannot store the value space passes every
+        // meaning phase and is refused at the signing boundary.
+        for machine in [MachineScalar::Bool, MachineScalar::Pointer, MachineScalar::I32] {
+            let (module, structures, integer) = identity_over(Some(machine));
+            assert!(matches!(
+                sign_fixture(module, structures),
+                Err(ClassificationError::Realization(RealizationError::Incompatible {
+                    structure,
+                    machine: refused,
+                })) if structure == integer && refused == machine
+            ));
+        }
+    }
+
     #[test]
     fn materialized_sum_regions_are_independently_aligned_and_tail_padded() {
         let mut structures = StructureGraph::new();
         let boolean = structures
             .nodes
             .push(ConcreteStructure::Scalar(ScalarStructure::Bool));
-        let integer = structures
-            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+        let integer = structures.push_realized(
+            ConcreteStructure::Scalar(ScalarStructure::I64),
+            crate::structure_graph::MachineScalar::MachineI64,
+        );
         let sum = structures.nodes.push(ConcreteStructure::Sum {
             variants: smallvec::smallvec![boolean, integer],
         });
@@ -2249,8 +2338,10 @@ mod sum_layout_tests {
     fn callable_and_scalar_sum_keeps_disjoint_aligned_regions() {
         let mut structures = StructureGraph::new();
         let closure = structures.nodes.push(ConcreteStructure::Closure);
-        let i64_structure = structures
-            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
+        let i64_structure = structures.push_realized(
+            ConcreteStructure::Scalar(ScalarStructure::I64),
+            crate::structure_graph::MachineScalar::MachineI64,
+        );
         let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
             variants: smallvec::smallvec![closure, i64_structure],
         });

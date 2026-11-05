@@ -733,8 +733,13 @@ mod tests {
             PrimitiveId::I64MulChecked,
             PrimitiveId::I64MulSaturating,
         ] {
-            let (algebra, structures, candidate) =
-                custom_fixture(Leaf::I64, &[Leaf::I64, Leaf::I64], true, Leaf::I64, primitive);
+            let (algebra, structures, candidate) = custom_fixture(
+                Leaf::I64,
+                &[Leaf::I64, Leaf::I64],
+                true,
+                Leaf::I64,
+                primitive,
+            );
             assert_eq!(
                 OperationalReassociationEvidenceRegistry::new().register_validated(
                     candidate,

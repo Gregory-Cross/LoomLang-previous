@@ -268,9 +268,10 @@ impl RepresentationClassifier {
                         ConcreteStructure::Scalar(ScalarStructure::I64),
                         Some(MachineScalar::I64 | MachineScalar::MachineI64),
                     ) => (LirType::I64, representations.builtins.machine_i64),
-                    (ConcreteStructure::Scalar(ScalarStructure::Bool), Some(MachineScalar::Bool)) => {
-                        (LirType::Bool, representations.builtins.boolean)
-                    }
+                    (
+                        ConcreteStructure::Scalar(ScalarStructure::Bool),
+                        Some(MachineScalar::Bool),
+                    ) => (LirType::Bool, representations.builtins.boolean),
                     (ConcreteStructure::Carrier, Some(MachineScalar::Pointer))
                         if structures.is_p0_i64_sequence_materialization(id) =>
                     {
