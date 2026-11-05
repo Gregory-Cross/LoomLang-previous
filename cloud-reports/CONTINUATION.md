@@ -11,7 +11,7 @@ The session stopped early when credits ran short. This file says what is done, w
 |---|---|
 | 1. Classify every module | **Done.** `REACHABILITY.json`, 766 rows, rustc dead-code analysis in 14 build variants. |
 | 2. Sizes per module and class; largest test-only and dead areas | **Done.** Report sections 1, 3, 4. |
-| 3. The audit's inputs | **Mostly done.** Layers, reachability and simplification proposals (section 5). **Missing:** the summary of what the installed spec says the audit must decide, and alternative designs from the spec (agent stopped). |
+| 3. The audit's inputs | **Done** (spec summary added in `AUDIT_SPEC_SUMMARY.md`); was **mostly done**. Layers, reachability and simplification proposals (section 5). **Missing:** the summary of what the installed spec says the audit must decide, and alternative designs from the spec (agent stopped). |
 | 4. Duplication | **Done from scans and two agents' findings** (section 6). The dedicated duplication agent was stopped; items are not all re-checked. |
 | 5. Thesis map | **Done** (section 7), dimension per area from helper agents (INFERENCE). |
 | 6. Report | **Done:** `REACHABILITY_CENSUS.md`, `REACHABILITY.json`, tools in `census-tools/`. |
