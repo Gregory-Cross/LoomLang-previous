@@ -1720,11 +1720,25 @@ impl Analysis<'_, '_> {
                     &mut Vec::new(),
                 )
             }
-            MonoCatNode::CatIterate { step, .. } => {
-                // Prototype loop rule: the initial state moves into the loop;
-                // each iteration must consume its state exactly once (into
-                // the step's `A + S` result), checked on a fresh state.
-                self.consume(input, ledger);
+            MonoCatNode::CatIterate {
+                step,
+                capture_components,
+            } => {
+                // Prototype loop rule. The input flattens to an invariant
+                // capture prefix (`capture_components` leaves, which the loop
+                // borrows) and the evolving state (which moves into the loop).
+                // Each iteration must consume its state exactly once, into
+                // the step's `A + S` result; this is checked on a fresh state.
+                let captures = usize::from(capture_components);
+                let mut outer = Vec::new();
+                input.for_each_atom(&mut |atom| outer.push(atom));
+                for (index, &atom) in outer.iter().enumerate() {
+                    if index < captures {
+                        self.borrow(atom, ledger);
+                    } else {
+                        self.consume(&AbstractValue::Atom(atom), ledger);
+                    }
+                }
                 let state_space = self.node_signature(step)?.source;
                 let start = self.atoms.len();
                 let mut iteration = ledger.clone();
@@ -1736,6 +1750,16 @@ impl Analysis<'_, '_> {
                     &mut |_| ValueOrigin::LoopState(node),
                     &mut Vec::new(),
                 )?;
+                let mut inner = Vec::new();
+                state.for_each_atom(&mut |atom| inner.push(atom));
+                for (index, &atom) in inner.iter().enumerate().take(captures) {
+                    let outer_capability = outer
+                        .get(index)
+                        .map_or(UsageCapability::LINEAR, |&outer| self.atoms[outer].capability);
+                    let info = &mut self.atoms[atom];
+                    info.owned = false;
+                    info.capability = info.capability.join(outer_capability);
+                }
                 let next = self.eval(step, &state, &mut iteration)?;
                 self.consume(&next, &mut iteration);
                 if iteration.reachable {
