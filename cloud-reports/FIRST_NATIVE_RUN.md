@@ -8,34 +8,43 @@ Labels: SOURCE (a file and its lines, or a run on this branch, marked "run here"
 
 ## 1. The result in plain words
 
-**One of the three programs now compiles and runs natively through Loom's public route.**
-- **`constant.loom` ran and returned 42** (SOURCE, run here: `tests/first_native_run.rs`). The test links the library as it is built
-  without `cfg(test)`, so no test-only path was reachable. The route was the public one end to end:
+**Two of the three programs now compile and run natively through Loom's public route.**
+
+| Program | Result (SOURCE, run here: `tests/first_native_run.rs`) |
+|---|---|
+| `constant.loom` | Runs natively and returns 42. |
+| `scalar.loom` | Runs natively: 20 gives 41, 0 gives 1, and `i64::MAX` gives −1 (wrapping addition). |
+| `product.loom` | Passes the new usage audit and every stage before SSA lowering, then stops there. |
+
+- **The route was the public one, end to end.** The test links the library as it is built without `cfg(test)`, so no test-only path was
+  reachable. The stages were:
   - linking;
   - EffectAudit, unchanged;
   - a spike usage audit, new;
-  - the "original retained" optimization boundary (O0, which keeps the program as it is);
+  - the O0 ("original retained") optimization boundary;
   - target signing;
   - representation classification;
   - SSA lowering to LIR;
   - LIR validation;
   - storage legalization;
-  - the Cranelift JIT, then a native call.
+  - the Cranelift JIT;
+  - native calls.
 
-  After the call, the runtime reported no live objects and no live roots.
-- **`product.loom` passed the new usage audit, then stopped in a later, physical stage.** The SSA lowerer has no rule for the Boolean `not`
-  primitive (`src/compiler/ssa_lowerer.rs:5631-5718` ends in `UnsupportedMorphism`). LIR has no Boolean-negation or Boolean-constant
-  instruction at all (the `Instruction` enum, `src/lir/inst.rs:50`). This is missing lowering, not a usage-audit gap.
-- **`scalar.loom` was refused by the spike usage audit.** Its `let` compiles to a closure that is applied at once: a `CatEval` of a
-  `CatCurry` that captures `x`. That is a call, and this version of the spike covers no calls (see section 6).
+  After the calls, the runtime reported no live objects and no live roots.
+- **Why `product.loom` stops.** The SSA lowerer has no rule for the Boolean `not` primitive (`src/compiler/ssa_lowerer.rs:5631-5718`, which
+  ends in `UnsupportedMorphism`). LIR has no Boolean-negation or Boolean-constant instruction at all (the `Instruction` enum,
+  `src/lir/inst.rs:50`). This is missing physical lowering, not a usage-audit gap.
 
-**What it took.** Nothing on the way was weakened, skipped or faked. Three things were needed:
+**What it took.** Nothing on the way was weakened, skipped or faked:
 1. **A minimal usage audit.** It covers one narrow profile and refuses everything else with a named reason.
-2. **A public O0 boundary.** It is built only from the existing pass-through pieces of the disabled optimizer.
-3. **One missing piece of semantic information.** The compiler's published per-node semantic table leaves out every node inside a closure
-   body, so the spike now records those nodes' verdicts when semantic types are derived.
+2. **A public O0 boundary,** built only from the existing pass-through pieces of the disabled optimizer.
+3. **One missing piece of semantic information.** The published per-node semantic table leaves out every node inside a closure body, so the
+   spike records those nodes' verdicts when semantic types are derived.
+4. **A rule for one shape of call.** Loom compiles `let` as a closure applied at once, so `scalar.loom` needed a rule for a closed,
+   non-recursive call (`Eval`).
 
-About 600 lines changed in `src/`, plus a 222-line integration test (section 5).
+About 720 lines were added in `src/`: the 513-line audit, 108 lines of wiring and the rest in small accessors. A 222-line integration test
+was added too (section 5).
 
 ## 2. What the usage audit must check
 
@@ -122,7 +131,7 @@ no node falls outside the profile.
 | Program | Refusal |
 |---|---|
 | `fn{main,{x},if{eq{x,0},1,2}}` | `UnsupportedNode` (Select/If: branch-local states and joins are not covered) |
-| `fn{main,{x},helper{x}}` plus a helper | `TopologyOutsideProfile` (the program calls a definition) |
+| `fn{main,{x},helper{x}}` plus a helper | `TopologyOutsideProfile` (a callable construction other than `Curry`: the reference to `helper`) |
 | `fn{main,{x},add{x,1}}` | `UnsupportedPrimitive` (`I64AddChecked`) |
 
 **Wiring** (`src/compiler/pipeline.rs:762-845`).
@@ -141,20 +150,21 @@ no node falls outside the profile.
 |---|---|---|---|
 | Link, `Linker::link_unclassified` | pass | pass | pass |
 | EffectAudit: components, bindings | pass (1, 1) | pass (3, 3) | pass (3, 3) |
-| Spike usage audit | pass (1 node) | pass (13 nodes, 3 definitions) | **refused** (call) |
-| O0 boundary, callable-topology preservation | pass | pass | not reached |
-| Target signing, `validate_signing_artifact` | pass | pass | not reached |
-| Representation classification | pass | pass | not reached |
-| SSA lowering | pass | **stops: `UnsupportedMorphism` (`BoolNot`)** | not reached |
-| LIR validation (ownership validation) | pass | not reached | not reached |
-| Storage legalization | pass | not reached | not reached |
-| JIT compile, retained-authority check | pass | not reached | not reached |
-| Native call | `Returned([I64(42)])`, 0 live objects and roots | not reached | not reached |
+| Spike usage audit | pass (1 node) | pass (13 nodes, 3 definitions) | pass (15 nodes, 3 definitions, 1 call) |
+| O0 boundary, callable-topology preservation | pass | pass | pass |
+| Target signing, `validate_signing_artifact` | pass | pass | pass |
+| Representation classification | pass | pass | pass |
+| SSA lowering | pass | **stops: `UnsupportedMorphism` (`BoolNot`)** | pass (3 LIR functions) |
+| LIR validation (ownership validation) | pass | not reached | pass |
+| Storage legalization | pass | not reached | pass |
+| JIT compile, retained-authority check | pass | not reached | pass |
+| Native call | `Returned([I64(42)])` | not reached | `Returned([I64(41)])`, `[I64(1)]`, `[I64(-1)]` |
+| Runtime after the calls | 0 live objects, 0 live roots | not reached | 0 live objects, 0 live roots |
 
 Three things the run revealed (SOURCE, run here):
 - **Multi-parameter functions are curried.** `fn{main,{x,b},…}` became an initializer that builds closure 1, which builds closure 2,
   capturing `x`.
-- **`let` becomes an immediately applied closure** (`CatEval` of `CatCurry`).
+- **`let` becomes an immediately applied closure** (`CatEval` of `CatCurry`). The spike admits it only as a closed, single-use call.
 - **Closure-body nodes have no published semantic signature.** `build_callable_signatures` skips every node whose type contains an
   environment (`src/compiler/semantic_signature.rs:3017`). A real usage audit needs those types, so they must be published.
   Re-deriving them after callable materialization fails, because the environment's physical layout changes; the spike observed
@@ -164,7 +174,7 @@ Three things the run revealed (SOURCE, run here):
 
 | File | Change |
 |---|---|
-| `src/compiler/usage_linearity_spike.rs` (new, 400 lines) | the spike audit |
+| `src/compiler/usage_linearity_spike.rs` (new, 513 lines) | the spike audit |
 | `src/compiler/pipeline.rs` | `UsageAuditedCompilation`, `UsageAuditRefusal`, `audit_usage`, `lower_usage_audited`, `lower_to_lir` wired; classifier and lowerer imports no longer test-only |
 | `src/compiler/categorical_egraph.rs` | `retain_original_for_target`, the public O0 boundary |
 | `src/compiler/mono_cat_phase.rs` | a non-test opener that still needs the optimizer's private access token |
@@ -183,10 +193,11 @@ PROPOSED, with sizes as INFERENCE from the specification and this spike:
    - rules for the 17 refused node kinds;
    - independent reconstruction, canonical evidence bytes, the two identities, resource bounds and every structured rejection.
 
-   This is many times the spike's 400 lines.
+   This is many times the spike's 513 lines.
 2. **Published semantic types for closure-body nodes**, in place of the spike's verdict side table.
-3. **Calls, in the next spike step.** These would admit `scalar.loom`: `Eval` of a closed, non-recursive, capture-by-value callee. When the
-   protocol allows at most one invocation, the closure must be used only once.
+3. **The full call contract.** The spike covers one shape: an `Eval` of a closed, non-recursive, capture-by-value callee, used once when
+   the protocol allows at most one invocation. Still refused: direct static calls (`ApplyStatic`, and references to other definitions),
+   recursion, open indirect calls, and repeated invocation of closures whose environment is consumed.
 4. **Boolean lowering:** `not`, and very likely `and` and `or`. Either a LIR instruction, carried through the validators, interpreter,
    legalizer and Cranelift emitter, or branch-based lowering in `ssa_lowerer.rs`.
 5. **A sealed `UsageAuditedMonoCatProgram` typestate,** with the profile and its version bound, in place of the spike's wrapper.
@@ -202,4 +213,12 @@ PROPOSED, with sizes as INFERENCE from the specification and this spike:
 
 ## 8. Library tests on this branch
 
-*(Filled in from the run in progress at the time of writing.)*
+**NOT RUN to completion yet.** A first targeted run was stopped so the `scalar.loom` run could take the build lock. A second run is in
+progress: the `compiler::pipeline::`, `guarded_match` and `release_source_architecture` filters.
+
+**What I expect** (INFERENCE). Any existing test that asserts that a program inside the spike's profile stops at
+`UsageLinearityAuditUnavailable` will now fail, because such a program now publishes LIR. Two places are likely:
+- the EA-4C pipeline tests on `fn{main, {}, 42}` (`src/compiler/pipeline.rs`, the `SourceFixture` tests);
+- architecture tests that scan source text for the stop.
+
+The A0 guarded-match controls use `match` and recursion, which the spike refuses. So they should still stop.
