@@ -301,6 +301,31 @@ impl ProtocolUsageFacts {
     }
 }
 
+/// Which protocol guarantee the audit reads for callables.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ProtocolGuaranteePolicy {
+    /// Today's behaviour: the `required_*` flags read as exposed guarantees
+    /// (all false in the current uniform record).
+    #[default]
+    RequiredFlags,
+    /// Measurement counterfactual only, never an adopted rule: every protocol
+    /// guarantees Unrestricted, and every construction must still satisfy it
+    /// (`ProtocolGuaranteeNotSatisfied` otherwise).
+    CounterfactualUnrestricted,
+}
+
+impl ProtocolGuaranteePolicy {
+    pub fn apply(self, facts: ProtocolUsageFacts) -> ProtocolUsageFacts {
+        match self {
+            ProtocolGuaranteePolicy::RequiredFlags => facts,
+            ProtocolGuaranteePolicy::CounterfactualUnrestricted => ProtocolUsageFacts {
+                guarantee: UsageCapability::UNRESTRICTED,
+                ..facts
+            },
+        }
+    }
+}
+
 /// Every value space's derived capability and the rule that fixed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValueSpaceCapabilities {
@@ -747,8 +772,11 @@ pub fn audit_module(
     module: &MonoCatModule,
     structures: &StructureGraph,
     topology: &CallableTopology,
+    policy: ProtocolGuaranteePolicy,
 ) -> Result<UsageAuditReport, UsageLinearityRefusal> {
-    let protocol = |signature| ProtocolUsageFacts::from_topology(topology, signature);
+    let protocol = |signature| {
+        ProtocolUsageFacts::from_topology(topology, signature).map(|facts| policy.apply(facts))
+    };
     let value_spaces = derive_value_space_capabilities(&module.callable_signatures.objects, protocol)
         .map_err(|refusal| UsageLinearityRefusal {
             refusals: vec![UsageRefusal::CapabilityDerivation(refusal)],
@@ -758,7 +786,7 @@ pub fn audit_module(
     // that point: the meet over every protocol (Linear if there is none).
     let mut callable = None::<UsageCapability>;
     for signature in module.callable_signatures.entries.keys() {
-        if let Some(facts) = ProtocolUsageFacts::from_topology(topology, signature) {
+        if let Some(facts) = protocol(signature) {
             callable = Some(callable.map_or(facts.guarantee, |acc| acc.meet(facts.guarantee)));
         }
     }
@@ -771,6 +799,7 @@ pub fn audit_module(
         topology,
         structure_capabilities: &structure_capabilities,
         exposed: exposed_definitions(module),
+        policy,
     };
 
     let definitions: Vec<DefId> = module.definitions.keys().collect();
@@ -890,6 +919,7 @@ struct AuditContext<'a> {
     topology: &'a CallableTopology,
     structure_capabilities: &'a StructureCapabilities,
     exposed: BTreeSet<DefId>,
+    policy: ProtocolGuaranteePolicy,
 }
 
 struct AnalysisRun {
@@ -1172,6 +1202,7 @@ impl Analysis<'_, '_> {
         protocol: CallableEntrySignatureId,
     ) -> Result<ProtocolUsageFacts, UsageRefusal> {
         ProtocolUsageFacts::from_topology(self.context.topology, protocol)
+            .map(|facts| self.context.policy.apply(facts))
             .ok_or_else(|| self.missing(Some(node), "callable protocol requirement"))
     }
 

@@ -422,7 +422,19 @@ fn census_of_repository_fixtures() {
                         Ok(effect_audited) => effect_audited,
                         Err(error) => return format!("NOT_EFFECT_AUDITED\t{}", first_line(&format!("{error:?}"))),
                     };
-                    match effect_audited.usage_report() {
+                    let counterfactual = match effect_audited
+                        .usage_report_with_policy(ProtocolGuaranteePolicy::CounterfactualUnrestricted)
+                    {
+                        Ok(_) => "counterfactual=ACCEPTED".to_string(),
+                        Err(refusal) => {
+                            let mut counts = BTreeMap::<&str, usize>::new();
+                            for refusal in &refusal.refusals {
+                                *counts.entry(refusal.kind()).or_default() += 1;
+                            }
+                            format!("counterfactual=REFUSED{counts:?}")
+                        }
+                    };
+                    let outcome = match effect_audited.usage_report() {
                         Ok(report) => {
                             let leaves: usize = report
                                 .summaries
@@ -448,7 +460,8 @@ fn census_of_repository_fixtures() {
                                 .unwrap_or_default();
                             format!("REFUSED\t{counts:?}\t{first}")
                         }
-                    }
+                    };
+                    format!("{outcome}\t{counterfactual}")
                 });
                 let outcome = outcome.unwrap_or_else(|_| "PANICKED".into());
                 let line = format!(
@@ -496,4 +509,24 @@ fn dump_closure_bodies() {
             value.visit_children(|child| stack.push(child));
         }
     }
+}
+
+#[test]
+fn the_counterfactual_policy_is_opt_in_and_still_checks_constructions() {
+    // Default: today's record refuses the dropped callable. Counterfactual:
+    // the protocol guarantees Unrestricted and the closure over an integer
+    // satisfies it, so it is admitted. Measurement only, never adopted.
+    assert_eq!(ProtocolGuaranteePolicy::default(), ProtocolGuaranteePolicy::RequiredFlags);
+    let source = Source::new(
+        "fn{main, {x}, ignore{fn{_, {y}, add{x, y}}}}\n\
+         fn{ignore, {f}, 0}",
+    );
+    let program = crate::compiler::linker::Linker::new()
+        .link_unclassified(source.path.to_str().unwrap())
+        .unwrap();
+    let effect_audited = crate::compiler::pipeline::EffectAuditPipeline::run(program).unwrap();
+    assert!(effect_audited.usage_report().is_err());
+    effect_audited
+        .usage_report_with_policy(ProtocolGuaranteePolicy::CounterfactualUnrestricted)
+        .unwrap();
 }

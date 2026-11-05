@@ -203,11 +203,21 @@ impl EffectAuditedCompilation {
         &self,
     ) -> Result<crate::compiler::usage_lattice::UsageAuditReport, crate::compiler::usage_lattice::UsageLinearityRefusal>
     {
+        self.usage_report_with_policy(crate::compiler::usage_lattice::ProtocolGuaranteePolicy::RequiredFlags)
+    }
+
+    /// The same audit under an explicit protocol-guarantee policy (census).
+    pub fn usage_report_with_policy(
+        &self,
+        policy: crate::compiler::usage_lattice::ProtocolGuaranteePolicy,
+    ) -> Result<crate::compiler::usage_lattice::UsageAuditReport, crate::compiler::usage_lattice::UsageLinearityRefusal>
+    {
         let predecessor = self.audited.usage_predecessor();
         crate::compiler::usage_lattice::audit_module(
             predecessor.module(),
             predecessor.structures(),
             predecessor.callable_topology(),
+            policy,
         )
     }
 
