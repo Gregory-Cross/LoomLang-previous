@@ -86,10 +86,10 @@ that profile only (`docs/roadmaps/LOOM_DECISIONS_2026-11-03.md:59-69`). The spik
 
 ## 3. What the spike covers and refuses
 
-The spike is `src/compiler/usage_linearity_spike.rs`, 400 lines.
+The spike is `src/compiler/usage_linearity_spike.rs`, 513 lines.
 
 **The profile.** Every value is unrestricted, and every callable is a `Curry` that captures by value, from an environment that is itself
-unrestricted. There are no calls, recursion, loops or branches.
+unrestricted. The only calls allowed are closed, non-recursive `Eval`s of such callables. There is no recursion, no loop and no branch.
 
 **Why that profile needs no path-sensitive state** (INFERENCE). When every value is unrestricted, any number of uses is authorized, zero
 included. So no use can be an unauthorized duplicate, no abandoned value can be an undischarged obligation, and no use can follow a
@@ -97,20 +97,24 @@ consumption that forbids it. What the audit must still prove is that every value
 no node falls outside the profile.
 
 **What the spike checks:**
-1. **Topology** (lines 202-279).
-   - no call sites, iterations, traversals or recursive groups;
+1. **Topology** (lines 204-300).
+   - every call site is a closed, non-empty indirect call; direct calls, recursive calls and open calls are refused;
+   - no iterations, traversals or recursive groups;
    - every callable construction is a `Curry`, with by-value captures only;
    - every `Curry` captures from an unrestricted environment, and a callable value is admitted only after this check.
-2. **Value-space capabilities** (lines 120-196). These follow the contract's §3.2 rules: Unit, I64 and Bool through the builtin-v1 rule
+2. **Value-space capabilities** (lines 114-200). These follow the contract's §3.2 rules: Unit, I64 and Bool through the builtin-v1 rule
    identities, then structural meets. Empty products and empty sums are refused, and so are cycles.
 3. **Every node's input and output are unrestricted.**
    - **The source of the verdicts.** They come from the full semantic types, closure environments included, which `derive` now records
      (`src/compiler/semantic_signature.rs:1345-1355`, rule at `:3159-3195`).
    - **Where published value spaces exist,** they must agree with those verdicts.
-4. **An explicit rule for all 26 node kinds,** with no wildcard (lines 316-390).
-   - **Admitted, nine kinds:** Identity, Compose, Fanout (it duplicates its input), Fst and Snd (they discard a sibling), Unit and Constant
-     (they discard their input), and Curry. Primitives are admitted only for `I64AddWrapping` and `BoolNot`.
-   - **Refused, seventeen kinds, each with a reason:** Inl, Inr, Case, Select, If, EvidenceOperation, Uncurry, Eval, ApplyStatic, Fix,
+4. **An explicit rule for all 26 node kinds,** with no wildcard (lines 396-497).
+   - **Admitted, ten kinds:** Identity, Compose, Fanout (it duplicates its input), Fst and Snd (they discard a sibling), Unit and Constant
+     (they discard their input), Curry and Eval. Primitives are admitted only for `I64AddWrapping` and `BoolNot`.
+   - **The `Eval` rule.** The call site must be in the topology, and the callee's protocol requirement must exist. If the protocol allows at
+     most one invocation, the callable must be a `Curry` with exactly one parent in the graph. Parents are counted over every node and every
+     definition root (lines 303-355).
+   - **Refused, sixteen kinds, each with a reason:** Inl, Inr, Case, Select, If, EvidenceOperation, Uncurry, ApplyStatic, Fix,
      CurrentClosure, TailRec, Iterate, CaptureAccess, Drop, RcInc and Metadata.
 
 **The negative controls held** (SOURCE, run here):

@@ -2,9 +2,9 @@
 //!
 //! A minimal UsageLinearity audit for one narrow fragment only: programs in
 //! which every value is *unrestricted* (Duplicable and Discardable), every
-//! callable is a Curry that captures only unrestricted values by value, and
-//! nothing calls, recurses, loops or branches. Everything else is refused with
-//! a named reason.
+//! callable is a Curry that captures only unrestricted values by value, the
+//! only calls are closed, non-recursive `Eval`s of such callables, and nothing
+//! recurses, loops or branches. Everything else is refused with a named reason.
 //!
 //! Rules taken from `docs/compiler/USAGE_LINEARITY_AUDIT.md`:
 //! - capabilities and classes: section 3.1;
@@ -30,7 +30,9 @@
 
 use crate::compiler::mono_cat_phase::CallableMaterializedMonoCatProgram;
 use crate::pcg::callable_signature::SemanticObject;
-use crate::pcg::callable_topology::{CallableConstructionKind, CaptureModeRequirement};
+use crate::pcg::callable_topology::{
+    CallableConstructionKind, CallableEdge, CaptureModeRequirement, InvocationMultiplicity,
+};
 use crate::pcg::ids::{MonoCatId, SemanticObjectId};
 use crate::pcg::mono_cat_node::MonoCatNode;
 use crate::pcg::primitive::PrimitiveId;
@@ -205,11 +207,34 @@ pub(crate) fn audit(
     let module = materialized.module();
     let topology = materialized.callable_topology();
 
-    // First order, no recursion, no loops: the fragment has no calls at all.
-    if !topology.call_sites().is_empty() {
-        return Err(UsageSpikeRefusal::TopologyOutsideProfile {
-            reason: "the program calls a callable or a definition",
-        });
+    // Calls: only closed, non-recursive indirect calls (an `Eval` whose callee
+    // set is known). Direct static calls, self-recursive calls and open
+    // indirect calls are refused.
+    for site in topology.call_sites().values() {
+        match &site.edge {
+            CallableEdge::Indirect {
+                closed_candidates: Some(candidates),
+                ..
+            } if !candidates.is_empty()
+                && candidates
+                    .iter()
+                    .all(|candidate| module.definitions.get(*candidate).is_some()) => {}
+            CallableEdge::Indirect { .. } => {
+                return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+                    reason: "an open or empty indirect call",
+                });
+            }
+            CallableEdge::Direct(_) => {
+                return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+                    reason: "the program calls a definition directly",
+                });
+            }
+            CallableEdge::RecursiveCurrent(_) => {
+                return Err(UsageSpikeRefusal::TopologyOutsideProfile {
+                    reason: "a recursive call",
+                });
+            }
+        }
     }
     if !topology.iterations().is_empty() || !topology.traversal_invocations().is_empty() {
         return Err(UsageSpikeRefusal::TopologyOutsideProfile {
@@ -273,6 +298,61 @@ pub(crate) fn audit(
         unrestricted_by_type(node)?;
     }
     capabilities.callables_capture_only_unrestricted = true;
+    // How many places refer to each node (definition roots included). An
+    // at-most-once callable must be a Curry used exactly once.
+    let mut parents = BTreeMap::<MonoCatId, usize>::new();
+    for data in module.definitions.values() {
+        *parents.entry(data.root).or_default() += 1;
+    }
+    for node in module.graph.nodes.values() {
+        let children: Vec<MonoCatId> = match node {
+            MonoCatNode::CatCompose { outer, inner } => vec![*outer, *inner],
+            MonoCatNode::CatFanout { left, right } | MonoCatNode::CatCase { left, right } => {
+                vec![*left, *right]
+            }
+            MonoCatNode::CatSelect {
+                cond,
+                then_branch,
+                else_branch,
+            }
+            | MonoCatNode::CatIf {
+                cond,
+                then_branch,
+                else_branch,
+            } => vec![*cond, *then_branch, *else_branch],
+            MonoCatNode::CatEval { closure, arguments } => {
+                let mut all = vec![*closure];
+                all.extend(arguments.iter().copied());
+                all
+            }
+            MonoCatNode::CatApplyStatic { args, .. } => vec![*args],
+            MonoCatNode::CatIterate { step, .. } => vec![*step],
+            MonoCatNode::CatCaptureAccess { env, .. } => vec![*env],
+            MonoCatNode::Drop { value, cascade } | MonoCatNode::RcInc { value, cascade } => {
+                let mut all = vec![*value];
+                all.extend(*cascade);
+                all
+            }
+            MonoCatNode::Metadata { target, .. } => vec![*target],
+            MonoCatNode::CatIdentity
+            | MonoCatNode::CatFst
+            | MonoCatNode::CatSnd
+            | MonoCatNode::CatUnit
+            | MonoCatNode::CatInl
+            | MonoCatNode::CatInr
+            | MonoCatNode::CatPrimitive { .. }
+            | MonoCatNode::CatEvidenceOperation { .. }
+            | MonoCatNode::CatConstant(_)
+            | MonoCatNode::CatCurry { .. }
+            | MonoCatNode::CatUncurry { .. }
+            | MonoCatNode::CatFix { .. }
+            | MonoCatNode::CatCurrentClosure
+            | MonoCatNode::CatTailRec { .. } => vec![],
+        };
+        for child in children {
+            *parents.entry(child).or_default() += 1;
+        }
+    }
     let mut node_rules = BTreeMap::<&'static str, usize>::new();
     let mut seen = BTreeSet::<MonoCatId>::new();
     let mut stack: Vec<MonoCatId> = module.definitions.values().map(|data| data.root).collect();
@@ -359,10 +439,43 @@ pub(crate) fn audit(
             MonoCatNode::CatEvidenceOperation { .. } => {
                 return refuse("EvidenceOperation", "phase error after evidence erasure");
             }
-            MonoCatNode::CatUncurry { .. }
-            | MonoCatNode::CatEval { .. }
-            | MonoCatNode::CatApplyStatic { .. } => {
-                return refuse("Uncurry/Eval/ApplyStatic", "call-entry transactions are not covered");
+            MonoCatNode::CatEval { closure, arguments } => {
+                // The call site's protocol: an at-most-once callable must be a
+                // Curry built right here and used by nothing else.
+                let site = topology
+                    .call_sites()
+                    .values()
+                    .find(|site| site.node == id)
+                    .ok_or_else(|| UsageSpikeRefusal::UnsupportedNode {
+                        node: id.index(),
+                        kind: "Eval",
+                        reason: "no call site in the callable topology",
+                    })?;
+                let CallableEdge::Indirect { protocol, .. } = &site.edge else {
+                    return refuse("Eval", "only closed indirect calls are covered");
+                };
+                let requirement = topology.protocol_requirement(*protocol).ok_or_else(|| {
+                    UsageSpikeRefusal::UnsupportedNode {
+                        node: id.index(),
+                        kind: "Eval",
+                        reason: "no protocol requirement for the callee",
+                    }
+                })?;
+                if requirement.invocation_multiplicity == InvocationMultiplicity::AtMostOnce
+                    && !(matches!(module.graph.nodes.get(*closure), Some(MonoCatNode::CatCurry { .. }))
+                        && parents.get(closure).copied() == Some(1))
+                {
+                    return refuse(
+                        "Eval",
+                        "an at-most-once callable that is not a single-use Curry",
+                    );
+                }
+                stack.push(*closure);
+                stack.extend(arguments.iter().copied());
+                "spike.usage.eval.closed-call-unrestricted"
+            }
+            MonoCatNode::CatUncurry { .. } | MonoCatNode::CatApplyStatic { .. } => {
+                return refuse("Uncurry/ApplyStatic", "static call-entry transactions are not covered");
             }
             MonoCatNode::CatFix { .. }
             | MonoCatNode::CatCurrentClosure
