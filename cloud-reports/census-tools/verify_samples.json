@@ -1,0 +1,43 @@
+{
+ "test_only": [
+  "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization.rs:837-846 fn validate_disposition_inventory",
+  "src/lir/ownership_validator/operand_uses.rs:30-144 fn visit_instruction",
+  "src/compiler/ssa_lowerer.rs:2687-2794 impl_fn case_payload_bundle",
+  "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions/case_liveness.rs:196-205 fn owner_order",
+  "src/lir/ownership_validator/sum_carrier_guard.rs:589-597 fn direct_case_edge_mask",
+  "src/lir/ownership_validator/stationary_empty_markers.rs:392-479 fn birth_proof",
+  "src/codegen/native_jit/artifact.rs:187-227 impl_fn finalize",
+  "src/lir/ownership_validator/constructor_source_publications/direct_join/two_unrelated/case_guards/case_transitions/case_liveness/case_terminals/conditional_reports.rs:50-58 impl_fn cleanup_before_switch",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs:3499-3755 fn authoritative_frozen_predecessor_record_census",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_complete_reservation.rs:698-857 fn acquire_from_early",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:4627-4942 fn invocation_subject_observed",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_private_candidate.rs:2164-2287 fn validate_relation_partition"
+ ],
+ "dead": [
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:5067-5072 fn encode_logical_values",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet.rs:3832-3837 fn charge_outcome_reconstruction",
+  "src/compiler/ssa_lowerer.rs:1962-1977 impl_fn p0_produced",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology.rs:7392-7397 fn encode_internal_reference",
+  "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_subject_requirement.rs:727-733 fn encode_optional_identity",
+  "src/codegen/mod.rs:104-110 impl_fn command_exists",
+  "src/compiler/introspection.rs:353-358 impl_fn add_comptime_report",
+  "src/codegen/mod.rs:51-102 impl_fn get_linker_command",
+  "src/egraph/optimizer.rs:23-47 impl_fn optimize"
+ ],
+ "prod_runnable": [
+  "src/compiler/effect_resolution/effect_endpoint/propagation/applicability/finalization/behavior/control_failure.rs:188-294 fn validate_target",
+  "src/compiler/effect_control.rs:722-921 impl_fn new",
+  "src/compiler/hir_transform.rs:510-526 fn generate_intrinsic_structure",
+  "src/compiler/effect_preparation.rs:3418-3476 fn encode_failure_expr",
+  "src/compiler/effect_resolution/effect_endpoint/propagation.rs:1350-1372 fn set_continuation",
+  "src/parser/parser.rs:754-773 impl_fn current_span"
+ ],
+ "prod_api_static": [
+  "src/codegen/native_jit/abi.rs:190-233 fn value_component_types",
+  "src/codegen/native_jit/emitter.rs:645-767 fn resolve_cleanup_actions",
+  "src/compiler/private_p0_s1/semantic.rs:988-993 impl_fn definition_contract",
+  "src/codegen/native_jit/emitter.rs:169-198 fn emit_observer_event_const",
+  "src/codegen/native_jit/abi.rs:84-156 fn function_abi",
+  "src/codegen/native_jit/preflight.rs:456-502 fn validate_function_kind"
+ ]
+}
