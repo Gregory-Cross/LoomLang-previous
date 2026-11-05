@@ -5630,6 +5630,87 @@ impl<'a, 'm> FunctionLoweringContext<'a, 'm> {
                     .first()
                     .copied()
                     .zip(input.values.get(1).copied());
+                if *primitive == PrimitiveId::BoolNot {
+                    // SPIKE (throwaway branch cloud/first-native-run-spike-1):
+                    // LIR has no Boolean negation and no Boolean constant, so
+                    // `not b` lowers as "if b then false else true". The two
+                    // constants are ICmp of an I64 zero with itself. Every LIR,
+                    // ownership and native check still runs on the result.
+                    let condition = unary.ok_or_else(|| {
+                        LoweringError::Internal("not has no operand".into())
+                    })?;
+                    if self.builder.function().values[condition].lir_type != LirType::Bool {
+                        return Err(LoweringError::Internal(
+                            "not requires a Bool operand".into(),
+                        ));
+                    }
+                    let bool_representation = self.mono.representations.builtins.boolean;
+                    let then_block = self.builder.create_block();
+                    let else_block = self.builder.create_block();
+                    let merge_block = self.builder.create_block();
+                    self.builder
+                        .terminate(
+                            block,
+                            crate::lir::inst::Terminator::Branch {
+                                condition,
+                                then_target: then_block,
+                                then_args: smallvec::SmallVec::new(),
+                                else_target: else_block,
+                                else_args: smallvec::SmallVec::new(),
+                            },
+                            provenance.clone(),
+                        )
+                        .map_err(|_| LoweringError::Internal("Failed to branch".into()))?;
+                    let mut outcomes = Vec::with_capacity(2);
+                    for (arm, cond) in [
+                        (then_block, crate::lir::inst::IntCondition::Ne),
+                        (else_block, crate::lir::inst::IntCondition::Eq),
+                    ] {
+                        let zero = self.builder.append_instruction(
+                            arm,
+                            crate::lir::inst::Instruction::IConst { value: 0 },
+                            &[rep_id],
+                            &[LirType::I64],
+                            provenance.clone(),
+                        )[0];
+                        let constant = self.builder.append_instruction(
+                            arm,
+                            crate::lir::inst::Instruction::ICmp {
+                                cond,
+                                lhs: zero,
+                                rhs: zero,
+                            },
+                            &[bool_representation],
+                            &[LirType::Bool],
+                            provenance.clone(),
+                        )[0];
+                        outcomes.push((arm, constant));
+                    }
+                    let result = self.builder.append_block_parameter(
+                        merge_block,
+                        bool_representation,
+                        LirType::Bool,
+                        provenance.clone(),
+                    );
+                    for (arm, constant) in outcomes {
+                        self.builder
+                            .terminate(
+                                arm,
+                                crate::lir::inst::Terminator::Jump {
+                                    target: merge_block,
+                                    args: smallvec::smallvec![constant],
+                                },
+                                provenance.clone(),
+                            )
+                            .map_err(|_| LoweringError::Internal("Failed to join".into()))?;
+                    }
+                    let value =
+                        self.new_bundle(std::iter::once(result).collect(), bool_representation);
+                    return Ok(FlowResult::Continues {
+                        block: merge_block,
+                        value,
+                    });
+                }
                 let operation = match (*primitive, unary, binary) {
                     (PrimitiveId::I64AddWrapping, _, Some((lhs, rhs))) => {
                         Some(crate::lir::inst::Instruction::IAddWrapping { lhs, rhs })

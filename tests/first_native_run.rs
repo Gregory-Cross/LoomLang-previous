@@ -9,7 +9,16 @@ use Loom::codegen::native_jit::{ExecutionOutcome, NativeClosureOutcome, NativeSc
 use Loom::compiler::linker::Linker;
 use Loom::compiler::mono_cat_phase::MonomorphizedMonoCatProgram;
 use Loom::compiler::pipeline::{CompilationSession, CompilerPipeline};
+use Loom::lir::interpreter::{Interpreter, RuntimeValue};
 use Loom::pcg::mono_cat_node::MonoCatNode;
+
+/// The LIR interpreter represents a Bool as I64 0 or 1.
+fn to_runtime(value: &NativeScalar) -> RuntimeValue {
+    match value {
+        NativeScalar::I64(value) => RuntimeValue::I64(*value),
+        NativeScalar::Bool(value) => RuntimeValue::I64(i64::from(*value)),
+    }
+}
 
 struct Case {
     name: &'static str,
@@ -119,6 +128,47 @@ fn run_case(case: &Case) {
         .map(|(id, _)| id)
         .expect("main lowers to one LIR function");
     let functions = lowered.lir().functions.len();
+    // Second engine: the same published LIR in the LIR interpreter. A curried
+    // main is applied one argument per stage, as the existing demo runner does.
+    let mut interpreted = Vec::new();
+    {
+        let mut interpreter = Interpreter::validate(lowered.lir())
+            .unwrap_or_else(|error| panic!("{}: interpreter validation: {error}", case.name));
+        for (arguments, _) in &case.runs {
+            let initial = interpreter
+                .call(entry, &[])
+                .unwrap_or_else(|error| panic!("{}: interpreter initializer: {error}", case.name));
+            let values = if body.is_none() {
+                initial.to_vec()
+            } else {
+                let mut environment = match initial.as_slice() {
+                    [RuntimeValue::Environment(environment)] => *environment,
+                    other => panic!("{}: initializer returned {other:?}", case.name),
+                };
+                let mut last = None;
+                for (stage, argument) in arguments.iter().enumerate() {
+                    let RuntimeValue::Function(code) =
+                        interpreter.heap.environments[environment].captures[0]
+                    else {
+                        panic!("{}: stage {stage} closure has no code", case.name)
+                    };
+                    let values = interpreter
+                        .call(code, &[RuntimeValue::Environment(environment), to_runtime(argument)])
+                        .unwrap_or_else(|error| panic!("{}: interpreter stage {stage}: {error}", case.name));
+                    if stage + 1 == arguments.len() {
+                        last = Some(values.to_vec());
+                    } else {
+                        environment = match values.as_slice() {
+                            [RuntimeValue::Environment(next)] => *next,
+                            other => panic!("{}: stage {stage} returned {other:?}", case.name),
+                        };
+                    }
+                }
+                last.expect("at least one argument")
+            };
+            interpreted.push(values);
+        }
+    }
     let validated = lowered
         .validate_lir()
         .unwrap_or_else(|error| panic!("{}: LIR validation: {error:?}", case.name));
@@ -129,26 +179,38 @@ fn run_case(case: &Case) {
         .compile_jit()
         .unwrap_or_else(|error| panic!("{}: native compilation: {error:?}", case.name));
     let artifact = native.jit_artifact();
-    for (arguments, expected) in &case.runs {
+    for ((arguments, expected), interpreted) in case.runs.iter().zip(&interpreted) {
         let outcome = match body {
             None => artifact
                 .invoke(entry, arguments)
                 .unwrap_or_else(|error| panic!("{}: invoke: {error:?}", case.name)),
             Some(_) => {
-                let closure = match artifact
+                // A curried main: one argument per stage, natively.
+                let mut closure = match artifact
                     .create_closure(entry, &[])
                     .unwrap_or_else(|error| panic!("{}: create_closure: {error:?}", case.name))
                 {
                     NativeClosureOutcome::Returned(handle) => handle,
                     other => panic!("{}: initializer did not return a closure: {other:?}", case.name),
                 };
+                let (last, leading) = arguments.split_last().expect("at least one argument");
+                for argument in leading {
+                    closure = match closure
+                        .invoke_closure(std::slice::from_ref(argument))
+                        .unwrap_or_else(|error| panic!("{}: stage invoke: {error:?}", case.name))
+                    {
+                        NativeClosureOutcome::Returned(handle) => handle,
+                        other => panic!("{}: stage did not return a closure: {other:?}", case.name),
+                    };
+                }
                 closure
-                    .invoke(arguments)
+                    .invoke(std::slice::from_ref(last))
                     .unwrap_or_else(|error| panic!("{}: closure invoke: {error:?}", case.name))
             }
         };
+        let expected_interpreted: Vec<RuntimeValue> = expected.iter().map(to_runtime).collect();
         println!(
-            "SPIKE_NATIVE case={} route=public lir_functions={functions} arguments={arguments:?} outcome={outcome:?}",
+            "SPIKE_NATIVE case={} route=public lir_functions={functions} arguments={arguments:?} outcome={outcome:?} interpreter={interpreted:?}",
             case.name
         );
         assert_eq!(
@@ -157,10 +219,21 @@ fn run_case(case: &Case) {
             "{} native result",
             case.name
         );
+        assert_eq!(interpreted, &expected_interpreted, "{} interpreter result", case.name);
     }
     let state = artifact.runtime_state();
     assert_eq!(state.live_objects, 0, "{} leaked objects", case.name);
     assert_eq!(state.live_roots, 0, "{} leaked roots", case.name);
+    // The canonical one-step public entry composes the same chain.
+    let session = CompilationSession::host_default();
+    let native = CompilerPipeline::new(&session)
+        .compile_jit(link(case))
+        .unwrap_or_else(|error| panic!("{}: CompilerPipeline::compile_jit: {error:?}", case.name));
+    println!(
+        "SPIKE_COMPILE_JIT case={} one_step=ok disposition={:?}",
+        case.name,
+        native.optimization_reports().disposition()
+    );
 }
 
 fn run_named(name: &str) {

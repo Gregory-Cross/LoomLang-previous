@@ -60,7 +60,9 @@ was added too (section 5).
 - the finite `SemanticObject` value spaces: Unit, I64, Bool, Callable, Product and Sum.
 
 **Where those inputs are prepared.** Most of them are prepared by `src/compiler/callable_materialization.rs` and the 166-file
-`src/compiler/callable_materialization/usage_linearity_handoff_v5/`.
+`src/compiler/callable_materialization/usage_linearity_handoff_v5/`. For these three programs, the spike needed none of the V5 handoff
+(SOURCE: its imports, `src/compiler/usage_linearity_spike.rs:31-40`). It used only `CallableTopology`, the value-space table and the semantic
+derivation. INFERENCE: the handoff serves the general audit's callable and lineage duties, not this narrow profile.
 
 **What the four classes mean for it** (SOURCE: lines 161-237; spec TARGET-EFFECT-004).
 
@@ -190,7 +192,7 @@ PROPOSED, with sizes as INFERENCE from the specification and this spike:
    - borrow roots and promotion;
    - full callable contracts, including protocol guarantees and invocation multiplicity;
    - branches and joins, and loop plans;
-   - rules for the 17 refused node kinds;
+   - rules for the 16 refused node kinds;
    - independent reconstruction, canonical evidence bytes, the two identities, resource bounds and every structured rejection.
 
    This is many times the spike's 513 lines.
