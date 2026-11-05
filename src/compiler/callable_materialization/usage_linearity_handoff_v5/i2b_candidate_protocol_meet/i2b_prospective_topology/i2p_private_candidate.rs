@@ -7643,6 +7643,7 @@ fn semantic_authority_parts_preserved_for_test(
         dictionary_schemas,
         node_signatures,
         node_semantic_signatures,
+        usage_spike_unrestricted_nodes,
         iterate_semantic_authorities,
         projection_bodies,
         static_operation_evidence,
@@ -7705,6 +7706,8 @@ fn semantic_authority_parts_preserved_for_test(
         && pure_effects == &b.callable_signatures.pure_effects
         && secondary_map_preserved_for_test(node_signatures, &b.node_signatures)
         && secondary_map_preserved_for_test(node_semantic_signatures, &b.node_semantic_signatures)
+        // SPIKE: the per-node usage verdicts are semantic authority too.
+        && secondary_map_preserved_for_test(usage_spike_unrestricted_nodes, &b.usage_spike_unrestricted_nodes)
         && secondary_map_preserved_for_test(iterate_semantic_authorities, &b.iterate_semantic_authorities)
         && projection_bodies == &b.projection_bodies
         && secondary_map_preserved_for_test(static_definition_targets, &b.static_definition_targets)
