@@ -1,0 +1,46 @@
+fixture	audit_default	audit_counterfactual	route_policy	route	stage	detail	comparison	native	interpreter
+tests/fixtures/demo/02_whole_product_publication.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=foundation_host_result_pair params=1	EQUAL	native=Ok(Returned([I64(4), I64(28)]))	interpreter=Ok([I64(4), I64(28)])
+tests/fixtures/demo/03_shared_closure_graph.loom	refused:borrowed-value-consumed	accepted	counterfactual	NATIVE_COMPILED	-	entry=main params=2	EQUAL	native=Ok(Returned([I64(18)]))	interpreter=Ok([I64(18)])
+tests/fixtures/demo/04_editable_mixed_recursion.loom	accepted	accepted	default	STOP	SsaLowering	SsaLowering(CallAbiMismatch { caller: def3, callee: def3, expected_components: 2, found_components: 3, provenance: Exact(Span { start: Position { line: 1, column: 47, offset: 74 }, end: Position { lin	-	-	-
+tests/fixtures/demo/05_editable_factorial.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=factorial_recursive params=1	EQUAL	native=Ok(Returned([I64(6)]))	interpreter=Ok([I64(6)])
+tests/fixtures/demo/06_carpet.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=0	EQUAL	native=Ok(Returned([I64(0), I64(255)]))	interpreter=Ok([I64(0), I64(255)])
+tests/fixtures/demo/07_reassociation_left.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=left params=1	EQUAL	native=Ok(Returned([I64(3)]))	interpreter=Ok([I64(3)])
+tests/fixtures/demo/07_reassociation_right.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=right params=1	EQUAL	native=Ok(Returned([I64(3)]))	interpreter=Ok([I64(3)])
+tests/fixtures/demo/08_hoist_guarded.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=guarded params=1	EQUAL	native=Ok(Returned([I64(0)]))	interpreter=Ok([I64(0)])
+tests/fixtures/demo/08_hoist_hoisted.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=hoisted params=1	EQUAL	native=Ok(Returned([I64(0)]))	interpreter=Ok([I64(0)])
+tests/fixtures/foundation_source_boundary/compose_reversed.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=compose_order params=1	EQUAL	native=Ok(Returned([I64(12)]))	interpreter=Ok([I64(12)])
+tests/fixtures/foundation_source_boundary/concrete_identity.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=id params=1	EQUAL	native=Ok(Returned([I64(3)]))	interpreter=Ok([I64(3)])
+tests/fixtures/lir/compose_order.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=compose_order params=1	EQUAL	native=Ok(Returned([I64(9)]))	interpreter=Ok([I64(9)])
+tests/fixtures/lir/double_plus_one.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=double_plus_one params=1	EQUAL	native=Ok(Returned([I64(7)]))	interpreter=Ok([I64(7)])
+tests/fixtures/lir/fanout_mul.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=fanout_mul params=1	EQUAL	native=Ok(Returned([I64(9)]))	interpreter=Ok([I64(9)])
+tests/fixtures/lir/forward_call.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=1	EQUAL	native=Ok(Returned([I64(5)]))	interpreter=Ok([I64(5)])
+tests/fixtures/lir/foundation_host_result_pair.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=foundation_host_result_pair params=1	EQUAL	native=Ok(Returned([I64(4), I64(28)]))	interpreter=Ok([I64(4), I64(28)])
+tests/fixtures/lir/heap_make_adder.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=make_adder params=1	NOT_COMPARED	native=Err("InvalidInvocation(\"safe scalar invocation does not expose FunctionRef\")")	interpreter=Ok([Environment(env1)])
+tests/fixtures/lir/iterate_countdown.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=countdown params=1	EQUAL	native=Ok(Returned([I64(0)]))	interpreter=Ok([I64(0)])
+tests/fixtures/lir/lambda_05_reorder.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=test_lambda_05_reorder params=2	EQUAL	native=Ok(Returned([I64(9)]))	interpreter=Ok([I64(9)])
+tests/fixtures/lir/lambda_07_nested.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=test_lambda_07_nested params=2	EQUAL	native=Ok(Returned([I64(6)]))	interpreter=Ok([I64(6)])
+tests/fixtures/lir/lambda_09_mixed.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=test_lambda_09_mixed params=3	EQUAL	native=Ok(Returned([I64(12)]))	interpreter=Ok([I64(12)])
+tests/fixtures/lir/make_adder.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=2	EQUAL	native=Ok(Returned([I64(6)]))	interpreter=Ok([I64(6)])
+tests/fixtures/lir/native_division.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=divide_by_four params=1	EQUAL	native=Ok(Returned([I64(0)]))	interpreter=Ok([I64(0)])
+tests/fixtures/lir/native_division_by_zero.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=divide_by_zero params=1	BOTH_NON_RETURN_OR_INTERPRETER_ERROR	native=Ok(Trapped(IntegerDivisionByZero))	interpreter=Err("stage 0: Division by zero")
+tests/fixtures/lir/native_division_overflow.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=divide_by_negative_one params=1	EQUAL	native=Ok(Returned([I64(-3)]))	interpreter=Ok([I64(-3)])
+tests/fixtures/lir/native_less_than.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=is_negative params=1	EQUAL	native=Ok(Returned([I64(0)]))	interpreter=Ok([I64(0)])
+tests/fixtures/lir/native_remainder_overflow.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=remainder_by_negative_one params=1	EQUAL	native=Ok(Returned([I64(0)]))	interpreter=Ok([I64(0)])
+tests/fixtures/lir/native_static_trap.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=caller params=1	EQUAL	native=Ok(Returned([I64(4)]))	interpreter=Ok([I64(4)])
+tests/fixtures/lir/native_sum_case.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=1	EQUAL	native=Ok(Returned([I64(20)]))	interpreter=Ok([I64(20)])
+tests/fixtures/lir/recursive_factorial.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=factorial_recursive params=1	EQUAL	native=Ok(Returned([I64(6)]))	interpreter=Ok([I64(6)])
+tests/fixtures/lir/recursive_failure.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=recursive_failure params=1	BOTH_NON_RETURN_OR_INTERPRETER_ERROR	native=Ok(Trapped(IntegerDivisionByZero))	interpreter=Err("stage 0: Division by zero")
+tests/fixtures/lir/sum_case.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=0	EQUAL	native=Ok(Returned([I64(10)]))	interpreter=Ok([I64(10)])
+tests/fixtures/lir/wrap_consume.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=2	EQUAL	native=Ok(Returned([I64(6)]))	interpreter=Ok([I64(6)])
+tests/fixtures/lir/wrap_shared.loom	refused:borrowed-value-consumed	accepted	counterfactual	NATIVE_COMPILED	-	entry=main params=2	EQUAL	native=Ok(Returned([I64(12)]))	interpreter=Ok([I64(12)])
+tests/fixtures/lir/wrap_shared_twice.loom	refused:borrowed-value-consumed	accepted	counterfactual	NATIVE_COMPILED	-	entry=main params=2	EQUAL	native=Ok(Returned([I64(18)]))	interpreter=Ok([I64(18)])
+tools/tests/semantic_boundary/textual_source_scalar.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=0	EQUAL	native=Ok(Returned([I64(42)]))	interpreter=Ok([I64(42)])
+src/compiler/categorical_elaboration/fixtures/returned_callable/A.loom	refused:discarded-without-authority+duplicated-without-authority+use-after-consume	accepted	counterfactual	STOP	LirValidation	Validation(Function %main ownership	-	-	-
+src/compiler/categorical_elaboration/fixtures/returned_callable/B.loom	refused:discarded-without-authority+duplicated-without-authority+use-after-consume	accepted	counterfactual	STOP	LirValidation	Validation(Function %main ownership	-	-	-
+src/compiler/categorical_elaboration/fixtures/returned_callable/LET.loom	refused:discarded-without-authority+duplicated-without-authority+use-after-consume	accepted	counterfactual	STOP	LirValidation	Validation(Function %main ownership	-	-	-
+src/compiler/categorical_elaboration/fixtures/returned_callable/SCALAR.loom	refused:discarded-without-authority	accepted	counterfactual	STOP	LirValidation	Validation(Function %main ownership	-	-	-
+src/compiler/categorical_elaboration/fixtures/returned_callable/TOP.loom	refused:discarded-without-authority	accepted	counterfactual	STOP	LirValidation	Validation(Function %main ownership	-	-	-
+src/compiler/categorical_elaboration/fixtures/returned_callable/VARIABLE.loom	refused:discarded-without-authority+duplicated-without-authority+use-after-consume	accepted	counterfactual	STOP	LirValidation	Validation(Function %main ownership	-	-	-
+src/compiler/backend_regression/fixtures/fuel_stop_minimal_factory.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=1	NOT_COMPARED	native=Err("InvalidInvocation(\"safe scalar invocation does not expose FunctionRef\")")	interpreter=Ok([Environment(env1)])
+src/compiler/backend_regression/fixtures/fuel_stop_scalar_completion.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=1	EQUAL	native=Ok(Returned([I64(6)]))	interpreter=Ok([I64(6)])
+src/compiler/g080_f02_tests/constant.loom	accepted	accepted	default	NATIVE_COMPILED	-	entry=main params=0	EQUAL	native=Ok(Returned([I64(42)]))	interpreter=Ok([I64(42)])
