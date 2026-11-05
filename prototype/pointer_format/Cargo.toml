@@ -1,0 +1,12 @@
+[package]
+name = "loom_pointer_format_prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Throwaway cloud prototype: EA-4-B completed records that point to shared components instead of copying them"
+
+# Standalone: not a member of the Loom package, and no dependencies at all,
+# so `cargo test --locked` needs no network and no registry.
+[workspace]
+
+[dependencies]

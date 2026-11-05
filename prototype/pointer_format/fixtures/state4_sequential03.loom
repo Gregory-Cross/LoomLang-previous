@@ -1,0 +1,7 @@
+fn{bad_offset,{x,offset},if{>{offset,0},>{x,sub_wrapping{9223372036854775807,offset}},if{<{offset,0},<{x,sub_wrapping{sub_wrapping{neg_wrapping{9223372036854775807},1},offset}},eq{0,1}}}}
+fn{decode_keep,{z},or{eq{z,0},eq{z,1}}}
+fn{decode_flip,{z},or{eq{z,1},eq{z,3}}}
+fn{bxor,{a,b},if{a,not{b},b}}
+fn{fold_keep3,{z0,z1,z2},and{decode_keep{z2},and{decode_keep{z1},decode_keep{z0}}}}
+fn{fold_flip3,{z0,z1,z2},bxor{and{decode_keep{z2},bxor{and{decode_keep{z1},decode_flip{z0}},decode_flip{z1}}},decode_flip{z2}}}
+fn{main,{x0,x1,x2,offset},if{bad_offset{x0,offset},{1,0,eq{0,1},eq{0,1}},let{z0,add_wrapping{x0,offset},if{bad_offset{x1,offset},{1,1,eq{0,1},eq{0,1}},let{z1,add_wrapping{x1,offset},if{bad_offset{x2,offset},{1,2,eq{0,1},eq{0,1}},let{z2,add_wrapping{x2,offset},{0,neg_wrapping{1},fold_keep3{z0,z1,z2},fold_flip3{z0,z1,z2}}}}}}}}}
