@@ -8,13 +8,14 @@ Labels: SOURCE (a file and its lines, or a run on this branch, marked "run here"
 
 ## 1. The result in plain words
 
-**Two of the three programs now compile and run natively through Loom's public route.**
+**Yes: all three programs now compile and run natively through Loom's public route.** Every result matches the LIR interpreter running the
+same published LIR (SOURCE, run here: `tests/first_native_run.rs`, 4 of 4 tests pass).
 
-| Program | Result (SOURCE, run here: `tests/first_native_run.rs`) |
-|---|---|
-| `constant.loom` | Runs natively and returns 42. |
-| `scalar.loom` | Runs natively: 20 gives 41, 0 gives 1, and `i64::MAX` gives −1 (wrapping addition). |
-| `product.loom` | Passes the new usage audit and every stage before SSA lowering, then stops there. |
+| Program | Native results through the public route | LIR interpreter |
+|---|---|---|
+| `constant.loom` | 42 | agrees |
+| `product.loom` | (41, true) gives (42, false); (−1, false) gives (0, true); (`i64::MAX`, false) gives (`i64::MIN`, true) | agrees |
+| `scalar.loom` | 20 gives 41; 0 gives 1; `i64::MAX` gives −1 (wrapping addition) | agrees |
 
 - **The route was the public one, end to end.** The test links the library as it is built without `cfg(test)`, so no test-only path was
   reachable. The stages were:
@@ -29,22 +30,23 @@ Labels: SOURCE (a file and its lines, or a run on this branch, marked "run here"
   - storage legalization;
   - the Cranelift JIT;
   - native calls.
-
-  After the calls, the runtime reported no live objects and no live roots.
-- **Why `product.loom` stops.** The SSA lowerer has no rule for the Boolean `not` primitive (`src/compiler/ssa_lowerer.rs:5631-5718`, which
-  ends in `UnsupportedMorphism`). LIR has no Boolean-negation or Boolean-constant instruction at all (the `Instruction` enum,
-  `src/lir/inst.rs:50`). This is missing physical lowering, not a usage-audit gap.
+- **Every call ended clean.** The runtime reported no live objects and no live roots afterwards.
+- **The one-step entry works too.** `CompilerPipeline::compile_jit(program)`, which composes those stages, succeeds for each program. Its
+  optimization disposition is `DisabledPassThrough`, the O0 boundary.
 
 **What it took.** Nothing on the way was weakened, skipped or faked:
-1. **A minimal usage audit.** It covers one narrow profile and refuses everything else with a named reason.
+1. **A minimal usage audit.** It covers one narrow profile and refuses everything else with a named reason (section 3).
 2. **A public O0 boundary,** built only from the existing pass-through pieces of the disabled optimizer.
 3. **One missing piece of semantic information.** The published per-node semantic table leaves out every node inside a closure body, so the
    spike records those nodes' verdicts when semantic types are derived.
 4. **A rule for one shape of call.** Loom compiles `let` as a closure applied at once, so `scalar.loom` needed a rule for a closed,
    non-recursive call (`Eval`).
+5. **A lowering for Boolean `not`.** It was missing entirely: the SSA lowerer had no rule for it, and LIR has no Boolean-negation or
+   Boolean-constant instruction. The spike lowers `not b` as "if `b` then false else true", using blocks and a join
+   (`src/compiler/ssa_lowerer.rs:5633-5713`). Every LIR, ownership and native check still runs on the result.
 
-About 720 lines were added in `src/`: the 513-line audit, 108 lines of wiring and the rest in small accessors. A 222-line integration test
-was added too (section 5).
+About 870 lines were added in `src/`: a 513-line audit, 108 lines of pipeline wiring, an 80-line lowering, and small accessors. A 295-line
+integration test was added too (section 5).
 
 ## 2. What the usage audit must check
 
@@ -156,12 +158,24 @@ no node falls outside the profile.
 | O0 boundary, callable-topology preservation | pass | pass | pass |
 | Target signing, `validate_signing_artifact` | pass | pass | pass |
 | Representation classification | pass | pass | pass |
-| SSA lowering | pass | **stops: `UnsupportedMorphism` (`BoolNot`)** | pass (3 LIR functions) |
-| LIR validation (ownership validation) | pass | not reached | pass |
-| Storage legalization | pass | not reached | pass |
-| JIT compile, retained-authority check | pass | not reached | pass |
-| Native call | `Returned([I64(42)])` | not reached | `Returned([I64(41)])`, `[I64(1)]`, `[I64(-1)]` |
-| Runtime after the calls | 0 live objects, 0 live roots | not reached | 0 live objects, 0 live roots |
+| SSA lowering | pass (1 LIR function) | pass (4), after adding `not` | pass (3) |
+| LIR interpreter on the published LIR | 42 | agrees with native | agrees with native |
+| LIR validation (ownership validation) | pass | pass | pass |
+| Storage legalization | pass | pass | pass |
+| JIT compile, retained-authority check | pass | pass | pass |
+| Native calls | `[I64(42)]` | `[I64(42), Bool(false)]`, `[I64(0), Bool(true)]`, `[I64(MIN), Bool(true)]` | `[I64(41)]`, `[I64(1)]`, `[I64(-1)]` |
+| Runtime after the calls | 0 live objects, 0 live roots | the same | the same |
+| One-step `compile_jit(program)` | pass | pass | pass |
+
+Two steps first failed and were then implemented, in the order met:
+1. **The usage audit refused `product.loom`,** first because a closure captures `x`, then because closure-body nodes had no semantic types.
+   Both were implemented: the capture rule and recorded verdicts.
+2. **SSA lowering stopped at `not`** (`UnsupportedMorphism`). The lowering was implemented.
+
+One step failed in my own test harness:
+- **The first native call of `product.loom` failed** with "safe scalar invocation does not expose FunctionRef". `main` is curried: its first
+  stage returns a closure. The test now applies one argument per stage (`invoke_closure`, then `invoke`). That is the host's calling
+  convention for a curried `main`, not a compiler check.
 
 Three things the run revealed (SOURCE, run here):
 - **Multi-parameter functions are curried.** `fn{main,{x,b},…}` became an initializer that builds closure 1, which builds closure 2,
@@ -181,8 +195,9 @@ Three things the run revealed (SOURCE, run here):
 | `src/compiler/categorical_egraph.rs` | `retain_original_for_target`, the public O0 boundary |
 | `src/compiler/mono_cat_phase.rs` | a non-test opener that still needs the optimizer's private access token |
 | `src/compiler/semantic_signature.rs`, `src/pcg/module.rs` | per-node usage verdicts recorded at semantic derivation |
+| `src/compiler/ssa_lowerer.rs` | Boolean `not` lowered by branching (lines 5633-5713) |
 | `…/finalization/behavior.rs`, `…/behavior/publication.rs` | read-only access to the exact materialized program inside the EffectAudited authority |
-| `tests/first_native_run.rs` (new) | the public-route runs and the negative controls |
+| `tests/first_native_run.rs` (new, 295 lines) | the public-route runs, the interpreter cross-check, the one-step entry and the negative controls |
 
 ## 6. What a real implementation must add
 
@@ -200,8 +215,12 @@ PROPOSED, with sizes as INFERENCE from the specification and this spike:
 3. **The full call contract.** The spike covers one shape: an `Eval` of a closed, non-recursive, capture-by-value callee, used once when
    the protocol allows at most one invocation. Still refused: direct static calls (`ApplyStatic`, and references to other definitions),
    recursion, open indirect calls, and repeated invocation of closures whose environment is consumed.
-4. **Boolean lowering:** `not`, and very likely `and` and `or`. Either a LIR instruction, carried through the validators, interpreter,
-   legalizer and Cranelift emitter, or branch-based lowering in `ssa_lowerer.rs`.
+4. **Boolean lowering, decided properly.**
+   - **`not`.** The spike's branch-based version costs a branch for every `not`.
+   - **`and` and `or`.** Both exist as primitives (`src/pcg/primitive.rs:32-33`) and have no lowering either. SOURCE: no match in
+     `ssa_lowerer.rs`.
+   - **The choice.** A Boolean instruction and constant in LIR would be one native operation each, but must be carried through the
+     validators, interpreter, legalizer and Cranelift emitter. Branches need no new LIR.
 5. **A sealed `UsageAuditedMonoCatProgram` typestate,** with the profile and its version bound, in place of the spike's wrapper.
 6. **The public O0 boundary as a reviewed contract.** The spike's version reuses the existing pass-through and its topology check.
 
@@ -211,6 +230,8 @@ PROPOSED, with sizes as INFERENCE from the specification and this spike:
   read from the owned, immutable artifact. A real implementation should consume it instead.
 - **`lower_to_lir`'s behaviour changed for programs inside the profile.** Library tests that expect every program to stop are listed in
   section 8 if they were run.
+- **The `not` lowering is a spike.** Its correctness here rests on the LIR and ownership validators, the interpreter agreeing on 3 inputs,
+  and native results on 3 inputs. It has no dedicated tests.
 - **These are debug-build runs on Linux,** not the owner's setup.
 
 ## 8. Library tests on this branch
