@@ -12,12 +12,13 @@ Labels: SOURCE (repository path and lines), INFERENCE (my reasoning), PROPOSED (
   produces, and one usage summary per definition live in `src/compiler/usage_lattice.rs`. The pass is wired after EffectAudit as
   `EffectAuditedCompilation::audit_usage`. It refuses a value used twice where it may not be duplicated, and one dropped where it may not
   be discarded. Its 12 tests pass.
-- **On the repository's 76 `.loom` fixtures:** 46 reach the audit; the other 30 stop earlier, for reasons that have nothing to do with
+- **On the repository's 75 `.loom` fixtures:** 45 reach the audit; the other 30 stop earlier, for reasons that have nothing to do with
   this work (12 do not link, 18 fail semantic derivation or effect resolution).
-  - **36 of the 46 are accepted.** Every scalar-only, recursive, looping or closure-over-integer program passes.
+  - **36 of the 45 are accepted.** Every scalar-only, recursive, looping or closure-over-integer program passes.
   - **9 are refused.** All 9 refusals concern **callable values**: closures moved out of a reusable closure, or callable parameters and
     let-bound callables dropped.
-  - **1 more refused fixture is a prototype gap** (see 4.2), so the clean count of genuine findings is lower than 9.
+  - **One of the 9 refusals is a prototype gap,** not a finding (`returned_callable/SCALAR`, see 3.2), so the genuine findings number
+    8.
 - **Why callables are refused** (INFERENCE from SOURCE): CallableMaterialization gives every callable protocol the same record:
   `Multiple`, `Borrowed` environment, `required_duplicable = false`, `required_discardable = false`
   (`src/compiler/callable_materialization.rs:675-693`). Read as the specification says (a false guarantee means "not guaranteed",
@@ -303,8 +304,8 @@ Every choice in this section is PROPOSED, and each is named in the code.
 
 ## 7. Addendum: the counterfactual protocol guarantee (commit after `7c529b2`)
 
-The sections above stand as written. **One correction:** the census covers **75** fixtures, not 76. The earlier count included the
-test-summary line, and there was no fixture that hit an exception. So 45 reach the audit: 36 accepted and 9 refused; 30 stop earlier.
+**One correction,** now applied throughout: the census covers **75** fixtures, not 76. The earlier count included the test-summary
+line, and there was no fixture that hit an exception. So 45 reach the audit: 36 accepted and 9 refused; 30 stop earlier.
 
 ### 7.1 What was added
 
@@ -355,3 +356,88 @@ source; I did not measure it.
 - Q2 still matters for soundness once Q1 is answered narrowly, for example "Duplicable only when every admitted construction is". If any
   closure captured a restricted value, its curried helpers would need one-shot protocols to pass it along.
 - Not measured: a Q2-only policy, DB-12, precise capture, and the full suite.
+
+## 8. Review K72 repairs
+
+An independent review checked the prototype as it stood before the counterfactual. It confirmed the four-class algebra, meet and join,
+and asked for the repairs below. All code is in `src/compiler/usage_lattice.rs`; the controls are in
+`src/compiler/usage_lattice/tests.rs` (tests named `k72_*`).
+
+### 8.1 The fixes and their controls
+
+**K72-F01 (high): branch arms checked each other's atoms.**
+- **The defect.** Every arm was evaluated before the join, and the first arm's ledger was grown to the final atom count. So the first
+  arm's check retired later arms' atoms at zero uses, and the later arm then skipped them.
+- **Its effects.**
+  - A later-arm illegal copy was missed. The witness is the reviewer's: a static function in the first arm, a borrowed Linear callable
+    view in the second.
+  - Spurious discards were reported, because later-arm atoms were seen at zero uses (INFERENCE from the census, 8.2).
+- **The fix.** Each arm records its exclusive allocation range `[start, end)` when its evaluation finishes (`ArmResult`). It checks and
+  retires exactly that range with its own ledger. `check_atoms` now takes a range. The `Iterate` per-iteration check uses its exact
+  range too.
+- **Controls:**
+  - `k72_f01_a_later_arm_borrowed_copy_is_refused_in_both_arm_orders`. This is the reviewer's `fallback`/`choose` program in both arm
+    orders. Both refuse with `BorrowedValueConsumed` (a Linear capture), and the counterfactual accepts both.
+  - `k72_f01_nested_joins_check_each_arm_range_exactly`: the borrowed copy nested in an inner join, in a later and in an earlier arm.
+  - `k72_f01_affine_duplication_across_a_join_is_refused_but_its_drop_is_not`. Under the control policy `CounterfactualClass(Affine)`,
+    an owned parameter consumed twice in one arm and never in the other gets range {0, many}. That refuses duplication only.
+  - `k72_f01_an_owned_linear_value_consumed_once_per_arm_is_accepted`: the owned-Linear positive.
+  - **Witness check (run here):** with the old range temporarily restored, both later-arm controls **fail**. With the fix, all four
+    pass.
+
+**K72-F02 (medium): the structure solver could oscillate.**
+- **The defect.** A cycle through three unsupported scalars made the first-error witnesses alternate, so `changed` never cleared.
+- **The fix.** `derive_structure_capabilities` now runs three bounded, monotone phases:
+  1. own leaf refusals;
+  2. an absorbing "unsupported" least fixed point, at most `n + 1` sweeps;
+  3. the capability greatest fixed point over supported shapes only.
+
+  The diagnostic is chosen separately: the first own refusal reached breadth-first in child order.
+- **Control:** `k72_f02_a_cycle_through_three_unsupported_scalars_terminates_and_refuses`. It uses the reviewer's A→B→C→A cycle with
+  F32/F64/I8 leaves. Each node refuses with a fixed diagnostic and the sweep count is bounded. The same cycle with supported leaves
+  gives Affine.
+
+**K72-F04 (medium): empty products became Unit without evidence.**
+- **The defect.** A raw empty product became Unit and Unrestricted without the constructor's Unit-equivalence evidence (ULA:219-224,
+  DC-7).
+- **The fix.** `derive_value_space_capabilities` takes a `UnitEquivalenceEvidence`, which binds each object id to the exact object it
+  was issued for:
+  - a missing record refuses with `EmptyProductWithoutUnitEvidence`;
+  - a record whose object changed, or which was issued for a non-empty object, refuses with `UnitEvidenceMismatch`.
+
+  No producer exists in the compiler, so `audit_module` passes none, and raw empty products are refused in this profile.
+- **Control:** `k72_f04_empty_products_need_matching_unit_evidence` covers present, missing and two kinds of changed evidence.
+
+**Notes.**
+- `UsageClass` and `UsageCapability` no longer derive `Ord`/`PartialOrd`. `PartialOrd` is now the semantic partial order, which gives
+  `None` for Affine against Relevant. `UsageClass::serialization_index` is the named listing order.
+- **Control:** `the_class_order_is_the_semantic_partial_order`.
+
+### 8.2 Reruns (run here)
+
+**Tests.** `cargo test --locked --lib usage_lattice`: **20 passed, 0 failed, 2 ignored** (the census and a debug dump). That is the 13
+earlier tests plus 7 new.
+
+**Census** (`cloud-reports/USAGE_LATTICE_CENSUS_COUNTERFACTUAL.tsv`, regenerated):
+- 75 fixtures; 45 reach the audit.
+- **Default policy:** 36 accepted, 9 refused.
+- **Counterfactual:** all 45 accepted.
+- Every fixture's accepted or refused outcome is unchanged under both policies, and the refusal kinds are unchanged.
+- The discard-refusal counts fell by 3 in each of `returned_callable/A`, `B`, `LET`, `TOP` and `VARIABLE`. INFERENCE: these were the
+  spurious later-arm discards from F01.
+- No raw empty semantic product occurs in the fixtures, so F04 refuses none of them.
+
+### 8.3 The spike's global flag
+
+The review notes that the spike's usage audit treats every callable as Unrestricted through a global flag (`semantic_signature.rs:3185`
+on the spike; `usage_linearity_spike.rs:274-300`).
+
+On `cloud/lattice-native-route-1` (commit `422a2f9`) **the route does not depend on it** (SOURCE, checked there):
+- `CompilerPipeline::audit_usage` calls the lattice audit (`usage_report_with_policy`).
+- The only reader of `usage_spike_unrestricted_nodes` and `callables_capture_only_unrestricted` is `usage_linearity_spike::audit`, which
+  nothing calls any more.
+- The spike's table is still computed in `semantic_signature.rs` and carried in `MonoCatModule`, but nothing on the route reads it.
+  Removing it was not done.
+
+Per the instruction to commit only to this branch, `LATTICE_NATIVE_ROUTE.md` on that branch is not updated; this section records the
+answer.
