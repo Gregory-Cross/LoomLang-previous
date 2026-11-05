@@ -41,7 +41,7 @@
    "feature_*": "same meaning, for code compiled only with optional pilot features",
    "test_code": "compiled only under cfg(test) (the test code itself)",
    "special_cfg": "compiled only under a cfg this census does not enable (windows, kani, or loom_c4_m2_link without test)",
-   "structure": "use/mod/extern/macro-call lines",
+   "structure": "use/mod/extern/macro-call lines, and macro_rules! definitions (rustc counts a macro as used when any compiled code expands it, even code that never runs, so its liveness says nothing about runtime reachability; unused macros are dead)",
    "unattributed": "lines between items (blank lines, comments)",
    "prod_kept_by_used_static": "live in run_def only because a #[used] static keeps it in every binary; no code reads those statics (dead in run_def_nounused)"
   },
@@ -1907,12 +1907,11 @@
    },
    "line_classes": {
     "unattributed": 72,
-    "structure": 166,
+    "structure": 190,
     "test_code": 4328,
     "test_only": 2465,
     "prod_kept_by_used_static": 193,
-    "dead": 122,
-    "prod_runnable": 24
+    "dead": 122
    },
    "inline_modules": [
     {
@@ -1924,8 +1923,8 @@
      "start_line": 3374
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/authority_observation.rs",
@@ -2324,8 +2323,7 @@
    },
    "line_classes": {
     "unattributed": 172,
-    "structure": 22,
-    "prod_runnable": 12,
+    "structure": 34,
     "test_code": 1665,
     "test_only": 4184,
     "dead": 455
@@ -2352,8 +2350,8 @@
      "start_line": 4991
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "test_only",
+   "simple": "test_only"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/accounting_v2.rs",
@@ -2442,9 +2440,8 @@
    },
    "line_classes": {
     "unattributed": 418,
-    "structure": 204,
+    "structure": 250,
     "test_code": 7957,
-    "prod_runnable": 46,
     "prod_kept_by_used_static": 138,
     "dead": 774,
     "test_only": 13818
@@ -2459,8 +2456,8 @@
      "start_line": 15465
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/c3_ir1_source_tests.rs",
@@ -3844,13 +3841,12 @@
    },
    "line_classes": {
     "unattributed": 4,
-    "structure": 19,
-    "prod_runnable": 107,
+    "structure": 126,
     "test_only": 6
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "test_only",
+   "simple": "test_only"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/i2p_n13_probe_tests.rs",
@@ -5534,13 +5530,12 @@
    },
    "line_classes": {
     "unattributed": 36,
-    "structure": 41,
-    "prod_runnable": 10,
+    "structure": 51,
     "test_only": 1110
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "test_only",
+   "simple": "test_only"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/initializer_profile.rs",
@@ -5583,12 +5578,12 @@
    },
    "line_classes": {
     "unattributed": 2,
-    "structure": 64,
-    "prod_runnable": 132
+    "structure": 196
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "structure_only",
+   "simple": "structure",
+   "class_note": "only mod declarations/use items; best child class: none"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/i2b_candidate_protocol_meet/i2b_prospective_topology/native_mutation_tests.rs",
@@ -5981,14 +5976,13 @@
    },
    "line_classes": {
     "unattributed": 20,
-    "structure": 48,
+    "structure": 156,
     "prod_kept_by_used_static": 24,
-    "prod_runnable": 108,
     "test_only": 353
    },
    "inline_modules": [],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "prod_kept_by_used_static",
+   "simple": "production_inert_used_static"
   },
   {
    "file": "src/compiler/callable_materialization/usage_linearity_handoff_v5/neutral_diagnostic.rs",
@@ -7046,8 +7040,8 @@
    },
    "line_classes": {
     "unattributed": 135,
-    "structure": 78,
-    "prod_runnable": 2572,
+    "structure": 98,
+    "prod_runnable": 2552,
     "test_code": 2005,
     "test_only": 172
    },
@@ -8956,9 +8950,9 @@
     "all_features_test_m2": true
    },
    "line_classes": {
-    "structure": 6,
+    "structure": 19,
     "unattributed": 20,
-    "prod_runnable": 157,
+    "prod_runnable": 144,
     "prod_api_static": 3,
     "test_only": 33,
     "feature_test_only": 8,
@@ -15080,10 +15074,9 @@
    },
    "line_classes": {
     "unattributed": 13,
-    "structure": 10,
+    "structure": 164,
     "test_only": 161,
-    "test_code": 33,
-    "prod_runnable": 154
+    "test_code": 33
    },
    "inline_modules": [
     {
@@ -15095,8 +15088,8 @@
      "start_line": 337
     }
    ],
-   "class": "prod_runnable",
-   "simple": "production"
+   "class": "test_only",
+   "simple": "test_only"
   },
   {
    "file": "src/lir/interpreter/scan_transfer.rs",
@@ -18000,12 +17993,11 @@
    },
    "line_classes": {
     "unattributed": 11,
-    "structure": 43,
-    "feature_integration_or_example": 78,
-    "feature_prod_runnable": 12
+    "structure": 55,
+    "feature_integration_or_example": 78
    },
    "inline_modules": [],
-   "class": "feature_prod_runnable",
+   "class": "feature_integration_or_example",
    "simple": "feature_pilot",
    "features_needed": [
     "feature = \"loomlab-representation-pilot\""
@@ -18029,15 +18021,15 @@
    },
    "line_classes": {
     "unattributed": 5,
-    "structure": 23,
-    "feature_prod_runnable": 7
+    "structure": 30
    },
    "inline_modules": [],
-   "class": "feature_prod_runnable",
-   "simple": "feature_pilot",
+   "class": "structure_only",
+   "simple": "structure",
    "features_needed": [
     "feature = \"loomlab-representation-pilot\""
-   ]
+   ],
+   "class_note": "only mod declarations/use items; best child class: none"
   },
   {
    "file": "src/loomlab/metrics/acquisition.rs",
@@ -21343,9 +21335,9 @@
    },
    "line_classes": {
     "unattributed": 37,
-    "structure": 16,
+    "structure": 23,
     "test_only": 34,
-    "prod_runnable": 388,
+    "prod_runnable": 381,
     "prod_api_static": 116,
     "dead": 335,
     "test_code": 67
@@ -21402,8 +21394,8 @@
    },
    "line_classes": {
     "unattributed": 68,
-    "structure": 11,
-    "prod_runnable": 1307,
+    "structure": 27,
+    "prod_runnable": 1291,
     "test_only": 905,
     "prod_api_static": 38,
     "test_code": 674

@@ -218,6 +218,12 @@ def classify(it):
         return 'structure', st
     if requires_test(it) or it['is_test']:
         return 'test_code', st
+    if it['kind'] == 'macro_rules':
+        # rustc counts a macro as used when any compiled code expands it, even code that never runs,
+        # so a macro definition's liveness says nothing about runtime reachability.
+        if st.get('asis_def') == 'dead' or st.get('asis_all') == 'dead':
+            return 'dead', st
+        return 'structure', st
     g = st.get
     if g('run_def') == 'live':
         if g('run_def_nounused') == 'dead':
