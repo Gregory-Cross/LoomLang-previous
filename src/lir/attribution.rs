@@ -386,3 +386,23 @@ const _: () = assert!(
 
 #[cfg(test)]
 mod tests;
+
+// G128-BEGIN diagnostic type inventory (no collector behavior change)
+/// Selected target type facts. This is not a complete stack/process bound.
+pub(crate) fn diagnostic_type_layout() -> [usize; 9] {
+    [
+        std::mem::size_of::<State>(),
+        std::mem::size_of::<RefCell<State>>(),
+        std::mem::size_of::<Cell<bool>>(),
+        std::mem::size_of::<Report>(),
+        std::mem::size_of::<Frame>(),
+        std::mem::size_of::<Option<Frame>>(),
+        std::mem::size_of::<Span>(),
+        std::mem::size_of::<CaptureGuard>(),
+        std::mem::size_of::<State>()
+            + 2 * std::mem::size_of::<Report>()
+            + DEPTH * std::mem::size_of::<Span>()
+            + std::mem::size_of::<CaptureGuard>(),
+    ]
+}
+// G128-END diagnostic type inventory

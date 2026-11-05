@@ -179,22 +179,31 @@ mod p0_nominal_materialization_tests {
         let mut structures = StructureGraph::new();
         let nominal = materialize_test_sequence(&mut structures);
         let target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
-        let mut table = crate::lir::module::RepresentationTableBuilder::bootstrap(target.layout()).unwrap();
+        let mut table =
+            crate::lir::module::RepresentationTableBuilder::bootstrap(target.layout()).unwrap();
         let geometry = target.layout().scalar(&LirType::EnvironmentRef).unwrap();
         let task = table.entries.push(Representation {
             kind: RepresentationKind::P0_I64_SEQUENCE,
             components: smallvec::smallvec![LirType::EnvironmentRef],
-            aggregate: None, size: geometry.size, alignment: geometry.alignment,
-            passing: PassingMode::Direct, ownership: OwnershipClass::BorrowableReference,
+            aggregate: None,
+            size: geometry.size,
+            alignment: geometry.alignment,
+            passing: PassingMode::Direct,
+            ownership: OwnershipClass::BorrowableReference,
         });
         let owner = crate::compiler::representation_classifier::RepresentationClassifier::classify_vector_element(
             nominal, &structures, &mut table, target.layout(),
         ).unwrap();
         assert_ne!(owner, task);
         assert_eq!(table.entries[owner].ownership, OwnershipClass::Managed);
-        assert_eq!(table.entries[task].ownership, OwnershipClass::BorrowableReference);
-        assert_eq!((table.entries[owner].size, table.entries[owner].alignment),
-            (table.entries[task].size, table.entries[task].alignment));
+        assert_eq!(
+            table.entries[task].ownership,
+            OwnershipClass::BorrowableReference
+        );
+        assert_eq!(
+            (table.entries[owner].size, table.entries[owner].alignment),
+            (table.entries[task].size, table.entries[task].alignment)
+        );
         table.freeze().unwrap();
     }
 }
@@ -262,3 +271,8 @@ mod x1_perf_tests;
 pub(crate) mod l2_round2_tests;
 #[cfg(test)]
 mod l2_round3_tests;
+
+// G128-BEGIN test-only diagnostic registration
+#[cfg(all(test, target_pointer_width = "64"))]
+mod ll_pdp1_attribution_diagnostic_tests;
+// G128-END test-only diagnostic registration
