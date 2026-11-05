@@ -318,3 +318,92 @@ validations of the receiver in "about 2 minutes" on the owner's machine. The fou
   than its 5,149-node source, or that some checks grow faster than the program. The owner's attribution says the time goes to FunctionStructure
   and OwnershipReport (CONTEXT 4).
 - **A cheap test** (PROPOSED). Count the receiver's LIR instructions, and time those two phases on receivers generated at n = 4, 5 and 6.
+
+## 4. Task 2: the best bets
+
+All odds below are my estimates (INFERENCE), not measurements.
+
+### S1 (safe). Checked once, run many: E2 at n = 8 with production receipts
+
+1. **What it is.** The interpreter accepts the sealed validated module (R2, step 1). E2 (CONTEXT 4) then runs with validation done once per
+   program.
+2. **What success shows.** A registered n = 8 run: modes 0 and 1 on frozen tables, every result identical, validation counted once, and the
+   net time saved by pruning, with a bootstrap interval.
+   - **It proves** that a Lean-proved pruning rule saves net time in Loom's checked interpreter, or honestly that it does not.
+   - **It does not prove** native speed or discovery; G3 is a rediscovery.
+3. **Cost.** R2 step 1 plus E2's prerequisites (CONTEXT 4): PROPOSED 8–12 packets.
+4. **The first cheap test** (weeks 1–2). A counting model in LoomLab's Rust: no Loom, no timing, ground truth from Held–Karp. For n = 5 to 9,
+   it counts the nodes the rule prunes against the premise checks it pays for.
+   - **Continue** if pruned nodes per check rise towards 1 by n = 8.
+   - **Drop G3 for 3.4's bound family** if they stay near n = 5's 276/3,696 = 0.075 (CONTEXT 4).
+5. **How it most likely fails.** The checks grow as fast as the pruning; the model shows it in two weeks. The second risk is the receiver
+   hitting a private-route cap, which would show in weeks 3–5.
+
+### S2 (safe floor). A0 native through the public route, at the smallest width that passes
+
+1. **What it is.** Track 1 (CONTEXT 5) under the approved profile, with R4's rule for the records. It aims at the widest A0 width that passes
+   every gate, not at 16 inputs at any price.
+2. **What success shows.** The public `compile_jit` produces native code for a named subset through every sealed stage, with outputs equal to
+   the interpreter's.
+   - **It proves** that the thesis pipeline runs end to end, on a subset.
+   - **It does not prove** speed, generality or discovery.
+3. **Cost.** The largest of the bets: 34–44 construction subjects (CONTEXT 5), together with the census and the 8 MiB account (CONTEXT 11.2).
+4. **The first cheap test.** The running small-program census (CONTEXT 11.2).
+   - **Continue** if widths 1 and 2 pass and bytes grow at most linearly with width.
+   - **Narrow the demonstration** to the largest passing width if width 1 already fails.
+5. **How it most likely fails.** A further placeholder cap appears at each new width, or the depth-77 stack check fails (CONTEXT 5). Each
+   census step shows it.
+
+### B1 (balanced). Programs as shared graphs, with compact records
+
+1. **What it is.** R1 and R3: shared MonoCat nodes, content-only checks stored once per node, and records that refer by fingerprint.
+2. **What success shows.** On A0's shapes and the LL-PDP-1 receiver:
+   - bytes and checking time, before and after;
+   - identical outputs, and identical refusals on the negative controls;
+   - ideally, A0's 16-input shapes fitting their original caps.
+   - **It proves** that graph form cuts the compiler's own costs on real programs.
+   - **It does not prove** that the generated code is faster.
+3. **Cost.** R1 plus R3. The compact format alone is 10–18 cards (CONTEXT 11.2).
+4. **The first cheap test.** The duplication census, under 3.3's rule.
+   - **Continue** above a 2× saving on the component and summary records.
+   - **Drop** below 25%.
+5. **How it most likely fails.** The repetition sits in position-dependent ownership data, which cannot be shared. Week 2 shows it.
+
+### B2 (balanced). Certificate-carrying pruning at n = 12–16
+
+1. **What it is.** The design in 3.4:
+   - one Lean lemma for every n;
+   - the Loom receiver checks 1-tree bound certificates;
+   - potentials come first from the classical, unlearned method, subgradient optimization (outside: Held and Karp, 1970–71).
+2. **What success shows.** A registered family at n = 12–16, with Held–Karp ground truth (`exact.rs:44`). Optimal costs are identical, every
+   pruning has a checked certificate, Lean's kernel accepts the lemma, and net time is measured against an unpruned Loom search that also
+   uses receipts.
+   - **It proves** that a rule proved once gives a certified speed-up at sizes where search matters, inside Loom.
+   - **It does not prove** that the bound is new: 1-tree bounds are 1970s mathematics. Nor does it prove competitiveness with Concorde.
+3. **Cost.** PROPOSED 12–18 packets: the lemma, a receiver generator for larger n, and R2. K1 and K2 ran to 684 Lean lines (CONTEXT 6.4).
+4. **The first cheap test.** In LoomLab's Rust, with the existing `certified_elimination` code, at n = 10–14: the work the bound saves against
+   the work of computing it.
+   - **Continue** if it saves at least twice its cost at n = 12.
+5. **How it most likely fails.** Interpreted n²-per-node bound arithmetic in Loom costs more than the search it saves; the first Loom run
+   shows it in weeks 6–8. A second risk is that the lemma needs a deeper formal treatment of the bound than planned, which would show in
+   weeks 2–4.
+
+### X1 (bold). The SRE learns certified guidance that beats the classical method
+
+1. **What it is.**
+   - **The goal.** The SRE (27,348 lines of `src/loomlab/sre_*` with 170 tests, SOURCE) learns potentials and branching orders from runs, so
+     that a certified exact search on one instance family does less work than with subgradient potentials. Every pruning stays checked, so a
+     bad proposal costs time and never correctness.
+   - **The stretch.** Extract a general rule from what was learned and prove it in Lean: new mathematics in the owner's sense.
+2. **What success shows.** On a registered family at n = 20–40, with frozen training and test splits and LoomLab's leakage rules (CONTEXT
+   2.4): fewer certified nodes, or less time, than the classical baseline, with identical optimal tours and every certificate checked.
+   - **It proves** that learned guidance helps a certified exact search on that family.
+   - **It does not prove** a new theorem, unless the stretch lands, or a general TSP advance.
+3. **Cost.** B2 first, then training and evaluation: PROPOSED 15–25 packets. It needs R1, R2 and, beyond 16 cities, R3.
+4. **The first cheap test** (offline, in Rust). On Held–Karp-solved instances at n = 15–21: do potentials predicted from `sre_study`
+   features close the bound gap faster on held-out instances than subgradient optimization started from zero?
+   - **Continue** at 20% faster or better.
+   - **Drop** if it is no better than a classical warm start.
+5. **How it most likely fails.** The Held–Karp bound is already close to optimal, about 1% below on random Euclidean instances (outside:
+   Johnson, McGeoch and Rothberg, 1996), which leaves little room. The offline test shows this in two weeks.
+6. **Honest odds.** About 15% for a clear registered win on one family by January, and under 5% for the stretch.
