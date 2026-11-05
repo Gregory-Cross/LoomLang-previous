@@ -1148,8 +1148,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_i64_realized_as_machine_integer_for_test();
         let bool_structure = structures
             .nodes
             .push(ConcreteStructure::Scalar(ScalarStructure::Bool));

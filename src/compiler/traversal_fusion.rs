@@ -493,8 +493,7 @@ mod tests {
     fn fixture(status: EvidenceStatus) -> Fixture {
         let mut structures = StructureGraph::new();
         let carrier = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let signature = ConcreteMorphismSignature {
             source: carrier,
             target: carrier,

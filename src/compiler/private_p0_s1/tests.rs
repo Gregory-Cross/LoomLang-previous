@@ -321,9 +321,11 @@ fn private_runtime_binding_requires_exact_v2_target() {
             );
             assert_eq!(
                 materialized.structures().nodes[physical.target],
-                crate::structure_graph::ConcreteStructure::Scalar(
-                    crate::structure_graph::ScalarStructure::Pointer
-                )
+                crate::structure_graph::ConcreteStructure::Carrier
+            );
+            assert_eq!(
+                materialized.structures().realization(physical.target),
+                Some(crate::structure_graph::MachineScalar::Pointer)
             );
         }
     }
@@ -437,9 +439,7 @@ fn private_materialization_refuses_nominal_and_field_tampering() {
     let mut changed = materialized.structures().clone();
     changed
         .nodes
-        .push(crate::structure_graph::ConcreteStructure::Scalar(
-            crate::structure_graph::ScalarStructure::Pointer,
-        ));
+        .push(crate::structure_graph::ConcreteStructure::Carrier);
     assert!(materialized.validate_structures(&changed).is_err());
     let mut changed = materialized.structures().clone();
     let product = changed.nodes.iter().find_map(|(id, shape)| matches!(shape, crate::structure_graph::ConcreteStructure::Product { fields } if fields.len() == 2).then_some(id)).unwrap();

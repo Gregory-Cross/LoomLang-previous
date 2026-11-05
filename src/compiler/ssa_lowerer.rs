@@ -6512,8 +6512,7 @@ mod tests {
     fn different_borrow_regions_materialize_edge_plans_without_changing_other_components() {
         let mut structures = StructureGraph::new();
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
         let closure_source = structures.nodes.push(ConcreteStructure::Product {
             fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -6839,8 +6838,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
 
         let mut module = MonoCatModule::new(graph);
         module.definitions.push(MonoCatDefinition {
@@ -6868,8 +6866,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let source = match source_components {
             0 => unit,
             1 => i64_structure,
@@ -7408,8 +7405,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let closure = structures.nodes.push(ConcreteStructure::Closure);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
             variants: smallvec::smallvec![closure, i64_structure],
         });
@@ -7655,8 +7651,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
 
         let mut graph = MonoCatGraph::new();
         let callee_root = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
@@ -7739,8 +7734,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
         let closure_source = structures.nodes.push(ConcreteStructure::Product {
             fields: smallvec::smallvec![closure_structure, i64_structure, i64_structure],
@@ -7814,8 +7808,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let unit = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
         let closure_source = structures.nodes.push(ConcreteStructure::Product {
             fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -7914,8 +7907,7 @@ mod tests {
     fn apply_immediately_uses_one_fixed_stack_environment() {
         let mut structures = StructureGraph::new();
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
         let closure_source = structures.nodes.push(ConcreteStructure::Product {
             fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -8101,8 +8093,7 @@ mod tests {
     fn direct_candidate_is_promoted_when_helper_retains_hidden_environment() {
         let mut structures = StructureGraph::new();
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
         let closure_source = structures.nodes.push(ConcreteStructure::Product {
             fields: smallvec::smallvec![closure_structure, i64_structure],

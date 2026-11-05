@@ -7677,6 +7677,7 @@ fn semantic_authority_parts_preserved_for_test(
     } = callable_signatures;
     let StructureGraph {
         nodes: structures,
+        realizations,
         carrier_applications,
         p0_i64_sequence_materializations,
     } = before_structures;
@@ -7717,6 +7718,7 @@ fn semantic_authority_parts_preserved_for_test(
         && nested_capture_bindings == &b.nested_capture_bindings
         && source_tail_transfers == &b.source_tail_transfers
         && structures.iter().eq(after_structures.nodes.iter())
+        && secondary_map_preserved_for_test(realizations, &after_structures.realizations)
         && secondary_map_preserved_for_test(carrier_applications, &after_structures.carrier_applications)
         && p0_i64_sequence_materializations == &after_structures.p0_i64_sequence_materializations
         && dictionaries.iter().eq(b.dictionary_schemas.entries.iter())

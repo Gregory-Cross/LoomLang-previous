@@ -13,7 +13,7 @@ use crate::compiler::operational_semantics::{
 };
 use crate::compiler::target_layout::{SelectedTarget, TargetLayoutFingerprint};
 use crate::egraph::typed_pilot::{PilotExpr, PilotOp, TotalitySummary};
-use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+use crate::structure_graph::{ConcreteStructure, MachineScalar, StructureGraph};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -401,9 +401,16 @@ fn write_structure(
     match structure {
         ConcreteStructure::Unit => writer.write_u8(0),
         ConcreteStructure::Closure => writer.write_u8(1),
-        ConcreteStructure::Scalar(scalar) => {
+        // This planning identity covers the physical binding: a scalar or
+        // carrier value space is written as its realization's machine tag,
+        // byte for byte the encoding of the former mixed scalar node.
+        ConcreteStructure::Scalar(_) | ConcreteStructure::Carrier => {
             writer.write_u8(2);
-            writer.write_u8(scalar_tag(scalar));
+            writer.write_u8(machine_tag(
+                graph
+                    .realization(id)
+                    .expect("scalar and carrier value spaces have a realization"),
+            ));
         }
         ConcreteStructure::Product { fields } => {
             writer.write_u8(3);
@@ -423,18 +430,18 @@ fn write_structure(
     visiting.remove(&id.as_u32());
 }
 
-fn scalar_tag(scalar: &ScalarStructure) -> u8 {
+fn machine_tag(scalar: MachineScalar) -> u8 {
     match scalar {
-        ScalarStructure::I8 => 0,
-        ScalarStructure::I16 => 1,
-        ScalarStructure::I32 => 2,
-        ScalarStructure::I64 => 3,
-        ScalarStructure::I128 => 4,
-        ScalarStructure::F32 => 5,
-        ScalarStructure::F64 => 6,
-        ScalarStructure::Bool => 7,
-        ScalarStructure::Pointer => 8,
-        ScalarStructure::MachineI64 => 9,
+        MachineScalar::I8 => 0,
+        MachineScalar::I16 => 1,
+        MachineScalar::I32 => 2,
+        MachineScalar::I64 => 3,
+        MachineScalar::I128 => 4,
+        MachineScalar::F32 => 5,
+        MachineScalar::F64 => 6,
+        MachineScalar::Bool => 7,
+        MachineScalar::Pointer => 8,
+        MachineScalar::MachineI64 => 9,
     }
 }
 
@@ -629,8 +636,7 @@ mod tests {
                 graph.nodes.push(ConcreteStructure::Unit);
             }
             let i64 = graph
-                .nodes
-                .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+                .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
             let data = CatEClassData {
                 signature: PilotSignature {
                     domain: i64,
@@ -682,8 +688,7 @@ mod tests {
         fn fixture(identity: StablePilotCallableIdentity) -> (StructureGraph, PilotExpr) {
             let mut graph = StructureGraph::new();
             let i64 = graph
-                .nodes
-                .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+                .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
             let data = CatEClassData {
                 signature: PilotSignature {
                     domain: i64,
@@ -757,8 +762,7 @@ mod tests {
     fn model_fingerprint_rejects_function_without_stable_definition_identity() {
         let mut graph = StructureGraph::new();
         let i64 = graph
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let operation = ResolvedOperation::Function {
             definition: DefId::from_u32(7),
             signature: ConcreteMorphismSignature {

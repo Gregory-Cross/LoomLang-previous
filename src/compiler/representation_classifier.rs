@@ -28,7 +28,7 @@ use crate::lir::types::{
 use crate::pcg::callable_signature::SemanticObject;
 use crate::pcg::ids::{DefId, SemanticObjectId, StructureId};
 use crate::pcg::module::{DefinitionKind, MonoCatModule};
-use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+use crate::structure_graph::{ConcreteStructure, MachineScalar, ScalarStructure, StructureGraph};
 use cranelift_entity::SecondaryMap;
 use smallvec::SmallVec;
 use std::collections::HashMap;
@@ -368,7 +368,8 @@ pub struct TargetSignedMonoCatProgram {
 impl TargetSignedMonoCatProgram {
     pub fn validate(input: EGraphOptimizedMonoCatProgram) -> Result<Self, ClassificationError> {
         let input = input.begin_target_signing(TargetSigningAccess::new());
-        let preliminary_closure_planning = validate_signing_artifact(&input.artifact)?;
+        let preliminary_closure_planning =
+            validate_signing_artifact(&input.artifact, &input.selected_target)?;
         Ok(Self {
             artifact: input.artifact,
             selected_target: input.selected_target,
@@ -417,9 +418,13 @@ impl TargetSignedMonoCatProgram {
 
 fn validate_signing_artifact(
     artifact: &MonoCatArtifact,
+    selected_target: &SelectedTarget,
 ) -> Result<PreliminaryClosurePlanning, ClassificationError> {
     let module = artifact.module();
     let structures = artifact.structures();
+    // The meaning/representation binding: every realization record must name
+    // a value space it can store, laid out by the selected target.
+    structures.validate_realizations(selected_target.layout())?;
     for (definition_id, definition) in module.definitions.iter() {
         let signature = definition
             .signature
@@ -628,6 +633,7 @@ impl RepresentationClassifier {
                 LayoutError::CorruptTargetIdentity,
             ));
         }
+        structures.validate_realizations(target)?;
         let mut staged_representations = representations.clone();
         let mut classifier = Self::new();
         let mut structure_representations = SecondaryMap::new();
@@ -671,7 +677,7 @@ impl RepresentationClassifier {
     ) -> Result<LowerableMonoCatModule, CandidateClassificationFailure> {
         let (artifact, selected_target, planning_reports) =
             candidate.open_for_candidate_classification(CandidateClassificationAccess::new());
-        let preliminary_closure_planning = validate_signing_artifact(&artifact)
+        let preliminary_closure_planning = validate_signing_artifact(&artifact, &selected_target)
             .map_err(|_| CandidateClassificationFailure::Signing)?;
         let (module, structures) =
             artifact.open_for_classification(ClassificationPayloadAccess::new());
@@ -1602,13 +1608,19 @@ impl RepresentationClassifier {
                 )],
                 representations.builtins.managed_environment,
             ),
-            ConcreteStructure::Scalar(scalar) => {
-                let (ty, representation) = match scalar {
-                    ScalarStructure::I64 | ScalarStructure::MachineI64 => {
-                        (LirType::I64, representations.builtins.machine_i64)
+            // A scalar or carrier value space is classified through its
+            // realization, which target signing has checked; the value space
+            // only decides which realizations are valid.
+            ConcreteStructure::Scalar(_) | ConcreteStructure::Carrier => {
+                let (ty, representation) = match (node, structures.realization(id)) {
+                    (
+                        ConcreteStructure::Scalar(ScalarStructure::I64),
+                        Some(MachineScalar::I64 | MachineScalar::MachineI64),
+                    ) => (LirType::I64, representations.builtins.machine_i64),
+                    (ConcreteStructure::Scalar(ScalarStructure::Bool), Some(MachineScalar::Bool)) => {
+                        (LirType::Bool, representations.builtins.boolean)
                     }
-                    ScalarStructure::Bool => (LirType::Bool, representations.builtins.boolean),
-                    ScalarStructure::Pointer
+                    (ConcreteStructure::Carrier, Some(MachineScalar::Pointer))
                         if structures.is_p0_i64_sequence_materialization(id) =>
                     {
                         let scalar = target.scalar(&LirType::EnvironmentRef)?;
@@ -2166,8 +2178,7 @@ mod sum_layout_tests {
             .nodes
             .push(ConcreteStructure::Scalar(ScalarStructure::Bool));
         let integer = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let sum = structures.nodes.push(ConcreteStructure::Sum {
             variants: smallvec::smallvec![boolean, integer],
         });
@@ -2239,8 +2250,7 @@ mod sum_layout_tests {
         let mut structures = StructureGraph::new();
         let closure = structures.nodes.push(ConcreteStructure::Closure);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
             variants: smallvec::smallvec![closure, i64_structure],
         });

@@ -229,8 +229,7 @@ fn categorical_egraph_differential_fixture(
 
     let mut structures = StructureGraph::new();
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let pair = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![i64_structure, i64_structure],
     });
@@ -835,8 +834,7 @@ fn lower_apply_immediately(
 ) -> (Loom::lir::LirModule, Loom::lir::ids::LirFunctionId) {
     let mut structures = StructureGraph::new();
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
     let closure_source = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -962,8 +960,7 @@ fn lower_borrowed_callable_joins_with_protocol_controls(
 ) {
     let mut structures = StructureGraph::new();
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
     let closure_source = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -1991,8 +1988,7 @@ fn lower_static_callable_capture() -> (
     let mut structures = StructureGraph::new();
     let unit_structure = structures.nodes.push(ConcreteStructure::Unit);
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
     let closure_source = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -2173,8 +2169,7 @@ fn lower_static_callable_capture() -> (
 fn lower_apply_two_captures() -> (Loom::lir::LirModule, Loom::lir::ids::LirFunctionId) {
     let mut structures = StructureGraph::new();
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let pair = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![i64_structure, i64_structure],
     });
@@ -2344,8 +2339,7 @@ fn lower_catfix_factorial() -> (
     let mut structures = StructureGraph::new();
     let unit = structures.nodes.push(ConcreteStructure::Unit);
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
     let closure_and_i64 = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure_structure, i64_structure],
@@ -2507,8 +2501,7 @@ fn lower_mutual_parity() -> (
 ) {
     let mut structures = StructureGraph::new();
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let mut graph = MonoCatGraph::new();
     let even_placeholder = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
     let odd_placeholder = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::default());
@@ -10985,9 +10978,9 @@ fn p0_s1_r5_nominal_parameters_and_internal_nodes_reach_ssa() {
 #[test]
 fn p0_s1_r5_raw_pointer_has_no_nominal_authority() {
     let mut structures = StructureGraph::new();
-    let pointer = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::Pointer));
+    // An unmarked carrier realized as a pointer: the split's form of a raw
+    // Pointer scalar.
+    let pointer = structures.nodes.push(ConcreteStructure::Carrier);
     let target = Loom::compiler::target_layout::SelectedTarget::bootstrap_host();
     let mut table =
         Loom::lir::module::RepresentationTableBuilder::bootstrap(target.layout()).unwrap();

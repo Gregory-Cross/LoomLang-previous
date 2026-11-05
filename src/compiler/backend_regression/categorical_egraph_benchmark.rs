@@ -741,8 +741,7 @@ fn executable_corpus(
     let mut structures = StructureGraph::new();
     let unit = structures.nodes.push(ConcreteStructure::Unit);
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let bool_structure = structures
         .nodes
         .push(ConcreteStructure::Scalar(ScalarStructure::Bool));

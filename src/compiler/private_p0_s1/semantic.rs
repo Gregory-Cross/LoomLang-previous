@@ -1310,6 +1310,12 @@ impl PrivateMaterializedProgram {
             structures.validate_p0_i64_sequence_materializations(),
             "private nominal structure marker changed"
         );
+        // The private route materializes meaning only; each node keeps its
+        // value space's canonical realization, so any record is foreign.
+        ensure!(
+            structures.realization_records().next().is_none(),
+            "private materialization carries a foreign realization record"
+        );
         let mut seen = std::collections::BTreeMap::new();
         for (id, _) in self.solved.module().definitions.iter() {
             let logical = self
@@ -1375,7 +1381,7 @@ fn validate_type(
         (SemanticType::Unit, ConcreteStructure::Unit)
         | (SemanticType::I64, ConcreteStructure::Scalar(ScalarStructure::I64))
         | (SemanticType::Bool, ConcreteStructure::Scalar(ScalarStructure::Bool))
-        | (SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan, ConcreteStructure::Scalar(ScalarStructure::Pointer))
+        | (SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan, ConcreteStructure::Carrier)
         | (
             SemanticType::Environment(_) | SemanticType::Callable { .. },
             ConcreteStructure::Closure,
@@ -1418,7 +1424,7 @@ fn materialize_type(
         SemanticType::Unit => ConcreteStructure::Unit,
         SemanticType::I64 => ConcreteStructure::Scalar(ScalarStructure::I64),
         SemanticType::Bool => ConcreteStructure::Scalar(ScalarStructure::Bool),
-        SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan => ConcreteStructure::Scalar(ScalarStructure::Pointer),
+        SemanticType::P0I64Sequence | SemanticType::P0I64TaskLoan => ConcreteStructure::Carrier,
         SemanticType::Environment(_) | SemanticType::Callable { .. } => ConcreteStructure::Closure,
         SemanticType::Product(fields) => ConcreteStructure::Product {
             fields: fields

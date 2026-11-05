@@ -168,4 +168,7 @@ pub enum ClassificationError {
 
     #[error("semantic callable signatures exist without a physical closure carrier")]
     MissingClosureCarrier,
+
+    #[error(transparent)]
+    Realization(#[from] crate::structure_graph::RealizationError),
 }

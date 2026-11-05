@@ -2903,8 +2903,7 @@ mod tests {
         let mut structures = StructureGraph::new();
         let pair = structures.nodes.push(ConcreteStructure::Unit);
         let i64_structure = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         structures.nodes[pair] = ConcreteStructure::Product {
             fields: smallvec::smallvec![i64_structure, i64_structure],
         };

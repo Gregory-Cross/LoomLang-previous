@@ -140,8 +140,7 @@ impl TestStructureFixture {
         let mut graph = StructureGraph::new();
         let unit = graph.nodes.push(ConcreteStructure::Unit);
         let machine_i64 = graph
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let closure = graph.nodes.push(ConcreteStructure::Closure);
         let closure_and_i64 = graph.nodes.push(ConcreteStructure::Product {
             fields: smallvec::smallvec![closure, machine_i64],

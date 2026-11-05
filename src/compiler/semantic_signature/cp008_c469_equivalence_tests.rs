@@ -30,7 +30,7 @@ impl Derivation<'_> {
         };
         match concrete {
             ConcreteStructure::Unit => self.solver.unify(semantic, SemanticType::Unit),
-            ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::MachineI64) => {
+            ConcreteStructure::Scalar(ScalarStructure::I64) => {
                 self.solver.unify(semantic, SemanticType::I64)
             }
             ConcreteStructure::Scalar(ScalarStructure::Bool) => {
@@ -68,8 +68,8 @@ impl Derivation<'_> {
                 Ok(())
             }
             ConcreteStructure::Closure => Ok(()),
-            ConcreteStructure::Scalar(other) => {
-                bail!("unsupported scalar signature hint {other:?}")
+            ConcreteStructure::Carrier => {
+                bail!("unsupported carrier signature hint")
             }
         }
     }
@@ -580,10 +580,10 @@ fn c469_hint_walk_named_cases_match_the_recursive_walk() {
             vec![Some(SemanticType::I64), Some(SemanticType::Bool)],
         ),
         (
-            "an unsupported scalar is refused",
-            c469_shapes(vec![ConcreteStructure::Scalar(ScalarStructure::I32)]),
+            "an unsupported value space is refused",
+            c469_shapes(vec![ConcreteStructure::Carrier]),
             (c469_var(0), 0),
-            "ERR unsupported scalar signature hint I32",
+            "ERR unsupported carrier signature hint",
             vec![None, None],
         ),
     ];
@@ -619,12 +619,15 @@ fn c469_random_structures(rng: &mut C469Rng, cyclic: bool) -> StructureGraph {
                 })
                 .collect()
         };
-        let shape = match rng.below(9) {
+        // Draw 2 is the I64 value space realized as the machine integer and
+        // draw 4 an unmarked carrier: the split's forms of the former
+        // MachineI64 and unsupported I32 nodes.
+        let draw = rng.below(9);
+        let shape = match draw {
             0 => ConcreteStructure::Unit,
-            1 => ConcreteStructure::Scalar(ScalarStructure::I64),
-            2 => ConcreteStructure::Scalar(ScalarStructure::MachineI64),
+            1 | 2 => ConcreteStructure::Scalar(ScalarStructure::I64),
             3 => ConcreteStructure::Scalar(ScalarStructure::Bool),
-            4 => ConcreteStructure::Scalar(ScalarStructure::I32),
+            4 => ConcreteStructure::Carrier,
             5 => ConcreteStructure::Closure,
             6 | 7 => ConcreteStructure::Product {
                 fields: children(rng),
@@ -633,7 +636,10 @@ fn c469_random_structures(rng: &mut C469Rng, cyclic: bool) -> StructureGraph {
                 variants: children(rng),
             },
         };
-        structures.nodes.push(shape);
+        let id = structures.nodes.push(shape);
+        if draw == 2 {
+            structures.realize(id, crate::structure_graph::MachineScalar::MachineI64);
+        }
     }
     structures
 }

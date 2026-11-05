@@ -17,8 +17,7 @@ fn test_missing_callable_identity_cannot_bypass_semantic_derivation() {
     let mut structures = monomorphized.structures().clone();
 
     let machine_i64 = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), Loom::structure_graph::MachineScalar::MachineI64);
 
     // Deliberately erase every callable signature:
     // main calls forward_target with 2 arguments (x, 2)

@@ -107,10 +107,8 @@ pub(crate) struct PrivateP0NominalMaterializationAccess(());
 fn materialize_test_sequence(
     structures: &mut crate::structure_graph::StructureGraph,
 ) -> crate::pcg::ids::StructureId {
-    use crate::structure_graph::{ConcreteStructure, ScalarStructure};
-    let id = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::Pointer));
+    use crate::structure_graph::ConcreteStructure;
+    let id = structures.nodes.push(ConcreteStructure::Carrier);
     structures
         .retain_p0_i64_sequence_materialization(id, PrivateP0NominalMaterializationAccess(()));
     id
@@ -125,9 +123,7 @@ mod p0_nominal_materialization_tests {
     fn nominal_occurrence_does_not_admit_an_adjacent_raw_pointer() {
         let mut structures = StructureGraph::new();
         let nominal = materialize_test_sequence(&mut structures);
-        let raw = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::Pointer));
+        let raw = structures.nodes.push(ConcreteStructure::Carrier);
         let target = crate::compiler::target_layout::SelectedTarget::bootstrap_host();
         let mut table =
             crate::lir::module::RepresentationTableBuilder::bootstrap(target.layout()).unwrap();

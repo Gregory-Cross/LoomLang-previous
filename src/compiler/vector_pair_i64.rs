@@ -746,7 +746,7 @@ pub fn register_vector_pair_i64(
     )
     .map_err(|_| VectorStatus::RepresentationMismatch)?;
     let application = staged_structures.register_carrier_application(
-        ConcreteStructure::Scalar(ScalarStructure::Pointer),
+        crate::structure_graph::MachineScalar::Pointer,
         constructor,
         smallvec![element],
     );

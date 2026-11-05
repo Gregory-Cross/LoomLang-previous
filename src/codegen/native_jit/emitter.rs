@@ -5566,8 +5566,7 @@ mod tests {
             let mut structures = StructureGraph::new();
             let closure = structures.nodes.push(ConcreteStructure::Closure);
             let i64_structure = structures
-                .nodes
-                .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+                .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
             let sum_structure = structures.nodes.push(ConcreteStructure::Sum {
                 variants: smallvec::smallvec![closure, i64_structure],
             });

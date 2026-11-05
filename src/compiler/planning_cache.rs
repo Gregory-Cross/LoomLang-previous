@@ -10,7 +10,7 @@ use crate::compiler::optimizer_fingerprint::{
 };
 use crate::egraph::typed_pilot::{EffectSummary, PilotExpr};
 use crate::pcg::primitive::PrimitiveId;
-use crate::structure_graph::{ConcreteStructure, ScalarStructure, StructureGraph};
+use crate::structure_graph::{ConcreteStructure, StructureGraph};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -480,8 +480,13 @@ fn derive_representation(
             ],
             OwnershipClass::Managed,
         ),
-        Some(ConcreteStructure::Scalar(scalar)) => {
-            let (size, alignment) = scalar_layout(scalar, target);
+        // Scalar and carrier value spaces are laid out by their realization,
+        // never by their meaning.
+        Some(ConcreteStructure::Scalar(_) | ConcreteStructure::Carrier) => {
+            let (size, alignment) = graph
+                .realization(structure)
+                .expect("scalar and carrier value spaces have a realization")
+                .layout(target);
             (
                 LocalValueShape::Scalar,
                 vec![PhysicalComponentPlan {
@@ -558,22 +563,6 @@ fn derive_layout(plan: &CachedRepresentationPlan) -> CachedLayoutPlan {
     }
 }
 
-fn scalar_layout(
-    scalar: &ScalarStructure,
-    target: &crate::compiler::target_layout::TargetDataLayout,
-) -> (u32, u32) {
-    match scalar {
-        ScalarStructure::I8 => (1, 1),
-        ScalarStructure::Bool => (target.boolean.size, target.boolean.alignment),
-        ScalarStructure::I16 => (2, 2),
-        ScalarStructure::I32 | ScalarStructure::F32 => (4, 4),
-        ScalarStructure::I64 | ScalarStructure::F64 => (8, 8),
-        ScalarStructure::MachineI64 => (target.machine_i64.size, target.machine_i64.alignment),
-        ScalarStructure::Pointer => (target.pointer_size, target.pointer_alignment),
-        ScalarStructure::I128 => (16, 16),
-    }
-}
-
 fn align(value: u32, alignment: u32) -> u32 {
     value.saturating_add(alignment - 1) & !(alignment - 1)
 }
@@ -595,8 +584,7 @@ mod tests {
     ) {
         let mut structures = StructureGraph::new();
         let i64 = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+            .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
         let data = CatEClassData {
             signature: PilotSignature {
                 domain: i64,

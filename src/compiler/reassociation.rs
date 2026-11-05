@@ -362,8 +362,9 @@ fn validate_wrapping_i64_intrinsic_signature(
     let Some(ConcreteStructure::Product { fields }) = structures.nodes.get(signature.source) else {
         return Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch);
     };
-    // The allowed carrier is scalar: compare exact structure, not arena IDs or
-    // digest equality. Equivalent separately allocated nodes remain valid.
+    // The allowed carrier is scalar: compare exact value spaces, not arena
+    // IDs, digests or realizations. Equivalent separately allocated nodes,
+    // however each is realized, remain valid.
     let same_scalar = |id| {
         matches!(structures.nodes.get(id),
         Some(ConcreteStructure::Scalar(actual)) if actual == carrier_scalar)
@@ -462,18 +463,16 @@ fn write_operation_semantics(value: ConcreteOperationSemantics, writer: &mut Sta
     }
 }
 
-/// Confirms that the semantic carrier really is the fixed-width scalar named
-/// by operational evidence. Backend-specific expansion must preserve this LIR
-/// contract; it is never inferred from emitted machine mnemonics.
+/// Confirms that the semantic carrier really is the 64-bit integer value
+/// space named by operational evidence. This reads meaning only: how the
+/// value space is realized is bound and checked at target signing, and is
+/// never inferred from emitted machine mnemonics.
 pub fn validate_wrapping_i64_carrier(
     carrier: crate::pcg::ids::StructureId,
     structures: &StructureGraph,
 ) -> Result<(), ReassociationAuthorizationError> {
     match structures.nodes.get(carrier) {
-        Some(crate::structure_graph::ConcreteStructure::Scalar(ScalarStructure::I64))
-        | Some(crate::structure_graph::ConcreteStructure::Scalar(ScalarStructure::MachineI64)) => {
-            Ok(())
-        }
+        Some(crate::structure_graph::ConcreteStructure::Scalar(ScalarStructure::I64)) => Ok(()),
         _ => Err(ReassociationAuthorizationError::IntegerWidthOrOverflowMismatch),
     }
 }
@@ -488,6 +487,30 @@ mod tests {
     use crate::pcg::ids::StructureId;
     use crate::structure_graph::ConcreteStructure;
     use cranelift_entity::EntityRef;
+
+    /// A scalar fixture leaf: a value space with the realization it is pushed
+    /// with. `MachineI64` is the I64 value space realized as the target's
+    /// machine integer (the split's form of the former MachineI64 node).
+    #[derive(Clone, Copy, Debug)]
+    enum Leaf {
+        I64,
+        Bool,
+        MachineI64,
+    }
+
+    impl Leaf {
+        fn push(self, structures: &mut StructureGraph) -> StructureId {
+            match self {
+                Self::I64 => structures
+                    .nodes
+                    .push(ConcreteStructure::Scalar(ScalarStructure::I64)),
+                Self::Bool => structures
+                    .nodes
+                    .push(ConcreteStructure::Scalar(ScalarStructure::Bool)),
+                Self::MachineI64 => structures.push_i64_realized_as_machine_integer_for_test(),
+            }
+        }
+    }
 
     fn fixture() -> (
         EvidenceRegistry,
@@ -554,10 +577,10 @@ mod tests {
     }
 
     fn custom_fixture(
-        carrier_scalar: ScalarStructure,
-        source_fields: &[ScalarStructure],
+        carrier_scalar: Leaf,
+        source_fields: &[Leaf],
         product_source: bool,
-        target_scalar: ScalarStructure,
+        target_scalar: Leaf,
         primitive: PrimitiveId,
     ) -> (
         EvidenceRegistry,
@@ -566,24 +589,17 @@ mod tests {
     ) {
         let mut structures = StructureGraph::new();
         // Equal structures intentionally have distinct arena identities.
-        let carrier = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(carrier_scalar));
+        let carrier = carrier_scalar.push(&mut structures);
         let source = if product_source {
             let fields = source_fields
                 .iter()
-                .cloned()
-                .map(|scalar| structures.nodes.push(ConcreteStructure::Scalar(scalar)))
+                .map(|scalar| scalar.push(&mut structures))
                 .collect();
             structures.nodes.push(ConcreteStructure::Product { fields })
         } else {
-            structures
-                .nodes
-                .push(ConcreteStructure::Scalar(source_fields[0].clone()))
+            source_fields[0].push(&mut structures)
         };
-        let target = structures
-            .nodes
-            .push(ConcreteStructure::Scalar(target_scalar));
+        let target = target_scalar.push(&mut structures);
         let signature = ConcreteMorphismSignature { source, target };
         let mut registry = EvidenceRegistry::new();
         let theory = registry.register_theory(AlgebraicTheory {
@@ -624,11 +640,8 @@ mod tests {
 
     #[test]
     fn forged_carrier_and_intrinsic_signature_are_rejected() {
-        for (carrier, signature_scalar) in [
-            (ScalarStructure::Bool, ScalarStructure::Bool),
-            (ScalarStructure::I64, ScalarStructure::Bool),
-        ] {
-            let fields = [signature_scalar.clone(), signature_scalar.clone()];
+        for (carrier, signature_scalar) in [(Leaf::Bool, Leaf::Bool), (Leaf::I64, Leaf::Bool)] {
+            let fields = [signature_scalar, signature_scalar];
             let (algebra, structures, candidate) = custom_fixture(
                 carrier,
                 &fields,
@@ -649,15 +662,21 @@ mod tests {
 
     #[test]
     fn equivalent_distinct_i64_signature_nodes_are_accepted() {
-        for scalar in [ScalarStructure::I64, ScalarStructure::MachineI64] {
+        // The last row mixes two realizations of the one I64 value space. It
+        // was refused while realizations were node kinds; the law reads
+        // meaning, and target signing checks each realization on its own.
+        for (carrier, fields, target) in [
+            (Leaf::I64, [Leaf::I64, Leaf::I64], Leaf::I64),
+            (
+                Leaf::MachineI64,
+                [Leaf::MachineI64, Leaf::MachineI64],
+                Leaf::MachineI64,
+            ),
+            (Leaf::I64, [Leaf::MachineI64, Leaf::I64], Leaf::I64),
+        ] {
             for primitive in [PrimitiveId::I64AddWrapping, PrimitiveId::I64MulWrapping] {
-                let (algebra, structures, candidate) = custom_fixture(
-                    scalar.clone(),
-                    &[scalar.clone(), scalar.clone()],
-                    true,
-                    scalar.clone(),
-                    primitive,
-                );
+                let (algebra, structures, candidate) =
+                    custom_fixture(carrier, &fields, true, target, primitive);
                 let carrier = algebra.model(candidate.model).unwrap().sort_mapping[0];
                 let ResolvedOperation::Intrinsic { signature, .. } = &candidate.operation else {
                     unreachable!()
@@ -683,7 +702,7 @@ mod tests {
 
     #[test]
     fn malformed_wrapping_i64_signatures_are_rejected() {
-        use ScalarStructure::{Bool, I64, MachineI64};
+        use Leaf::{Bool, I64};
         for (fields, product, target) in [
             (vec![I64, I64], true, Bool),
             (vec![I64], true, I64),
@@ -692,7 +711,6 @@ mod tests {
             (vec![I64], false, I64),
             (vec![Bool, I64], true, I64),
             (vec![I64, Bool], true, I64),
-            (vec![MachineI64, I64], true, I64),
         ] {
             let (algebra, structures, candidate) =
                 custom_fixture(I64, &fields, product, target, PrimitiveId::I64AddWrapping);
@@ -715,13 +733,8 @@ mod tests {
             PrimitiveId::I64MulChecked,
             PrimitiveId::I64MulSaturating,
         ] {
-            let (algebra, structures, candidate) = custom_fixture(
-                ScalarStructure::I64,
-                &[ScalarStructure::I64, ScalarStructure::I64],
-                true,
-                ScalarStructure::I64,
-                primitive,
-            );
+            let (algebra, structures, candidate) =
+                custom_fixture(Leaf::I64, &[Leaf::I64, Leaf::I64], true, Leaf::I64, primitive);
             assert_eq!(
                 OperationalReassociationEvidenceRegistry::new().register_validated(
                     candidate,

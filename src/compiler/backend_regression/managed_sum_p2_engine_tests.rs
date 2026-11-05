@@ -13,8 +13,7 @@ use Loom::lir::inst::PoisonReason;
 fn sum_call(unit_right: bool, right: bool) -> (LirModule, LirFunctionId, LirFunctionId) {
     let mut structures = StructureGraph::new();
     let i64_ty = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let right_ty = if unit_right {
         structures.nodes.push(ConcreteStructure::Unit)
     } else {

@@ -113,6 +113,12 @@ fn cp008_s8a_structure_classification_matches_the_recursive_form() {
                     let bound = if acyclic { existing.max(1) } else { size + 2 };
                     StructureId::from_u32(next(bound) as u32)
                 };
+                // Scalar draws name a value space and, where the old node kind
+                // was a machine scalar, the realization it now records: draw 1
+                // is I64 realized as the machine integer, draw 3 an unmarked
+                // carrier (the former raw Pointer) and draw 4 I64 bound to an
+                // unsupported I8 (the former I8 node).
+                let mut realization = None;
                 let node = match if acyclic && existing == 0 {
                     next(3)
                 } else {
@@ -120,13 +126,19 @@ fn cp008_s8a_structure_classification_matches_the_recursive_form() {
                 } {
                     0 => ConcreteStructure::Unit,
                     1 => ConcreteStructure::Closure,
-                    2 => ConcreteStructure::Scalar(match next(5) {
-                        0 => ScalarStructure::I64,
-                        1 => ScalarStructure::MachineI64,
-                        2 => ScalarStructure::Bool,
-                        3 => ScalarStructure::Pointer,
-                        _ => ScalarStructure::I8,
-                    }),
+                    2 => match next(5) {
+                        0 => ConcreteStructure::Scalar(ScalarStructure::I64),
+                        1 => {
+                            realization = Some(MachineScalar::MachineI64);
+                            ConcreteStructure::Scalar(ScalarStructure::I64)
+                        }
+                        2 => ConcreteStructure::Scalar(ScalarStructure::Bool),
+                        3 => ConcreteStructure::Carrier,
+                        _ => {
+                            realization = Some(MachineScalar::I8);
+                            ConcreteStructure::Scalar(ScalarStructure::I64)
+                        }
+                    },
                     3..=6 => {
                         let count = next(4);
                         ConcreteStructure::Product {
@@ -140,7 +152,10 @@ fn cp008_s8a_structure_classification_matches_the_recursive_form() {
                         }
                     }
                 };
-                structures.nodes.push(node);
+                let id = structures.nodes.push(node);
+                if let Some(realization) = realization {
+                    structures.realize(id, realization);
+                }
             }
             let mut ours = RepresentationClassifier::new();
             let mut theirs = RepresentationClassifier::new();
@@ -244,13 +259,19 @@ impl RepresentationClassifier {
                 )],
                 representations.builtins.managed_environment,
             ),
-            ConcreteStructure::Scalar(scalar) => {
-                let (ty, representation) = match scalar {
-                    ScalarStructure::I64 | ScalarStructure::MachineI64 => {
-                        (LirType::I64, representations.builtins.machine_i64)
+            // Updated with the production classifier for the meaning/
+            // representation split: a scalar or carrier value space is
+            // classified through its realization.
+            ConcreteStructure::Scalar(_) | ConcreteStructure::Carrier => {
+                let (ty, representation) = match (node, structures.realization(id)) {
+                    (
+                        ConcreteStructure::Scalar(ScalarStructure::I64),
+                        Some(MachineScalar::I64 | MachineScalar::MachineI64),
+                    ) => (LirType::I64, representations.builtins.machine_i64),
+                    (ConcreteStructure::Scalar(ScalarStructure::Bool), Some(MachineScalar::Bool)) => {
+                        (LirType::Bool, representations.builtins.boolean)
                     }
-                    ScalarStructure::Bool => (LirType::Bool, representations.builtins.boolean),
-                    ScalarStructure::Pointer
+                    (ConcreteStructure::Carrier, Some(MachineScalar::Pointer))
                         if structures.is_p0_i64_sequence_materialization(id) =>
                     {
                         let scalar = target.scalar(&LirType::EnvironmentRef)?;

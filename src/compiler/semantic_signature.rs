@@ -1832,7 +1832,6 @@ fn structure_matches_semantic_object(
         (ConcreteStructure::Unit, SemanticObject::Unit)
         | (ConcreteStructure::Closure, SemanticObject::Callable(_))
         | (ConcreteStructure::Scalar(ScalarStructure::I64), SemanticObject::I64)
-        | (ConcreteStructure::Scalar(ScalarStructure::MachineI64), SemanticObject::I64)
         | (ConcreteStructure::Scalar(ScalarStructure::Bool), SemanticObject::Bool) => true,
         (ConcreteStructure::Product { fields }, SemanticObject::Product(objects))
         | (ConcreteStructure::Sum { variants: fields }, SemanticObject::Sum(objects)) => {
@@ -2214,7 +2213,7 @@ impl<'a> Derivation<'a> {
             };
             match concrete {
                 ConcreteStructure::Unit => self.solver.unify(semantic, SemanticType::Unit)?,
-                ConcreteStructure::Scalar(ScalarStructure::I64 | ScalarStructure::MachineI64) => {
+                ConcreteStructure::Scalar(ScalarStructure::I64) => {
                     self.solver.unify(semantic, SemanticType::I64)?
                 }
                 ConcreteStructure::Scalar(ScalarStructure::Bool) => {
@@ -2264,8 +2263,8 @@ impl<'a> Derivation<'a> {
                     );
                 }
                 ConcreteStructure::Closure => {}
-                ConcreteStructure::Scalar(other) => {
-                    bail!("unsupported scalar signature hint {other:?}")
+                ConcreteStructure::Carrier => {
+                    bail!("unsupported carrier signature hint")
                 }
             }
         }
@@ -3660,9 +3659,7 @@ mod existing_fixture_tests {
     #[test]
     fn production_derivation_signs_every_reachable_node() {
         let mut structures = StructureGraph::new();
-        let i64_structure = structures.nodes.push(ConcreteStructure::Scalar(
-            crate::structure_graph::ScalarStructure::MachineI64,
-        ));
+        let i64_structure = structures.push_i64_realized_as_machine_integer_for_test();
         let mut graph = MonoCatGraph::new();
         let inner = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);
         let outer = graph.add_node(MonoCatNode::CatIdentity, SourceAnchor::Synthetic);

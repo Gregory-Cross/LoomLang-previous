@@ -947,7 +947,7 @@ pub fn register_vector_i64(
         return Err(VectorStatus::RepresentationMismatch);
     }
     let application = staged_structures.register_carrier_application(
-        ConcreteStructure::Scalar(ScalarStructure::Pointer),
+        crate::structure_graph::MachineScalar::Pointer,
         constructor,
         smallvec![element],
     );
@@ -1095,9 +1095,11 @@ mod tests {
         let mut representations = RepresentationTable::bootstrap(target.layout()).unwrap();
         let (mut identity, _, _) =
             register_vector_i64(&mut structures, &mut representations, &target).unwrap();
+        // A value space the carrier does not support (formerly an F64
+        // machine scalar, which is no longer a value space).
         identity.element = structures
             .nodes
-            .push(ConcreteStructure::Scalar(ScalarStructure::F64));
+            .push(ConcreteStructure::Scalar(ScalarStructure::Bool));
         assert_eq!(
             validate_supported_vector_application(&structures, identity),
             Err(VectorStatus::RepresentationMismatch)

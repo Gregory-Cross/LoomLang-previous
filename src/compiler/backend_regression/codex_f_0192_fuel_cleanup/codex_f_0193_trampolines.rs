@@ -98,8 +98,7 @@ fn authorize_hand_authored_captures(module: &mut MonoCatModule) {
 fn fixture() -> Fixture {
     let mut structures = StructureGraph::new();
     let i64_structure = structures
-        .nodes
-        .push(ConcreteStructure::Scalar(ScalarStructure::MachineI64));
+        .push_realized(ConcreteStructure::Scalar(ScalarStructure::I64), crate::structure_graph::MachineScalar::MachineI64);
     let closure_structure = structures.nodes.push(ConcreteStructure::Closure);
     let closure_source = structures.nodes.push(ConcreteStructure::Product {
         fields: smallvec::smallvec![closure_structure, i64_structure],
