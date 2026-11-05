@@ -234,14 +234,54 @@ PROPOSED, with sizes as INFERENCE from the specification and this spike:
   and native results on 3 inputs. It has no dedicated tests.
 - **These are debug-build runs on Linux,** not the owner's setup.
 
-## 8. Library tests on this branch
+## 8. Library tests on this branch (partial; stopped for credits)
 
-**NOT RUN to completion yet.** A first targeted run was stopped so the `scalar.loom` run could take the build lock. A second run is in
-progress: the `compiler::pipeline::`, `guarded_match` and `release_source_architecture` filters.
+**Partial results only** (SOURCE, run here: `cargo test --locked --lib`, then the test binary run directly). The runs were stopped early
+because credits ran out.
 
-**What I expect** (INFERENCE). Any existing test that asserts that a program inside the spike's profile stops at
-`UsageLinearityAuditUnavailable` will now fail, because such a program now publishes LIR. Two places are likely:
-- the EA-4C pipeline tests on `fn{main, {}, 42}` (`src/compiler/pipeline.rs`, the `SourceFixture` tests);
-- architecture tests that scan source text for the stop.
+**The `cfg(test)` build.** It first failed on a deliberate guard: `i2p_private_candidate.rs:7636` destructures `MonoCatModule` exhaustively.
+It compiles once the new field gets the same preservation check as `node_semantic_signatures` (commit `0591133`).
 
-The A0 guarded-match controls use `match` and recursion, which the spike refuses. So they should still stop.
+**Selected filters, run serially** (`compiler::pipeline::`, `guarded_match`, `release_source_architecture`, `semantic_signature`,
+`mono_cat_phase`, `categorical_egraph::tests`, `ssa_lowerer::`, `g080_f02`). 66 passed and 3 failed before the run was stopped:
+- `compiler::pipeline::tests::production_lir_request_returns_completed_effect_audit`
+- `compiler::pipeline::tests::production_backend_and_jit_requests_cannot_bypass_usage_linearity`
+- `compiler::pipeline::tests::private_v5_usage_shadow_preserves_effect_audit_and_cutoff_authority`
+
+These three are expected (INFERENCE from their names): they assert the old rule that production never publishes LIR before UsageLinearity,
+which this spike deliberately changes for its profile. They were not edited.
+
+**Two I2PA accounting tests failed in a broader run:**
+- `i2pa_complete_required_origin_compositional_validation_prepares_and_restores_source` expected 45,702,353 source canonical bytes and got
+  43,848,889 (`i2p_capacity_diagnostic.rs:999`);
+- `i2pa_acquisition_common_restoration_after_preparatory_denial` expected a `ResourceLimitExceeded` failure that did not come
+  (`i2p_dimension_acquisition.rs:1270`).
+
+**Not settled: whether these two predate the spike.** The spike changes no canonical encoding, so a platform or toolchain difference is
+possible. For example, temp-path lengths differ between Linux and Windows (INFERENCE). A baseline build of `ff10891` to settle this was
+started and then stopped, so it is **NOT RUN**.
+
+**A separate crash.** The same broader run (with `--test-threads 2` and the I2PA filter) aborted with a stack overflow in an unnamed test
+thread. Whether that predates the spike is also **NOT RUN**.
+
+## 9. Continuation: what to do next
+
+1. **Settle the two I2PA failures and the stack overflow.** Build the baseline: `git archive ff10891` into a scratch directory, then
+   `cargo test --locked --lib --no-run`. Then run, on the baseline and on this branch:
+   - the two I2PA tests by name;
+   - the I2PA group with `--test-threads 1`.
+
+   If the baseline fails the same way, the cause is the environment, not the spike.
+2. **Finish the selected library run** with `--test-threads 1`, and list every failure with its reason.
+3. **Add dedicated tests for the `not` lowering,** covering true and false, and the interpreter and native results.
+4. **Then, for a real implementation,** follow section 6, in this order:
+   1. publish the semantic types for closure bodies;
+   2. a sealed `UsageAuditedMonoCatProgram` with profile binding;
+   3. evidence identities and independent reconstruction;
+   4. Boolean lowering, decided properly;
+   5. widen the profile: branches (`If`), direct calls, then affine and linear values.
+
+**Branch state:**
+- Branch: `cloud/first-native-run-spike-1`.
+- Commits: `2f2bb8a`, `deacef0`, `45f208a`, `d8b57ad` and `0591133`, plus the report commits.
+- Reproduce with `cargo test --locked --test first_native_run -- --nocapture --test-threads 1`; 4 of 4 tests pass.
