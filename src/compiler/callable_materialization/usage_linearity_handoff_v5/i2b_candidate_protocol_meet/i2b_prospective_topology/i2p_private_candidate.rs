@@ -8153,6 +8153,43 @@ fn frozen_observation_preserves_predecessor_authority(
     Ok(())
 }
 
+/// Test-only (card 0234): a fresh validation meter in production's order.
+/// Independent validation reconstructs the Independent transport phase first,
+/// which needs the source-transport peak plan and a completed Exact phase
+/// (`precharge_source_transport_phase`). Production installs both before it
+/// validates (`reserve_peak_before_witness_construction`, then the exact
+/// witness); this meter does the same, as the EI80 harness does.
+#[cfg(test)]
+fn transport_ready_validation_meter_for_test(
+    module: &MonoCatModule,
+    eligible: &SealedEligibleCallableTopologyV5AuthorityV1,
+    frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
+) -> Result<I2paMeterV1, I2paErrorV1> {
+    let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
+    meter.charge(
+        I2paMeteredResourceV1::SourceRecords,
+        source_record_census(module)?,
+    )?;
+    meter.charge(
+        I2paMeteredResourceV1::SourceCanonicalBytes,
+        source_canonical_census(eligible)?,
+    )?;
+    reserve_peak_before_witness_construction(
+        module,
+        source_record_census(module)?,
+        eligible,
+        frozen_adjuncts,
+        &mut meter,
+    )?;
+    reconstruct_transport_for_x(
+        module,
+        eligible,
+        SourceTransportPeakPhaseV1::Exact,
+        &mut meter,
+    )?;
+    Ok(meter)
+}
+
 #[cfg(test)]
 fn validate_provisional_record_for_test(
     module: &MonoCatModule,
@@ -8164,16 +8201,9 @@ fn validate_provisional_record_for_test(
     frozen_reconstruction: &IndependentReconstructionReportV1,
     frozen_v4: &V4CorrespondenceReportV1,
     reconstruction: &PrivateI2paReconstructionWitnessV1,
+    frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
 ) -> Result<(), I2paErrorV1> {
-    let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
-    meter.charge(
-        I2paMeteredResourceV1::SourceRecords,
-        source_record_census(module)?,
-    )?;
-    meter.charge(
-        I2paMeteredResourceV1::SourceCanonicalBytes,
-        source_canonical_census(eligible)?,
-    )?;
+    let mut meter = transport_ready_validation_meter_for_test(module, eligible, frozen_adjuncts)?;
     independently_validate_provisional(
         module,
         eligible,
@@ -8317,25 +8347,29 @@ fn assert_reminted_behavior_rejected_for_test(
     sections: &[u8],
 ) -> Result<(), I2paErrorV1> {
     remint_behavior_for_test(&mut tampered, sections)?;
-    if tampered.identity == prepared.behavior_witness.identity
-        || !matches!(
-            validate_provisional_record_for_test(
-                prepared.source.module(),
-                &prepared.eligible,
-                &prepared.exact_witness,
-                &tampered,
-                &prepared.binding,
-                &prepared.adjuncts.derived_indexes,
-                &prepared.adjuncts.frozen_reconstruction,
-                &prepared.adjuncts.frozen_v4_correspondence,
-                &prepared.adjuncts.reconstruction,
-            ),
-            Err(I2paErrorV1::BehaviorWitnessMismatch)
-        )
-    {
-        return Err(I2paErrorV1::BehaviorWitnessMismatch);
+    // Card 0234: report what actually happened instead of masking it as
+    // BehaviorWitnessMismatch.
+    assert_ne!(
+        tampered.identity, prepared.behavior_witness.identity,
+        "the tamper did not change the behavior witness identity"
+    );
+    match validate_provisional_record_for_test(
+        prepared.source.module(),
+        &prepared.eligible,
+        &prepared.exact_witness,
+        &tampered,
+        &prepared.binding,
+        &prepared.adjuncts.derived_indexes,
+        &prepared.adjuncts.frozen_reconstruction,
+        &prepared.adjuncts.frozen_v4_correspondence,
+        &prepared.adjuncts.reconstruction,
+        &prepared.adjuncts.frozen_adjuncts,
+    ) {
+        Err(I2paErrorV1::BehaviorWitnessMismatch) => Ok(()),
+        other => panic!(
+            "a tampered behavior witness was not rejected as BehaviorWitnessMismatch: {other:?}"
+        ),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -8377,16 +8411,10 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         frozen_reconstruction: &IndependentReconstructionReportV1,
         frozen_v4: &V4CorrespondenceReportV1,
         reconstruction: &PrivateI2paReconstructionWitnessV1,
+        frozen_adjuncts: &PrivateCallableTopologyV5ValidationAdjunctsV1,
     ) -> Result<(), I2paErrorV1> {
-        let mut meter = I2paMeterV1::new(I2paLimitsV1::default());
-        meter.charge(
-            I2paMeteredResourceV1::SourceRecords,
-            source_record_census(module)?,
-        )?;
-        meter.charge(
-            I2paMeteredResourceV1::SourceCanonicalBytes,
-            source_canonical_census(eligible)?,
-        )?;
+        let mut meter =
+            transport_ready_validation_meter_for_test(module, eligible, frozen_adjuncts)?;
         independently_validate_provisional(
             module,
             eligible,
@@ -8420,6 +8448,22 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     }
 
     let prepared = prepare_fixture(module, ordinals)?;
+    // Card 0234: the untampered record must validate, so every tamper below is
+    // refused by the comparison it targets, not by an earlier precondition.
+    if let Err(error) = validate_provisional_record_for_test(
+        prepared.source.module(),
+        &prepared.eligible,
+        &prepared.exact_witness,
+        &prepared.behavior_witness,
+        &prepared.binding,
+        &prepared.adjuncts.derived_indexes,
+        &prepared.adjuncts.frozen_reconstruction,
+        &prepared.adjuncts.frozen_v4_correspondence,
+        &prepared.adjuncts.reconstruction,
+        &prepared.adjuncts.frozen_adjuncts,
+    ) {
+        panic!("the untampered provisional record must validate: {error:?}");
+    }
     let all_behavior_sections = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
     let mut missing_owner = clone_behavior_witness_for_test(&prepared.behavior_witness);
@@ -8581,21 +8625,22 @@ pub(super) fn tamper_and_collision_rejection_for_test(
             index_payload,
         )?,
     };
-    if !matches!(
-        validate_provisional_record_for_test(
-            prepared.source.module(),
-            &prepared.eligible,
-            &prepared.exact_witness,
-            &prepared.behavior_witness,
-            &prepared.binding,
-            &omitted_index_section,
-            &prepared.adjuncts.frozen_reconstruction,
-            &prepared.adjuncts.frozen_v4_correspondence,
-            &prepared.adjuncts.reconstruction,
-        ),
-        Err(I2paErrorV1::DerivedIndexMismatch)
+    // Card 0235 (Claude G's G151-02): every subcase below reports its actual
+    // result when it differs, instead of returning the expected variant.
+    match validate_provisional_record_for_test(
+        prepared.source.module(),
+        &prepared.eligible,
+        &prepared.exact_witness,
+        &prepared.behavior_witness,
+        &prepared.binding,
+        &omitted_index_section,
+        &prepared.adjuncts.frozen_reconstruction,
+        &prepared.adjuncts.frozen_v4_correspondence,
+        &prepared.adjuncts.reconstruction,
+        &prepared.adjuncts.frozen_adjuncts,
     ) {
-        return Err(I2paErrorV1::DerivedIndexMismatch);
+        Err(I2paErrorV1::DerivedIndexMismatch) => {}
+        other => panic!("omitted index section: expected DerivedIndexMismatch, got {other:?}"),
     }
 
     let expected_readiness = IndependentlyExpectedReadinessV1 {
@@ -8614,11 +8659,10 @@ pub(super) fn tamper_and_collision_rejection_for_test(
             wrong_readiness_order,
         )?,
     };
-    if !matches!(
-        independently_validate_readiness_record_v1(&reminted_wrong_readiness, &expected_readiness,),
-        Err(I2paErrorV1::ReadinessMismatch)
-    ) {
-        return Err(I2paErrorV1::ReadinessMismatch);
+    match independently_validate_readiness_record_v1(&reminted_wrong_readiness, &expected_readiness)
+    {
+        Err(I2paErrorV1::ReadinessMismatch) => {}
+        other => panic!("reordered readiness payload: expected ReadinessMismatch, got {other:?}"),
     }
     let PreparedPrivateCallableMaterializedV5CommitV1 {
         source,
@@ -8633,58 +8677,61 @@ pub(super) fn tamper_and_collision_rejection_for_test(
     let behavior_bytes = behavior_witness.identity.canonical_bytes().to_vec();
     let original_source_identity = exact_witness.source_identity.clone();
     exact_witness.source_identity = alternative_exact.source_identity.clone();
-    if !matches!(
-        validate_provisional(
-            source.module(),
-            &eligible,
-            &exact_witness,
-            &behavior_witness,
-            &binding,
-            &adjuncts.derived_indexes,
-            &adjuncts.frozen_reconstruction,
-            &adjuncts.frozen_v4_correspondence,
-            &adjuncts.reconstruction,
-        ),
-        Err(I2paErrorV1::ExactWitnessMismatch)
+    match validate_provisional(
+        source.module(),
+        &eligible,
+        &exact_witness,
+        &behavior_witness,
+        &binding,
+        &adjuncts.derived_indexes,
+        &adjuncts.frozen_reconstruction,
+        &adjuncts.frozen_v4_correspondence,
+        &adjuncts.reconstruction,
+        &adjuncts.frozen_adjuncts,
     ) {
-        return Err(I2paErrorV1::ExactWitnessMismatch);
+        Err(I2paErrorV1::ExactWitnessMismatch) => {}
+        other => {
+            panic!("swapped exact source identity: expected ExactWitnessMismatch, got {other:?}")
+        }
     }
     exact_witness.source_identity = original_source_identity;
 
-    if !matches!(
-        validate_provisional(
-            source.module(),
-            &eligible,
-            &exact_witness,
-            &alternative_behavior,
-            &binding,
-            &adjuncts.derived_indexes,
-            &adjuncts.frozen_reconstruction,
-            &adjuncts.frozen_v4_correspondence,
-            &adjuncts.reconstruction,
-        ),
-        Err(I2paErrorV1::BehaviorWitnessMismatch)
+    match validate_provisional(
+        source.module(),
+        &eligible,
+        &exact_witness,
+        &alternative_behavior,
+        &binding,
+        &adjuncts.derived_indexes,
+        &adjuncts.frozen_reconstruction,
+        &adjuncts.frozen_v4_correspondence,
+        &adjuncts.reconstruction,
+        &adjuncts.frozen_adjuncts,
     ) {
-        return Err(I2paErrorV1::BehaviorWitnessMismatch);
+        Err(I2paErrorV1::BehaviorWitnessMismatch) => {}
+        other => panic!(
+            "another fixture's behavior witness: expected BehaviorWitnessMismatch, got {other:?}"
+        ),
     }
 
     let original_binding_exact = binding.exact_source.clone();
     binding.exact_source = alternative_exact.identity.clone();
-    if !matches!(
-        validate_provisional(
-            source.module(),
-            &eligible,
-            &exact_witness,
-            &behavior_witness,
-            &binding,
-            &adjuncts.derived_indexes,
-            &adjuncts.frozen_reconstruction,
-            &adjuncts.frozen_v4_correspondence,
-            &adjuncts.reconstruction,
-        ),
-        Err(I2paErrorV1::SourceBehaviorBindingMismatch)
+    match validate_provisional(
+        source.module(),
+        &eligible,
+        &exact_witness,
+        &behavior_witness,
+        &binding,
+        &adjuncts.derived_indexes,
+        &adjuncts.frozen_reconstruction,
+        &adjuncts.frozen_v4_correspondence,
+        &adjuncts.reconstruction,
+        &adjuncts.frozen_adjuncts,
     ) {
-        return Err(I2paErrorV1::SourceBehaviorBindingMismatch);
+        Err(I2paErrorV1::SourceBehaviorBindingMismatch) => {}
+        other => {
+            panic!("swapped binding source: expected SourceBehaviorBindingMismatch, got {other:?}")
+        }
     }
     binding.exact_source = original_binding_exact;
 
@@ -8695,21 +8742,22 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         ),
         (&adjuncts.frozen_reconstruction, &alternative_frozen_v4),
     ] {
-        if !matches!(
-            validate_provisional(
-                source.module(),
-                &eligible,
-                &exact_witness,
-                &behavior_witness,
-                &binding,
-                &adjuncts.derived_indexes,
-                frozen_reconstruction,
-                frozen_v4,
-                &adjuncts.reconstruction,
-            ),
-            Err(I2paErrorV1::ReconstructionMismatch)
+        match validate_provisional(
+            source.module(),
+            &eligible,
+            &exact_witness,
+            &behavior_witness,
+            &binding,
+            &adjuncts.derived_indexes,
+            frozen_reconstruction,
+            frozen_v4,
+            &adjuncts.reconstruction,
+            &adjuncts.frozen_adjuncts,
         ) {
-            return Err(I2paErrorV1::ReconstructionMismatch);
+            Err(I2paErrorV1::ReconstructionMismatch) => {}
+            other => {
+                panic!("swapped frozen report: expected ReconstructionMismatch, got {other:?}")
+            }
         }
     }
 
@@ -8717,61 +8765,65 @@ pub(super) fn tamper_and_collision_rejection_for_test(
         I2paErrorV1::ResourceCounterOverflow("I2-P-A synthetic readiness owner tamper"),
     )?;
     let expected_readiness_bytes = independently_encode_readiness_v1(adjuncts.readiness.counters)?;
-    if adjuncts.readiness.identity.canonical_bytes() == expected_readiness_bytes.as_ref() {
-        return Err(I2paErrorV1::ReadinessMismatch);
-    }
+    assert_ne!(
+        adjuncts.readiness.identity.canonical_bytes(),
+        &*expected_readiness_bytes,
+        "a tampered readiness owner count still encodes to the recorded identity bytes"
+    );
 
     if let Some(entry) = adjuncts.derived_indexes.entries.first_mut()
         && let Some(first) = entry.key.first_mut()
     {
         *first ^= 0xff;
     }
-    if !matches!(
-        validate_provisional(
-            source.module(),
-            &eligible,
-            &exact_witness,
-            &behavior_witness,
-            &binding,
-            &adjuncts.derived_indexes,
-            &adjuncts.frozen_reconstruction,
-            &adjuncts.frozen_v4_correspondence,
-            &adjuncts.reconstruction,
-        ),
-        Err(I2paErrorV1::DerivedIndexMismatch)
+    match validate_provisional(
+        source.module(),
+        &eligible,
+        &exact_witness,
+        &behavior_witness,
+        &binding,
+        &adjuncts.derived_indexes,
+        &adjuncts.frozen_reconstruction,
+        &adjuncts.frozen_v4_correspondence,
+        &adjuncts.reconstruction,
+        &adjuncts.frozen_adjuncts,
     ) {
-        return Err(I2paErrorV1::DerivedIndexMismatch);
+        Err(I2paErrorV1::DerivedIndexMismatch) => {}
+        other => panic!("flipped derived index key: expected DerivedIndexMismatch, got {other:?}"),
     }
 
     let mut overflow = I2paReadinessCountersV1::default();
     overflow.aggregate_work = usize::MAX;
-    if !matches!(
-        independently_apply_terminal_plan_v1(overflow, 0),
-        Err(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A aggregate work"
-        ))
-    ) || !matches!(
-        sort_work(usize::MAX),
-        Err(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A canonical ordering work"
-        ))
-    ) {
-        return Err(I2paErrorV1::ResourceCounterOverflow(
-            "I2-P-A synthetic overflow",
-        ));
+    match independently_apply_terminal_plan_v1(overflow, 0) {
+        Err(I2paErrorV1::ResourceCounterOverflow("I2-P-A aggregate work")) => {}
+        other => {
+            panic!("aggregate work overflow: expected its ResourceCounterOverflow, got {other:?}")
+        }
+    }
+    match sort_work(usize::MAX) {
+        Err(I2paErrorV1::ResourceCounterOverflow("I2-P-A canonical ordering work")) => {}
+        other => panic!(
+            "canonical ordering work overflow: expected its ResourceCounterOverflow, got {other:?}"
+        ),
     }
 
     let mut collision = i2pa_identity_session();
     collision.force_digest = Some(StableDigestV1([7, 11, 13, 17]));
     let _ = StableExactCallableTopologyV5SourceWitnessIdentityV1::mint(&mut collision, vec![1])?;
-    if !matches!(
-        StableCallableBehaviorTopologyWitnessIdentityV1::mint(&mut collision, vec![2]),
-        Err(I1Error::StableDigestCollision)
-    ) || exact_witness.identity.canonical_bytes() != exact_bytes
-        || behavior_witness.identity.canonical_bytes() != behavior_bytes
-    {
-        return Err(I2paErrorV1::StableDigestCollision);
+    match StableCallableBehaviorTopologyWitnessIdentityV1::mint(&mut collision, vec![2]) {
+        Err(I1Error::StableDigestCollision) => {}
+        other => panic!("forced digest collision: expected StableDigestCollision, got {other:?}"),
     }
+    assert_eq!(
+        exact_witness.identity.canonical_bytes(),
+        exact_bytes,
+        "the collision changed the exact witness identity"
+    );
+    assert_eq!(
+        behavior_witness.identity.canonical_bytes(),
+        behavior_bytes,
+        "the collision changed the behavior witness identity"
+    );
     Ok(())
 }
 
@@ -10671,6 +10723,14 @@ fn i2pa_measure_full_transaction_admission_boundary() {
     }
 }
 
+/// EI40's adversarial chain and SCC sizes. Card 0235 (Claude G's G151-05):
+/// one definition for the 512 KiB stack-safety rows and their exact-limit
+/// control.
+#[cfg(test)]
+const ADVERSARIAL_CHAIN_MEMBERS: usize = 22;
+#[cfg(test)]
+const ADVERSARIAL_SCC_MEMBERS: usize = 21;
+
 #[cfg(test)]
 #[test]
 fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
@@ -10740,48 +10800,6 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
         }
     }
 
-    fn prepare_boundary_rejection(
-        module: MonoCatModule,
-        ordinals: &[(DefId, u32)],
-        expected_stage: I2paFailureStageV1,
-        expected_resource: &'static str,
-    ) {
-        let source = semantically_typed_fixture(module);
-        // Pinned to the pre-LIMITS-DEFAULTS-32X I2-P-A limit struct only; P's
-        // identity session and the predecessor limits keep their defaults.
-        // The expected first denial (canonical output bytes, 134_217_728) is
-        // already stale under these pinned limits: the chain-23 fixture is
-        // admitted, so the chain assertion fails first and the SCC bracket is
-        // not reached.
-        match PrivateI2paConstructionSessionV1::fixture(
-            source,
-            ordinals.iter().copied().collect(),
-            I2paLimitsV1::pre_32x_for_test(),
-            None,
-        )
-        .prepare()
-        {
-            PrivateI2paPrepareResultV1::Rejected(failure) => {
-                // The one-over fixtures and first denial are source-bound
-                // observations, not permanent requirements that larger work
-                // fail or always exhaust the same resource first.
-                assert_eq!(failure.stage, expected_stage, "{:?}", failure.error);
-                assert!(
-                    matches!(failure.error,
-                        I2paErrorV1::ResourceLimitExceeded { resource, limit: 134_217_728, .. }
-                        if resource == expected_resource),
-                    "unexpected boundary outcome: {:?}",
-                    failure.error
-                );
-                assert!(failure.source.module().callable_topology.is_none());
-                assert!(failure.blocked.is_none());
-            }
-            PrivateI2paPrepareResultV1::Prepared(_) => {
-                panic!("the immediate post-boundary fixture was unexpectedly admitted")
-            }
-        }
-    }
-
     std::thread::Builder::new()
         .name("i2-p-a-stack-safety".into())
         .stack_size(512 * 1024)
@@ -10790,15 +10808,16 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                 let empty = MonoCatModule::new(crate::pcg::arena::MonoCatGraph::new());
                 prepare_commit_and_drop(empty, &[], 0, 0, 0);
             }
-            // EI40's controlled handoff measures 22/23 chain and 21/22 SCC
-            // brackets. Both next sizes reach IndependentReconstruction and
-            // exhaust output bytes. Historical brackets remain evidence for
-            // their own source, not permanent required failures. Limits remain.
+            // EI40's controlled handoff measured 22/23 chain and 21/22 SCC
+            // brackets. Historical brackets remain evidence for their own source,
+            // not permanent required failures. Card 0234: the one-over bracket
+            // was already stale under the pinned pre-32X limits (chain-23 is
+            // admitted) and its panic stopped the SCC rows below; the boundary is
+            // now the exact-limit control
+            // `i2pa_construction_canonical_output_exact_limit_boundaries`.
             // Larger tiers also hit frozen predecessor limits. The separate
             // frozen 16,384-vertex SCC primitive test does not imply admission
             // of a full source/requirements/witness transaction at that size.
-            const ADVERSARIAL_CHAIN_MEMBERS: usize = 22;
-            const ADVERSARIAL_SCC_MEMBERS: usize = 21;
             {
                 let (acyclic, ordinals) = acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS);
                 prepare_commit_and_drop(
@@ -10817,14 +10836,6 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                     acyclic,
                     &ordinals,
                     I2paFailureStageV1::PrivateCandidateCommitPreparation,
-                );
-                let (rejected, rejected_ordinals) =
-                    acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS + 1);
-                prepare_boundary_rejection(
-                    rejected,
-                    &rejected_ordinals,
-                    I2paFailureStageV1::IndependentReconstruction,
-                    "I2-P-A canonical output bytes",
                 );
             }
             {
@@ -10846,18 +10857,101 @@ fn i2pa_construction_reconstruction_late_failure_and_drop_are_stack_safe() {
                     &ordinals,
                     I2paFailureStageV1::IndependentReconstruction,
                 );
-                let (rejected, rejected_ordinals) =
-                    cyclic_direct_fixture(ADVERSARIAL_SCC_MEMBERS + 1);
-                prepare_boundary_rejection(
-                    rejected,
-                    &rejected_ordinals,
-                    I2paFailureStageV1::IndependentReconstruction,
-                    "I2-P-A canonical output bytes",
-                );
             }
 
             let (late, ordinals) = direct_fixture(DirectFixtureKind::Static, 0);
             prepare_commit_and_drop(late, &ordinals, 1, 2, 1);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn i2pa_construction_canonical_output_exact_limit_boundaries() {
+    // Card 0234: replaces EI40's size-based one-over bracket, which had stopped
+    // the stack-safety rows. The boundary is derived, not pinned: each fixture's
+    // canonical output total is read from its admitted readiness counters, then
+    // the same fixture must be admitted at exactly that limit and refused with
+    // the named resource one byte below it.
+    use super::tests::{acyclic_direct_chain_fixture, cyclic_direct_fixture};
+
+    fn run(
+        module: MonoCatModule,
+        ordinals: &[(DefId, u32)],
+        limits: I2paLimitsV1,
+    ) -> PrivateI2paPrepareResultV1 {
+        PrivateI2paConstructionSessionV1::fixture(
+            semantically_typed_fixture(module),
+            ordinals.iter().copied().collect(),
+            limits,
+            None,
+        )
+        .prepare()
+    }
+
+    // Card 0235 (Claude G's G151-05): on the same 512 KiB worker and at the
+    // same sizes as the stack-safety rows it guards, so the refusal path is
+    // exercised on the small stack as well.
+    std::thread::Builder::new()
+        .name("i2-p-a-exact-limit".into())
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            for (label, (module, ordinals)) in [
+                (
+                    format!("chain-{ADVERSARIAL_CHAIN_MEMBERS}"),
+                    acyclic_direct_chain_fixture(ADVERSARIAL_CHAIN_MEMBERS),
+                ),
+                (
+                    format!("cyclic-{ADVERSARIAL_SCC_MEMBERS}"),
+                    cyclic_direct_fixture(ADVERSARIAL_SCC_MEMBERS),
+                ),
+            ] {
+                let PrivateI2paPrepareResultV1::Prepared(measured) =
+                    run(module.clone(), &ordinals, I2paLimitsV1::default())
+                else {
+                    panic!("{label}: must be admitted under the default limits");
+                };
+                let total = measured.adjuncts.readiness.counters.canonical_output_bytes;
+                drop(measured);
+                assert!(total > 0, "{label}");
+                let exact = I2paLimitsV1 {
+                    canonical_output_bytes: total,
+                    ..I2paLimitsV1::default()
+                };
+                assert!(
+                    matches!(
+                        run(module.clone(), &ordinals, exact),
+                        PrivateI2paPrepareResultV1::Prepared(_)
+                    ),
+                    "{label}: the exact limit {total} must admit"
+                );
+                let short = I2paLimitsV1 {
+                    canonical_output_bytes: total - 1,
+                    ..I2paLimitsV1::default()
+                };
+                let PrivateI2paPrepareResultV1::Rejected(failure) = run(module, &ordinals, short) else {
+                    panic!("{label}: one byte under the measured canonical output ({total}) was admitted");
+                };
+                assert_eq!(
+                    failure.error,
+                    I2paErrorV1::ResourceLimitExceeded {
+                        resource: "I2-P-A canonical output bytes",
+                        limit: total - 1,
+                    },
+                    "{label}: stage {:?}",
+                    failure.stage
+                );
+                assert!(
+                    failure.source.module().callable_topology.is_none(),
+                    "{label}"
+                );
+                assert!(failure.blocked.is_none(), "{label}");
+                println!(
+                    "I2PA_CANONICAL_OUTPUT_EXACT_LIMIT fixture={label} total={total} denied_stage={:?}",
+                    failure.stage
+                );
+            }
         })
         .unwrap()
         .join()

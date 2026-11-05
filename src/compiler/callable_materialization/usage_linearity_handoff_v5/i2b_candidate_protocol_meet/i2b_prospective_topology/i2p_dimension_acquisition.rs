@@ -148,6 +148,14 @@ fn summarize(
     summarize_measured(module, roots, observer, allowance, Measure::CallableLeaves)
 }
 
+/// Test-only (card 0234): the scratch bytes `summarize_measured` needs for `n`
+/// objects, from its own width expression, so a sibling control can choose an
+/// allowance just below it without restating `Frame`'s size.
+#[cfg(test)]
+pub(super) fn summary_scratch_bytes_for_test(n: usize) -> usize {
+    n * (3 * size_of::<usize>() + size_of::<u8>() + size_of::<Frame>())
+}
+
 fn summarize_measured(
     module: &MonoCatModule,
     roots: impl Iterator<Item = SemanticObjectId>,
@@ -1247,6 +1255,7 @@ fn i2pa_acquisition_source_bound_topologies_and_omission_control() {
 #[test]
 fn i2pa_acquisition_common_restoration_after_preparatory_denial() {
     let (module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
+    let objects = module.callable_signatures.objects.len();
     let original = module.callable_topology.clone().unwrap();
     let source = typed_preserving_original(module);
     let before = source.clone();
@@ -1267,13 +1276,17 @@ fn i2pa_acquisition_common_restoration_after_preparatory_denial() {
         panic!("must reject");
     };
     assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
-    assert!(matches!(
-        failure.error,
-        I2paErrorV1::ResourceLimitExceeded {
-            resource: "EI24 preparatory scalar storage",
-            ..
-        }
-    ));
+    // Card 0234, under Claude A's 2026-11-05 ruling, Option A: with one zero allowance funding both meters, the
+    // H-META metadata window refuses first, with its own carrier, before the
+    // EI24 summary storage is reached. Its first request is the forward memo of
+    // one u64 per semantic object.
+    assert_eq!(
+        format!("{:?}", failure.error),
+        format!(
+            "SourceRelationship(Metadata(Storage {{ requested: {}, live: 0, limit: 0 }}))",
+            objects * std::mem::size_of::<u64>()
+        ),
+    );
     assert_eq!(
         failure
             .source
@@ -1290,6 +1303,54 @@ fn i2pa_acquisition_common_restoration_after_preparatory_denial() {
     ));
     assert!(output.borrow().is_none());
     assert!(terminal.borrow().as_ref().unwrap().reconstruction_work > 0);
+}
+
+/// Card 0234 sibling control (Option A): an allowance that funds the metadata
+/// window but not the summary keeps EI24's own refusal reachable, at that limit.
+#[test]
+fn i2pa_acquisition_sub_summary_allowance_returns_ei24_and_restores() {
+    let (module, ordinals) = super::super::tests::acyclic_direct_chain_fixture(2);
+    let scratch = summary_scratch_bytes_for_test(module.callable_signatures.objects.len()) - 1;
+    let original = module.callable_topology.clone().unwrap();
+    let source = typed_preserving_original(module);
+    let before = source.clone();
+    let output = Rc::new(RefCell::new(None));
+    let mut session = PrivateI2paConstructionSessionV1::fixture(
+        source,
+        ordinals.into_iter().collect(),
+        I2paLimitsV1::default(),
+        None,
+    );
+    session.acquisition = Some(Probe {
+        scratch_bytes: scratch,
+        output: Rc::clone(&output),
+    });
+    let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+        panic!("must reject below the summary width");
+    };
+    assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+    assert_eq!(
+        failure.error,
+        I2paErrorV1::ResourceLimitExceeded {
+            resource: "EI24 preparatory scalar storage",
+            limit: scratch,
+        }
+    );
+    assert_eq!(
+        failure
+            .source
+            .module()
+            .callable_topology
+            .as_ref()
+            .unwrap()
+            .canonical_bytes(),
+        original.canonical_bytes()
+    );
+    assert!(semantic_authority_preserved_for_test(
+        &before,
+        &failure.source
+    ));
+    assert!(output.borrow().is_none());
 }
 
 // Reuse the existing test-only original-source restoration path. This neither

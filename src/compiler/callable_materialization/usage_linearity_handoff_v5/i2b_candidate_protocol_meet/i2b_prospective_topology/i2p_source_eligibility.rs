@@ -993,6 +993,7 @@ fn i2pa_complete_ordinary_entry_zero_scratch_stops_before_authorization() {
     let case = &CORPUS[0];
     let path = pinned_path(case);
     let source = typed_source(case, path.to_str().unwrap()).unwrap();
+    let objects = source.module().callable_signatures.objects.len();
     let before = source.clone();
     let mut session = PrivateI2paConstructionSessionV1::new(source);
     assert!(matches!(
@@ -1014,12 +1015,16 @@ fn i2pa_complete_ordinary_entry_zero_scratch_stops_before_authorization() {
         panic!("zero preparatory payload allowance published preparation");
     };
     assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+    // Card 0234, under Claude A's 2026-11-05 ruling, Option A: with one zero allowance funding both meters, the
+    // H-META metadata window refuses first, with its own carrier, before the
+    // EI25 summary storage is reached. Its first request is the forward memo of
+    // one u64 per semantic object.
     assert_eq!(
-        failure.error,
-        I2paErrorV1::ResourceLimitExceeded {
-            resource: "EI25 preparatory scalar storage",
-            limit: 0,
-        }
+        format!("{:?}", failure.error),
+        format!(
+            "SourceRelationship(Metadata(Storage {{ requested: {}, live: 0, limit: 0 }}))",
+            objects * std::mem::size_of::<u64>()
+        ),
     );
     assert!(failure.blocked.is_none());
     assert!(semantic_authority_preserved_for_test(
@@ -1048,6 +1053,47 @@ fn i2pa_complete_ordinary_entry_zero_scratch_stops_before_authorization() {
     println!(
         "EI33_ZERO_SCRATCH same_default_route=true trace={trace:?} retained_counters={counters:?} source_and_topology_restored=true"
     );
+}
+
+/// Card 0234 sibling control (Option A): the same ordinary route with an
+/// allowance one byte below the summary width keeps EI25's own refusal
+/// reachable, at that limit. Card 0235 (Claude G's G151-01): the allowance
+/// funds the metadata window, but on this complete route B12's early census
+/// meters pending frames against the same allowance after the window and
+/// before the summary, and maps its refusal to the same EI25 resource and
+/// limit. So the refuser is a preparatory consumer after the metadata window,
+/// B12's census or the summary; this control does not say which.
+#[test]
+fn i2pa_complete_ordinary_entry_sub_summary_scratch_returns_ei25() {
+    let case = &CORPUS[0];
+    let path = pinned_path(case);
+    let source = typed_source(case, path.to_str().unwrap()).unwrap();
+    let scratch = dimension_acquisition::summary_scratch_bytes_for_test(
+        source.module().callable_signatures.objects.len(),
+    ) - 1;
+    let before = source.clone();
+    let mut session = PrivateI2paConstructionSessionV1::new(source);
+    session.reservation = Some(dimension_acquisition::complete::Options {
+        scratch_bytes: scratch,
+        ..Default::default()
+    });
+    let PrivateI2paPrepareResultV1::Rejected(failure) = session.prepare() else {
+        panic!("an allowance below the summary width published preparation");
+    };
+    assert_eq!(failure.stage, I2paFailureStageV1::FrozenSourceDerivation);
+    assert_eq!(
+        failure.error,
+        I2paErrorV1::ResourceLimitExceeded {
+            resource: "EI25 preparatory scalar storage",
+            limit: scratch,
+        }
+    );
+    assert!(failure.blocked.is_none());
+    assert!(semantic_authority_preserved_for_test(
+        &before,
+        &failure.source
+    ));
+    assert!(failure.source.module().callable_topology.is_none());
 }
 
 // Separate test names ensure that an invariant failure in one member cannot
@@ -1101,10 +1147,17 @@ fn assert_make_adder_blocked_chain(
     )
     .unwrap();
     // main invokes make_adder and apply through known constructions; apply's
-    // invocation of its callable parameter is the one Open use.
-    assert_eq!(inputs.ordinary.invocations.len(), 3);
+    // invocation of its callable parameter is the one Open use. Card 0234: a
+    // call to a selected top-level function is staged as one Eval per argument
+    // (categorical_elaboration.rs `source_application`), so `apply{make_adder{x},
+    // y}` is two invocations of apply plus one of make_adder, and apply's
+    // `f{arg}` is the fourth.
+    assert_eq!(inputs.ordinary.invocations.len(), 4);
     assert!(inputs.traversal.invocations.is_empty());
-    assert_eq!(inputs.meets.ordinary.len(), 3);
+    assert_eq!(
+        inputs.meets.ordinary.len(),
+        inputs.ordinary.invocations.len()
+    );
     assert!(inputs.meets.traversal.is_empty());
     let open_invocations = inputs
         .ordinary
@@ -1190,7 +1243,7 @@ fn assert_make_adder_blocked_chain(
         .iter()
         .filter(|v| v.kind == CallableLanguageCallSiteKindV5::OrdinaryIndirectEval)
         .collect::<Vec<_>>();
-    assert_eq!(occurrences.len(), 3);
+    assert_eq!(occurrences.len(), inputs.ordinary.invocations.len());
     let open_occurrences = occurrences
         .into_iter()
         .filter(|v| {
@@ -1383,7 +1436,8 @@ fn assert_make_adder_blocked_chain(
         .unwrap();
     assert!(blocked.v4_correspondence.comparison_work > 0);
     println!(
-        "EI40_BLOCKED_ORACLE ordinary=3 open_ordinary=1 dependencies=1 cross_relations=1 scc_open=1 blockers=1 reconstruction_work={} v4_comparison_work={} complete_blocker_bytes={}",
+        "EI40_BLOCKED_ORACLE ordinary={} open_ordinary=1 dependencies=1 cross_relations=1 scc_open=1 blockers=1 reconstruction_work={} v4_comparison_work={} complete_blocker_bytes={}",
+        inputs.ordinary.invocations.len(),
         blocked.reconstruction.work,
         blocked.v4_correspondence.comparison_work,
         expected_blocker.len()
