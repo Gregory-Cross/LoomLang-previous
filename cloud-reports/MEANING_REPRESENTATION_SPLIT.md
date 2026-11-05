@@ -28,7 +28,7 @@ GNU Rust 1.96.1 runs. INFERENCE is my reasoning; PROPOSED is my suggestion.
 
    A source-scanning guard keeps the machine vocabulary out of twelve meaning-phase files. (SOURCE, split:
    `src/structure_graph.rs:373-410`)
-3. **Tests: MEASUREMENT_PLACEHOLDER**
+3. **Tests: PAUSED, incomplete (see section 3).** The full runs were cut short. Where both runs got to (about 260 of 4,650 tests), the results match. The 35 targeted tests covering every changed or new test pass.
 4. **What it makes possible.**
    - Laws can be checked, and rewrites justified, on meaning alone. The reassociation carrier check is target-free.
    - One value space can carry two explicit realizations, as the target specification requires
@@ -197,7 +197,44 @@ Mechanical changes keep each test's meaning exactly (SOURCE, split):
 
 ## 3. Measurements
 
-MEASUREMENTS_SECTION_PLACEHOLDER
+**PAUSE REPORT.** The session was stopped to save usage. Everything below is run here, indicative only.
+
+- **Builds.**
+  - Baseline: `cargo test --locked --lib --no-run` passes, 4m21s cold, 68 warnings, 4,650 tests (37 ignored).
+  - Split: passes, 3m56s, 68 warnings, 4,656 tests (37 ignored). The only test-list difference is the six new tests.
+  - `cargo check --locked --all-features --lib --tests --examples` on the split passes. That compiles the feature-gated readers;
+    it does not run them.
+- **Targeted run** (split): 35 of 35 pass. These are every test changed or added that runs without features: the
+  `structure_graph::realization_tests` (5), `target_signing_checks_the_meaning_representation_binding`, the C469 and stage 8a
+  equivalence tests, the P0 nominal and raw-carrier tests, `production_derivation_signs_every_reachable_node`, the managed-sum
+  capture tests, and the MonoCat phase guard.
+- **Full runs, stopped part-way.** Both ran concurrently on 4 cores and were stopped at about 260 tests each. The early
+  `backend_regression::native_jit::…::cuts_r3` tests run for many minutes each in a debug build.
+
+  | Run | ok | FAILED | ignored |
+  |---|---|---|---|
+  | Baseline (partial) | 251 | 1 | 8 |
+  | Split (partial) | 250 | 1 | 8 |
+
+  - The same test fails in both: `compiler::backend_regression::cap_attrib::diagnostic_meter_shapes_fit_all_families_without_armed_storage_growth`.
+    It predates the split.
+  - No outcome differs on the tests both runs reached.
+- **NOT RUN.**
+  - The remaining roughly 4,390 library tests, before and after.
+  - The feature-gated tests: the reassociation `Leaf` tests, `vector_i64::unsupported_element_application_is_rejected`, and the
+    planning cache, fingerprint and option-fusion tests. Their build was started and then stopped.
+- **To finish.** Run the following before and after, then compare per test. Also run them with
+  `--features heap-vector-pilot,laminar-matroid-pilot`, filtered to `reassociation`, `optimizer_fingerprint`, `planning_cache`,
+  `option_fusion` and `vector_`.
+
+  ```
+  cargo test --locked --lib
+  ```
+
+- **Unreviewed.** No independent review of the change has been done.
+
+Also stale: `docs/compiler/semantic-conformance-v1.md:130` lists the node kinds without `Carrier`. I did not edit the owner's
+conformance record.
 
 ## 4. What the split makes possible
 
@@ -265,7 +302,7 @@ SOURCE (split) unless marked:
 
 ## 6. Cost, and what I would do next
 
-- **Cost of this prototype** (run here): 37 changed files, MEASUREMENT_DIFFSTAT. Most changes are mechanical fixture rewrites.
+- **Cost of this prototype** (run here): 36 changed files (`git diff --stat ff10891`). Most changes are mechanical fixture rewrites.
   The semantic core is `src/structure_graph.rs` plus about 120 lines across eight readers.
 - **Next, in order** (PROPOSED):
   1. a meaning fingerprint beside the planning fingerprint (5.2);
