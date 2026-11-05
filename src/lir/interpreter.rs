@@ -45,6 +45,10 @@ mod scan_admitted_tests;
 #[cfg(test)]
 pub(crate) mod validate_once_for_test;
 // D4-E1-END
+// VO-BEGIN validate-once in the real compiler (the owner's yes of 2026-11-04):
+// the receipt type, `ValidatedForInterpreter`, and its tests
+pub mod validated_for_interpreter;
+// VO-END
 
 use cranelift_entity::entity_impl;
 
@@ -757,6 +761,17 @@ impl Default for InterpreterLimits {
     }
 }
 
+/// The local-sum cleanup map that `validate_with_limits` derives and an
+/// interpreter holds (the field's type; shared with the validate-once receipt).
+type LocalSumCleanups = std::collections::HashMap<
+    (LirFunctionId, ValueId),
+    (
+        crate::lir::ids::OwnershipAtomId,
+        crate::lir::inst::SumVariant,
+        Box<[ValueId]>,
+    ),
+>;
+
 impl<'a> Interpreter<'a> {
     /// Constructs the reference interpreter only after complete structural,
     /// SSA, and ownership validation succeeds for the immutable input module.
@@ -772,19 +787,51 @@ impl<'a> Interpreter<'a> {
         #[cfg(test)]
         let _g126_validation = G126Span::family(G126Family::Validation, G126Phase::Validation);
         // G126-END optional attribution
-        let ownership_report = crate::lir::validator::LirValidator::validate_with_report(module)
-            .map_err(|error| format!("LIR validation failed before interpretation: {error:#}"))?;
+        let ownership_report = Self::validation_report(module)?;
         // G126-BEGIN optional attribution
         #[cfg(test)]
         let mut _g126_pass = G126Span::enter(G126Phase::Limits);
         // G126-END optional attribution
-        if limits.max_call_depth == 0 || limits.max_steps == 0 {
-            return Err("interpreter limits must be nonzero".into());
-        }
+        Self::check_limits(limits)?;
         // G126-BEGIN optional attribution
         #[cfg(test)]
         _g126_pass.switch(G126Phase::LocalSumCleanup);
         // G126-END optional attribution
+        let local_sum_cleanups = Self::derive_local_sum_cleanups(module, &ownership_report)?;
+        // G126-BEGIN optional attribution
+        #[cfg(test)]
+        _g126_pass.switch(G126Phase::FreshState);
+        // G126-END optional attribution
+        Ok(Self::fresh(
+            module,
+            ownership_report,
+            local_sum_cleanups,
+            limits,
+        ))
+    }
+
+    // VO: `validate_with_limits` and the validate-once receipt share these four
+    // pieces; each is today's code moved unchanged, with today's messages.
+
+    /// Today's validation, mapped to today's message.
+    fn validation_report(module: &LirModule) -> Result<OwnershipValidationReport, String> {
+        crate::lir::validator::LirValidator::validate_with_report(module)
+            .map_err(|error| format!("LIR validation failed before interpretation: {error:#}"))
+    }
+
+    /// Today's nonzero-limits check.
+    fn check_limits(limits: InterpreterLimits) -> Result<(), String> {
+        if limits.max_call_depth == 0 || limits.max_steps == 0 {
+            return Err("interpreter limits must be nonzero".into());
+        }
+        Ok(())
+    }
+
+    /// Today's local-sum cleanup derivation from the module and its report.
+    fn derive_local_sum_cleanups(
+        module: &LirModule,
+        ownership_report: &OwnershipValidationReport,
+    ) -> Result<LocalSumCleanups, String> {
         let mut local_sum_cleanups = std::collections::HashMap::new();
         for (id, function) in module.functions.iter() {
             // Prove only tags some cleanup row can release, as storage
@@ -851,11 +898,17 @@ impl<'a> Interpreter<'a> {
                 }
             }
         }
-        // G126-BEGIN optional attribution
-        #[cfg(test)]
-        _g126_pass.switch(G126Phase::FreshState);
-        // G126-END optional attribution
-        Ok(Self {
+        Ok(local_sum_cleanups)
+    }
+
+    /// Today's fresh interpreter state: the one fresh-state literal.
+    fn fresh(
+        module: &'a LirModule,
+        ownership_report: OwnershipValidationReport,
+        local_sum_cleanups: LocalSumCleanups,
+        limits: InterpreterLimits,
+    ) -> Self {
+        Self {
             local_sum_cleanups,
             module,
             ownership_report,
@@ -903,7 +956,7 @@ impl<'a> Interpreter<'a> {
             p0_s1_metadata_allocation_trace: Default::default(),
             #[cfg(test)]
             p0_s1_store_allocation_trace: None,
-        })
+        }
     }
 
     pub fn call(
@@ -1333,7 +1386,19 @@ impl<'a> Interpreter<'a> {
         use crate::lir::types::P0S1Failure;
         let module=self.module;
         let source=module.private_p0_s1.as_ref().unwrap();
+        // D4-E1-BEGIN direction 4 E1's B2 measurement arm, cfg(test) only. It
+        // satisfies this prepared-route replay only, never validation's own
+        // (moved here from validate_module_structure by the validate-once
+        // production patch, G145-03).
+        #[cfg(test)]
+        if !crate::lir::interpreter::validate_once_for_test::b2_replay_satisfied(self.module) {
+            source
+                .validate_module_structure(self.module)
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(test))]
         source.validate_module_structure(self.module).map_err(|e| e.to_string())?;
+        // D4-E1-END
         self.module.selected_target.validate_integrity().map_err(|e| e.to_string())?;
         let expected_target=crate::compiler::target_layout::SelectedTarget::bootstrap_host()
             .with_private_p0_s1_runtime().map_err(|e| e.to_string())?;

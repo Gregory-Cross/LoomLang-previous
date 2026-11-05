@@ -914,13 +914,6 @@ impl PrivateExecutableSource {
 
     /// Full source, physical and ownership correspondence without route admission.
     pub(crate) fn validate_module_structure(&self, module: &LirModule) -> Result<()> {
-        // D4-E1-BEGIN direction 4 E1's B2 measurement arm, cfg(test) only: true only
-        // while a B2 guard for exactly this module object is active.
-        #[cfg(test)]
-        if crate::lir::interpreter::validate_once_for_test::b2_replay_satisfied(module) {
-            return Ok(());
-        }
-        // D4-E1-END
         // G126-BEGIN optional attribution
         #[cfg(test)]
         let _g126_correspondence = G126Span::enter(G126Phase::PrivateCorrespondence);

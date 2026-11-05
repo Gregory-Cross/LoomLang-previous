@@ -97,8 +97,9 @@ impl<'a> ValidatedModuleForTest<'a> {
         Ok((interpreter, ns))
     }
 
-    /// Arm B2's guard: while it lives, `validate_module_structure` on this
-    /// token's module returns at once (and is counted). Refuses another module.
+    /// Arm B2's guard: while it lives, the prepared route's replay on this
+    /// token's module is skipped (and counted); validation's own replay is not
+    /// (G145-03). Refuses another module.
     /// The guard borrows the module and is not `Send` (R1, G141-06), so it
     /// cannot outlive the module or be dropped on another thread.
     pub(crate) fn b2_replay_guard(
@@ -146,7 +147,8 @@ impl Drop for B2ReplayGuard<'_> {
     }
 }
 
-/// Called first in `validate_module_structure` (cfg(test) only): true, and
+/// Called at the prepared route's replay (interpreter.rs, `run_p0_s2_prepared_inner`;
+/// cfg(test) only), never by validation's own replay (G145-03): true, and
 /// counted, only while a B2 guard for exactly this module object is active.
 pub(crate) fn b2_replay_satisfied(module: &LirModule) -> bool {
     let address = module as *const LirModule as usize;
@@ -157,62 +159,13 @@ pub(crate) fn b2_replay_satisfied(module: &LirModule) -> bool {
     active
 }
 
-/// The fresh state of `Interpreter::validate_with_limits` (interpreter.rs,
-/// `FreshState`), with the token's report and cleanup map. A missing field is a
-/// compile error; every value here equals that literal's.
+/// The fresh state, from the one shared literal `Interpreter::fresh` (the
+/// validate-once production patch replaced this module's copy of it).
 fn fresh_interpreter<'a>(
     module: &'a LirModule,
     ownership_report: OwnershipValidationReport,
     local_sum_cleanups: LocalSumCleanups,
     limits: InterpreterLimits,
 ) -> Interpreter<'a> {
-    Interpreter {
-        local_sum_cleanups,
-        module,
-        ownership_report,
-        heap: InterpreterHeap::new(),
-        ownership_events: Vec::new(),
-        static_environments: SecondaryMap::new(),
-        static_dictionary_environments: SecondaryMap::new(),
-        live_root_tokens: Vec::new(),
-        next_frame: 0,
-        call_depth: 0,
-        steps: 0,
-        limits,
-        p0_s1: None,
-        #[cfg(target_pointer_width = "64")]
-        p0_s2_prepared: None,
-        #[cfg(target_pointer_width = "64")]
-        p0_s2_first_failure: None,
-        #[cfg(all(test, target_pointer_width = "64"))]
-        p0_s2_source_fault: None,
-        #[cfg(all(test, target_pointer_width = "64"))]
-        p0_s2_source_trace: P0S2SourceTrace::default(),
-        #[cfg(all(test, target_pointer_width = "64"))]
-        p0_scan_pool_trace: P0ScanPoolTrace::default(),
-        #[cfg(all(test, target_pointer_width = "64"))]
-        p0_scan_release_trace: P0ScanReleaseTrace::default(),
-        #[cfg(all(test, target_pointer_width = "64"))]
-        p0_l1_loop_fault: None,
-        #[cfg(all(test, target_pointer_width = "64"))]
-        p0_l1_loop_trace: P0L1LoopWordTrace::default(),
-        #[cfg(target_pointer_width = "64")]
-        p0_l1_transfer: None,
-        #[cfg(target_pointer_width = "64")]
-        p0_scan_frames: None,
-        #[cfg(target_pointer_width = "64")]
-        p0_scan_entry: None,
-        p0_s1_receipt: None,
-        #[cfg(test)]
-        p0_s1_initialization_receipt: None,
-        p0_s1_reserve: None,
-        #[cfg(test)]
-        p0_s1_allocation_fault: None,
-        #[cfg(test)]
-        p0_s1_observed_zero_words: 0,
-        #[cfg(test)]
-        p0_s1_metadata_allocation_trace: Default::default(),
-        #[cfg(test)]
-        p0_s1_store_allocation_trace: None,
-    }
+    Interpreter::fresh(module, ownership_report, local_sum_cleanups, limits)
 }
