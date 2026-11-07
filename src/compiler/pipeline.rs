@@ -2021,3 +2021,6 @@ mod tests {
             .unwrap();
     }
 }
+
+#[cfg(test)]
+mod c0504_frame_read_stop;

@@ -32,6 +32,8 @@ use smallvec::SmallVec;
 use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 
+mod chased_frame;
+
 #[derive(Debug, thiserror::Error)]
 pub enum LegalizationError {
     #[error("classified target fingerprint does not match the selected emission target")]
@@ -43,6 +45,14 @@ pub enum LegalizationError {
     #[error("logical capture {capture} is absent from helper {helper:?}'s physical schema")]
     MissingLogicalCapture {
         helper: crate::pcg::ids::DefId,
+        capture: u16,
+    },
+    #[error(
+        "ChasedFrameSchemaMismatch: helper {helper:?}, frame {frame_helper:?}, capture {capture}"
+    )]
+    ChasedFrameSchemaMismatch {
+        helper: crate::pcg::ids::DefId,
+        frame_helper: Option<crate::pcg::ids::DefId>,
         capture: u16,
     },
     #[error("stack environment lifetime crosses a block or terminator")]
@@ -85,6 +95,11 @@ impl StorageLegalizationInput {
             ownership_report,
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn c0504_check_chased_frames(module: &LirModule) -> Result<(), LegalizationError> {
+    chased_frame::check_module(module)
 }
 
 pub fn legalize_storage(
@@ -142,6 +157,9 @@ fn legalize_storage_inner(
         module: source,
         ownership_report,
     } = input;
+    if source.private_p0_s1.is_none() {
+        chased_frame::check_module(&source)?;
+    }
     let mut output = BackendLegalLirModule::new(
         target.clone(),
         source.representations.builtins.function_ref,
