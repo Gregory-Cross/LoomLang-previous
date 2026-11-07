@@ -97,6 +97,134 @@ impl EndpointSourceAuthorityIdentity {
     }
 }
 
+// Optional exact-prefix memoization owned by a source-binding context. The
+// binding's authority stays immutable; this memo is interior mutation that
+// reaches no answer. These are storage/lookup caps, not semantic limits: a key
+// over a cap uses `stable_fingerprint_parts`, a full cache computes the same
+// recurrence through `CoordinateFingerprintState::extend` without saving it,
+// and neither alters a resource refusal.
+const COORDINATE_PREFIX_LIMIT: usize = 2_048;
+const COORDINATE_PREFIX_DOMAIN_LIMIT: usize = 64;
+const COORDINATE_PREFIX_HEAD_LIMIT: usize = 256;
+
+#[derive(Clone, Copy, Debug)]
+struct CoordinateFingerprintState {
+    lanes: [u64; 4],
+    position: usize,
+}
+
+impl CoordinateFingerprintState {
+    fn new() -> Self {
+        Self {
+            lanes: [
+                0xcbf29ce484222325,
+                0x84222325cbf29ce4,
+                0x9e3779b185ebca87,
+                0xd6e8feb86659fd93,
+            ],
+            position: 0,
+        }
+    }
+
+    fn extend(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            for (lane_index, lane) in self.lanes.iter_mut().enumerate() {
+                *lane ^= u64::from(*byte).wrapping_add((self.position as u64) << (lane_index + 1));
+                *lane = lane.wrapping_mul(0x100000001b3);
+            }
+            self.position += 1;
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CoordinatePrefix {
+    domain: Box<[u8]>,
+    head: Box<[u8]>,
+    state: CoordinateFingerprintState,
+}
+
+struct CoordinatePrefixCache {
+    // One retained allocation fixes the shared bytes for this context. Entries
+    // retain no coordinate, suffix, graph, or independently copied binding.
+    shared: Arc<[u8]>,
+    entries: std::sync::Mutex<Vec<CoordinatePrefix>>,
+}
+
+// Fixed text, so printing a compilation does not show this memo's history.
+impl std::fmt::Debug for CoordinatePrefixCache {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CoordinatePrefixCache")
+    }
+}
+
+impl CoordinatePrefixCache {
+    fn new(shared: Arc<[u8]>) -> Self {
+        Self {
+            shared,
+            entries: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn fingerprint(
+        &self,
+        domain: &[u8],
+        head: &[u8],
+        shared: &Arc<[u8]>,
+        tail: &[u8],
+    ) -> EndpointFingerprint {
+        // Allocation equality is only an eligibility check. Semantic equality
+        // and collision checks continue to use complete canonical bytes.
+        if !Arc::ptr_eq(&self.shared, shared)
+            || domain.len() > COORDINATE_PREFIX_DOMAIN_LIMIT
+            || head.len() > COORDINATE_PREFIX_HEAD_LIMIT
+        {
+            return stable_fingerprint_parts(domain, &[head, shared, tail]);
+        }
+        let Ok(mut entries) = self.entries.try_lock() else {
+            return stable_fingerprint_parts(domain, &[head, shared, tail]);
+        };
+        // Attribute this call once, as the uncached path does. The returns above
+        // are attributed inside `stable_fingerprint_parts`.
+        #[cfg(test)]
+        let _g2_fingerprint = crate::compiler::backend_regression::cap_attrib::fingerprint_parts(
+            domain,
+            &[head, shared, tail],
+        );
+        let mut state = if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.domain.as_ref() == domain && entry.head.as_ref() == head)
+        {
+            entry.state
+        } else {
+            let mut state = CoordinateFingerprintState::new();
+            state.extend(domain);
+            state.extend(head);
+            state.extend(shared);
+            if entries.len() < COORDINATE_PREFIX_LIMIT {
+                // Reserve one bounded entry array on the first insertion. After
+                // a refusal capacity stays 0, so each later miss retries; refusal
+                // is merely a cache miss, not a new compiler failure mode.
+                if entries.capacity() == 0
+                    && entries.try_reserve_exact(COORDINATE_PREFIX_LIMIT).is_err()
+                {
+                    state.extend(tail);
+                    return EndpointFingerprint(state.lanes);
+                }
+                entries.push(CoordinatePrefix {
+                    domain: domain.into(),
+                    head: head.into(),
+                    state,
+                });
+            }
+            state
+        };
+        drop(entries);
+        state.extend(tail);
+        EndpointFingerprint(state.lanes)
+    }
+}
+
 /// A coordinate payload `prefix ‖ shared ‖ suffix` whose middle part is a
 /// shared buffer.
 struct SharedCoordinatePayload {
@@ -133,6 +261,13 @@ impl StableEndpointCoordinate {
     fn from_shared_payload(
         payload: SharedCoordinatePayload,
     ) -> Result<Self, EndpointAnalysisError> {
+        Self::from_shared_payload_with_cache(payload, None)
+    }
+
+    fn from_shared_payload_with_cache(
+        payload: SharedCoordinatePayload,
+        cache: Option<&CoordinatePrefixCache>,
+    ) -> Result<Self, EndpointAnalysisError> {
         let length = payload
             .prefix
             .len()
@@ -154,10 +289,19 @@ impl StableEndpointCoordinate {
                 payload.suffix.len(),
             );
         }
-        let fingerprint = stable_fingerprint_parts(
-            SEMANTIC_ATOM_DOMAIN,
-            &[head.as_slice(), &*payload.shared, payload.suffix.as_slice()],
-        );
+        let fingerprint = if let Some(cache) = cache {
+            cache.fingerprint(
+                SEMANTIC_ATOM_DOMAIN,
+                &head,
+                &payload.shared,
+                &payload.suffix,
+            )
+        } else {
+            stable_fingerprint_parts(
+                SEMANTIC_ATOM_DOMAIN,
+                &[head.as_slice(), &*payload.shared, payload.suffix.as_slice()],
+            )
+        };
         Ok(Self {
             head: head.into_boxed_slice(),
             shared: payload.shared,
@@ -1718,6 +1862,9 @@ struct Ea3dSemanticSnapshot {
 struct EndpointSourceBinding {
     identity: EndpointSourceAuthorityIdentity,
     snapshot: Ea3dSemanticSnapshot,
+    // Clones share the optional acceleration state; canonical authority does
+    // not contain it, and independent topology reconstruction reads no memo.
+    coordinate_prefix_cache: Arc<CoordinatePrefixCache>,
 }
 
 impl EndpointSourceBinding {
@@ -1728,7 +1875,14 @@ impl EndpointSourceBinding {
         validate_retained_ea3d(source, meter)?;
         let snapshot = reconstruct_ea3d_snapshot(source, meter)?;
         let identity = source_identity(&snapshot)?;
-        Ok(Self { identity, snapshot })
+        let coordinate_prefix_cache = Arc::new(CoordinatePrefixCache::new(
+            identity.shared_canonical_bytes(),
+        ));
+        Ok(Self {
+            identity,
+            snapshot,
+            coordinate_prefix_cache,
+        })
     }
 
     fn validate(
@@ -2101,7 +2255,10 @@ fn production_coordinates(
         coordinates.push(ConservativeEndpointCoordinate {
             kind: ProductionEndpointCoordinateKind::Definition,
             current_artifact_index: CurrentArtifactEndpointIndex::Definition(*definition),
-            stable: StableEndpointCoordinate::from_shared_payload(payload)?,
+            stable: StableEndpointCoordinate::from_shared_payload_with_cache(
+                payload,
+                Some(&binding.coordinate_prefix_cache),
+            )?,
         });
     }
     let expression_access =
@@ -2118,7 +2275,10 @@ fn production_coordinates(
         coordinates.push(ConservativeEndpointCoordinate {
             kind: ProductionEndpointCoordinateKind::ResolvedExpression,
             current_artifact_index: CurrentArtifactEndpointIndex::ResolvedExpression(expression),
-            stable: StableEndpointCoordinate::from_shared_payload(payload)?,
+            stable: StableEndpointCoordinate::from_shared_payload_with_cache(
+                payload,
+                Some(&binding.coordinate_prefix_cache),
+            )?,
         });
     }
     for manifest in binding.snapshot.control_dependencies.iter() {
@@ -2130,7 +2290,10 @@ fn production_coordinates(
             current_artifact_index: CurrentArtifactEndpointIndex::ControlEquation(
                 manifest.equation(),
             ),
-            stable: StableEndpointCoordinate::from_shared_payload(payload)?,
+            stable: StableEndpointCoordinate::from_shared_payload_with_cache(
+                payload,
+                Some(&binding.coordinate_prefix_cache),
+            )?,
         });
     }
     coordinates.sort_by(|left, right| left.stable.cmp(&right.stable));
@@ -4960,3 +5123,6 @@ mod tests {
         FinalValidation
     );
 }
+
+#[cfg(test)]
+mod prefix_cache_tests;

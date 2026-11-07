@@ -319,8 +319,24 @@ struct OccurrenceRecord {
     root_kind: ExpressionRootKind,
 }
 
+// A binding and the prefix memo its coordinates may read, if any.
+type CoordinateSource<'a> = (&'a EndpointSourceBinding, Option<&'a CoordinatePrefixCache>);
+
+#[cfg(test)]
 fn propagated_coordinate(
     binding: &EndpointSourceBinding,
+    kind: PropagatedCoordinateKind,
+    payload: &[u8],
+) -> Result<StableEndpointCoordinate, EndpointPropagationError> {
+    propagated_coordinate_from(
+        (binding, Some(&binding.coordinate_prefix_cache)),
+        kind,
+        payload,
+    )
+}
+
+fn propagated_coordinate_from(
+    (binding, memo): CoordinateSource<'_>,
     kind: PropagatedCoordinateKind,
     payload: &[u8],
 ) -> Result<StableEndpointCoordinate, EndpointPropagationError> {
@@ -346,12 +362,13 @@ fn propagated_coordinate(
         PropagatedCoordinateKind::EndpointOutcomeProjection => 0x0c,
     });
     put_bytes(&mut bytes, payload)?;
-    Ok(StableEndpointCoordinate::from_shared_payload(
+    Ok(StableEndpointCoordinate::from_shared_payload_with_cache(
         SharedCoordinatePayload {
             prefix,
             shared: binding.identity.shared_canonical_bytes(),
             suffix: bytes,
         },
+        memo,
     )?)
 }
 
@@ -561,7 +578,7 @@ fn control_outcomes(manifest: &CurrentControlManifest) -> Box<[StableControlOutc
 
 fn push_coordinate(
     pending: &mut Vec<PropagatedCoordinate>,
-    binding: &EndpointSourceBinding,
+    source: CoordinateSource<'_>,
     kind: PropagatedCoordinateKind,
     local: PropagatedLocalAnchor,
     payload: &[u8],
@@ -569,7 +586,7 @@ fn push_coordinate(
     pending.push(PropagatedCoordinate {
         kind,
         local,
-        stable: propagated_coordinate(binding, kind, payload)?,
+        stable: propagated_coordinate_from(source, kind, payload)?,
     });
     Ok(())
 }
@@ -578,7 +595,16 @@ fn build_topology(
     binding: &EndpointSourceBinding,
     meter: &mut PropagationBudgetMeter,
 ) -> Result<PropagationTopology, EndpointPropagationError> {
+    build_topology_from(binding, Some(&binding.coordinate_prefix_cache), meter)
+}
+
+fn build_topology_from(
+    binding: &EndpointSourceBinding,
+    memo: Option<&CoordinatePrefixCache>,
+    meter: &mut PropagationBudgetMeter,
+) -> Result<PropagationTopology, EndpointPropagationError> {
     let snapshot = &binding.snapshot;
+    let binding: CoordinateSource<'_> = (binding, memo);
     let definitions = stable_definition_identities(snapshot)?;
     let occurrences = expression_occurrences(snapshot, &definitions, meter)?;
     let expressions = snapshot
@@ -2694,7 +2720,8 @@ impl EndpointPropagationTransaction {
 
     fn validate_independent(&self, production: bool) -> Result<(), EndpointPropagationError> {
         let mut meter = PropagationBudgetMeter::new(self.meter.budgets);
-        let topology = build_topology(&self.base.source_binding, &mut meter)?;
+        // No memo here: earlier builds filled it, and this rebuild checks them.
+        let topology = build_topology_from(&self.base.source_binding, None, &mut meter)?;
         meter.charge(
             PropagationResource::ReconstructionWork,
             topology.coordinates.len(),
@@ -6072,6 +6099,23 @@ mod tests {
             expression.to_canonical_bytes(),
             shorter.to_canonical_bytes()
         );
+    }
+
+    #[test]
+    fn prefix_cache_independent_rebuild_reads_no_memo() {
+        let transaction = production_transaction();
+        let binding = &transaction.base.source_binding;
+        {
+            let mut entries = binding.coordinate_prefix_cache.entries.lock().unwrap();
+            assert!(!entries.is_empty());
+            for entry in entries.iter_mut() {
+                entry.state.lanes[0] ^= 1;
+            }
+        }
+        // Control: a build that reads the damaged memo no longer matches.
+        let mut meter = PropagationBudgetMeter::new(transaction.meter.budgets);
+        assert!(build_topology(binding, &mut meter).unwrap() != transaction.topology);
+        assert_eq!(transaction.validate_independent(true), Ok(()));
     }
 
     fn topology_local(
