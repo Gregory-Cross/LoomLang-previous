@@ -72,7 +72,8 @@ In relayed Codex sandboxes Git refuses this repository (ownership guard): work f
 
 ## Subagents
 
-Send bulky mechanical work to a cheaper subagent and check what's decisive: Codex follows `loom-delegate`, Claude follows `loom-subagents` (`.claude/skills/`); keep judgment and trivial work yourself; avoid duplicated exploration, routine shadow reviewers and heavy test matrices
+Use subagents whenever work splits into independent parts, or a good brief is much faster than doing the task, not only for easy work: children running in parallel finish sooner and keep your context small. Codex follows `loom-delegate`, Claude follows `loom-subagents` (`.claude/skills/`)
+Cheap models take mechanical work; parts that need your judgment get your own model at most one effort level up, or go back to Claude A. Keep final verdicts, findings you sign and trivial work yourself, and check what's decisive; avoid duplicated exploration, routine shadow reviewers and heavy test matrices
 Workers use `loom-worker`; roles in `.codex/agents/` define responsibilities; skills supply methods, never permissions
 Minimal task cards bind exact inputs, allowed actions/paths, output, verification and stops; a source mismatch stops reliance on the assignment
 A session assigned a card may delegate one level unless the card forbids it; children are leaves
