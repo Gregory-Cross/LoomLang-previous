@@ -1,20 +1,42 @@
 ---
 name: loom-delegate
-description: Send bulky mechanical work from a Codex card to a cheap Terra or Luna subagent and check it; also plan, dispatch and integrate larger Loom subagent work as the primary or an explicitly authorized direct Astra coordinator.
+description: Split a Codex card's work across subagents and check what comes back. Independent parts run at once, at your own model and effort when they need it, and bulky mechanical work goes to a cheap Terra or Luna leaf. Use it whenever work splits into parts or briefing a task is much faster than doing it. Also plan, dispatch and integrate larger Loom subagent work as the primary or an explicitly authorized direct Astra coordinator.
 ---
 
 # Compose and delegate
 
-## The usual case: a cheap leaf for bulky mechanical work
+## When a child pays
 
-AGENTS.md lets a session assigned a card delegate one level, unless the card forbids it. Use it when a step is bulky, mechanical and easy to check. The child's reading stays out of your context, and every later step of yours pays for that context, so a cheap child saves twice.
+A subagent is more than a cheaper pair of hands for easy work. Use one when writing a good brief takes much less time than doing the task. Use one above all when the work splits into parts that don't wait on each other. Three children reading three packages finish in the time one would take, while you get on with your own part.
 
-- **Send:** inventories, counts and hash tables over many files; pulling named facts or passages out of long documents; summarizing a finished log; checking a list of citations against their sources; mechanical tables or file sets built by exact rules.
-- **Keep:** verdicts, design, findings you will sign, owner or authority questions, an independent review the card gives you, and anything you can finish in a few tool calls.
-- **Model:** set both model and effort on every spawn, because the fallback is Sol `xhigh`. Use `gpt-6.1-terra` at `medium`, or `high` if the rules are intricate. `gpt-6-luna` at `max` is for the simplest extraction. If a pair is refused, do the work yourself and say so; never substitute silently.
+A child also saves twice. Its reading stays out of your context, and every later step of yours pays for that context, so you gain time now and usage later.
+
+Hard work qualifies too. A well-briefed child at your own model and effort can work through one part while you work through another. You keep the judgment that joins the parts.
+
+Skip a child in three cases:
+- the brief would take about as long as the work;
+- nothing else can move until you have the result;
+- you need the reading in your own context to judge it.
+
+AGENTS.md lets a session assigned a card delegate one level, unless the card forbids it.
+
+- **Send:**
+  - independent parts of a larger task, run side by side;
+  - a first pass over one part of a hard question;
+  - inventories, counts and hash tables over many files;
+  - pulling named facts or passages out of long documents;
+  - summarizing a finished log;
+  - checking a list of citations against their sources;
+  - mechanical tables or file sets built by exact rules.
+- **Keep:** the final verdict, findings you will sign, owner or authority questions, and an independent review the card gives you. A child may gather evidence or draft a part for these, but the judgment and the check stay yours. Also keep anything you could finish faster than you could brief it.
+- **Model:** set both model and effort on every spawn, because the fallback is Sol `xhigh`.
+  - Mechanical work: `gpt-6.1-terra` at `medium`, or at `high` if the rules are intricate. `gpt-6-luna` at `max` is for the simplest extraction.
+  - A part that needs your judgment: your own model, at your effort or one level up. **Rule of thumb (owner, 2026-11-10): same model, at most one effort level up, or send it back to Claude A.**
+  - If a pair is refused, do the work yourself and say so; never substitute silently.
+- **Run independent children at once,** and work on your own part while they run.
 - **Keep the child small:** use `fork_turns="none"`. Give it one outcome, exact input paths or hashes, the output's shape and size limit, where it may write (its own scratch only), and this line: "You are a leaf: no subagents, Git, network, native builds, slots or repository writes." Batch related questions into one child. Don't pass it the card or this conversation.
 - **Check before relying on it:** re-derive a sample with your own finite check, such as a re-hash, a regex or a spot read, and check everything decisive in full. A child's word is not evidence. If the sample fails, do that part yourself rather than stepping up through models.
-- **Time:** waiting for children counts against your card's seal target.
+- **Time:** waiting for children counts against your card's seal target. Children running in parallel usually shorten it.
 - **Report:** one line in the HANDOFF: what went to which child, the requested model and effort (and the effective ones if exposed), and what you checked. No grades or telemetry.
 
 The rest of this skill covers larger splits and the coordinator envelope.
@@ -55,9 +77,9 @@ Owner model preferences (moved from AGENTS.md, 2026-11-09). GPT-6 models only:
 | `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
 
 Prefer Sol two or three effort levels higher over Astra: it is competitive, just
-slower. Use Astra when other critical work is waiting; a Sol session may use
-Astra subagents for very complex reasoning or urgent work. Use `ultra` only when
-a card asks for it. Higher effort cannot fix missing inputs.
+slower. Use Astra when other critical work is waiting. A child follows the rule of
+thumb above (same model, at most one effort level up, or back to Claude A). Use
+`ultra` only when a card asks for it. Higher effort cannot fix missing inputs.
 
 ## Bind and dispatch
 
