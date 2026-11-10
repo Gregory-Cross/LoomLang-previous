@@ -1,6 +1,6 @@
 ---
 name: loom-delegate
-description: Split a Codex card's work across subagents and check what comes back. Independent parts run at once, at your own model and effort when they need it, and bulky mechanical work goes to a cheap Terra or Luna leaf. Use it whenever work splits into parts or briefing a task is much faster than doing it. Also plan, dispatch and integrate larger Loom subagent work as the primary or an explicitly authorized direct Astra coordinator.
+description: Split a Codex card's work across subagents and check what comes back. Independent parts run at once, at your own model and effort when they need it, and bulky mechanical work goes to a cheap Terra leaf. Use it whenever work splits into parts or briefing a task is much faster than doing it. Also plan, dispatch and integrate larger Loom subagent work as the primary or an explicitly authorized direct Astra coordinator.
 ---
 
 # Compose and delegate
@@ -30,7 +30,7 @@ AGENTS.md lets a session assigned a card delegate one level, unless the card for
   - mechanical tables or file sets built by exact rules.
 - **Keep:** the final verdict, findings you will sign, owner or authority questions, and an independent review the card gives you. A child may gather evidence or draft a part for these, but the judgment and the check stay yours. Also keep anything you could finish faster than you could brief it.
 - **Model:** set both model and effort on every spawn, because the fallback is Sol `xhigh`.
-  - Mechanical work: `gpt-6.1-terra` at `medium`, or at `high` if the rules are intricate. `gpt-6-luna` at `max` is for the simplest extraction.
+  - Mechanical work: `gpt-6.1-terra` at `low` when it is purely rote, at `medium` when anything in it could go wrong, and at `high` when the rules are intricate. Don't use `gpt-6-luna` (owner, 2026-11-10: not until a new version).
   - A part that needs your judgment: your own model, at your effort or one level up. **Rule of thumb (owner, 2026-11-10): same model, at most one effort level up, or send it back to Claude A.**
   - If a pair is refused, do the work yourself and say so; never substitute silently.
 - **Run independent children at once,** and work on your own part while they run.
@@ -71,8 +71,8 @@ Owner model preferences (moved from AGENTS.md, 2026-11-09). GPT-6 models only:
 
 | Model | Use | Efforts |
 |---|---|---|
-| `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
-| `gpt-6.1-terra` | Default for cheap subagents and bounded mechanical work | `medium`, `high` |
+| `gpt-6-luna` | Not used until a new version (owner, 2026-11-10) | none |
+| `gpt-6.1-terra` | Default for cheap subagents and bounded mechanical work: `low` for purely rote work, `medium` where anything could go wrong | `low`, `medium`, `high` |
 | `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Raise effort with complexity | `low` to `max`, `ultra` |
 | `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
 
