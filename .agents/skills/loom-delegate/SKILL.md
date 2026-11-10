@@ -7,7 +7,7 @@ description: Send bulky mechanical work from a Codex card to a cheap Terra or Lu
 
 ## The usual case: a cheap leaf for bulky mechanical work
 
-AGENTS.md lets a session directly assigned a card, on any model or effort, delegate one level, unless the card forbids it. Use it when a step is bulky, mechanical and easy to check. The child's reading stays out of your context, and every later step of yours pays for that context, so a cheap child saves twice.
+AGENTS.md lets a session assigned a card delegate one level, unless the card forbids it. Use it when a step is bulky, mechanical and easy to check. The child's reading stays out of your context, and every later step of yours pays for that context, so a cheap child saves twice.
 
 - **Send:** inventories, counts and hash tables over many files; pulling named facts or passages out of long documents; summarizing a finished log; checking a list of citations against their sources; mechanical tables or file sets built by exact rules.
 - **Keep:** verdicts, design, findings you will sign, owner or authority questions, an independent review the card gives you, and anything you can finish in a few tool calls.
@@ -39,11 +39,25 @@ workers return scheduling needs; loading this skill does not grant delegation au
 
 Select from the [role guide](../../../docs/tooling/LOOM_SUBAGENT_ROLES.md).
 Roles define responsibilities and boundaries; skills define methods. Choose a
-supported model/effort pair separately using AGENTS and the guide. Named-role
+supported model/effort pair separately using the table below and the guide. Named-role
 pins can defeat explicit model selection, so the project roles are unpinned.
 If the host lacks a named-role selector, read and pass the role instructions
 explicitly, with selected skills and task card; do not claim native TOML loading
 or sandbox application. Never invent spawn parameters or alter host permissions.
+
+Owner model preferences (moved from AGENTS.md, 2026-11-09). GPT-6 models only:
+
+| Model | Use | Efforts |
+|---|---|---|
+| `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
+| `gpt-6.1-terra` | Default for cheap subagents and bounded mechanical work | `medium`, `high` |
+| `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Raise effort with complexity | `low` to `max`, `ultra` |
+| `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
+
+Prefer Sol two or three effort levels higher over Astra: it is competitive, just
+slower. Use Astra when other critical work is waiting; a Sol session may use
+Astra subagents for very complex reasoning or urgent work. Use `ultra` only when
+a card asks for it. Higher effort cannot fix missing inputs.
 
 ## Bind and dispatch
 
