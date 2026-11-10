@@ -36,7 +36,7 @@ Skip a child in three cases:
 |---|---|
 | Fully specified, rote | `subagent_type: "rote-haiku"` (it sets its own model and effort) |
 | Finding things across many files | `subagent_type: "Explore"`, `model: "haiku"`, `effort: "xhigh"` |
-| Bounded reading that needs some sense | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "medium"` |
+| Bounded reading that needs some sense | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "low"`, or `"medium"` when it is long or subtle (owner, 2026-11-10: Sonnet low does more than rote work) |
 | The same, with intricate rules | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "high"`; never Sonnet above high |
 | A part that needs your judgment | `subagent_type: "general-purpose"`, `model` set to your own, `effort` your own or one level up (for example `model: "fable"`, `effort: "xhigh"` from `high`) |
 | The same, when the child needs your conversation | `subagent_type: "fork"`: it runs on your model and effort and carries your context, so it costs about what you do |
