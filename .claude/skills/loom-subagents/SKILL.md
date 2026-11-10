@@ -34,12 +34,15 @@ Skip a child in three cases:
 
 | Work | Agent tool call |
 |---|---|
-| Fully specified, rote | `subagent_type: "rote-haiku"` (it sets its own model and effort) |
+| Purely rote, fully specified | `subagent_type: "rote-haiku"`, `effort: "high"` |
+| Rote, where a slip is possible | `subagent_type: "rote-haiku"` (Haiku 5.5 at `max`, its own setting) |
 | Finding things across many files | `subagent_type: "Explore"`, `model: "haiku"`, `effort: "xhigh"` |
-| Bounded reading that needs some sense | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "low"`, or `"medium"` when it is long or subtle (owner, 2026-11-10: Sonnet low does more than rote work) |
-| The same, with intricate rules | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "high"`; never Sonnet above high |
+| Bounded reading that needs some sense | `subagent_type: "general-purpose"`, `model: "haiku"`, `effort: "max"`, the cheap default; or `model: "sonnet"`, `effort: "low"` (`"medium"` when long) where nuance in reading or wording matters |
+| The same, with intricate rules | `subagent_type: "general-purpose"`, `model: "opus"`, `effort: "low"` (owner, 2026-11-10: Opus 5.5 `low` dominates Sonnet `high` on the Artificial Analysis index); never Sonnet above `medium` |
 | A part that needs your judgment | `subagent_type: "general-purpose"`, `model` set to your own, `effort` your own or one level up (for example `model: "fable"`, `effort: "xhigh"` from `high`) |
 | The same, when the child needs your conversation | `subagent_type: "fork"`: it runs on your model and effort and carries your context, so it costs about what you do |
+
+Owner, 2026-11-10: Haiku 5.5 is good at rote work, and at `max` it scores slightly above Sonnet `low` on the Artificial Analysis index at far less cost. Sonnet has strengths those benchmarks don't capture.
 
 Set `effort` as the table says; this skill is the instruction the tool asks for. **Rule of thumb (owner, 2026-11-10): same model, at most one effort level up, or send it back to Claude A.** Send independent children in one message so they run at once, and keep working while they do.
 
