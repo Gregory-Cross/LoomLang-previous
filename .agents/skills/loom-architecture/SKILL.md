@@ -13,3 +13,11 @@ description: Route a bounded Loom compiler or semantic task to current authority
 
 Use this skill for semantic boundaries, proof-bearing tests, instrumentation, or
 contract edits. Skip it for unrelated formatting or mechanical file operations.
+
+## Scoped context (moved from AGENTS.md, 2026-11-09)
+
+- With a valid scoped snapshot, use `loom_dev.py context delta`, then `context show` for exact ranges/hunks; external cache commands are in `docs/tooling/LOOM_CONTEXT_DELTA.md`.
+- Prefer targeted reads over unnecessary broad snapshots.
+- An unchanged hash proves byte equality, not a conclusion, dependency closure or approval. Inspection receipts record content prepared for display only.
+- Reopen source for dependency, authority, missing-context or adversarial checks; qualify identically named helpers by exact path.
+- Caches replace no verification, source review, independent approval or freeze gate.

@@ -5,7 +5,7 @@ description: Use in a Loom Claude session before a long read, a wide search or b
 
 # Cheap subagents for Claude sessions
 
-A subagent's reading stays out of your context, and every later message of yours pays for that context, so a cheap child saves twice. The catch: a `general-purpose` child inherits your model unless you say otherwise, which is why most past subagent use still ran on Opus. **Always name the model.**
+A subagent's reading stays out of your context, and every later message of yours pays for that context, so a cheap child saves twice. The catch: a `general-purpose` child inherits your model unless you say otherwise, which is why most past subagent use still ran on the parent's Opus or Fable. **Always name the model.**
 
 ## What to send
 
@@ -21,7 +21,9 @@ A subagent's reading stays out of your context, and every later message of yours
 | Bounded reading that needs some sense | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "medium"` |
 | The same, with intricate rules | `subagent_type: "general-purpose"`, `model: "sonnet"`, `effort: "high"`; never Sonnet above high |
 
-Set `effort` as the table says; this skill is the instruction the tool asks for. For anything harder, do it yourself rather than spawning Opus.
+Set `effort` as the table says; this skill is the instruction the tool asks for. For anything harder, do it yourself rather than spawning Opus or Fable.
+
+Top-level Claude sessions (owner, 2026-11-09; moved from AGENTS.md) run Fable 5.2 (`claude-fable-5-2`) at `low` to `high`, or Opus 5.5 at `low` or `medium` for cheaper work. Claude A sets this when it starts a lane; you don't change your own.
 
 ## The brief
 
@@ -36,7 +38,7 @@ Re-derive a sample yourself, such as a re-hash, a grep or a spot read, and check
 ## What this doesn't change
 
 - A child under you isn't an independent reviewer.
-- Non-author measurements stay with Claude C, or a Claude on Opus `xhigh`. Native builds and slots stay with the session holding the card.
+- Non-author measurements stay with Claude C, or a Claude on Fable `high`. Native builds and slots stay with the session holding the card.
 - Commits stay with Claude D.
 
 ## Report

@@ -42,14 +42,11 @@ Act on a relayed owner decision only after verifying its hash-bound record: the 
 
 ## Verification and evidence
 
-Owner two-tier bar (SOURCE decision, 2026-10-12; `docs/roadmaps/LOOM_TWO_TIER_MILESTONE_BAR_DECISION_2026-10-12.md`):
-Intermediate milestone commits remain PARTIAL: green measured required selections/configurations, no new warning or shared regression; independent exact-snapshot source review and, where the change has a memory plan, account review covering every changed path with no open bug; checked first-status/cleanup/terminal order; explicit non-claims
-Keep exact discovery and owning cases, warning/regression/preservation, identity/policy/evidence-reuse and writer/commit-time gates; inherited nonpasses and expected ignores stay visible; changed bytes reopen evidence
-Full acceptance needs the complete applicable independently accepted qualification packet before real-workload memory-safety/capacity/protection claims, official demonstrations or stage completion. Qualification-only holds can await that bar; an open bug, missing required measurement or ordering defect blocks the milestone
-A PARTIAL milestone may name no qualified domain: then it grants no positive capacity/protection claim. It opens no existing downstream entry/run/phase hold; the governing runtime preparation and cleanup obligations remain
+Owner two-tier bar (SOURCE decision, 2026-10-12): read `docs/roadmaps/LOOM_TWO_TIER_MILESTONE_BAR_DECISION_2026-10-12.md` before a milestone commit or any acceptance claim
+Intermediate milestone commits are PARTIAL: green required measurements, no new warning or shared regression, independent exact-snapshot source review (and account review where the change has a memory plan) with no open bug, checked first-status/cleanup/terminal order, explicit non-claims. Inherited nonpasses stay visible; changed bytes reopen evidence
+Full acceptance, and any real-workload memory-safety, capacity or protection claim, needs the complete independently accepted qualification packet. A PARTIAL milestone grants no such claim and opens no downstream hold
 
-Owner workflow: local, source-bound files and direct agent handoffs; no review ZIPs or archives unless the owner asks
-Web ChatGPT is for owner-requested ideation only; its answers are unreviewed input, never reviews or authority
+Owner workflow: local, source-bound files and direct agent handoffs
 Route a required review to a peer agent with its own context, or to Claude A if all peers are busy
 Avoid approving your own work; testing will catch what slips through
 Preserve existing archives, evidence and acceptance boundaries. These workflow rules override older packaging and web-review defaults in skills and lane instructions, not authority or verification requirements
@@ -67,9 +64,9 @@ Searches and inspection inventories identify candidates, not complete closure; r
 Post-BoundGraph phases must not rediscover declarations by display name
 Don't use floating point for foundational exact semantic identity, or substitute physical representation for semantic authority
 
-Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`: `loom-architecture` (authority), `rust-change-gates` (verification), `rust-dependency-source` (exact locked/offline sources; no substitution or fetching), `loom-adversarial-review` (source/caller/precharge closure), `loom-source-evidence` (source support and coverage for a bounded claim), `loom-delegation-records` (historical delegation analysis, on request only), `loom-review-package` (explicitly requested archives only; packaging grants no approval or freeze)
-Helpers there: `loom-git-guardrails` (inspect the Claude Code Git guardrail or do explicitly authorized hook setup; tracking the skill neither installs the hook nor authorizes settings changes), `loom-owner-questionnaire` (put genuine owner-only decisions in plain language and record exact answers; settle factual questions yourself; honor existing authorization and delegation), `loom-wait-what` (when the owner asks for a clearer explanation, restate the context and decision without changing scope)
-Keep private source local; put logs, receipts, scratch repositories and archives outside source, not hidden with `.gitignore`
+Load only task-relevant skills from `.agents/skills/<name>/SKILL.md`; each one's description says when to use it. `loom-architecture` routes authority, `rust-change-gates` plans verification; `loom-delegation-records` and `loom-review-package` are for explicit requests only. No skill or package grants approval, a freeze, a permission or a settings change
+Scoped snapshots and caches (`loom_dev.py context delta`; rules in `loom-architecture`) replace no verification, source review, approval or freeze gate; an unchanged hash proves byte equality only
+Keep private source local, and logs, receipts, scratch and archives outside the repository
 Alternate-source builds follow `docs/tooling/LOOM_MUTATION_BUILD_ISOLATION.md`
 In relayed Codex sandboxes Git refuses this repository (ownership guard): work from the verified archive or files the card names; never change Git trust settings to get around it
 
@@ -78,7 +75,7 @@ In relayed Codex sandboxes Git refuses this repository (ownership guard): work f
 Send bulky mechanical work to a cheaper subagent and check what's decisive: Codex follows `loom-delegate`, Claude follows `loom-subagents` (`.claude/skills/`); keep judgment and trivial work yourself; avoid duplicated exploration, routine shadow reviewers and heavy test matrices
 Workers use `loom-worker`; roles in `.codex/agents/` define responsibilities; skills supply methods, never permissions
 Minimal task cards bind exact inputs, allowed actions/paths, output, verification and stops; a source mismatch stops reliance on the assignment
-A session directly assigned a card, on any model or effort, may delegate one level unless its card forbids it; children are leaves
+A session assigned a card may delegate one level unless the card forbids it; children are leaves
 Read-only roles stay read-only; writers use exclusive assigned paths/scratch
 Don't delegate Git mutation, installation, network/MCP, global configuration or escalation
 Worker tests need exact parent-assigned commands. The primary verifies decisive evidence, preservation, gates and owner decisions
@@ -86,42 +83,14 @@ A requested model or setting is not proof it was applied; check the session
 
 The primary schedules within host capacity, with **one active repository writer** across the team and **one native build at a time**; don't add lanes, keep the existing ones busy
 **Claude D is the repository writer** (owner, 2026-10-28): it applies, builds, tests and commits locally (no push), picks each piece and its independent peer reviewer, and records semantic decisions (what the compiler must do or allow) in the repository; operational choices need only a line in the coordination state
-Codex A and other authors write exact-preimage outside patches only (no repository write, Git mutation or native build); each patch gets an independent peer review before Claude D applies it, and authors never review their own work. Reviews the writer is waiting on come before outside writing
-Owner exception (2026-10-13): Claude C, or another assigned Claude agent on Opus xhigh, may also run no-commit measurements on isolated scratch copies outside the repository. Claude D remains the only repository writer and committer
-Owner exception to the authors' "no native build" rule: assigned Codex authors may run an offline compile check on their own isolated scratch copy before sealing an outside patch; trial this on Codex E 0015 first. A compile check is a check only, not independent review or acceptance
-Owner exception (2026-10-16): assigned Codex authors may run only their own new test selections, targeted and serial on their isolated scratch copy before sealing (no commit), holding the shared build and run slots and releasing both on completion or failure; these runs are author evidence only, not independent measurement, review or acceptance; all other gates remain
-Every native build or compile check must hold the shared slot via `C:\Users\grego\mods\loom-build-slot\slot.py`; release it when the build/check ends, including failure. Keep subject-isolated outputs, existing serial test requirements, sandbox limits and all review/commit-time gates
+Other authors write exact-preimage outside patches only (no repository write, Git mutation or native build); each patch gets an independent peer review before Claude D applies it. Reviews the writer is waiting on come before outside writing
+Owner exceptions, all on isolated scratch copies outside the repository with no commit: Claude C, or another assigned Claude on Fable high, may run measurements (2026-10-13; Fable since 2026-11-09); assigned Codex authors may, before sealing an outside patch, run an offline compile check and only their own new test selections, targeted and serial (2026-10-16). Author runs are author evidence only, never independent measurement, review or acceptance
+Every native build or compile check must hold the shared slot via `C:\Users\grego\mods\loom-build-slot\slot.py`, and a test run the run slot too; release them when the build, check or run ends, including failure. Keep subject-isolated outputs, existing serial test requirements, sandbox limits and all review/commit-time gates
 Roles: Claude C writes the important production patches; Claude D takes well-specified coding that Claude C may assign directly, copying Claude A. Codex A designs and drafts decision briefs, Codex B does accounts and data analysis, Codex C adversarial source review, Codex D conformance, specs and research synthesis, Codex E package bundling and grunt work, Codex F outside patches and reviews
 Team blackboard: `python -B C:\Users\grego\mods\loom-blackboard\bb.py` (post/show/check; README there) keeps per-agent notes in `C:\Users\grego\.codex\reviews\_blackboard`; read `show --open` when starting a card; entries are operational, never authority
 
-Owner model preferences (override older model guidance): **GPT-6 models only in Codex**, the Claude choices below in Claude; use exact model IDs and choose supported model/effort pairs explicitly
-
-| Model | Use | Efforts |
-|---|---|---|
-| `gpt-6-luna` | Grunt work: easy extraction and mechanical tasks | `max` only |
-| `gpt-6.1-terra` | Default for cheap subagents and bounded mechanical work; at these efforts it beats Sol `low` and Luna `max` on cost per intelligence (owner, 2026-11-05) | `medium`, `high` |
-| `gpt-6.1-sol` | Default workhorse: coding, tracing, specs and reviews. Raise effort with complexity | `low` to `max`, `ultra` |
-| `gpt-6-astra` | Hardest reasoning, planning, debugging, architecture and proofs; or when speed matters | `high`, `xhigh`, `max`, `ultra` |
-| Claude Opus 5.5 | Workhorse | `medium`, go higher as needed |
-| Claude Sonnet | Light tasks and bounded subagent reading | `low`, `medium` or `high`; never above `high` |
-| Claude Haiku 5.5 (`claude-haiku-5-5`) | Rote/simple subagent tasks (user-level agent `rote-haiku`) | `xhigh` or `max` |
-
-Prefer Sol two or three effort levels higher over Astra: it is competitive, just slower. Use Astra when other critical work is waiting; a Sol session may use Astra subagents for very complex reasoning or urgent work
-Higher effort cannot fix missing inputs. Never silently substitute an unavailable model or effort; report unsupported selections
-Codex agents run `gpt-6.1-sol` at `max` unless the owner sets another model or effort for an agent (recorded in the coordination state); otherwise use `ultra` only when a card asks for it
+Owner model preferences (override older model guidance): **GPT-6 models only in Codex**; the model and effort tables are in `loom-delegate` (Codex) and `loom-subagents` (Claude). Use exact model IDs, choose supported model/effort pairs explicitly, and never silently substitute an unavailable one: report it
 
 Build jobs (owner preference): the highest whole-number count, up to the logical processor count, that will finish safely and fastest; monitor commit headroom and physical pressure, and record jobs, wall time and the physical-memory and commit-headroom minima
 Physical pressure or slowness alone doesn't lower jobs; low commit headroom, failure or timeout does. Two jobs or fewer needs a recorded cause, and each retry its own evidence
 Keep the required serial tests
-
-Fast mode stays off
-Scoring/performance logging stays paused: no grades, attempt/telemetry records, scoring-only audits or backfills until explicitly resumed. Keep historical logs; continue ordinary verification, bug reporting and task provenance without weakening acceptance gates
-Owner TP-4 permits Claude A's narrow pilot-provenance table: recorded times, revisions, verdicts and relay counts only; no grades or guessed backfills
-
-## Scoped context
-
-With a valid scoped snapshot, use `loom_dev.py context delta`, then `context show` for exact ranges/hunks; external cache commands are in `docs/tooling/LOOM_CONTEXT_DELTA.md`
-Prefer targeted reads over unnecessary broad snapshots
-An unchanged hash proves byte equality, not a conclusion, dependency closure or approval. Inspection receipts record content prepared for display only
-Reopen source for dependency, authority, missing-context or adversarial checks; qualify identically named helpers by exact path
-Caches replace no verification, source review, independent approval or freeze gate
